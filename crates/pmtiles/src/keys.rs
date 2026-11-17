@@ -131,6 +131,10 @@ impl KeyFile {
         self.map[at..at + 16].try_into().expect("16 bytes")
     }
 
+    pub(crate) fn layer_name(&self, layer: u16) -> Option<&str> {
+        self.layers.get(usize::from(layer)).map(String::as_str)
+    }
+
     pub(crate) fn layer_index(&self, name: &str) -> Option<u16> {
         let i = self.layers.iter().position(|l| l == name)?;
         u16::try_from(i).ok()

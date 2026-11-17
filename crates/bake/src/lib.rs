@@ -26,7 +26,7 @@ pub use cache::unit_key;
 pub use item::bake_item;
 pub use kiln_core::ItemId;
 pub use plan::plan;
-pub use read::read_region;
+pub use read::{clip_rect, read_region};
 pub use rule::{LayerZoomRule, LimitError, RuleSet};
 pub use run::run;
 pub use unit::{Unit, UnitInspect, compute_unit, inspect_unit};

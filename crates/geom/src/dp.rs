@@ -1,8 +1,9 @@
 use kiln_core::{GRID_SHIFT, KeepZoom, WorldXY, world_per_px};
 
-const ANCHOR: KeepZoom = KeepZoom(0);
+// Pins (junctions, line ends, ring anchors) are present whenever their part is.
+const ANCHOR: KeepZoom = KeepZoom::MIN;
 
-// Appends one keep-zoom per vertex; anchors keep 0, stretches canonical, no anchors on a ring = ring rule.
+// Appends one keep-zoom per vertex; pins keep KeepZoom::MIN, stretches canonical, no anchors on a ring = ring rule.
 pub fn dp_keep(
     xy: &[WorldXY],
     closed: bool,

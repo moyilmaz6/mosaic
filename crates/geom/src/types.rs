@@ -54,6 +54,8 @@ pub struct CutPiece {
 #[derive(Clone, Debug, Default)]
 pub struct PiecesInRegion {
     pub xy: Vec<GridXY>,
+    // Every chain of the feature in the cells read, also those that never reach the square:
+    // with nothing crossing the square, they decide its side (PLAN 4.3 D).
     pub chains: Vec<Chain>,
     // Interior nodes of the feature that touch the region, as frame rectangles.
     pub interiors: Vec<GridRect>,

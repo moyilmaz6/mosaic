@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 
@@ -11,13 +10,14 @@ use kiln_store::{
 
 use crate::map::bump;
 use crate::plan::IngestPlan;
-use crate::records::{FeatureRec, InteriorRec, PieceRec};
+use crate::records::{FeatureRec, InteriorRec, PieceRec, get_values, put_values};
 use crate::runs::{Merged, Record, RunWriter, Sorter, next_if, take};
 use crate::{IngestCtx, IngestError, Pass, Result, WorkFile};
 
 const PASSES: [Pass; 3] = [Pass::Map, Pass::Shape, Pass::Strokes];
 
 // Merges every feature, piece and interior run, dedupes by id and writes the base through StoreWriter.
+// Every step is a sort or a merge of sorted runs, so memory stays within the budget.
 pub(crate) fn run(ctx: &IngestCtx, run: &mut Run) -> Result<()> {
     let plan = IngestPlan::load(ctx)?;
     let dir = ctx.work_dir.join("merge");
@@ -34,14 +34,17 @@ pub(crate) fn run(ctx: &IngestCtx, run: &mut Run) -> Result<()> {
     split::<InteriorRec>(&runs(ctx, WorkFile::Interiors), &dir, INTERIORS, budget)?;
 
     let mut writer = StoreWriter::create(&ctx.opts.store, manifest_base(ctx, &plan))?;
-    let mut features = Merged::<FeatureRec>::open(&runs(ctx, WorkFile::Features))?.peekable();
+    let feature_runs = runs(ctx, WorkFile::Features);
+    tuples(&feature_runs, &mut writer, &datasets, &dir, budget)?;
+    let mut tuple_ids = Merged::<TupleAnswer>::open(&[dir.join(TUPLE_ANSWERS)])?.peekable();
+    let mut features = Merged::<FeatureRec>::open(&feature_runs)?.peekable();
     for &(code, ds) in &datasets {
         rows(
             &mut features,
+            &mut tuple_ids,
             &mut writer,
             &dir,
-            code,
-            ds,
+            (code, ds),
             budget / 4,
             &mut counters,
         )?;
@@ -159,7 +162,7 @@ fn path(dir: &Path, what: &str, code: u8) -> PathBuf {
 trait Located: Record + Ord {
     fn ds(&self) -> u8;
     fn cell(&self) -> (u8, u64);
-    fn owner(&self) -> (u64, GersId);
+    fn owner(&self) -> (u64, GersId, u32);
 }
 
 impl Located for PieceRec {
@@ -171,8 +174,8 @@ impl Located for PieceRec {
         (self.level, self.hilbert)
     }
 
-    fn owner(&self) -> (u64, GersId) {
-        (self.tiebreak, self.id)
+    fn owner(&self) -> (u64, GersId, u32) {
+        (self.tiebreak, self.id, self.source_part)
     }
 }
 
@@ -185,8 +188,8 @@ impl Located for InteriorRec {
         (self.level, self.hilbert)
     }
 
-    fn owner(&self) -> (u64, GersId) {
-        (self.tiebreak, self.id)
+    fn owner(&self) -> (u64, GersId, u32) {
+        (self.tiebreak, self.id, self.source_part)
     }
 }
 
@@ -195,6 +198,7 @@ impl Located for InteriorRec {
 struct Ask {
     tiebreak: u64,
     id: GersId,
+    source_part: u32,
     seq: u64,
 }
 
@@ -228,10 +232,11 @@ fn split<R: Located>(inputs: &[PathBuf], dir: &Path, what: &str, budget: u64) ->
             });
         }
         let c = current.as_mut().expect("set above");
-        let (tiebreak, id) = rec.owner();
+        let (tiebreak, id, source_part) = rec.owner();
         c.asks.push(Ask {
             tiebreak,
             id,
+            source_part,
             seq: c.seq,
         })?;
         c.seq += 1;
@@ -261,10 +266,10 @@ fn finish_split<R: Located>(s: Split<R>, dir: &Path, what: &str) -> Result<()> {
 // Writes one dataset's feature rows (one per id) and answers its pieces' and interiors' asks.
 fn rows(
     features: &mut Peekable<Merged<FeatureRec>>,
+    tuple_ids: &mut Peekable<Merged<TupleAnswer>>,
     writer: &mut StoreWriter,
     dir: &Path,
-    code: u8,
-    ds: DatasetId,
+    (code, ds): (u8, DatasetId),
     budget: u64,
     counters: &mut Counters,
 ) -> Result<()> {
@@ -273,23 +278,26 @@ fn rows(
         asks.push(Merged::<Ask>::open(&[path(dir, &format!("asks.{what}"), code)])?.peekable());
     }
     let mut answers = [PIECES, INTERIORS].map(|_| Sorter::<Answer>::new(dir, budget));
-    let mut tuples: HashMap<u128, u32> = HashMap::new();
-    let mut last = None;
+    let mut kept = Kept::default();
+    let mut seq = 0u64;
     while let Some(f) = next_if(features, |f| f.ds == code)? {
-        let key = (f.tiebreak, f.id);
-        if last == Some(key) {
+        let key = (f.tiebreak, f.id, f.source_part);
+        if !kept.first(&f) {
             bump(counters, "dropped.duplicate_id", 1);
             continue;
         }
-        last = Some(key);
         let mut ranges = Vec::with_capacity(f.ranges.len());
-        for r in f.ranges {
-            let tuple = *tuples
-                .entry(hash_values(&r.values))
-                .or_insert_with(|| writer.tuple(ds, &TupleIn { values: r.values }));
+        for r in &f.ranges {
+            let answer = tuple_ids.next().transpose()?;
+            let Some(answer) = answer.filter(|a| (a.ds, a.seq) == (code, seq)) else {
+                return Err(IngestError::Source(format!(
+                    "{ds}: range tuples out of step with feature rows"
+                )));
+            };
+            seq += 1;
             ranges.push(RangeRow {
                 start: r.start,
-                tuple,
+                tuple: answer.tuple,
             });
         }
         bump(counters, "ranges.written", ranges.len() as u64);
@@ -308,8 +316,8 @@ fn rows(
             },
         );
         for (a, out) in asks.iter_mut().zip(&mut answers) {
-            while let Some(ask) = next_if(a, |q| (q.tiebreak, q.id) <= key)? {
-                if (ask.tiebreak, ask.id) != key {
+            while let Some(ask) = next_if(a, |q| (q.tiebreak, q.id, q.source_part) <= key)? {
+                if (ask.tiebreak, ask.id, ask.source_part) != key {
                     return Err(orphan(ds, ask.id));
                 }
                 out.push(Answer {
@@ -329,6 +337,123 @@ fn rows(
         out.finish(&path(dir, &format!("answers.{what}"), code))?;
     }
     Ok(())
+}
+
+// The duplicate rule: copies of one feature row sort next to each other; the first is kept.
+#[derive(Default)]
+struct Kept {
+    last: Option<(u8, u64, GersId, u32)>,
+}
+
+impl Kept {
+    fn first(&mut self, f: &FeatureRec) -> bool {
+        let key = Some((f.ds, f.tiebreak, f.id, f.source_part));
+        let first = self.last != key;
+        self.last = key;
+        first
+    }
+}
+
+const TUPLE_USES: &str = "tuple-uses.run";
+const TUPLE_ANSWERS: &str = "tuple-answers.run";
+
+// Distinct range tuples by external sort: every range of a kept feature asks for its values, equal
+// values (by 128-bit hash) get one tuple, written in (dataset, hash) order; the answers come back
+// sorted by (dataset, range sequence) for `rows`.
+fn tuples(
+    feature_runs: &[PathBuf],
+    writer: &mut StoreWriter,
+    datasets: &[(u8, DatasetId)],
+    dir: &Path,
+    budget: u64,
+) -> Result<()> {
+    let mut uses = Sorter::<TupleUse>::new(dir, budget / 2);
+    let mut kept = Kept::default();
+    let mut seq = (0u8, 0u64);
+    for f in Merged::<FeatureRec>::open(feature_runs)? {
+        let f = f?;
+        if !kept.first(&f) {
+            continue;
+        }
+        if seq.0 != f.ds {
+            seq = (f.ds, 0);
+        }
+        for r in f.ranges {
+            uses.push(TupleUse {
+                ds: f.ds,
+                hash: hash_values(&r.values),
+                seq: seq.1,
+                values: r.values,
+            })?;
+            seq.1 += 1;
+        }
+    }
+    uses.finish(&dir.join(TUPLE_USES))?;
+    let mut answers = Sorter::<TupleAnswer>::new(dir, budget / 2);
+    let mut group: Option<(u8, u128, u32)> = None;
+    for u in Merged::<TupleUse>::open(&[dir.join(TUPLE_USES)])? {
+        let u = u?;
+        let tuple = match group {
+            Some((ds, hash, tuple)) if (ds, hash) == (u.ds, u.hash) => tuple,
+            _ => {
+                let ds = datasets
+                    .iter()
+                    .find(|d| d.0 == u.ds)
+                    .ok_or_else(|| IngestError::Source(format!("unknown dataset code {}", u.ds)))?
+                    .1;
+                writer.tuple(ds, &TupleIn { values: u.values })
+            }
+        };
+        group = Some((u.ds, u.hash, tuple));
+        answers.push(TupleAnswer {
+            ds: u.ds,
+            seq: u.seq,
+            tuple,
+        })?;
+    }
+    answers.finish(&dir.join(TUPLE_ANSWERS))?;
+    Ok(())
+}
+
+// One range's values; ordered by (ds, hash, seq) only.
+struct TupleUse {
+    ds: u8,
+    hash: u128,
+    seq: u64,
+    values: Vec<Option<AttrValue>>,
+}
+
+impl TupleUse {
+    fn key(&self) -> (u8, u128, u64) {
+        (self.ds, self.hash, self.seq)
+    }
+}
+
+impl PartialEq for TupleUse {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for TupleUse {}
+
+impl PartialOrd for TupleUse {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for TupleUse {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TupleAnswer {
+    ds: u8,
+    seq: u64,
+    tuple: u32,
 }
 
 fn orphan(ds: DatasetId, id: GersId) -> IngestError {
@@ -473,6 +598,7 @@ impl Record for Ask {
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.tiebreak.to_le_bytes());
         out.extend_from_slice(&self.id.0.to_le_bytes());
+        out.extend_from_slice(&self.source_part.to_le_bytes());
         out.extend_from_slice(&self.seq.to_le_bytes());
     }
 
@@ -480,7 +606,42 @@ impl Record for Ask {
         Ok(Ask {
             tiebreak: u64::from_le_bytes(take(input)?),
             id: GersId(u128::from_le_bytes(take(input)?)),
+            source_part: u32::from_le_bytes(take(input)?),
             seq: u64::from_le_bytes(take(input)?),
+        })
+    }
+}
+
+impl Record for TupleUse {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(self.ds);
+        out.extend_from_slice(&self.hash.to_le_bytes());
+        out.extend_from_slice(&self.seq.to_le_bytes());
+        put_values(out, &self.values);
+    }
+
+    fn decode(input: &mut &[u8]) -> std::io::Result<Self> {
+        Ok(TupleUse {
+            ds: take::<1>(input)?[0],
+            hash: u128::from_le_bytes(take(input)?),
+            seq: u64::from_le_bytes(take(input)?),
+            values: get_values(input)?,
+        })
+    }
+}
+
+impl Record for TupleAnswer {
+    fn encode(&self, out: &mut Vec<u8>) {
+        out.push(self.ds);
+        out.extend_from_slice(&self.seq.to_le_bytes());
+        out.extend_from_slice(&self.tuple.to_le_bytes());
+    }
+
+    fn decode(input: &mut &[u8]) -> std::io::Result<Self> {
+        Ok(TupleAnswer {
+            ds: take::<1>(input)?[0],
+            seq: u64::from_le_bytes(take(input)?),
+            tuple: u32::from_le_bytes(take(input)?),
         })
     }
 }

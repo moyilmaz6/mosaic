@@ -285,10 +285,6 @@ impl<'a> Mapper<'a> {
                 bump(&mut out.counters, "dropped.dataset_disabled", 1);
                 continue;
             };
-            if kind == GeomKind::Line && geom.multi {
-                bump(&mut out.counters, "dropped.bad_geometry", 1);
-                continue;
-            }
             if self.ctx.opts.bbox.is_some_and(|b| !geom.intersects(&b)) {
                 bump(&mut out.counters, "dropped.outside_extent", 1);
                 continue;
@@ -308,8 +304,13 @@ impl<'a> Mapper<'a> {
                     .collect()
             };
             if kind == GeomKind::Line {
-                let xy = line_xy(&geom.xy);
-                if xy.len() < 2 {
+                // Each part of a multi-part line is its own record, named (id, part index).
+                let parts: Vec<(u32, Vec<WorldXY>)> = (0u32..)
+                    .zip(&geom.parts)
+                    .map(|(k, r)| (k, line_xy(&geom.xy[r.clone()])))
+                    .filter(|(_, xy)| xy.len() >= 2)
+                    .collect();
+                if parts.is_empty() {
                     bump(&mut out.counters, "dropped.degenerate", 1);
                     continue;
                 }
@@ -323,15 +324,18 @@ impl<'a> Mapper<'a> {
                         ranged_values(root.as_ref(), row, &a.tail, a.kind, attr, &mut ranged);
                     }
                 }
-                out.lines.push(line_rec(
-                    paths.code,
-                    id,
-                    class,
-                    attrs(&paths.attrs),
-                    ranged,
-                    xy,
-                    limits.stroke_join_level,
-                ));
+                let values = attrs(&paths.attrs);
+                for (source_part, xy) in parts {
+                    out.lines.push(line_rec(
+                        paths.code,
+                        (id, source_part),
+                        class,
+                        values.clone(),
+                        ranged.clone(),
+                        xy,
+                        limits.stroke_join_level,
+                    ));
+                }
                 continue;
             }
             let parts = whole_parts(geom);
@@ -342,6 +346,7 @@ impl<'a> Mapper<'a> {
             out.whole.push(WholeFeature {
                 ds,
                 id,
+                source_part: 0,
                 class: key,
                 attrs: attrs(&paths.attrs),
                 ranges: Vec::new(),
@@ -355,7 +360,7 @@ impl<'a> Mapper<'a> {
 
 fn line_rec(
     ds: u8,
-    id: GersId,
+    (id, source_part): (GersId, u32),
     class: ClassCode,
     attrs: Vec<Option<AttrValue>>,
     ranged: Vec<RangedValue>,
@@ -374,6 +379,7 @@ fn line_rec(
         }
         .hilbert(),
         id,
+        source_part,
         class,
         attrs,
         ranged,
@@ -574,6 +580,7 @@ pub(crate) fn cut_feature(
             ds,
             tiebreak,
             id: wf.id,
+            source_part: wf.source_part,
             class,
             area_m2: wf.facts.area_m2,
             length_m: wf.facts.length_m,
@@ -631,6 +638,7 @@ pub(crate) fn cut_feature(
                 class,
                 tiebreak,
                 id: wf.id,
+                source_part: wf.source_part,
                 part: p,
                 offset: piece.offset,
                 left: piece.left,
@@ -641,7 +649,7 @@ pub(crate) fn cut_feature(
             });
         }
         if part.role == PartRole::Outer {
-            polygon.flush(&mut out, ds, tiebreak, wf.id);
+            polygon.flush(&mut out, ds, tiebreak, (wf.id, wf.source_part));
             polygon.part = p;
         }
         if closed {
@@ -654,7 +662,7 @@ pub(crate) fn cut_feature(
             size: part_size(part),
         });
     }
-    polygon.flush(&mut out, ds, tiebreak, wf.id);
+    polygon.flush(&mut out, ds, tiebreak, (wf.id, wf.source_part));
     out
 }
 
@@ -674,7 +682,7 @@ impl Polygon {
         self.rings.push(start..self.xy.len() as u32);
     }
 
-    fn flush(&mut self, out: &mut Cut, ds: u8, tiebreak: u64, id: GersId) {
+    fn flush(&mut self, out: &mut Cut, ds: u8, tiebreak: u64, (id, source_part): (GersId, u32)) {
         if self.rings.is_empty() {
             return;
         }
@@ -694,6 +702,7 @@ impl Polygon {
             hilbert: n.hilbert(),
             tiebreak,
             id,
+            source_part,
             part: self.part,
         }));
         self.xy.clear();

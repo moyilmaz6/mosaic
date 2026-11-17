@@ -9,15 +9,18 @@ use crate::features::{OutFeature, OutValue, UnitFeatures};
 
 // Groups polygon features whose output attributes are all equal (nulls included) and unions each group;
 // a group of one valid polygon passes through. The merged feature takes id, tiebreak and class_order
-// from its member that sorts first in layer order.
-pub(crate) fn merge(input: &UnitFeatures, out: &mut UnitFeatures, counters: &mut Counters) {
+// from its member first in `layer_order` (order::layer_order of the unit's rule).
+pub(crate) fn merge(
+    input: &UnitFeatures,
+    layer_order: impl Fn(&OutFeature, &OutFeature) -> Ordering,
+    out: &mut UnitFeatures,
+    counters: &mut Counters,
+) {
     let fs = &input.features;
     let mut order: Vec<u32> = (0..fs.len() as u32).collect();
     order.sort_unstable_by(|&a, &b| {
         let (a, b) = (&fs[a as usize], &fs[b as usize]);
-        cmp_attrs(&a.attrs, &b.attrs)
-            .then(a.tiebreak.cmp(&b.tiebreak))
-            .then(a.id.cmp(&b.id))
+        cmp_attrs(&a.attrs, &b.attrs).then_with(|| layer_order(a, b))
     });
     let groups =
         order.chunk_by(|&a, &b| cmp_attrs(&fs[a as usize].attrs, &fs[b as usize].attrs).is_eq());

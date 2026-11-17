@@ -44,6 +44,9 @@ pub(crate) struct ExactArgs {
     /// The Overture source the store was ingested from
     #[arg(long)]
     pub source: Source,
+    /// Ingest settings TOML the store was ingested with; the embedded default when omitted
+    #[arg(long)]
+    pub settings: Option<PathBuf>,
     /// Profile TOML; the embedded default when omitted
     #[arg(long)]
     pub profile: Option<PathBuf>,

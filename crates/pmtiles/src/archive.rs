@@ -60,6 +60,21 @@ impl Archive {
         Some((self.keys.key(i), bytes))
     }
 
+    // Every unit with a key row as (tile id, layer name, key, bytes), in (tile id, layer) order.
+    pub fn units(&self) -> impl Iterator<Item = (u64, &str, &[u8; 16], &[u8])> + '_ {
+        (0..self.keys.len()).filter_map(|i| {
+            let row = self.keys.row(i);
+            let end = row.offset.checked_add(u64::from(row.len))?;
+            let bytes = self.map.get(row.offset as usize..end as usize)?;
+            Some((
+                row.tile_id,
+                self.keys.layer_name(row.layer)?,
+                self.keys.key(i),
+                bytes,
+            ))
+        })
+    }
+
     // Every stored tile as (first tile id, run length, bytes), in TileID order.
     pub fn tiles(&self) -> impl Iterator<Item = (u64, u64, &[u8])> + '_ {
         self.entries()

@@ -77,7 +77,7 @@ pub struct DatasetBase {
 }
 
 pub(crate) const FORMAT: u32 = 1;
-const FILE: &str = "manifest.toml";
+pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Serialize, Deserialize)]
 struct Repr {

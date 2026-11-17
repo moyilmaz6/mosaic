@@ -539,7 +539,6 @@ pub(crate) fn ranged_values(
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Geometry {
     pub kind: Option<GeomKind>,
-    pub multi: bool,
     pub xy: Vec<[f64; 2]>,
     pub parts: Vec<Range<usize>>,
     pub polygons: Vec<Range<usize>>,
@@ -549,7 +548,6 @@ impl Geometry {
     // False for anything but finite (Multi)Point, (Multi)LineString and (Multi)Polygon.
     pub fn decode(&mut self, mut wkb: &[u8]) -> bool {
         self.kind = None;
-        self.multi = false;
         self.xy.clear();
         self.parts.clear();
         self.polygons.clear();
@@ -622,7 +620,6 @@ impl Geometry {
                 self.polygons.push(first..self.parts.len());
             }
             _ => {
-                self.multi = true;
                 let n = read_u32(input, little)?;
                 for _ in 0..n {
                     self.geometry(input, Some(base - 3))?;

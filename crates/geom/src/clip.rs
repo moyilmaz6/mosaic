@@ -12,14 +12,15 @@ pub fn clip_close(input: &PiecesInRegion, rect: GridRect, out: &mut Rings) {
     SCRATCH.with_borrow_mut(|s| s.clip_close(input, Square::new(rect), out));
 }
 
-// Clips one line to `rect`, with the same crossing rule. Appends its pieces as lines of one feature.
+// Clips one line to the half-open `rect` (a stretch along a max edge is outside), with the same crossing
+// rule. Appends its pieces as lines of one feature.
 pub fn clip_lines(xy: &[GridXY], rect: GridRect, out: &mut Lines) {
     let sq = Square::new(rect);
     let first_line = out.lines.len() as u32;
     let mut open = None;
     for w in xy.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let Some(c) = sq.chord(a, b) else {
+        let Some(c) = sq.line(a, b) else {
             end_line(out, open.take());
             continue;
         };
@@ -134,6 +135,14 @@ impl Square {
         let along = (a.x == b.x && (x == self.x0 || x == self.x1))
             || (a.y == b.y && (y == self.y0 || y == self.y1));
         self.chord(a, b).filter(|_| !along)
+    }
+
+    // A line segment counts where it runs through the half-open square: along a min edge it is in,
+    // along a max edge out.
+    fn line(&self, a: GridXY, b: GridXY) -> Option<Chord> {
+        let along_max =
+            (a.x == b.x && i64::from(a.x) == self.x1) || (a.y == b.y && i64::from(a.y) == self.y1);
+        self.chord(a, b).filter(|_| !along_max)
     }
 
     fn start(&self, a: GridXY, b: GridXY, c: Chord) -> GridXY {
@@ -256,9 +265,10 @@ impl Square {
         }
     }
 
-    fn touches(&self, r: &GridRect) -> bool {
+    // Shares area with `r`: an interior node that only touches the square's edge decides nothing.
+    fn overlaps(&self, r: &GridRect) -> bool {
         let s = &self.rect;
-        r.min_x <= s.max_x && s.min_x <= r.max_x && r.min_y <= s.max_y && s.min_y <= r.max_y
+        r.min_x < s.max_x && s.min_x < r.max_x && r.min_y < s.max_y && s.min_y < r.max_y
     }
 }
 
@@ -300,6 +310,92 @@ fn doubled(p: GridXY) -> [i64; 2] {
     [2 * i64::from(p.x), 2 * i64::from(p.y)]
 }
 
+// Where a ray from the probe first meets a boundary segment.
+struct Hit {
+    // Distance along the ray as num / den, den > 0.
+    num: i128,
+    den: i128,
+    // East, south, west, north.
+    ray: u8,
+    a: [i64; 2],
+    b: [i64; 2],
+    inside: bool,
+}
+
+impl Hit {
+    fn key(&self) -> ([i64; 2], [i64; 2], [i64; 2], [i64; 2]) {
+        (self.a.min(self.b), self.a.max(self.b), self.a, self.b)
+    }
+
+    fn before(&self, other: &Hit) -> bool {
+        (self.num * other.den)
+            .cmp(&(other.num * self.den))
+            .then(self.ray.cmp(&other.ray))
+            .then_with(|| self.key().cmp(&other.key()))
+            .is_lt()
+    }
+}
+
+// The first segment of any chain met by the four axis rays from the probe, a point half a grid step
+// inside the square's top-left corner (doubled coordinates: odd, so no ray meets a vertex or runs
+// along a segment). The probe is inside when it lies right of that segment in y-down order.
+fn nearest_hit(input: &PiecesInRegion, sq: &Square) -> Option<Hit> {
+    let p = [2 * sq.x0 + 1, 2 * sq.y0 + 1];
+    let mut best: Option<Hit> = None;
+    for chain in &input.chains {
+        let xy = &input.xy[chain.xy.start as usize..chain.xy.end as usize];
+        let n = xy.len();
+        let segments = if chain.closed { n } else { n.saturating_sub(1) };
+        for i in 0..segments {
+            let (a, b) = (doubled(xy[i]), doubled(xy[(i + 1) % n]));
+            for axis in [0, 1] {
+                let Some(hit) = ray_hit(p, a, b, axis) else {
+                    continue;
+                };
+                if best.as_ref().is_none_or(|h| hit.before(h)) {
+                    best = Some(hit);
+                }
+            }
+        }
+    }
+    best
+}
+
+// Axis 0: the east or west ray (along x); axis 1: the south or north ray (along y).
+fn ray_hit(p: [i64; 2], a: [i64; 2], b: [i64; 2], axis: usize) -> Option<Hit> {
+    let (u, v) = (axis, 1 - axis);
+    if (a[v] > p[v]) == (b[v] > p[v]) {
+        return None;
+    }
+    let d = |k: usize| i128::from(b[k]) - i128::from(a[k]);
+    let mut num =
+        (i128::from(a[u]) - i128::from(p[u])) * d(v) + (i128::from(p[v]) - i128::from(a[v])) * d(u);
+    let mut den = d(v);
+    if den < 0 {
+        (num, den) = (-num, -den);
+    }
+    let forward = num > 0;
+    let ray = match (axis, forward) {
+        (0, true) => 0,
+        (1, true) => 1,
+        (0, false) => 2,
+        _ => 3,
+    };
+    let inside = cross(vector2(a, b), vector2(a, p)) > 0;
+    Some(Hit {
+        num: num.abs(),
+        den,
+        ray,
+        a,
+        b,
+        inside,
+    })
+}
+
+fn vector2(a: [i64; 2], b: [i64; 2]) -> [i64; 2] {
+    [b[0] - a[0], b[1] - a[1]]
+}
+
 struct Frag {
     pts: Range<u32>,
     exit_at: u32,
@@ -329,7 +425,6 @@ struct Scratch {
     used: Vec<bool>,
     ring_xy: Vec<GridXY>,
     cands: Vec<Cand>,
-    closed_out: Vec<Range<u32>>,
     order: Vec<u32>,
     holes: Vec<(u32, u32)>,
 }
@@ -341,7 +436,6 @@ impl Scratch {
         self.events.clear();
         self.ring_xy.clear();
         self.cands.clear();
-        self.closed_out.clear();
         for chain in &input.chains {
             let xy = &input.xy[chain.xy.start as usize..chain.xy.end as usize];
             let n = xy.len();
@@ -363,7 +457,7 @@ impl Scratch {
                     }
                     seal(&mut self.ring_xy, &mut self.cands, start);
                 }
-                None => self.closed_out.push(chain.xy.clone()),
+                None => {}
             }
         }
         if !self.frags.is_empty() {
@@ -490,7 +584,8 @@ impl Scratch {
         }
     }
 
-    // Whether the whole square is inside the feature when no boundary runs through it.
+    // Whether the whole square is inside the feature when no boundary runs through it (PLAN 4.3 D):
+    // a ring inside the square, else an interior node sharing area with it, else the nearest boundary.
     fn fills(&self, input: &PiecesInRegion, sq: &Square) -> bool {
         let outermost = self.cands.iter().min_by(|a, b| {
             a.min_first(&self.ring_xy)
@@ -500,18 +595,10 @@ impl Scratch {
         if let Some(c) = outermost {
             return c.area < 0;
         }
-        let centre = [sq.x0 + sq.x1, sq.y0 + sq.y1];
-        let innermost = self
-            .closed_out
-            .iter()
-            .map(|r| &input.xy[r.start as usize..r.end as usize])
-            .filter(|ring| locate(ring, centre) == Some(true))
-            .map(area2)
-            .min_by_key(|a| (a.abs(), *a));
-        match innermost {
-            Some(area) => area > 0,
-            None => input.interiors.iter().any(|r| sq.touches(r)),
+        if input.interiors.iter().any(|r| sq.overlaps(r)) {
+            return true;
         }
+        nearest_hit(input, sq).is_some_and(|h| h.inside)
     }
 
     // Outer rings in order of their first vertex, each followed by the holes it holds.

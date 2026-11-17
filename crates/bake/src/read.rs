@@ -10,6 +10,11 @@ pub fn read_region(rule: &LayerZoomRule, tile: Node) -> WorldRect {
     todo!()
 }
 
+// Tile + buffer in unwrapped world units, half-open: the square the unit clips to.
+pub fn clip_rect(rule: &LayerZoomRule, tile: Node) -> WorldRect {
+    todo!()
+}
+
 // One read of the unit: a cell range and the world copy it is read at (Frame::world_copy).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CellRead {

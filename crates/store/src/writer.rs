@@ -14,7 +14,7 @@ use crate::attrs::AttrWriter;
 use crate::columns::{ColId, Sink, io_err, open_mut};
 use crate::manifest::{self, DatasetManifest, FORMAT};
 use crate::reader::attr_fields;
-use crate::{AttrValue, Manifest, ManifestBase, PartRow, RangeRow, Result, Store};
+use crate::{AttrValue, Manifest, ManifestBase, PartRow, RangeRow, Result, Store, StoreError};
 
 struct IndexCols {
     read_level: ColId,
@@ -219,8 +219,9 @@ pub struct StoreWriter {
 }
 
 impl StoreWriter {
-    // Merge: a new store.
+    // Merge: a new store. Entries of `dir` starting with '.' are not the store's and are left alone.
     pub fn create(dir: &Path, base: ManifestBase) -> Result<StoreWriter> {
+        clear_store(dir)?;
         let datasets = base
             .datasets
             .into_iter()
@@ -608,6 +609,41 @@ impl StoreWriter {
         }
         Ok(self.manifest.merkle_root)
     }
+}
+
+// The store owns every entry of its directory not starting with '.'; the rest (`.work`, `.levels`,
+// a check's scratch) belong to whoever made them. An earlier store is replaced; any other content stops.
+fn clear_store(dir: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err(dir)(e)),
+    };
+    let mut owned = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io_err(dir))?;
+        if !entry.file_name().to_string_lossy().starts_with('.') {
+            owned.push(entry.path());
+        }
+    }
+    if owned.is_empty() {
+        return Ok(());
+    }
+    if !dir.join(manifest::FILE).is_file() {
+        return Err(StoreError::Format {
+            path: dir.to_owned(),
+            message: "not empty and not a store; refusing to write a store here".to_owned(),
+        });
+    }
+    for path in owned {
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.map_err(io_err(&path))?;
+    }
+    Ok(())
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {

@@ -1,6 +1,6 @@
 #![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
 
-use kiln_core::{ClassCode, DatasetId, GeomKind, StableHash};
+use kiln_core::{ClassCode, DatasetId, GeomKind, KeepZoom, StableHash};
 use kiln_settings::Profile;
 use kiln_store::Manifest;
 
@@ -20,6 +20,18 @@ pub(crate) struct DatasetSelect {
     pub ds: DatasetId,
     // Sorted class codes the rule takes from this dataset.
     pub classes: Vec<ClassCode>,
+}
+
+impl LayerZoomRule {
+    // Parts present at this (layer, zoom) have part.keep <= this (PLAN 2.6, effective thresholds).
+    pub fn part_threshold(&self) -> KeepZoom {
+        todo!()
+    }
+
+    // Vertices present at this (layer, zoom) have keep <= this (PLAN 2.6, effective thresholds).
+    pub fn vertex_threshold(&self) -> KeepZoom {
+        todo!()
+    }
 }
 
 impl StableHash for LayerZoomRule {

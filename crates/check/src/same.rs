@@ -165,11 +165,51 @@ fn archives(a: &Path, b: &Path, findings: &mut Findings) -> Result<()> {
             ));
         }
     }
+    let units = units(&archive_a, &archive_b, !build_differs, findings);
     println!(
-        "same: compared {runs} runs ({tiles} tiles, {bytes} bytes) and {} metadata values of archive a; \
-         {BUILD_KEY} {} (the allowed difference)",
+        "same: compared {runs} runs ({tiles} tiles, {bytes} bytes), {units} keyed units and {} metadata \
+         values of archive a; {BUILD_KEY} {} (the allowed difference)",
         keys.len(),
         if build_differs { "differs" } else { "is equal" },
     );
     Ok(())
+}
+
+// The key files, through the units they name: the same (tile, layer) rows with the same bytes, and
+// the same keys when both archives come from one build (a unit key hashes the build id).
+fn units(a: &Archive, b: &Archive, same_build: bool, findings: &mut Findings) -> u64 {
+    let (mut ua, mut ub) = (a.units().peekable(), b.units().peekable());
+    let mut count = 0;
+    loop {
+        let order = match (ua.peek(), ub.peek()) {
+            (None, None) => break,
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) => (x.0, x.1).cmp(&(y.0, y.1)),
+        };
+        match order {
+            std::cmp::Ordering::Less => {
+                let (tile, layer, ..) = ua.next().expect("peeked");
+                let at = tile_name(Node::from_tile_id(tile));
+                findings.add(format_args!("{at} layer {layer}: key row only in a"));
+            }
+            std::cmp::Ordering::Greater => {
+                let (tile, layer, ..) = ub.next().expect("peeked");
+                let at = tile_name(Node::from_tile_id(tile));
+                findings.add(format_args!("{at} layer {layer}: key row only in b"));
+            }
+            std::cmp::Ordering::Equal => {
+                let ((tile, layer, key_a, bytes_a), (_, _, key_b, bytes_b)) =
+                    (ua.next().expect("peeked"), ub.next().expect("peeked"));
+                let at = tile_name(Node::from_tile_id(tile));
+                count += 1;
+                if bytes_a != bytes_b {
+                    findings.add(format_args!("{at} layer {layer}: unit bytes differ"));
+                } else if same_build && key_a != key_b {
+                    findings.add(format_args!("{at} layer {layer}: unit keys differ"));
+                }
+            }
+        }
+    }
+    count
 }
