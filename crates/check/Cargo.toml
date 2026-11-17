@@ -23,8 +23,5 @@ kiln_settings.workspace = true
 kiln_store.workspace = true
 mlt-core.workspace = true
 
-[build-dependencies]
-blake3.workspace = true
-
 [lints]
 workspace = true

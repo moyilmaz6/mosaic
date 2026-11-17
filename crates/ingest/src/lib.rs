@@ -168,7 +168,6 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     Ok(())
 }
 
-#[allow(dead_code)] // skeleton: remove once the passes use it
 pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
     pub settings: IngestSettings,
@@ -177,7 +176,6 @@ pub(crate) struct IngestCtx {
     pub memory_mb: u64,
 }
 
-#[allow(dead_code)] // skeleton: remove once the passes use it
 impl IngestCtx {
     fn new(opts: &IngestOptions) -> Result<IngestCtx> {
         Ok(IngestCtx {
@@ -205,8 +203,6 @@ impl IngestCtx {
     }
 }
 
-#[allow(dead_code)]
-// skeleton: remove once the passes use it
 // Files under the work dir; each pass writes its own and reads earlier passes' files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkFile {
@@ -226,7 +222,6 @@ pub(crate) enum WorkFile {
     Interiors(Pass),
 }
 
-#[allow(dead_code)] // skeleton: remove once the passes use it
 impl WorkFile {
     fn name(self) -> String {
         match self {

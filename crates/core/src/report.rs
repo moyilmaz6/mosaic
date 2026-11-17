@@ -143,7 +143,8 @@ pub struct StageReport {
     pub bytes_written: u64,
 }
 
-// Bake only: one row per (layer, zoom).
+// Bake only: one row per (layer, zoom), over the data units (a fill unit has no key row; `units.fill`
+// counts them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerReport {
     pub layer: String,
@@ -152,5 +153,4 @@ pub struct LayerReport {
     pub bytes_total: u64,
     pub bytes_max: u64,
     pub bytes_p99: u64,
-    pub features_max: u64,
 }

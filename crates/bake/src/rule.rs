@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{ClassCode, ClassKey, DatasetId, GeomKind, KeepZoom, StableHash, world_per_px};
+use kiln_core::{
+    ClassCode, ClassKey, DatasetId, GRID_SHIFT, GeomKind, KeepZoom, StableHash, world_per_px,
+};
 use kiln_settings::{
     AttrKind, AttrMatch, ClassRule, DatasetSettings, Layer, Limits, Profile, Scalar, ZoomBy,
     ZoomSteps,
 };
 use kiln_store::{DatasetManifest, Manifest};
 
+use crate::features::out_type;
 use crate::functions::{Function, OutType, function};
 
 // The effective rule of one (layer, zoom), limits applied. Fields beyond these are package I's.
@@ -23,7 +26,7 @@ pub struct LayerZoomRule {
     pub(crate) extent: u32,
     // Clip buffer in world units.
     pub(crate) buffer: i64,
-    // The read margin beyond the clip square, in world units: the effective tolerance and one grid step.
+    // The read margin beyond the clip square, in world units (`margin`).
     pub(crate) margin: i64,
     pub(crate) part_t: KeepZoom,
     pub(crate) vertex_t: KeepZoom,
@@ -81,6 +84,14 @@ pub(crate) struct LabelCells {
     // Cell side in world units.
     pub size: f64,
     pub limit: u32,
+}
+
+// The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
+// rounding), rounded up to whole grid steps, plus one step; in world units.
+pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
+    let effective = finest_tolerance_px * 2f64.powf(24.0 - f64::from(t.0) / 16.0);
+    let step = 1i64 << GRID_SHIFT;
+    step * ((effective / step as f64).ceil().min(f64::from(1 << 30)) as i64 + 1)
 }
 
 // The smallest zoom among the steps whose threshold the value reaches.
@@ -265,6 +276,8 @@ impl Hash<'_> {
 
 pub struct RuleSet {
     names: Vec<String>,
+    // Per layer, its output attributes and their types: "class", then every [[layer.attribute]].
+    fields: Vec<Vec<(String, OutType)>>,
     // by_layer[layer][zoom]; None where the layer is not in the tile.
     by_layer: Vec<Vec<Option<LayerZoomRule>>>,
 }
@@ -272,6 +285,7 @@ pub struct RuleSet {
 impl RuleSet {
     pub fn build(profile: &Profile, manifest: &Manifest) -> Result<RuleSet, LimitError> {
         let mut names = Vec::with_capacity(profile.layers.len());
+        let mut fields = Vec::with_capacity(profile.layers.len());
         let mut by_layer = Vec::with_capacity(profile.layers.len());
         for (index, layer) in profile.layers.iter().enumerate() {
             let shape = LayerShape::new(profile, layer, index, manifest)?;
@@ -287,9 +301,14 @@ impl RuleSet {
                 .map(|z| shape.rule(z))
                 .collect::<Result<Vec<_>, _>>()?;
             names.push(layer.name.clone());
+            fields.push(shape.attrs.iter().map(|a| (a.name.clone(), a.ty)).collect());
             by_layer.push(rules);
         }
-        Ok(RuleSet { names, by_layer })
+        Ok(RuleSet {
+            names,
+            fields,
+            by_layer,
+        })
     }
 
     pub fn rule(&self, layer: usize, z: u8) -> Option<&LayerZoomRule> {
@@ -302,6 +321,10 @@ impl RuleSet {
 
     pub fn layer_name(&self, layer: usize) -> &str {
         &self.names[layer]
+    }
+
+    pub(crate) fn layer_fields(&self, layer: usize) -> &[(String, OutType)] {
+        &self.fields[layer]
     }
 }
 
@@ -462,19 +485,7 @@ impl<'a> LayerShape<'a> {
                     (f.ty, Source::Fn(f))
                 }
                 None => {
-                    let ty = match self.field(&a.from)? {
-                        None => OutType::Str,
-                        Some(AttrKind::Bool) => OutType::Bool,
-                        Some(AttrKind::Int | AttrKind::RulesInt) => OutType::I64,
-                        Some(AttrKind::Float) => OutType::F64,
-                        Some(AttrKind::String | AttrKind::RulesString) => OutType::Str,
-                        Some(k) => {
-                            return Err(self.profile_err(format!(
-                                "{} is of kind {k:?}, which is not an output attribute kind",
-                                a.from
-                            )));
-                        }
-                    };
+                    let ty = self.field(&a.from)?.map_or(OutType::Str, out_type);
                     (ty, Source::Path(a.from.clone()))
                 }
             };
@@ -560,8 +571,6 @@ impl<'a> LayerShape<'a> {
             GeomKind::Point => KeepZoom::threshold(z, 1.0),
             _ => KeepZoom::threshold(z, min_size / limits.size_floor_px),
         };
-        // The tolerance the vertex threshold stands for, a little above `tolerance` from the 1/16 rounding.
-        let effective = limits.finest_tolerance_px * 2f64.powf(24.0 - f64::from(vertex_t.0) / 16.0);
         Ok(Some(LayerZoomRule {
             layer: self.index,
             zoom: z,
@@ -571,7 +580,7 @@ impl<'a> LayerShape<'a> {
             name: layer.name.clone(),
             extent: self.profile.extent,
             buffer: (layer.buffer_px * world_per_px(z)).ceil() as i64,
-            margin: (effective.ceil() as i64).min(1 << 34) + 16,
+            margin: margin(limits.finest_tolerance_px, vertex_t),
             part_t,
             vertex_t,
             classes,

@@ -20,6 +20,8 @@ pub(crate) struct Entry {
     pub inside: bool,
     // Index into Batch.pieces, or Batch.interiors for an interior record.
     pub at: u32,
+    // Index into Batch.cells.
+    pub cell: u32,
 }
 
 impl Entry {
@@ -42,7 +44,8 @@ impl Entry {
 // The pieces of the rule's classes and every interior record, sorted.
 pub(crate) fn entries(rule: &LayerZoomRule, batch: &Batch, copies: &[i64], out: &mut Vec<Entry>) {
     out.clear();
-    for (cell, &copy) in batch.cells.iter().zip(copies) {
+    for (at_cell, (cell, &copy)) in batch.cells.iter().zip(copies).enumerate() {
+        let at_cell = at_cell as u32;
         let Some(ds) = rule.select.iter().position(|s| s.ds == cell.ds) else {
             continue;
         };
@@ -61,6 +64,7 @@ pub(crate) fn entries(rule: &LayerZoomRule, batch: &Batch, copies: &[i64], out: 
                 offset: p.offset,
                 inside: inside(p) > 0,
                 at,
+                cell: at_cell,
             });
         }
         for at in cell.interiors.clone() {
@@ -74,6 +78,7 @@ pub(crate) fn entries(rule: &LayerZoomRule, batch: &Batch, copies: &[i64], out: 
                 offset: 0,
                 inside: false,
                 at,
+                cell: at_cell,
             });
         }
     }
@@ -88,7 +93,6 @@ fn inside(p: &Piece) -> u32 {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Joined {
     pub xy: Vec<GridXY>,
-    pub keep: Vec<KeepZoom>,
     // Line datasets only: the stroke-vertex index of each vertex.
     pub index: Vec<u32>,
     // Indexes into the chain's own vertices.
@@ -108,7 +112,6 @@ pub(crate) struct JoinedChain {
 impl Joined {
     pub fn clear(&mut self) {
         self.xy.clear();
-        self.keep.clear();
         self.index.clear();
         self.kept.clear();
         self.chains.clear();
@@ -239,7 +242,6 @@ fn emit<'a>(
 
 fn push(batch: &Batch, r: Range<usize>, out: &mut Joined) {
     out.xy.extend_from_slice(&batch.xy[r.clone()]);
-    out.keep.extend_from_slice(&batch.keep[r.clone()]);
     if let Some(index) = batch.index.get(r) {
         out.index.extend_from_slice(index);
     }

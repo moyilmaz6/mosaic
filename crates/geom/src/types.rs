@@ -50,22 +50,27 @@ pub struct CutPiece {
     pub xy: Range<u32>,
 }
 
-// One polygon feature's geometry in a unit's read region, in the unit frame, keep filter applied.
+// One polygon feature's geometry in a unit's read region, in the unit frame (PLAN 4.3 D).
 #[derive(Clone, Debug, Default)]
 pub struct PiecesInRegion {
     pub xy: Vec<GridXY>,
-    // Every chain of the feature in the cells read, also those that never reach the square:
-    // with nothing crossing the square, they decide its side (PLAN 4.3 D).
+    // The kept geometry: every chain of the present parts in the cells read, keep filter applied.
     pub chains: Vec<Chain>,
-    // Interior nodes of the feature that touch the region, as frame rectangles.
-    pub interiors: Vec<GridRect>,
+    // The same parts at every vertex the read level stores: with nothing kept crossing the square,
+    // they decide its side.
+    pub stored: Vec<Chain>,
+    // Where `stored` is complete: the read cells' rectangle, shrunk at a low read level.
+    pub complete: GridRect,
+    // An interior record, or a piece of a hole too small to show, in a cell sharing area with the tile.
+    pub held: bool,
 }
 
 impl PiecesInRegion {
     pub fn clear(&mut self) {
         self.xy.clear();
         self.chains.clear();
-        self.interiors.clear();
+        self.stored.clear();
+        self.held = false;
     }
 }
 

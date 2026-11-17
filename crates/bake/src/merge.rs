@@ -1,5 +1,3 @@
-#![allow(dead_code)] // skeleton: remove once the unit uses it
-
 use std::cmp::Ordering;
 
 use kiln_core::report::Counters;

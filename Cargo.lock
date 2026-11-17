@@ -991,6 +991,7 @@ dependencies = [
  "kiln_store",
  "notify",
  "rayon",
+ "serde_json",
  "thiserror",
 ]
 
@@ -999,7 +1000,6 @@ name = "kiln_check"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blake3",
  "clap",
  "i_overlay 9.2.0",
  "kiln_bake",
@@ -1037,6 +1037,7 @@ version = "0.1.0"
 dependencies = [
  "arrow-array",
  "blake3",
+ "bytes",
  "kiln_core",
  "kiln_geom",
  "kiln_settings",

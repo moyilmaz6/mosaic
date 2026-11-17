@@ -12,6 +12,17 @@ pub(crate) enum OutType {
     Str,
 }
 
+impl OutType {
+    // The field type of TileJSON `vector_layers`.
+    pub fn field_type(self) -> &'static str {
+        match self {
+            OutType::Bool => "Boolean",
+            OutType::I64 | OutType::F64 => "Number",
+            OutType::Str => "String",
+        }
+    }
+}
+
 pub(crate) type FeatureFn = fn(&FeatureView<'_>, &ClassKey) -> Option<OutValue>;
 
 // A `fn:<name>` of the profile: the store paths it reads, its output type, and its forms.
@@ -67,9 +78,9 @@ static FUNCTIONS: [Function; 5] = [
 ];
 
 const NAME: &str = "names.primary";
-const ROAD_FLAGS: &str = "road_flags.whole";
-const RAIL_FLAGS: &str = "rail_flags.whole";
-const CAPITAL_OF: &str = "capital_of_divisions";
+const ROAD_FLAGS: &str = "road_flags";
+const RAIL_FLAGS: &str = "rail_flags";
+const CAPITAL_OF: &str = "capital_of_divisions.division_id";
 const PROMINENCE: &str = "cartography.prominence";
 
 // A feature row or a range tuple.
@@ -105,7 +116,7 @@ fn clean_name(a: &impl Attrs) -> Option<OutValue> {
     name(a).map(OutValue::Str)
 }
 
-// "bridge" or "tunnel" from the whole-segment road or rail flags.
+// "bridge" or "tunnel" from the road or rail flags in effect on the stretch.
 fn structure(a: &impl Attrs) -> Option<OutValue> {
     let has = |flag: &str| {
         [ROAD_FLAGS, RAIL_FLAGS].iter().any(
@@ -122,15 +133,12 @@ fn structure(a: &impl Attrs) -> Option<OutValue> {
     Some(OutValue::Str(s.to_owned()))
 }
 
+// 1 when the division is the capital of another division.
 fn capital(a: &impl Attrs) -> Option<OutValue> {
-    let listed = match a.get(CAPITAL_OF)? {
-        Value::Str(s) => !s.is_empty(),
-        Value::StrList(l) => !l.is_empty(),
-        Value::StrMap(m) => !m.is_empty(),
-        Value::Bool(b) => b,
-        Value::Int(_) | Value::Float(_) => true,
+    let Some(Value::StrList(of)) = a.get(CAPITAL_OF) else {
+        return None;
     };
-    listed.then_some(OutValue::I64(1))
+    (!of.is_empty()).then_some(OutValue::I64(1))
 }
 
 // Whether every letter of the name is Latin, Greek or Cyrillic.

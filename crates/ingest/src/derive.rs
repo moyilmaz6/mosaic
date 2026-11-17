@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use kiln_core::report::Run;
+use kiln_core::report::{Counters, Run};
 use kiln_core::{
     BASE_LEVEL, ClassCode, DatasetId, FeatureRef, Frame, GRID_SHIFT, GeomKind, GersId, GridXY,
     KeepZoom, Node, WorldXY,
@@ -37,7 +37,7 @@ pub(crate) fn run(ctx: &IngestCtx, run: &mut Run) -> Result<()> {
         derive.part_keeps(&mut writer);
         let thin = derive.thin(&mut writer, &dir, (ctx.memory_mb << 20) / 4)?;
         derive.levels(&dir, &thin)?;
-        derive.write(&mut writer, &dir)?;
+        run.add_counters(&derive.write(&mut writer, &dir)?);
     }
     writer.finish(run)?;
     std::fs::remove_dir_all(&dir).map_err(io_error(&dir))
@@ -396,9 +396,10 @@ impl<'s> Derive<'s> {
 
     // Writes read levels 0..P in store order: per read level r, the interior cells of levels below r,
     // then level r's cells with their pieces and interiors.
-    fn write(&self, writer: &mut StoreWriter, dir: &Path) -> Result<()> {
+    fn write(&self, writer: &mut StoreWriter, dir: &Path) -> Result<Counters> {
         let sets = self.reaching();
         let mut scratch = Scratch::default();
+        let mut counters = Counters::new();
         for r in 0..=self.low {
             for l in 0..=r {
                 let mut keys = Vec::new();
@@ -457,11 +458,18 @@ impl<'s> Derive<'s> {
                             },
                             mine,
                         );
+                        for (name, n) in [
+                            ("levels.pieces", scratch.pieces.len()),
+                            ("levels.vertices", scratch.xy.len()),
+                            ("levels.interiors", scratch.interiors.len()),
+                        ] {
+                            *counters.entry(name).or_default() += n as u64;
+                        }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(counters)
     }
 
     // The base interior records of cell (l, h) whose polygon is present at level r.

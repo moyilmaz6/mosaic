@@ -10,11 +10,6 @@ use clap::{Args, Parser};
 use kiln_core::ZoomRange;
 use kiln_ingest::Source;
 
-#[allow(dead_code)] // skeleton: the checks pass it to Run::new
-mod build {
-    include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
-}
-
 #[derive(Parser)]
 #[command(
     name = "kiln-check",

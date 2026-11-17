@@ -1,4 +1,5 @@
 use std::fs::{self, File};
+use std::io::Read;
 use std::iter::Peekable;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use arrow_array::types::{
     UInt32Type, UInt64Type,
 };
 use arrow_array::{Array, ArrayRef, RecordBatch, new_empty_array};
+use bytes::Bytes;
 use kiln_core::{Bbox, ClassKey, DatasetId, GeomKind, OvertureType};
 use kiln_settings::{AttrKind, IngestSettings, Limits};
 use kiln_store::AttrValue;
@@ -16,11 +18,14 @@ use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
 };
+use parquet::errors::ParquetError;
+use parquet::file::reader::{ChunkReader, Length};
 use parquet::file::statistics::Statistics;
 
 use crate::map::{Mapper, WholeSink, each_unit, is_shared, keep_feature};
 use crate::plan::IngestPlan;
 use crate::records::{JunctionMark, LineRec, RangedValue};
+use crate::remote::HttpFile;
 use crate::runs::{RunReader, RunWriter, Sorter, io_error, next_if};
 use crate::shape::marks_of;
 use crate::{IngestCtx, IngestError, IngestOptions, Result, Source, WholeFeature, WorkFile};
@@ -169,7 +174,7 @@ impl Iterator for Strokes {
     }
 }
 
-// One Parquet file of the source; read through parquet's ChunkReader (std File or remote::HttpFile).
+// One Parquet file of the source, read through `Handle`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SourceFile {
     pub ty: OvertureType,
@@ -233,25 +238,19 @@ pub(crate) fn list_files(
         .collect()
 }
 
-// A source file with its footer read once; each row group read opens its own handle.
+// A source file with its footer read once; each row group read takes its own handle.
 pub(crate) struct OpenFile {
-    path: PathBuf,
+    file: SourceFile,
     meta: ArrowReaderMetadata,
 }
 
 impl OpenFile {
     pub fn open(file: &SourceFile) -> Result<OpenFile> {
-        let path = match &file.location {
-            Location::Local(path) => path.clone(),
-            Location::Remote(url) => {
-                return Err(IngestError::Source(format!(
-                    "{url}: remote Parquet needs remote::HttpFile to implement ChunkReader"
-                )));
-            }
-        };
-        let handle = File::open(&path).map_err(io_error(&path))?;
-        let meta = ArrowReaderMetadata::load(&handle, ArrowReaderOptions::new())?;
-        Ok(OpenFile { path, meta })
+        let meta = ArrowReaderMetadata::load(&Handle::open(file)?, ArrowReaderOptions::new())?;
+        Ok(OpenFile {
+            file: file.clone(),
+            meta,
+        })
     }
 
     pub fn row_groups(&self) -> usize {
@@ -315,16 +314,63 @@ impl OpenFile {
             .filter(|(_, f)| roots.contains(&f.name()))
             .map(|(i, _)| i);
         let mask = ProjectionMask::roots(schema, indices);
-        let handle = File::open(&self.path).map_err(io_error(&self.path))?;
+        let handle = Handle::open(&self.file)?;
         let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(handle, self.meta.clone())
             .with_projection(mask)
             .with_row_groups(vec![rg])
             .with_batch_size(BATCH_ROWS)
             .build()?;
         Ok(reader.map(|batch| {
-            batch.map_err(|e| IngestError::Source(format!("{}: {e}", self.path.display())))
+            batch.map_err(|e| IngestError::Source(format!("{}: {e}", self.file.location.name())))
         }))
     }
+}
+
+// The one handle type parquet reads a source file through: a local file, or a remote one by range
+// requests (two for the footer).
+pub(crate) enum Handle {
+    Local(File),
+    Remote(HttpFile),
+}
+
+impl Handle {
+    fn open(file: &SourceFile) -> Result<Handle> {
+        Ok(match &file.location {
+            Location::Local(path) => Handle::Local(File::open(path).map_err(io_error(path))?),
+            Location::Remote(url) => Handle::Remote(HttpFile::new(url, file.bytes)),
+        })
+    }
+}
+
+impl Length for Handle {
+    fn len(&self) -> u64 {
+        match self {
+            Handle::Local(f) => f.len(),
+            Handle::Remote(h) => h.len,
+        }
+    }
+}
+
+impl ChunkReader for Handle {
+    type T = Box<dyn Read + Send>;
+
+    fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
+        Ok(match self {
+            Handle::Local(f) => Box::new(f.get_read(start)?),
+            Handle::Remote(h) => Box::new(h.reader(start).map_err(remote_error)?),
+        })
+    }
+
+    fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
+        match self {
+            Handle::Local(f) => f.get_bytes(start, length),
+            Handle::Remote(h) => h.read(start, length).map(Bytes::from).map_err(remote_error),
+        }
+    }
+}
+
+fn remote_error(e: IngestError) -> ParquetError {
+    ParquetError::External(Box::new(e))
 }
 
 fn child<'a>(array: &'a dyn Array, name: &str) -> Option<&'a ArrayRef> {

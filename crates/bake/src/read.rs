@@ -1,9 +1,10 @@
 use std::ops::Range;
 
-use kiln_core::{Frame, GeomKind, Node, WorldRect};
+use kiln_core::{BASE_LEVEL, Frame, GeomKind, KeepZoom, Node, WorldRect};
 use kiln_store::{Batch, CellRange, Store};
 
 use crate::LayerZoomRule;
+use crate::rule::margin;
 
 const WORLD: i64 = 1 << 32;
 
@@ -26,6 +27,27 @@ pub fn read_region(rule: &LayerZoomRule, tile: Node) -> WorldRect {
         max_y: r.max_y.min(WORLD),
         ..r
     }
+}
+
+// Where the read level's geometry of a polygon is complete: the rectangle of the cells read, shrunk
+// at a low read level by that level's tolerance and one grid step (PLAN 4.3 D).
+pub(crate) fn complete_rect(store: &Store, rule: &LayerZoomRule, tile: Node) -> WorldRect {
+    let r = read_region(rule, tile);
+    let read_level = store.read_level(tile.z);
+    let cell = 1i64 << (32 - u32::from(read_level));
+    let cells = WorldRect {
+        min_x: r.min_x.div_euclid(cell) * cell,
+        min_y: r.min_y.div_euclid(cell) * cell,
+        max_x: (r.max_x + cell - 1).div_euclid(cell) * cell,
+        max_y: (r.max_y + cell - 1).div_euclid(cell) * cell,
+    };
+    let shrink = if read_level == BASE_LEVEL {
+        0
+    } else {
+        let finest = store.manifest().limits.finest_tolerance_px;
+        margin(finest, KeepZoom::threshold(read_level, 1.0))
+    };
+    grow(cells, -shrink)
 }
 
 // Tile + buffer in unwrapped world units, half-open: the square the unit clips to.

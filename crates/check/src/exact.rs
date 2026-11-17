@@ -263,6 +263,14 @@ impl Ctx<'_> {
                             });
                         }
                     }
+                    // Whole rings are complete everywhere: they are their own stored geometry.
+                    input.stored = input.chains.clone();
+                    input.complete = input.xy.iter().fold(square, |r, p| GridRect {
+                        min_x: r.min_x.min(p.x - 1),
+                        min_y: r.min_y.min(p.y - 1),
+                        max_x: r.max_x.max(p.x + 1),
+                        max_y: r.max_y.max(p.y + 1),
+                    });
                     let mut rings = Rings::default();
                     clip_close(&input, square, &mut rings);
                     snap(&mut rings, tile, frame, self.extent);

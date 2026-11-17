@@ -1,6 +1,5 @@
 // The engine build id: blake3 over every crates/**/*.rs, Cargo.lock and rust-toolchain.toml,
 // by relative path in sorted order. Written to $OUT_DIR/build_id.rs as `BUILD_ID`.
-// kiln-check includes this same file.
 
 use std::path::{Path, PathBuf};
 

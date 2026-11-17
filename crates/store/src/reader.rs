@@ -588,7 +588,7 @@ pub struct TupleView<'a> {
 }
 
 impl<'a> TupleView<'a> {
-    // `path` is a tuple field, e.g. "names.primary" or "road_flags.whole"; None when null.
+    // `path` is a tuple field, e.g. "names.primary" or "road_flags"; None when null.
     pub fn attr(&self, path: &str) -> Option<Value<'a>> {
         self.store.ds[&self.ds]
             .rows

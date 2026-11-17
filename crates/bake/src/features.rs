@@ -1,8 +1,46 @@
-#![allow(dead_code)] // skeleton: remove once the unit uses it
-
 use kiln_core::{GeomKind, GersId, GridXY};
 use kiln_geom::{Lines, Rings};
-use kiln_store::TupleView;
+use kiln_settings::AttrKind;
+use kiln_store::{TupleView, Value};
+
+use crate::functions::OutType;
+
+// The output type of a stored attribute kind (PLAN 2.6, output values).
+pub(crate) fn out_type(kind: AttrKind) -> OutType {
+    match kind {
+        AttrKind::Bool => OutType::Bool,
+        AttrKind::Int | AttrKind::RulesInt => OutType::I64,
+        AttrKind::Float => OutType::F64,
+        AttrKind::String
+        | AttrKind::RulesString
+        | AttrKind::StringList
+        | AttrKind::Flags
+        | AttrKind::StringMap => OutType::Str,
+    }
+}
+
+// A stored value as it goes into a tile, for feature attributes and spans alike: a list becomes a
+// JSON array of its strings, a map a JSON object in stored order.
+pub(crate) fn out_value(v: Value<'_>) -> OutValue {
+    let json = |s: &str| serde_json::Value::from(s).to_string();
+    match v {
+        Value::Bool(b) => OutValue::Bool(b),
+        Value::Int(i) => OutValue::I64(i),
+        Value::Float(x) => OutValue::F64(x),
+        Value::Str(s) => OutValue::Str(s.to_owned()),
+        Value::StrList(l) => {
+            let items: Vec<String> = l.iter().map(json).collect();
+            OutValue::Str(format!("[{}]", items.join(",")))
+        }
+        Value::StrMap(m) => {
+            let items: Vec<String> = m
+                .iter()
+                .map(|(k, v)| format!("{}:{}", json(k), json(v)))
+                .collect();
+            OutValue::Str(format!("{{{}}}", items.join(",")))
+        }
+    }
+}
 
 // One output attribute value; becomes a kiln_mlt column at encode.
 #[derive(Clone, Debug, PartialEq)]

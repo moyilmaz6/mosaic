@@ -1,16 +1,13 @@
-#![allow(dead_code)] // skeleton: remove once the unit uses it
+use kiln_core::GridXY;
+use kiln_store::{FeatureView, TupleView};
 
-use kiln_core::{GridXY, KeepZoom};
-use kiln_store::{FeatureView, TupleView, Value};
-
-use crate::features::{OutFeature, OutValue, TupleFn, UnitFeatures};
+use crate::features::{OutFeature, OutValue, TupleFn, UnitFeatures, out_value};
 
 // One joined stroke part in the unit frame, as assembled.
 pub(crate) struct StrokePart<'a> {
     pub feature: FeatureView<'a>,
     // Every stored vertex of the joined part in stroke order, with keep-zooms and stroke-vertex indices.
     pub xy: &'a [GridXY],
-    pub keep: &'a [KeepZoom],
     pub index: &'a [u32],
     // Indexes into `xy` of the vertices the keep filter kept, in order.
     pub kept: &'a [u32],
@@ -24,13 +21,13 @@ pub(crate) struct SpanField {
 }
 
 pub(crate) enum SpanFrom {
-    // A tuple field, e.g. "subclass" or "road_flags.whole".
+    // A tuple field, e.g. "subclass" or "road_flags".
     Field(String),
     Fn(TupleFn),
 }
 
-// Appends one line feature per span: a copy of `base` with the span fields filled in.
-// Tuples come from `part.feature.tuple(range.tuple)`.
+// Appends one line feature per span: a copy of `base` with the span fields filled in. Every span
+// is appended, also one of a single point; the unit drops what collapses at the tile snap.
 pub(crate) fn spans(
     part: &StrokePart<'_>,
     fields: &[SpanField],
@@ -87,10 +84,6 @@ pub(crate) fn spans(
         }
         start = end;
         let xy1 = out.lines.xy.len() as u32;
-        if xy1 - xy0 < 2 {
-            out.lines.xy.truncate(xy0 as usize);
-            continue;
-        }
         let line = out.lines.lines.len() as u32;
         out.lines.lines.push(xy0..xy1);
         let geom = out.lines.features.len() as u32;
@@ -107,13 +100,7 @@ pub(crate) fn spans(
 impl SpanFrom {
     fn value(&self, tuple: &TupleView<'_>) -> Option<OutValue> {
         match self {
-            SpanFrom::Field(path) => match tuple.attr(path)? {
-                Value::Bool(v) => Some(OutValue::Bool(v)),
-                Value::Int(v) => Some(OutValue::I64(v)),
-                Value::Float(v) => Some(OutValue::F64(v)),
-                Value::Str(v) => Some(OutValue::Str(v.to_owned())),
-                Value::StrList(_) | Value::StrMap(_) => None,
-            },
+            SpanFrom::Field(path) => tuple.attr(path).map(out_value),
             SpanFrom::Fn(f) => f(tuple),
         }
     }

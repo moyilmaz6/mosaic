@@ -49,7 +49,6 @@ pub struct BakeOptions {
 }
 
 // What every item of one bake shares; built by `run`.
-#[allow(dead_code)] // skeleton: remove once the items use it
 pub struct BakeCtx {
     pub(crate) opts: BakeOptions,
     // Run::build() of the bake.
@@ -62,7 +61,6 @@ pub struct BakeCtx {
 }
 
 // One thread's reusable buffers for `compute_unit`.
-#[allow(dead_code)] // skeleton: remove once the items use it
 #[derive(Default)]
 pub struct Scratch {
     pub(crate) batch: Batch,

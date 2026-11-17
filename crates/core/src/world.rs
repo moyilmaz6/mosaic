@@ -64,7 +64,7 @@ pub struct GridXY {
     pub y: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GridRect {
     pub min_x: i32,
     pub min_y: i32,

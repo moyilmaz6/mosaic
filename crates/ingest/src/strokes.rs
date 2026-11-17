@@ -271,24 +271,22 @@ fn tuple(
     to: u32,
 ) -> Vec<Option<AttrValue>> {
     let mut values = Vec::with_capacity(dataset.attributes.len() + dataset.range_attributes.len());
-    for (i, spec) in dataset.attributes.iter().enumerate() {
+    for i in 0..dataset.attributes.len() {
         values.push(rec.attrs.get(i).cloned().flatten());
-        if spec.kind == AttrKind::Flags {
-            values.push(None);
-        }
     }
     for (i, spec) in dataset.range_attributes.iter().enumerate() {
         let mut covering = extents
             .iter()
             .filter(|e| usize::from(e.value.attr) == i && e.from <= from && to <= e.to);
         if spec.kind == AttrKind::Flags {
-            let (mut whole, mut part) = (Vec::new(), Vec::new());
+            // The flags in effect on the stretch, whole-segment and part-of-segment alike.
+            let mut flags = Vec::new();
             for e in covering {
-                if let AttrValue::StrList(flags) = &e.value.value {
-                    if e.whole { &mut whole } else { &mut part }.extend(flags.iter().cloned());
+                if let AttrValue::StrList(f) = &e.value.value {
+                    flags.extend(f.iter().cloned());
                 }
             }
-            values.extend([flag_set(whole), flag_set(part)]);
+            values.push(flag_set(flags));
         } else {
             let first = covering.next();
             let ranged = first

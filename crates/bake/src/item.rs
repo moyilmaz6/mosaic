@@ -9,29 +9,24 @@ use kiln_pmtiles::{ItemWriter, UnitBytes};
 use crate::plan::{Active, bake_bound, contains, overlaps};
 use crate::{BakeCtx, Result, Scratch, Unit, compute_unit, unit_key};
 
-// Pure: writes the item's outputs for every zoom; done = its outputs exist.
+// Pure: writes the item's outputs for every zoom; done = its outputs exist. One zoom at a time, so an
+// item holds one ItemWriter's files open, whatever its zoom span.
 pub fn bake_item(ctx: &BakeCtx, item: ItemId) -> Result<Counters> {
-    let zooms = item.start_zoom..=item.end_zoom;
     let mut walk = Walk {
         ctx,
         item,
         bound: bake_bound(&ctx.opts, &ctx.store),
-        active: zooms
-            .clone()
+        active: (item.start_zoom..=item.end_zoom)
             .map(|z| Active::new(&ctx.rules, &ctx.store, z))
             .collect(),
-        writers: zooms
-            .clone()
-            .map(|z| ItemWriter::create(&ctx.work, item, z))
-            .collect::<Result<_, _>>()?,
         scratch: Scratch::default(),
         bytes: Vec::new(),
         spans: Vec::new(),
         counters: Counters::new(),
     };
-    let pending = zooms.fold(0u32, |bits, z| bits | (1 << z));
-    walk.descend(item.node, pending)?;
-    for writer in walk.writers {
+    for z in item.start_zoom..=item.end_zoom {
+        let mut writer = ItemWriter::create(&ctx.work, item, z)?;
+        walk.descend(&mut writer, item.node, z)?;
         writer.finish()?;
     }
     Ok(walk.counters)
@@ -60,7 +55,6 @@ struct Walk<'a> {
     bound: Option<WorldRect>,
     // By zoom - start_zoom.
     active: Vec<Active<'a>>,
-    writers: Vec<ItemWriter>,
     scratch: Scratch,
     // The encoded units of the tile in hand, laid end to end; `spans` says whose.
     bytes: Vec<u8>,
@@ -69,9 +63,9 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    // `pending` has a bit per zoom still to produce under `node`. A zoom with no pieces in the node and
-    // its margin is one run; the rest descend, so work follows the boundary.
-    fn descend(&mut self, node: Node, mut pending: u32) -> Result<()> {
+    // A node with no pieces in it and its margin at zoom `z` is one run; the rest descend, so work
+    // follows the boundary.
+    fn descend(&mut self, out: &mut ItemWriter, node: Node, z: u8) -> Result<()> {
         let whole = match self.bound {
             None => true,
             Some(bound) => {
@@ -81,30 +75,18 @@ impl Walk<'_> {
                 contains(bound, node.rect())
             }
         };
-        let own = 1u32 << node.z;
-        if whole && pending != own {
-            for z in node.z.max(self.item.start_zoom)..=self.item.end_zoom {
-                let active = &self.active[usize::from(z - self.item.start_zoom)];
-                if pending & (1 << z) != 0 && !active.busy(&self.ctx.store, node) {
-                    self.emit(node, z)?;
-                    pending &= !(1 << z);
-                }
-            }
+        let active = &self.active[usize::from(z - self.item.start_zoom)];
+        if node.z == z || (whole && !active.busy(&self.ctx.store, node)) {
+            return self.emit(out, node, z);
         }
-        if pending & own != 0 {
-            self.emit(node, node.z)?;
-            pending &= !own;
-        }
-        if pending != 0 {
-            for child in node.children() {
-                self.descend(child, pending)?;
-            }
+        for child in node.children() {
+            self.descend(out, child, z)?;
         }
         Ok(())
     }
 
     // The unit bytes of the first tile under `node` at zoom `z`, written as a run over all of them.
-    fn emit(&mut self, node: Node, z: u8) -> Result<()> {
+    fn emit(&mut self, out: &mut ItemWriter, node: Node, z: u8) -> Result<()> {
         let first = Node::from_hilbert(z, node.hilbert() << (2 * u32::from(z - node.z)));
         self.units(first);
         let units: Vec<UnitBytes> = self
@@ -117,8 +99,7 @@ impl Walk<'_> {
             })
             .collect();
         if !units.is_empty() {
-            let writer = &mut self.writers[usize::from(z - self.item.start_zoom)];
-            writer.push_run(node, z, &units)?;
+            out.push_run(node, z, &units)?;
         }
         Ok(())
     }

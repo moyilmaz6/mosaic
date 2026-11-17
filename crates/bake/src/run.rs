@@ -159,24 +159,33 @@ fn archive_meta(
         layers: profile
             .layers
             .iter()
-            .map(|layer| VectorLayer {
+            .enumerate()
+            .map(|(i, layer)| VectorLayer {
                 id: layer.name.clone(),
                 min_zoom: layer.min_zoom,
-                max_zoom: layer.max_zoom,
-                fields: todo!("layer attribute types"),
+                max_zoom: layer.max_zoom.min(profile.max_zoom),
+                fields: ctx
+                    .rules
+                    .layer_fields(i)
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), ty.field_type().to_owned()))
+                    .collect(),
             })
             .collect(),
         min_zoom: zooms.min,
         max_zoom: zooms.max,
         bounds,
-        extra: todo!("profile [metadata] as a JSON map"),
+        extra: match serde_json::to_value(&profile.metadata) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => unreachable!("a TOML table is a JSON object"),
+        },
         engine_build: ctx.build,
         profile_hash,
         store_root: manifest.merkle_root,
     }
 }
 
-// Sizes per (layer, zoom) from the key rows of the finished archive; fills have no row.
+// Data unit sizes per (layer, zoom) from the key rows of the finished archive.
 fn layer_reports(archive: &Archive, rules: &RuleSet) -> Vec<LayerReport> {
     let index: HashMap<&str, usize> = (0..rules.layer_count())
         .map(|l| (rules.layer_name(l), l))
@@ -201,7 +210,6 @@ fn layer_reports(archive: &Archive, rules: &RuleSet) -> Vec<LayerReport> {
                 bytes_total: sizes.iter().sum(),
                 bytes_max: sizes[sizes.len() - 1],
                 bytes_p99: sizes[(sizes.len() * 99).div_ceil(100) - 1],
-                features_max: 0,
             }
         })
         .collect()

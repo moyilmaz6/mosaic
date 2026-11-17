@@ -41,8 +41,11 @@ shared_stretches = ["water.polygon", "land.polygon", "land_use.polygon", "divisi
 "place.point" = ["confidence"]
 
 # One table per enabled dataset; a dataset absent here is not ingested.
-# Attribute lists: every non-geometry, non-bbox column except `sources`, `id`, `subtype` and `class`
-# (the last three are stored as the feature id and class); confirm against the release schema.
+# Attribute lists are wide: every non-geometry, non-bbox column except `sources`, `id`, `subtype` and
+# `class` (the last three are stored as the feature id and class), as far as an attribute kind holds
+# it: a list of structs by its string fields, a struct by its leaves. Left out: segment
+# `connectors`, `width_rules` (no float rules kind), `access_restrictions`, `speed_limits`,
+# `prohibited_transitions`, `routes`, `destinations`; `names.rules` outside line datasets.
 # Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
 
 [dataset."building.polygon"]
@@ -108,6 +111,7 @@ attributes = [
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
   { path = "surface", kind = "string" },
   { path = "level", kind = "int" },
   { path = "wikidata", kind = "string" },
@@ -123,6 +127,7 @@ attributes = [
 ]
 range_attributes = [
   { path = "subclass", kind = "string" },
+  { path = "subclass_rules", kind = "rules_string" },
   { path = "road_flags", kind = "flags" },
   { path = "rail_flags", kind = "flags" },
   { path = "road_surface", kind = "rules_string" },
@@ -140,6 +145,14 @@ attributes = [
   { path = "population", kind = "int" },
   { path = "parent_division_id", kind = "string" },
   { path = "wikidata", kind = "string" },
+  { path = "local_type", kind = "string_map" },
+  { path = "perspectives.mode", kind = "string" },
+  { path = "perspectives.countries", kind = "string_list" },
+  { path = "hierarchies.division_id", kind = "string_list" },
+  { path = "norms.driving_side", kind = "string" },
+  { path = "capital_division_ids", kind = "string_list" },
+  { path = "capital_of_divisions.division_id", kind = "string_list" },
+  { path = "capital_of_divisions.subtype", kind = "string_list" },
   { path = "cartography.prominence", kind = "int" },
   { path = "cartography.min_zoom", kind = "int" },
   { path = "cartography.max_zoom", kind = "int" },
@@ -169,6 +182,7 @@ attributes = [
   { path = "is_territorial", kind = "bool" },
   { path = "is_disputed", kind = "bool" },
   { path = "division_ids", kind = "string_list" },
+  { path = "perspectives.mode", kind = "string" },
   { path = "perspectives.countries", kind = "string_list" },
   { path = "version", kind = "int" },
 ]
@@ -184,11 +198,16 @@ attributes = [
   { path = "confidence", kind = "float" },
   { path = "operating_status", kind = "string" },
   { path = "brand.names.primary", kind = "string" },
+  { path = "brand.names.common", kind = "string_map" },
   { path = "brand.wikidata", kind = "string" },
   { path = "websites", kind = "string_list" },
   { path = "socials", kind = "string_list" },
   { path = "emails", kind = "string_list" },
   { path = "phones", kind = "string_list" },
+  { path = "addresses.freeform", kind = "string_list" },
+  { path = "addresses.locality", kind = "string_list" },
+  { path = "addresses.postcode", kind = "string_list" },
+  { path = "addresses.region", kind = "string_list" },
   { path = "addresses.country", kind = "string_list" },
   { path = "version", kind = "int" },
 ]

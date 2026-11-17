@@ -36,7 +36,7 @@ map-baker/
     pmtiles/   kiln_pmtiles    item outputs, two-pass join, archive + key-file reader
     bake/      kiln_bake       effective rules, planner, item walk, unit function, cache lookup, watch
     cli/       kiln            binary; clap; calls one `run` per crate; build.rs computes the build id
-    check/     kiln_check      dev-only binary `kiln-check` (not a dependency of anything): reference checks; build.rs = cli's
+    check/     kiln_check      dev-only binary `kiln-check` (not a dependency of anything): reference checks
 ```
 
 Dependency direction (no cycles): `core` ← `settings` ← `geom`, `store` ← `ingest`; `core`, `settings`, `geom`, `store`, `mlt`, `pmtiles` ← `bake`; everything ← `cli`; `check` uses all plus dev judges.
@@ -52,7 +52,7 @@ Dependency direction (no cycles): `core` ← `settings` ← `geom`, `store` ← 
 | memmap2 | 0.9.12 | store, pmtiles | mmapped columns and previous archive |
 | bytemuck | 1.25.2 | store | `&[u8]` → `&[u32]` etc. on mmaps |
 | rayon | 1.12.0 | ingest, bake | all parallel work |
-| blake3 | 1.8.7 | core, store, bake, pmtiles; build scripts of cli and check | content hashes, keys, build id |
+| blake3 | 1.8.7 | core, store, bake, pmtiles; build script of cli | content hashes, keys, build id |
 | serde 1.0.229, toml 1.2.1, serde_json 1.0.154 | | settings, store, pmtiles, core | settings, manifest, report, PMTiles metadata |
 | clap | 4.6.8 | cli, check | commands |
 | thiserror 2.0.21 / anyhow 1.0.104 | | libraries / binaries | errors |
@@ -63,7 +63,7 @@ Dependency direction (no cycles): `core` ← `settings` ← `geom`, `store` ← 
 
 No compression crate is a dependency. `unsafe_code = "deny"` workspace-wide, allowed only at the `Mmap::map` calls in `kiln_store` and `kiln_pmtiles` and in `kiln_core`'s `rusage` module (`getrusage`).
 
-**Build id.** `crates/cli/build.rs` (included by `crates/check/build.rs`) hashes, with blake3, every `crates/**/*.rs`, `Cargo.lock` and `rust-toolchain.toml` by sorted relative path into `BUILD_ID: [u8; 32]`. The binary passes it to `Run::new`; libraries read it from `Run::build()`, so a source edit rebuilds the edited crate, its dependents and the binaries, not the whole workspace through `kiln_core`.
+**Build id.** `crates/cli/build.rs` hashes, with blake3, every `crates/**/*.rs`, `Cargo.lock` and `rust-toolchain.toml` by sorted relative path into `BUILD_ID: [u8; 32]`. The binary passes it to `Run::new`; libraries read it from `Run::build()`, so a source edit rebuilds the edited crate, its dependents and the binaries, not the whole workspace through `kiln_core`.
 
 ---
 
@@ -154,7 +154,7 @@ Zooms are at most 30 everywhere (CLI, `limits.max_zoom`, profile), inside the fi
 
 Stages: `ingest.plan`, `ingest.map`, `ingest.shared`, `ingest.shape`, `ingest.strokes`, `ingest.merge`, `ingest.derive`, `bake.rules`, `bake.plan`, `bake.items`, `bake.join`, `bake.check`, `cut`.
 
-Counters (dotted, static): `features.read`, `features.written`, `dropped.<reason>` (reasons: `bad_geometry`, `bad_id`, `duplicate_id`, `dataset_disabled`, `outside_extent`, `degenerate`, `invalid_after_union`, `empty_after_clip`), `segments.shared`, `junctions`, `pieces.written`, `pieces.cut`, `staircase.entries`, `interior.nodes`, `strokes.written`, `ranges.written`, `vertices.written`, `vertices.never_kept`, `units.computed`, `units.cached`, `units.fill`, `units.empty`, `tiles.written`, `tiles.runs`, `fills.distinct`. Bake report `layers[]`: per (layer, zoom) unit count, bytes total / max / p99, features max.
+Counters (dotted, static): `features.read`, `features.written`, `dropped.<reason>` (reasons: `bad_geometry`, `bad_id`, `duplicate_id`, `dataset_disabled`, `outside_extent`, `degenerate`, `invalid_after_union`, `empty_after_clip`), `segments.shared`, `junctions`, `pieces.written`, `pieces.cut`, `staircase.entries`, `interior.nodes`, `strokes.written`, `ranges.written`, `vertices.written`, `vertices.never_kept`, `levels.pieces`, `levels.vertices`, `levels.interiors` (derive, all low levels), `units.computed`, `units.cached`, `units.fill`, `units.empty`, `tiles.written`, `tiles.runs`, `fills.distinct`. Bake report `layers[]`: per (layer, zoom) data-unit count and bytes total / max / p99; fills are counted by `units.fill` only.
 
 ### 2.3 CLI (`kiln`)
 
@@ -213,7 +213,7 @@ attributes = [                       # points, polygons: once per feature row; l
 ]
 range_attributes = [                 # line datasets only: values along the segment (tuple fields)
   { path = "subclass",    kind = "string" },
-  { path = "road_flags",  kind = "flags" },   # → tuple fields "road_flags.whole" and "road_flags.part"
+  { path = "road_flags",  kind = "flags" },   # tuple field "road_flags": the flags in effect on the stretch
   { path = "rail_flags",  kind = "flags" },
   { path = "level_rules", kind = "rules_int" },
   { path = "names.rules", kind = "rules_string" },
@@ -225,7 +225,9 @@ range_attributes = [                 # line datasets only: values along the segm
 
 Attribute kinds: `bool`, `int`, `float`, `string`, `string_list`, `string_map`, `flags`, `rules_int`, `rules_string`. Nested paths are dotted (`cartography.prominence`, `addresses.country`). A listed path missing from the source is stored as absent and listed in the manifest. A profile that reads it fails with an error naming the path.
 
-Default datasets: `building.polygon`, `water.polygon`, `water.line`, `land.polygon`, `land_use.polygon`, `segment.line`, `division.point`, `division_area.polygon`, `division_boundary.line`, `place.point`. Attribute lists are every non-geometry, non-bbox column of each type except `sources`.
+Default datasets: `building.polygon`, `water.polygon`, `water.line`, `land.polygon`, `land_use.polygon`, `segment.line`, `division.point`, `division_area.polygon`, `division_boundary.line`, `place.point`. Attribute lists are wide: every non-geometry, non-bbox column of each type except `sources` and the few the default file names as left out; every path the default profile reads is listed.
+
+**Flags.** A `flags` value (road or rail flags) is stored per stretch as the union of the flags of every Overture entry covering it, whole-segment entries and `between` entries alike; there is one way to read them.
 
 ### 2.5 Store
 
@@ -349,7 +351,9 @@ label_grid = { size_px = <ph>, limit = <ph>, max_zoom = <ph> }        # point la
   min_zoom_by_area = []
 ```
 
-Rust functions available to `from`/`require` live in `kiln_bake::functions` and are part of the build id: `fn:clean_name`, `fn:structure` (reads `road_flags.whole` / `rail_flags.whole` only), `fn:capital`, `fn:script_ok`, `fn:place_rank`. A new one is added there. In a line layer an attribute's `from` (store path or function) reads the range tuple (`TupleFn`); elsewhere it reads the feature row.
+Rust functions available to `from`/`require` live in `kiln_bake::functions` and are part of the build id: `fn:clean_name`, `fn:structure` (reads `road_flags` / `rail_flags`), `fn:capital` (1 when `capital_of_divisions.division_id` is non-empty), `fn:script_ok`, `fn:place_rank`. A new one is added there. In a line layer an attribute's `from` (store path or function) reads the range tuple (`TupleFn`); elsewhere it reads the feature row.
+
+**Output values.** One conversion (`features::out_value`, with `out_type` for the column type) turns every stored value into a tile value, for feature attributes and spans alike: bool → Boolean; int, float and `rules_int` → Number; string and `rules_string` → String; a string list or `flags` → a JSON array string; a string map → a JSON object string in stored key order. Each layer's attribute names and types (`class`, store paths and function outputs) have one source in the rule set, which builds the unit's columns and the archive metadata (`RuleSet::layer_fields`).
 
 **Merge rule.** Shapes merge only when everything they output at that zoom is equal: the merge key is the full output attribute tuple, nulls included. Nothing is ever picked between conflicting values; a profile that wants large merged shapes leaves differing attributes (the name, say) out at that zoom. The merged feature takes id, tiebreak and `$class_order` from its member that sorts first in layer order (`sort_by`, tiebreak, id); `merge` takes that order as a comparator (`order::layer_order` of the unit's rule).
 
@@ -368,7 +372,7 @@ The profile has no closing key until the closing phase (4.3) adds `closing_px_at
 - a label grid below T asks for more than `point_quota` per `point_grid_px`;
 - an attribute is absent.
 
-**Shape checks** (`validate.rs`): every zoom in the ingest settings and the profile ≤ 30; a layer's datasets share one geometry kind; `merge` only on polygon layers; in a line layer `match`, `min_zoom_by`, `min_zoom_by_area`, `area_m2` and `require` are errors (a stroke has only dataset and class at stroke level).
+**Shape checks** (`validate.rs`): every zoom in the ingest settings and the profile ≤ 30; a layer's datasets share one geometry kind; `merge` only on polygon layers; in a line layer `match`, `min_zoom_by`, `min_zoom_by_area`, `area_m2` and `require` are errors (a stroke has only dataset and class at stroke level); `buffer_px` ≤ 128 and `label_grid.size_px` ≤ 64 (a unit reads within one tile of its tile, which the cut's margin relies on), `tolerance_px` ≤ 60 (the square's centre lies farther from its edge than the tolerance, 4.3 D) and `min_size_px` ≤ 240 (a hole too small to show is smaller than a tile, 4.3 D), each including its `_at` steps.
 
 ### 2.7 Bake, geometry, encoder, archive
 
@@ -386,7 +390,8 @@ pub struct UnitInspect { pub kind: GeomKind, pub ids: Vec<GersId>, pub rings: Ri
     pub points: Vec<GridXY>, pub groups: RingGroups }  // after clip and snap, before merge, spans or label grid;
                                                        // ids (stroke ids for lines) parallel to the kind's features
 pub fn unit_key(build: &[u8; 32], store: &Store, rule: &LayerZoomRule, tile: Node) -> [u8; 16];
-pub fn read_region(rule: &LayerZoomRule, tile: Node) -> WorldRect;   // tile + buffer + tolerance, unwrapped x
+pub fn read_region(rule: &LayerZoomRule, tile: Node) -> WorldRect;   // clip square + margin, unwrapped x; margin = whole grid
+                                                                     // steps: 16·(ceil(effective tolerance / 16) + 1) world units
 pub fn clip_rect(rule: &LayerZoomRule, tile: Node) -> WorldRect;     // tile + buffer, unwrapped x: the clip square
 impl LayerZoomRule {
     pub fn part_threshold(&self) -> KeepZoom;                         // effective thresholds (2.6)
@@ -441,11 +446,12 @@ impl Archive {
 - `run-hash` = blake3(build id, profile, store root, zooms, bbox).
 - `<out>.work/<run-hash>/items` holds the item list of the first run with that run-hash. A resumed run reuses it and never plans again, so resource settings cannot change the partition; `join` gets exactly this list.
 - Each file is written to a temp name and renamed; `.entries` is renamed last and marks the item done.
+- **Open files.** An item bakes its zooms in sequence, with one `ItemWriter` (four files) open at a time, so open files are bounded by the thread count whatever the item's zoom span.
 
 **Tile and archive.**
 - A tile is its non-empty layer frames concatenated in profile layer order. An empty tile is not written.
 - PMTiles header: tile type `0x06` (MLT), tile compression `0x01` (none), internal compression `0x01` (none), clustered.
-- Metadata JSON: `vector_layers` from the profile, `name`, `attribution`, `[metadata]`, `engine_build`, `profile_hash`, `store_root`.
+- Metadata JSON: `vector_layers` (id, min zoom, max zoom capped by the profile's, fields from the rule set), `name`, `attribution`, `[metadata]`, `engine_build`, `profile_hash`, `store_root`.
 
 **Key file `<archive>.keys`.**
 - Header: magic `KILNKEY1`, build id, the layer-name table.
@@ -557,12 +563,11 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 - a segment that crosses a cell with neither end inside gives a piece with no inside vertex: left staircase ending at the segment's start, right staircase starting at its end, `offset` = the end's index (2.5).
 
 **D - Tile geometry.** `clip_close` (crossing points from the segment's end points in canonical order, so twins clip identically), `clip_lines`, tile `snap`, `is_valid`; edges as 2.1.
-- **Square with nothing crossing it.** When no chain runs through the open square, it is wholly on one side, decided in this order:
-  1. rings wholly inside the square: the one with the smallest first vertex (largest on a tie) is a hole → the square is inside;
-  2. an interior node sharing area with the square → inside;
-  3. the nearest boundary: from the probe p, half a grid step inside the square's top-left corner (doubled coordinates (2·min_x + 1, 2·min_y + 1), odd, so no ray meets a vertex or runs along a segment), cast the four axis rays; over every segment of every chain (closed chains include the closing segment) take the first crossing by exact rational distance, ties by ray (east, south, west, north), then by the segment's (smaller end, larger end, start, end); the square is inside when p lies right of that segment in y-down, cross(b − a, p − a) > 0. Stored winding makes this one rule for outer rings, holes and several polygons.
-  4. no chain and no interior: outside.
-- Rule 3 is exact while the decisive segment is one the cells read hold whole: every segment of the keep-filtered ring whose original span passes through a read cell is present, and a missing one stays within the tolerance of its own cells (4.3 I). Zoom-filtered vertices are simply absent; staircase vertices beyond the innermost kept one are not segments.
+- **Square with nothing crossing it.** When no kept chain runs through the open square, the square is wholly on one side (`square_inside`):
+  1. kept rings wholly inside the square: the outermost (smallest least vertex, larger area on a tie: no other contains it) decides: a hole → inside, an outer ring → outside;
+  2. otherwise the stored geometry decides (`PiecesInRegion.stored`: the present parts at every vertex the read level stores). Each stored chain is closed along the boundary of `complete` (the read cells' rectangle, shrunk at a low read level by that level's margin; not shrunk at the base) by ring direction, like `clip_close`. The probe p is the square's centre in doubled coordinates, made odd, so it meets no vertex or edge. The answer is the winding sum of the closed rings that contain p, plus a background term when nothing stored crosses `complete`: the outermost stored ring wholly inside decides (a hole → inside), and with no stored ring the background is `held`;
+  3. `held` = an interior record, or a piece of a hole of a present polygon whose part is not present (too small to show), in a cell sharing area with the tile.
+- Why it is exact: the kept and stored boundaries lie within the effective tolerance of each other (DP's band property), so with nothing kept crossing the square they put its centre on the same side, because the centre lies more than the tolerance (< 64 px from `tolerance_px` ≤ 60) from the square's edge. A dropped hole is smaller than a tile (`min_size_px` ≤ 240), so a square inside it shares a cell with one of its pieces. These hold for every zoom, above z13, and for several rings, holes and polygons, by stored winding.
 
 **E - Union and merge.** `kiln_geom::union`: cancel twin segments, then plain union, our own code, on integer tile coordinates after snap; output valid, wound, unclosed; a result still invalid is dropped and counted. `kiln_bake::merge::merge(input, layer_order, out, counters)`: group by the full output attribute tuple and union (merge rule, 2.6); the group's first member in `layer_order` gives the merged identity; a group of one valid polygon passes through untouched. `merge::repair`: each feature alone. Settles: no size test after union; the part keep is the only size test.
 
@@ -580,17 +585,18 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 - Interim: point `part.keep` = 0 until H.
 
 **G - Lines.** Lines are simplified once per stroke.
-- `strokes`: dedupe (records equal in (id, source_part) are copies; keep one); insert `between` boundaries as vertices: the point at that fraction of the cos-latitude-scaled length, interpolated linearly in world coordinates along its segment, then `grid_point`; a boundary that lands on an existing vertex inserts none and uses that vertex; boundaries landing on one point coalesce (the empty range between them is dropped, the later value starts there); pair ends of one ClassKey at equal coordinates (two ends: join; more: straightest pair under the deflection limit, ties by id); walk strokes ((id, source_part) = the smallest of its lines, 2.8; tiebreak by 2.5's one function on the stroke's first vertex; direction from the smaller end coordinate; a closed stroke starts at its smallest-id segment); a stroke keeps only dataset and class: every attribute becomes a tuple field (2.4), so segments with different names give different ranges; coalesce equal tuples into ranges, whole-segment flags apart from part-of-segment flags; number the stroke's vertices (2.5); part `size` = stroke length; DP per stroke, cut, stroke runs merged by F's merge. Ends a few centimetres apart in the source may now pair after the snap.
-- `spans`: locate range starts among the part's vertices by `StrokePart.index`; read tuples through `FeatureView::tuple`; project tuples to the attributes active at z and join equal neighbours. A boundary vertex that is not kept is projected onto the kept segment, and both spans share that point. A span that snaps to one point is dropped.
+- `strokes`: dedupe (records equal in (id, source_part) are copies; keep one); insert `between` boundaries as vertices: the point at that fraction of the cos-latitude-scaled length, interpolated linearly in world coordinates along its segment, then `grid_point`; a boundary that lands on an existing vertex inserts none and uses that vertex; boundaries landing on one point coalesce (the empty range between them is dropped, the later value starts there); pair ends of one ClassKey at equal coordinates (two ends: join; more: straightest pair under the deflection limit, ties by id); walk strokes ((id, source_part) = the smallest of its lines, 2.8; tiebreak by 2.5's one function on the stroke's first vertex; direction from the smaller end coordinate; a closed stroke starts at its smallest-id segment); a stroke keeps only dataset and class: every attribute becomes a tuple field (2.4), so segments with different names give different ranges; coalesce equal tuples into ranges, a stretch's flags being those in effect on it (2.4); number the stroke's vertices (2.5); part `size` = stroke length; DP per stroke, cut, stroke runs merged by F's merge. Ends a few centimetres apart in the source may now pair after the snap.
+- `spans`: locate range starts among the part's vertices by `StrokePart.index`; read tuples through `FeatureView::tuple`; project tuples to the attributes active at z and join equal neighbours. A boundary vertex that is not kept is projected onto the kept segment, and both spans share that point. `spans` keeps every span; the unit drops what collapses at the tile snap (`snap_lines`: repeated points removed, lines under 2 points dropped).
 
 **H - Derive.** One Hilbert-ordered pass over the base, reading through `Store` and writing through `StoreWriter::levels`:
 - every part keep: rings and strokes from `size` and `size_floor_px` (2.5), through `StoreWriter::part_keep`;
 - point `part.keep` by per-(dataset, subtype) top-K per `point_grid_px` cell; rank from `point_rank`, then id, capped at T; top-K of a node = top-K of its children's lists;
 - read levels 0..P, each the base filtered by keep ≤ `KeepZoom::threshold(L, 1.0)` and `earliest_zoom` ≤ L, re-cut at the level grid, vertices keeping their part-vertex indices; staircases are the base staircases filtered by the same threshold; range boundary vertices and junctions are always kept;
+- **the level rule** (one rule for derive and the unit): read level L is the base cut at L's grid, then filtered. A level piece keeps the offset of its first base run; a run left with no inside vertex stays a piece, so several pieces may stand for one kept segment; a ring wholly in a cell has left = right = 0 and starts at its smallest-offset run. The unit joins pieces by (offset, inside) and treats consecutive pieces giving the same kept segment as one;
 - interior records per level; `finish` writes hashes, tree and root.
 
 **I - Unit.** `rule` (RuleSet and the limit checks; `part_threshold`, `vertex_threshold` as 2.6); `read` (read region, split per world copy, every cell sharing area with it and ancestor interiors at the read level, one `Store::read` per cell range into a per-thread `Batch`, frame = the tile origin, `world_copy(k)` per copy; `clip_rect`); `select` (`selects`: classes, per-feature rules, `functions`; then part keep against `part_threshold`); `assemble` (join pieces of a part by `offset`, including pieces with no inside vertex; keep inside vertices with keep ≤ t plus the innermost staircase vertex ≤ t at each open end); `points` (half-open square, label grid); `order` (`layer_order`: `sort_by`, tiebreak, id); `unit` (`compute_unit` and `inspect_unit`, calling `merge` with `layer_order` or `repair`; until E is integrated, invalid polygons are dropped and counted).
-- For D's square rule (4.3 D), `PiecesInRegion` holds every chain of the feature in the cells read, also chains that never reach the square: whole rings as closed chains, the rest as open chains in ring direction from the innermost kept left-staircase vertex to the innermost kept right-staircase vertex, consecutive pieces of a part joined.
+- For D's square rule (4.3 D), `PiecesInRegion` holds every chain of the feature's present parts in the cells read, also chains that never reach the square: whole rings as closed chains, the rest as open chains in ring direction from the innermost kept left-staircase vertex to the innermost kept right-staircase vertex, consecutive pieces of a part joined. `stored` is the same join with no vertex filter; `complete` and `held` as 4.3 D. A feature is skipped before clipping only when every piece is a whole outer ring that misses the square.
 
 **J - MLT.** Frames, stream primitives, geometry and property columns, dictionaries in first-use order. Maps `LayerColumns.kind` and the offsets to MLT geometry types.
 
@@ -600,7 +606,7 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 
 **M - Checks.** `same`, `exact`, `union`, `decode` as section 5, archives read only through `kiln_pmtiles::Archive`. `exact` takes the ingest settings (`--settings`) and its own scratch work directory `<store>/.check-exact`, removed at the end; it selects whole features with `LayerZoomRule::selects` on their store rows and applies `part_threshold`, `vertex_threshold` and `clip_rect` itself.
 
-**N - Planet.** HTTP range source in `kiln_ingest::remote` (ureq; footer by two range reads; no raw Parquet kept): `HttpFile` implements parquet's `ChunkReader` (and `Length`), and `source::OpenFile` holds a local path or an `HttpFile`, replacing today's error for `Location::Remote`; `kiln release latest` from the Overture STAC catalog; `kiln_store::cut` (cells in bbox at every read level, their ancestors' interior records, referenced rows; same codes). Remote store access is not part of this build.
+**N - Planet.** HTTP range source in `kiln_ingest::remote` (ureq; footer by two range reads; no raw Parquet kept): One file-handle type, `source::Handle` (a local `File` or an `HttpFile` whose length comes from the listing), implements parquet's `ChunkReader` and `Length`, so a release URL ingests through the same path as a local directory; `kiln release latest` from the Overture STAC catalog; `kiln_store::cut` (cells in the kept box at every read level, their ancestors' interior records, referenced rows; same codes). **Cut margin:** the kept box is the bbox grown by two tiles of zoom min(z0, 12), z0 the coarsest zoom with a tile wholly inside the bbox, x wrapping at the world's edge; with the profile caps of 2.6 a unit reads at most one tile beyond its tile, and a tile past z13 reads whole z13 cells, so every tile inside the bbox bakes equal to the full store's. Remote store access is not part of this build.
 
 **X - Closing (phase after I6, not a package at start).** Closing joins nearby shapes that do not touch. It is a look choice per zoom, zero at high zooms, never a repair; low-zoom land needs neither joining nor closing, because country borders are exact twins that twin cancellation dissolves (research 29 §2.1). The mechanism (for example offset → union → inverse offset) and the profile key `closing_px_at` are chosen on rendered tiles, side by side at the low zooms, then the plan is updated and X is built.
 
@@ -639,7 +645,7 @@ Plain world-grid coordinates (8 B a vertex, about 9 B with the keep byte) are in
 
 ## 7. Needs the owner's decision
 
-1. **Data for grade separation and range attributes.** The staged extracts lack `level_rules`, `subclass_rules`, `connectors` and other columns, so package G cannot be checked on joins across grade-separated roads. Choose one: re-stage a dev extract with all columns, or wait for the remote source (N, I8).
+1. ~~Data for grade separation and range attributes.~~ Settled: a Paris extract with all columns is staged (`~/Library/Caches/kiln/extracts/2026-10-21.0/paris`).
 
 ---
 

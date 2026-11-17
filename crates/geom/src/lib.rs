@@ -13,7 +13,7 @@ pub use clip::{clip_close, clip_lines};
 pub use cut::cut;
 pub use dp::dp_keep;
 pub use interior::interior_nodes;
-pub use snap::{snap, snap_xy};
+pub use snap::{snap, snap_lines, snap_xy};
 pub use types::{
     Chain, CutPiece, Lines, PartGeom, PieceSink, PiecesInRegion, PolygonGeom, RingGroups, Rings,
 };

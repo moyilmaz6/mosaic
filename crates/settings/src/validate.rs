@@ -80,6 +80,36 @@ fn layer(layer: &Layer) -> Result<(), String> {
     if layer.merge && kind != GeomKind::Polygon {
         return Err("merge is only for polygon layers".to_owned());
     }
+    // A unit reads within one tile of its tile (the cut's margin), its square's centre lies farther
+    // from the square's edge than the tolerance, and a hole too small to show is smaller than a tile.
+    let at = |base: f64, map: &std::collections::BTreeMap<u8, f64>| {
+        std::iter::once(base)
+            .chain(map.values().copied())
+            .collect::<Vec<_>>()
+    };
+    let caps = [
+        ("buffer_px", vec![layer.buffer_px], 128.0),
+        (
+            "tolerance_px",
+            at(layer.tolerance_px, &layer.tolerance_px_at),
+            60.0,
+        ),
+        (
+            "min_size_px",
+            at(layer.min_size_px, &layer.min_size_px_at),
+            240.0,
+        ),
+        (
+            "label_grid.size_px",
+            layer.label_grid.iter().map(|g| g.size_px).collect(),
+            64.0,
+        ),
+    ];
+    for (key, values, cap) in caps {
+        if let Some(v) = values.into_iter().find(|&v| v > cap) {
+            return Err(format!("{key} = {v} must be at most {cap}"));
+        }
+    }
     if kind == GeomKind::Line {
         for (i, class) in layer.classes.iter().enumerate() {
             let used = [

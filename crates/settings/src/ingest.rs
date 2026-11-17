@@ -90,23 +90,16 @@ pub struct DatasetSettings {
 }
 
 impl DatasetSettings {
-    // Line datasets: `attributes` then `range_attributes`, a flags attribute giving
-    // "<path>.whole" then "<path>.part". Other kinds have no tuple fields.
+    // Line datasets: `attributes` then `range_attributes`, one field each. Other kinds have none.
     pub fn tuple_fields(&self, kind: GeomKind) -> Vec<(String, AttrKind)> {
         if kind != GeomKind::Line {
             return Vec::new();
         }
-        let mut fields = Vec::with_capacity(self.attributes.len() + self.range_attributes.len());
-        for spec in self.attributes.iter().chain(&self.range_attributes) {
-            match spec.kind {
-                AttrKind::Flags => {
-                    fields.push((format!("{}.whole", spec.path), AttrKind::Flags));
-                    fields.push((format!("{}.part", spec.path), AttrKind::Flags));
-                }
-                kind => fields.push((spec.path.clone(), kind)),
-            }
-        }
-        fields
+        self.attributes
+            .iter()
+            .chain(&self.range_attributes)
+            .map(|spec| (spec.path.clone(), spec.kind))
+            .collect()
     }
 }
 

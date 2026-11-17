@@ -21,19 +21,20 @@ pub struct CutOptions {
 // Hilbert spans read at once, so a large extent never holds more than a few thousand cells in memory.
 const CHUNK: u64 = 1 << 12;
 
-// Cells in bbox, their low-level ancestors and every row they reference; class codes unchanged.
+// The cells a tile inside the bbox reads, at every read level and level, and every row they
+// reference; class codes unchanged.
 pub fn cut(opts: &CutOptions, run: &mut Run) -> Result<()> {
     let _stage = run.stage("cut");
     let store = Store::open(&opts.store)?;
     let m = store.manifest();
-    let rect = world_rect(&opts.bbox);
+    let rects = kept_rects(world_rect(&opts.bbox));
 
     let mut used: BTreeMap<DatasetId, Bits> = m
         .datasets
         .iter()
         .map(|(id, d)| (*id, Bits::new(d.features)))
         .collect();
-    walk(&store, rect, |_, ds, batch, cell| {
+    walk(&store, &rects, |_, ds, batch, cell| {
         let bits = used.get_mut(&ds).expect("dataset is in the manifest");
         let pieces = &batch.pieces[cell.pieces.start as usize..cell.pieces.end as usize];
         let interiors =
@@ -120,7 +121,7 @@ pub fn cut(opts: &CutOptions, run: &mut Run) -> Result<()> {
 
     let (mut pieces, mut interiors, mut xy) = (Vec::new(), Vec::new(), Vec::new());
     let origin = Frame { x: 0, y: 0 };
-    walk(&store, rect, |read_level, ds, batch, cell| {
+    walk(&store, &rects, |read_level, ds, batch, cell| {
         let renumber = |f: FeatureRef| {
             let row = kept[&ds].binary_search(&f.0);
             FeatureRef(row.expect("feature was collected") as u64)
@@ -177,8 +178,60 @@ fn world_rect(bbox: &Bbox) -> WorldRect {
     }
 }
 
-// Calls `visit` for every non-empty cell whose node meets `rect`, in store order (read level, level, hilbert, dataset).
-fn walk(store: &Store, rect: WorldRect, mut visit: impl FnMut(u8, DatasetId, &Batch, &CellInfo)) {
+// The bbox grown by two tiles of the coarsest zoom that has a tile inside it, at most zoom 12: a
+// profile reads at most one tile beyond a tile (PLAN 4.3 N), and a tile past zoom 13 reads whole
+// z13 cells. x wraps: the part beyond the world's edge comes back on the other side.
+fn kept_rects(r: WorldRect) -> Vec<WorldRect> {
+    const WORLD: i64 = 1 << 32;
+    let holds_tile = |z: u32| {
+        let s = 1i64 << (32 - z);
+        let fits = |lo: i64, hi: i64| (lo + s - 1).div_euclid(s) * s + s <= hi;
+        fits(r.min_x, r.max_x) && fits(r.min_y, r.max_y)
+    };
+    let z = (0..=30).find(|&z| holds_tile(z)).unwrap_or(30).min(12);
+    let m = 2i64 << (32 - z);
+    let grown = WorldRect {
+        min_x: r.min_x - m,
+        min_y: (r.min_y - m).max(0),
+        max_x: r.max_x + m,
+        max_y: (r.max_y + m).min(WORLD),
+    };
+    if grown.max_x - grown.min_x >= WORLD {
+        return vec![WorldRect {
+            min_x: 0,
+            max_x: WORLD,
+            ..grown
+        }];
+    }
+    let mut rects = vec![WorldRect {
+        min_x: grown.min_x.max(0),
+        max_x: grown.max_x.min(WORLD),
+        ..grown
+    }];
+    if grown.min_x < 0 {
+        rects.push(WorldRect {
+            min_x: grown.min_x + WORLD,
+            max_x: WORLD,
+            ..grown
+        });
+    }
+    if grown.max_x > WORLD {
+        rects.push(WorldRect {
+            min_x: 0,
+            max_x: grown.max_x - WORLD,
+            ..grown
+        });
+    }
+    rects
+}
+
+// Calls `visit` for every non-empty cell whose node meets one of `rects`, in store order (read level,
+// level, hilbert, dataset).
+fn walk(
+    store: &Store,
+    rects: &[WorldRect],
+    mut visit: impl FnMut(u8, DatasetId, &Batch, &CellInfo),
+) {
     let m = store.manifest();
     let mut read_levels: Vec<u8> = (0..=m.low_levels).collect();
     if m.low_levels < m.base_level {
@@ -190,7 +243,17 @@ fn walk(store: &Store, rect: WorldRect, mut visit: impl FnMut(u8, DatasetId, &Ba
     for read_level in read_levels {
         for level in 0..=read_level {
             spans.clear();
-            spans_in(Node::root(), level, &rect, &mut spans);
+            for rect in rects {
+                spans_in(Node::root(), level, rect, &mut spans);
+            }
+            spans.sort_unstable_by_key(|s| s.start);
+            spans.dedup_by(|next, last| {
+                let joins = next.start <= last.end;
+                if joins {
+                    last.end = last.end.max(next.end);
+                }
+                joins
+            });
             let chunks = spans.iter().flat_map(|span| {
                 (span.start..span.end)
                     .step_by(CHUNK as usize)

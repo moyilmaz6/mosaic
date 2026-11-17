@@ -3,8 +3,7 @@ use kiln_settings::Scalar;
 use kiln_store::{FeatureView, Value};
 
 use crate::LayerZoomRule;
-use crate::features::{OutFeature, OutValue};
-use crate::functions::OutType;
+use crate::features::{OutFeature, OutValue, out_value};
 use crate::rule::{Source, step_zoom};
 
 impl LayerZoomRule {
@@ -52,7 +51,7 @@ impl LayerZoomRule {
             .map(|a| match &a.source {
                 Source::Class => Some(OutValue::Str(class.out.clone())),
                 _ if line || !self.attr_active(a, area) => None,
-                Source::Path(path) => f.attr(path).and_then(|v| out_value(v, a.ty)),
+                Source::Path(path) => f.attr(path).map(out_value),
                 Source::Fn(func) => (func.feature)(f, key),
             })
             .collect();
@@ -66,17 +65,6 @@ impl LayerZoomRule {
             attrs,
             geom: 0,
         })
-    }
-}
-
-// A store value as an output value of the attribute's type.
-pub(crate) fn out_value(v: Value<'_>, ty: OutType) -> Option<OutValue> {
-    match (v, ty) {
-        (Value::Bool(b), OutType::Bool) => Some(OutValue::Bool(b)),
-        (Value::Int(i), OutType::I64) => Some(OutValue::I64(i)),
-        (Value::Float(x), OutType::F64) => Some(OutValue::F64(x)),
-        (Value::Str(s), OutType::Str) => Some(OutValue::Str(s.to_owned())),
-        _ => None,
     }
 }
 

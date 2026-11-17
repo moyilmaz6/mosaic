@@ -160,32 +160,18 @@ fn http_error(url: &str, e: impl std::fmt::Display) -> IngestError {
     }
 }
 
-// A remote Parquet file read by HTTP range requests; implements parquet's ChunkReader.
-#[allow(dead_code)]
+// A remote Parquet file read by HTTP range requests; its length comes from the listing.
 pub(crate) struct HttpFile {
     url: String,
-    len: u64,
+    pub len: u64,
 }
 
-#[allow(dead_code)]
 impl HttpFile {
-    pub fn open(url: &str) -> Result<HttpFile> {
-        let response = fetch(url, Some("bytes=0-0")).map_err(|e| http_error(url, e))?;
-        let len = response
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit('/').next())
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(|| http_error(url, "no byte range in the response"))?;
-        Ok(HttpFile {
+    pub fn new(url: &str, len: u64) -> HttpFile {
+        HttpFile {
             url: url.to_owned(),
             len,
-        })
-    }
-
-    pub fn len(&self) -> u64 {
-        self.len
+        }
     }
 
     // Exactly `length` bytes from `start`.

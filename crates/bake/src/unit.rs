@@ -2,20 +2,20 @@ use std::cell::RefCell;
 use std::ops::Range;
 
 use kiln_core::report::Counters;
-use kiln_core::{FeatureRef, Frame, GeomKind, GersId, GridRect, GridXY, Node};
+use kiln_core::{FeatureRef, Frame, GeomKind, GersId, GridRect, GridXY, KeepZoom, Node};
 use kiln_geom::{
     Chain, Lines, PiecesInRegion, RingGroups, Rings, clip_close, clip_lines, is_valid, snap,
-    snap_xy,
+    snap_lines, snap_xy,
 };
 use kiln_mlt::{AttrColumn, AttrValues, LayerColumns};
-use kiln_store::{Batch, Store};
+use kiln_store::{Batch, FeatureView, PartRole, Store};
 
 use crate::assemble::{Entry, Joined, entries, join_part};
 use crate::features::{OutFeature, OutValue, UnitFeatures};
 use crate::functions::OutType;
 use crate::order::{cmp_attrs, layer_order};
 use crate::points::place;
-use crate::read::{CellRead, clip_rect, read_unit, unit_frame};
+use crate::read::{CellRead, clip_rect, complete_rect, read_unit, unit_frame};
 use crate::rule::Source;
 use crate::spans::{SpanField, SpanFrom, StrokePart, spans};
 use crate::{LayerZoomRule, Scratch, merge};
@@ -65,7 +65,7 @@ pub fn compute_unit(
                     w.lines.features.push(l0..w.lines.lines.len() as u32);
                 }
                 std::mem::swap(&mut feats.lines, &mut w.lines);
-                snap_xy(&mut feats.lines.xy, tile, at.frame, rule.extent);
+                snap_lines(&mut feats.lines, tile, at.frame, rule.extent);
                 let lines = &feats.lines;
                 feats
                     .features
@@ -178,6 +178,7 @@ struct Work {
     copies: Vec<i64>,
     entries: Vec<Entry>,
     joined: Joined,
+    stored: Joined,
     region: PiecesInRegion,
     feats: UnitFeatures,
     out: UnitFeatures,
@@ -191,6 +192,7 @@ impl Default for Work {
             copies: Vec::new(),
             entries: Vec::new(),
             joined: Joined::default(),
+            stored: Joined::default(),
             region: PiecesInRegion::default(),
             feats: UnitFeatures::new(GeomKind::Polygon),
             out: UnitFeatures::new(GeomKind::Polygon),
@@ -216,6 +218,7 @@ impl Work {
             copies,
             entries: list,
             joined,
+            stored,
             region,
             feats,
             ..
@@ -229,12 +232,16 @@ impl Work {
         };
         feats.clear(rule.kind);
         let (part_t, vertex_t) = (rule.part_t, rule.vertex_t);
+        let tile_rect = frame.rect(tile.rect());
+        if rule.kind == GeomKind::Polygon {
+            region.complete = frame.rect(complete_rect(store, rule, tile));
+        }
         for group in list.chunk_by(Entry::same_feature) {
-            if rule.kind == GeomKind::Polygon && rings_apart(batch, group, at.square) {
-                continue;
-            }
             let ds = rule.select[usize::from(group[0].ds)].ds;
             let view = store.feature(ds, FeatureRef(group[0].feature));
+            if rule.kind == GeomKind::Polygon && rings_apart(batch, &view, group, at.square) {
+                continue;
+            }
             let Some(base) = rule.evaluate(ds, &view) else {
                 continue;
             };
@@ -243,34 +250,51 @@ impl Work {
                 row.keep.present(part_t)
                     && (row.polygon == part || view.part(row.polygon).keep.present(part_t))
             };
-            let parts = group
-                .chunk_by(Entry::same_part)
-                .filter(|p| present(p[0].part));
             match rule.kind {
                 GeomKind::Polygon => {
                     region.clear();
                     joined.clear();
-                    for part in parts {
+                    stored.clear();
+                    for part in group.chunk_by(Entry::same_part) {
                         let copy = frame.world_copy(part[0].copy);
-                        if part[0].interior {
-                            region
-                                .interiors
-                                .extend(part.iter().map(|e| {
-                                    copy.rect(batch.interiors[e.at as usize].node.rect())
-                                }));
+                        let in_tile = |e: &Entry| {
+                            let node = if e.interior {
+                                batch.interiors[e.at as usize].node
+                            } else {
+                                batch.cells[e.cell as usize].node
+                            };
+                            shares_area(copy.rect(node.rect()), tile_rect)
+                        };
+                        let p = part[0].part;
+                        if !present(p) {
+                            // A hole too small to show lies inside its polygon.
+                            let polygon = view.part(p).polygon;
+                            if polygon != p && present(polygon) {
+                                region.held |= part.iter().any(in_tile);
+                            }
+                        } else if part[0].interior {
+                            region.held |= part.iter().any(in_tile);
                         } else {
                             join_part(batch, part, true, vertex_t, joined);
+                            join_part(batch, part, true, KeepZoom::MAX, stored);
                         }
                     }
-                    for c in &joined.chains {
-                        let start = region.xy.len() as u32;
-                        region.xy.extend(joined.kept_xy(c));
-                        region.chains.push(Chain {
-                            xy: start..region.xy.len() as u32,
-                            closed: c.closed,
-                        });
+                    for (is_stored, from) in [(false, &*joined), (true, &*stored)] {
+                        for c in &from.chains {
+                            let start = region.xy.len() as u32;
+                            region.xy.extend(from.kept_xy(c));
+                            let chain = Chain {
+                                xy: start..region.xy.len() as u32,
+                                closed: c.closed,
+                            };
+                            if is_stored {
+                                region.stored.push(chain);
+                            } else {
+                                region.chains.push(chain);
+                            }
+                        }
                     }
-                    if region.chains.is_empty() && region.interiors.is_empty() {
+                    if region.chains.is_empty() && !region.held {
                         continue;
                     }
                     clip_close(region, at.square, &mut feats.rings);
@@ -281,7 +305,8 @@ impl Work {
                 }
                 GeomKind::Line => {
                     joined.clear();
-                    for part in parts.filter(|p| !p[0].interior) {
+                    let parts = group.chunk_by(Entry::same_part);
+                    for part in parts.filter(|p| !p[0].interior && present(p[0].part)) {
                         join_part(batch, part, false, vertex_t, joined);
                     }
                     if joined.chains.is_empty() {
@@ -294,7 +319,6 @@ impl Work {
                             let part = StrokePart {
                                 feature: view,
                                 xy: &joined.xy[r.clone()],
-                                keep: &joined.keep[r.clone()],
                                 index: joined.index.get(r).unwrap_or(&[]),
                                 kept: &joined.kept[c.kept.start as usize..c.kept.end as usize],
                             };
@@ -320,6 +344,8 @@ impl Work {
                     });
                 }
                 GeomKind::Point => {
+                    let parts = group.chunk_by(Entry::same_part);
+                    let parts = parts.filter(|p| present(p[0].part));
                     for e in parts.flatten().filter(|e| !e.interior) {
                         let v = batch.pieces[e.at as usize].xy.start as usize;
                         if !batch.keep[v].present(vertex_t) {
@@ -338,15 +364,15 @@ impl Work {
     }
 }
 
-// Every piece is a whole ring whose bounding box shares no area with the square: the feature adds
-// nothing to the unit, whatever its keeps.
-fn rings_apart(batch: &Batch, group: &[Entry], square: GridRect) -> bool {
+// Every piece is a whole outer ring whose bounding box shares no area with the square: the feature
+// adds nothing to the unit, whatever its keeps (a hole would put the square inside its polygon).
+fn rings_apart(batch: &Batch, view: &FeatureView<'_>, group: &[Entry], square: GridRect) -> bool {
     group.iter().all(|e| {
         if e.interior {
             return false;
         }
         let p = &batch.pieces[e.at as usize];
-        if p.left != 0 || p.right != 0 {
+        if p.left != 0 || p.right != 0 || view.part(e.part).role != PartRole::Outer {
             return false;
         }
         let xy = &batch.xy[p.xy.start as usize..p.xy.end as usize];
@@ -358,6 +384,10 @@ fn rings_apart(batch: &Batch, group: &[Entry], square: GridRect) -> bool {
             .fold((i32::MAX, i32::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
         x1 <= square.min_x || x0 >= square.max_x || y1 <= square.min_y || y0 >= square.max_y
     })
+}
+
+fn shares_area(a: GridRect, b: GridRect) -> bool {
+    a.min_x < b.max_x && b.min_x < a.max_x && a.min_y < b.max_y && b.min_y < a.max_y
 }
 
 // The tuple-borne output attributes of a line layer shown at this zoom.
