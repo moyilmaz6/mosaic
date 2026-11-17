@@ -1,11 +1,13 @@
 // The archive format, item outputs and the key file are private to this crate.
 
 mod archive;
+mod format;
 mod item;
 mod join;
 mod keys;
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use kiln_core::{Bbox, ItemId};
 
@@ -62,3 +64,17 @@ pub enum PmtilesError {
 }
 
 pub type Result<T, E = PmtilesError> = std::result::Result<T, E>;
+
+pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> PmtilesError + '_ {
+    move |source| PmtilesError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn map_file(path: &Path) -> Result<memmap2::Mmap> {
+    let file = File::open(path).map_err(io_err(path))?;
+    // SAFETY: archives and key files are replaced by rename, never modified in place.
+    unsafe { memmap2::Mmap::map(&file) }.map_err(io_err(path))
+}

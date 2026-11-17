@@ -1,0 +1,242 @@
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+
+use crate::{PmtilesError, Result, io_err};
+
+pub(crate) const HEADER_LEN: usize = 127;
+pub(crate) const ROOT_MAX: usize = 16_384 - HEADER_LEN;
+const NO_COMPRESSION: u8 = 1;
+const MLT: u8 = 6;
+
+pub(crate) fn le_u64(b: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"))
+}
+
+pub(crate) fn le_u32(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
+}
+
+pub(crate) fn le_u16(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes(b[at..at + 2].try_into().expect("2 bytes"))
+}
+
+// A directory entry; `run` is 0 for a pointer to a leaf directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub tile_id: u64,
+    pub offset: u64,
+    pub len: u32,
+    pub run: u32,
+}
+
+fn put_varint(out: &mut Vec<u8>, mut v: u64) {
+    while v >= 0x80 {
+        out.push(v as u8 & 0x7f | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn get_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
+    let mut v = 0u64;
+    for shift in (0..64).step_by(7) {
+        let b = *buf.get(*pos)?;
+        *pos += 1;
+        v |= u64::from(b & 0x7f) << shift;
+        if b & 0x80 == 0 {
+            return Some(v);
+        }
+    }
+    None
+}
+
+pub(crate) fn encode_dir(entries: &[Entry]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(entries.len() * 8 + 4);
+    put_varint(&mut out, entries.len() as u64);
+    let mut last = 0;
+    for e in entries {
+        put_varint(&mut out, e.tile_id - last);
+        last = e.tile_id;
+    }
+    for e in entries {
+        put_varint(&mut out, u64::from(e.run));
+    }
+    for e in entries {
+        put_varint(&mut out, u64::from(e.len));
+    }
+    let mut end = 0;
+    for (i, e) in entries.iter().enumerate() {
+        put_varint(
+            &mut out,
+            if i > 0 && e.offset == end {
+                0
+            } else {
+                e.offset + 1
+            },
+        );
+        end = e.offset + u64::from(e.len);
+    }
+    out
+}
+
+pub(crate) fn decode_dir(buf: &[u8]) -> Option<Vec<Entry>> {
+    let mut pos = 0;
+    let n = usize::try_from(get_varint(buf, &mut pos)?).ok()?;
+    if n > buf.len() {
+        return None;
+    }
+    let blank = Entry {
+        tile_id: 0,
+        offset: 0,
+        len: 0,
+        run: 0,
+    };
+    let mut v = vec![blank; n];
+    let mut last = 0u64;
+    for e in &mut v {
+        last = last.checked_add(get_varint(buf, &mut pos)?)?;
+        e.tile_id = last;
+    }
+    for e in &mut v {
+        e.run = u32::try_from(get_varint(buf, &mut pos)?).ok()?;
+    }
+    for e in &mut v {
+        e.len = u32::try_from(get_varint(buf, &mut pos)?).ok()?;
+    }
+    let mut end = 0;
+    for (i, e) in v.iter_mut().enumerate() {
+        let o = get_varint(buf, &mut pos)?;
+        e.offset = if o == 0 && i > 0 {
+            end
+        } else {
+            o.checked_sub(1)?
+        };
+        end = e.offset.checked_add(u64::from(e.len))?;
+    }
+    Some(v)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Header {
+    pub root_off: u64,
+    pub root_len: u64,
+    pub meta_off: u64,
+    pub meta_len: u64,
+    pub leaf_off: u64,
+    pub leaf_len: u64,
+    pub data_off: u64,
+    pub data_len: u64,
+    pub addressed: u64,
+    pub entries: u64,
+    pub contents: u64,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub bounds: [i32; 4],
+    pub center_zoom: u8,
+    pub center: [i32; 2],
+}
+
+impl Header {
+    pub(crate) fn encode(&self) -> [u8; HEADER_LEN] {
+        let mut b = [0u8; HEADER_LEN];
+        b[..7].copy_from_slice(b"PMTiles");
+        b[7] = 3;
+        let words = [
+            self.root_off,
+            self.root_len,
+            self.meta_off,
+            self.meta_len,
+            self.leaf_off,
+            self.leaf_len,
+            self.data_off,
+            self.data_len,
+            self.addressed,
+            self.entries,
+            self.contents,
+        ];
+        for (i, w) in words.iter().enumerate() {
+            b[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
+        }
+        b[96..100].copy_from_slice(&[1, NO_COMPRESSION, NO_COMPRESSION, MLT]);
+        b[100] = self.min_zoom;
+        b[101] = self.max_zoom;
+        for (i, v) in self.bounds.iter().enumerate() {
+            b[102 + i * 4..106 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b[118] = self.center_zoom;
+        for (i, v) in self.center.iter().enumerate() {
+            b[119 + i * 4..123 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        b
+    }
+
+    // None unless this is an uncompressed, clustered, MLT PMTiles v3 header.
+    pub(crate) fn decode(b: &[u8]) -> Option<Header> {
+        if b.len() < HEADER_LEN || &b[..7] != b"PMTiles" || b[7] != 3 || b[96..100] != [1, 1, 1, 6]
+        {
+            return None;
+        }
+        let i32_at = |at: usize| le_u32(b, at) as i32;
+        Some(Header {
+            root_off: le_u64(b, 8),
+            root_len: le_u64(b, 16),
+            meta_off: le_u64(b, 24),
+            meta_len: le_u64(b, 32),
+            leaf_off: le_u64(b, 40),
+            leaf_len: le_u64(b, 48),
+            data_off: le_u64(b, 56),
+            data_len: le_u64(b, 64),
+            addressed: le_u64(b, 72),
+            entries: le_u64(b, 80),
+            contents: le_u64(b, 88),
+            min_zoom: b[100],
+            max_zoom: b[101],
+            bounds: [i32_at(102), i32_at(106), i32_at(110), i32_at(114)],
+            center_zoom: b[118],
+            center: [i32_at(119), i32_at(123)],
+        })
+    }
+}
+
+// Fixed-size records of a file, in order; a partial trailing record is an error.
+pub(crate) struct Records<const N: usize> {
+    reader: BufReader<File>,
+    path: PathBuf,
+}
+
+impl<const N: usize> Records<N> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let file = File::open(path).map_err(io_err(path))?;
+        Ok(Records {
+            reader: BufReader::with_capacity(1 << 20, file),
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+impl<const N: usize> Iterator for Records<N> {
+    type Item = Result<[u8; N]>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.reader.fill_buf() {
+            Ok([]) => return None,
+            Ok(_) => {}
+            Err(e) => return Some(Err(io_err(&self.path)(e))),
+        }
+        let mut rec = [0u8; N];
+        Some(
+            self.reader
+                .read_exact(&mut rec)
+                .map(|()| rec)
+                .map_err(io_err(&self.path)),
+        )
+    }
+}
+
+pub(crate) fn format_err(path: &Path, message: impl Into<String>) -> PmtilesError {
+    PmtilesError::Format {
+        path: path.to_path_buf(),
+        message: message.into(),
+    }
+}
