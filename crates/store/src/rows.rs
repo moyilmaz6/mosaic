@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
-
 use kiln_core::KeepZoom;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,6 +7,17 @@ pub enum PartRole {
     Inner = 1,
     Line = 2,
     Point = 3,
+}
+
+impl PartRole {
+    pub(crate) fn from_code(code: u8) -> PartRole {
+        match code {
+            0 => PartRole::Outer,
+            1 => PartRole::Inner,
+            2 => PartRole::Line,
+            _ => PartRole::Point,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,8 +62,24 @@ pub enum Value<'a> {
 
 impl Value<'_> {
     pub fn to_attr(self) -> AttrValue {
-        todo!()
+        match self {
+            Value::Bool(v) => AttrValue::Bool(v),
+            Value::Int(v) => AttrValue::Int(v),
+            Value::Float(v) => AttrValue::Float(v),
+            Value::Str(v) => AttrValue::Str(v.to_owned()),
+            Value::StrList(list) => AttrValue::StrList(list.iter().map(str::to_owned).collect()),
+            Value::StrMap(map) => AttrValue::StrMap(
+                map.iter()
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect(),
+            ),
+        }
     }
+}
+
+pub(crate) fn str_at<'a>(heap: &'a [u8], offsets: &[u64], i: usize) -> &'a str {
+    std::str::from_utf8(&heap[offsets[i] as usize..offsets[i + 1] as usize])
+        .expect("store strings are UTF-8")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,8 +89,12 @@ pub struct StrList<'a> {
 }
 
 impl<'a> StrList<'a> {
+    pub(crate) fn new(heap: &'a [u8], offsets: &'a [u64]) -> StrList<'a> {
+        StrList { heap, offsets }
+    }
+
     pub fn len(&self) -> usize {
-        todo!()
+        self.offsets.len().saturating_sub(1)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -73,7 +102,8 @@ impl<'a> StrList<'a> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &'a str> + 'a {
-        std::iter::from_fn(|| todo!())
+        let (heap, offsets) = (self.heap, self.offsets);
+        (0..self.len()).map(move |i| str_at(heap, offsets, i))
     }
 }
 
@@ -85,8 +115,12 @@ pub struct StrMap<'a> {
 }
 
 impl<'a> StrMap<'a> {
+    pub(crate) fn new(heap: &'a [u8], offsets: &'a [u64]) -> StrMap<'a> {
+        StrMap { heap, offsets }
+    }
+
     pub fn len(&self) -> usize {
-        todo!()
+        self.offsets.len().saturating_sub(1) / 2
     }
 
     pub fn is_empty(&self) -> bool {
@@ -94,10 +128,16 @@ impl<'a> StrMap<'a> {
     }
 
     pub fn get(&self, key: &str) -> Option<&'a str> {
-        todo!()
+        self.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
-        std::iter::from_fn(|| todo!())
+        let (heap, offsets) = (self.heap, self.offsets);
+        (0..self.len()).map(move |i| {
+            (
+                str_at(heap, offsets, 2 * i),
+                str_at(heap, offsets, 2 * i + 1),
+            )
+        })
     }
 }

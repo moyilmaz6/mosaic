@@ -1,6 +1,9 @@
 // The on-disk form is private to this crate: other crates use only `Store` and `StoreWriter`.
 
+mod attrs;
+mod columns;
 mod cut;
+mod hash;
 mod manifest;
 mod reader;
 mod rows;
