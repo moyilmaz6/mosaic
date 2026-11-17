@@ -3,6 +3,7 @@ mod exact;
 mod same;
 mod union;
 
+use std::fmt::Display;
 use std::path::PathBuf;
 
 use clap::{Args, Parser};
@@ -64,6 +65,9 @@ pub(crate) struct UnionArgs {
     pub layers: Vec<String>,
     #[arg(long)]
     pub zooms: Option<ZoomRange>,
+    /// Directory that receives one file per mismatching group
+    #[arg(long, default_value = "union-corpus")]
+    pub corpus: PathBuf,
 }
 
 #[derive(Args)]
@@ -75,6 +79,37 @@ pub(crate) struct DecodeArgs {
     /// Profile TOML; the embedded default when omitted
     #[arg(long)]
     pub profile: Option<PathBuf>,
+}
+
+const SHOWN: usize = 50;
+
+// Mismatches are printed as they are found, up to SHOWN; the rest are only counted.
+#[derive(Default)]
+pub(crate) struct Findings {
+    total: usize,
+}
+
+impl Findings {
+    pub fn add(&mut self, message: impl Display) {
+        if self.total < SHOWN {
+            println!("MISMATCH {message}");
+        } else if self.total == SHOWN {
+            println!("... further mismatches are counted, not shown");
+        }
+        self.total += 1;
+    }
+
+    pub fn finish(self, check: &str) -> anyhow::Result<()> {
+        if self.total > 0 {
+            anyhow::bail!("{check}: {} mismatches", self.total);
+        }
+        println!("{check}: no mismatch");
+        Ok(())
+    }
+}
+
+pub(crate) fn tile_name(node: kiln_core::Node) -> String {
+    format!("tile z{}/{}/{}", node.z, node.x, node.y)
 }
 
 fn main() -> anyhow::Result<()> {
