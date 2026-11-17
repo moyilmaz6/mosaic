@@ -1,0 +1,194 @@
+# Kiln ingest settings (embedded default).
+# A value marked `# ph` is a placeholder, to be set from measurement.
+
+[store]
+low_levels = 8                          # ph; P; speed only; derive re-run
+
+[limits]                                # part of the map; copied into the manifest
+max_zoom = 15                           # ph
+finest_tolerance_px = 0.0625            # ph; keep-zooms are computed with this; re-ingest to change
+size_floor_px = 0.25                    # ph; ring area >= s^2 px^2, stroke length >= s px; derive re-run
+point_quota = 16                        # ph; K per (dataset, subtype) per grid cell; derive re-run
+point_grid_px = 64.0                    # ph
+thinning_ceiling = 9                    # ph; T; from zoom T every point is present; must be > low_levels
+stroke_join_level = 8                   # decided; re-ingest
+stroke_max_deflection_deg = 60.0        # decided; re-ingest
+shared_stretches = ["water.polygon", "land.polygon", "land_use.polygon", "division_area.polygon"]
+
+[limits.earliest_zoom]                  # derive re-run; most specific key wins; a missing key means 0
+"segment.line" = 4                      # ph
+"segment.line.road" = 4                 # ph
+"segment.line.road.motorway" = 4        # ph
+"segment.line.road.trunk" = 5           # ph
+"segment.line.road.primary" = 7         # ph
+"segment.line.road.secondary" = 8       # ph
+"segment.line.road.tertiary" = 9        # ph
+"segment.line.road.residential" = 11    # ph
+"segment.line.road.service" = 12        # ph
+"segment.line.rail" = 8                 # ph
+"water.line" = 8                        # ph
+"water.polygon" = 0                     # ph
+"land.polygon" = 4                      # ph
+"land_use.polygon" = 8                  # ph
+"building.polygon" = 13                 # ph
+"division_area.polygon" = 0             # ph
+"division_boundary.line" = 0            # ph
+"division.point" = 0                    # ph
+"place.point" = 10                      # ph
+
+[limits.point_rank]                     # thinning order, descending, then GersId
+"division.point" = ["cartography.prominence", "population"]
+"place.point" = ["confidence"]
+
+# One table per enabled dataset; a dataset absent here is not ingested.
+# Attribute lists: every non-geometry, non-bbox column except `sources`, `id`, `subtype` and `class`
+# (the last three are stored as the feature id and class); confirm against the release schema.
+# Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
+
+[dataset."building.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+  { path = "num_floors", kind = "int" },
+  { path = "num_floors_underground", kind = "int" },
+  { path = "min_height", kind = "float" },
+  { path = "min_floor", kind = "int" },
+  { path = "is_underground", kind = "bool" },
+  { path = "level", kind = "int" },
+  { path = "has_parts", kind = "bool" },
+  { path = "facade_color", kind = "string" },
+  { path = "facade_material", kind = "string" },
+  { path = "roof_material", kind = "string" },
+  { path = "roof_shape", kind = "string" },
+  { path = "roof_direction", kind = "float" },
+  { path = "roof_orientation", kind = "string" },
+  { path = "roof_color", kind = "string" },
+  { path = "roof_height", kind = "float" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."water.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "level", kind = "int" },
+  { path = "is_salt", kind = "bool" },
+  { path = "is_intermittent", kind = "bool" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."water.line"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "level", kind = "int" },
+  { path = "is_salt", kind = "bool" },
+  { path = "is_intermittent", kind = "bool" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."land.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+  { path = "surface", kind = "string" },
+  { path = "level", kind = "int" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."land_use.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "surface", kind = "string" },
+  { path = "level", kind = "int" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."segment.line"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+range_attributes = [
+  { path = "subclass", kind = "string" },
+  { path = "road_flags", kind = "flags" },
+  { path = "rail_flags", kind = "flags" },
+  { path = "road_surface", kind = "rules_string" },
+  { path = "level_rules", kind = "rules_int" },
+  { path = "names.rules", kind = "rules_string" },
+]
+
+[dataset."division.point"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "country", kind = "string" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "population", kind = "int" },
+  { path = "parent_division_id", kind = "string" },
+  { path = "wikidata", kind = "string" },
+  { path = "cartography.prominence", kind = "int" },
+  { path = "cartography.min_zoom", kind = "int" },
+  { path = "cartography.max_zoom", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."division_area.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "country", kind = "string" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "is_land", kind = "bool" },
+  { path = "is_territorial", kind = "bool" },
+  { path = "division_id", kind = "string" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."division_boundary.line"]
+attributes = [
+  { path = "country", kind = "string" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "is_land", kind = "bool" },
+  { path = "is_territorial", kind = "bool" },
+  { path = "is_disputed", kind = "bool" },
+  { path = "division_ids", kind = "string_list" },
+  { path = "perspectives.countries", kind = "string_list" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."place.point"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "basic_category", kind = "string" },
+  { path = "taxonomy.primary", kind = "string" },
+  { path = "taxonomy.hierarchy", kind = "string_list" },
+  { path = "taxonomy.alternates", kind = "string_list" },
+  { path = "confidence", kind = "float" },
+  { path = "operating_status", kind = "string" },
+  { path = "brand.names.primary", kind = "string" },
+  { path = "brand.wikidata", kind = "string" },
+  { path = "websites", kind = "string_list" },
+  { path = "socials", kind = "string_list" },
+  { path = "emails", kind = "string_list" },
+  { path = "phones", kind = "string_list" },
+  { path = "addresses.country", kind = "string_list" },
+  { path = "version", kind = "int" },
+]

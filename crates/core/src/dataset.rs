@@ -1,0 +1,190 @@
+#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ParseError {
+    #[error("unknown dataset {0:?}")]
+    Dataset(String),
+    #[error("bad GERS id {0:?}")]
+    GersId(String),
+    #[error("bad bbox {0:?}, expected minlon,minlat,maxlon,maxlat")]
+    Bbox(String),
+    #[error("bad zoom range {0:?}, expected A..B")]
+    Zooms(String),
+}
+
+// No Connector: connectors are never ingested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum OvertureType {
+    Address,
+    Bathymetry,
+    Building,
+    BuildingPart,
+    Division,
+    DivisionArea,
+    DivisionBoundary,
+    Infrastructure,
+    Land,
+    LandCover,
+    LandUse,
+    Place,
+    Segment,
+    Water,
+}
+
+impl OvertureType {
+    pub const ALL: [OvertureType; 14] = [
+        OvertureType::Address,
+        OvertureType::Bathymetry,
+        OvertureType::Building,
+        OvertureType::BuildingPart,
+        OvertureType::Division,
+        OvertureType::DivisionArea,
+        OvertureType::DivisionBoundary,
+        OvertureType::Infrastructure,
+        OvertureType::Land,
+        OvertureType::LandCover,
+        OvertureType::LandUse,
+        OvertureType::Place,
+        OvertureType::Segment,
+        OvertureType::Water,
+    ];
+
+    // The Overture `type=` partition name.
+    pub fn name(self) -> &'static str {
+        match self {
+            OvertureType::Address => "address",
+            OvertureType::Bathymetry => "bathymetry",
+            OvertureType::Building => "building",
+            OvertureType::BuildingPart => "building_part",
+            OvertureType::Division => "division",
+            OvertureType::DivisionArea => "division_area",
+            OvertureType::DivisionBoundary => "division_boundary",
+            OvertureType::Infrastructure => "infrastructure",
+            OvertureType::Land => "land",
+            OvertureType::LandCover => "land_cover",
+            OvertureType::LandUse => "land_use",
+            OvertureType::Place => "place",
+            OvertureType::Segment => "segment",
+            OvertureType::Water => "water",
+        }
+    }
+
+    // The Overture `theme=` partition name.
+    pub fn theme(self) -> &'static str {
+        match self {
+            OvertureType::Address => "addresses",
+            OvertureType::Building | OvertureType::BuildingPart => "buildings",
+            OvertureType::Division
+            | OvertureType::DivisionArea
+            | OvertureType::DivisionBoundary => "divisions",
+            OvertureType::Place => "places",
+            OvertureType::Segment => "transportation",
+            OvertureType::Bathymetry
+            | OvertureType::Infrastructure
+            | OvertureType::Land
+            | OvertureType::LandCover
+            | OvertureType::LandUse
+            | OvertureType::Water => "base",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum GeomKind {
+    Point,
+    Line,
+    Polygon,
+}
+
+impl GeomKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            GeomKind::Point => "point",
+            GeomKind::Line => "line",
+            GeomKind::Polygon => "polygon",
+        }
+    }
+}
+
+// Display/FromStr form: "segment.line", "water.polygon".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct DatasetId {
+    pub ty: OvertureType,
+    pub kind: GeomKind,
+}
+
+impl fmt::Display for DatasetId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.ty.name(), self.kind.name())
+    }
+}
+
+impl FromStr for DatasetId {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<DatasetId, ParseError> {
+        let err = || ParseError::Dataset(s.to_owned());
+        let (ty, kind) = s.split_once('.').ok_or_else(err)?;
+        let ty = OvertureType::ALL
+            .into_iter()
+            .find(|t| t.name() == ty)
+            .ok_or_else(err)?;
+        let kind = [GeomKind::Point, GeomKind::Line, GeomKind::Polygon]
+            .into_iter()
+            .find(|k| k.name() == kind)
+            .ok_or_else(err)?;
+        Ok(DatasetId { ty, kind })
+    }
+}
+
+impl TryFrom<String> for DatasetId {
+    type Error = ParseError;
+
+    fn try_from(s: String) -> Result<DatasetId, ParseError> {
+        s.parse()
+    }
+}
+
+impl From<DatasetId> for String {
+    fn from(id: DatasetId) -> String {
+        id.to_string()
+    }
+}
+
+// Overture UUID; FromStr ignores dashes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GersId(pub u128);
+
+impl FromStr for GersId {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<GersId, ParseError> {
+        todo!()
+    }
+}
+
+impl fmt::Display for GersId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        todo!()
+    }
+}
+
+// Row in a dataset's feature table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FeatureRef(pub u64);
+
+// Index into the dataset's class dictionary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClassCode(pub u16);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClassKey {
+    pub subtype: Option<String>,
+    pub class: Option<String>,
+}

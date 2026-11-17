@@ -1,0 +1,30 @@
+[package]
+name = "kiln_check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kiln-check"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+i_overlay.workspace = true
+kiln_bake.workspace = true
+kiln_core.workspace = true
+kiln_geom.workspace = true
+kiln_ingest.workspace = true
+kiln_mlt.workspace = true
+kiln_pmtiles.workspace = true
+kiln_settings.workspace = true
+kiln_store.workspace = true
+mlt-core.workspace = true
+
+[build-dependencies]
+blake3.workspace = true
+
+[lints]
+workspace = true
