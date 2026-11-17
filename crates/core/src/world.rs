@@ -1,4 +1,4 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
+use std::f64::consts::PI;
 
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;
@@ -19,27 +19,42 @@ pub struct WorldRect {
     pub max_y: i64,
 }
 
+const MAX_LAT: f64 = 85.051_128_779_806_59;
+
 // Web Mercator, latitude clamped, then `grid_point`.
 pub fn project(lon: f64, lat: f64) -> WorldXY {
-    todo!()
+    const WORLD: f64 = 4_294_967_296.0;
+    let lat = lat.clamp(-MAX_LAT, MAX_LAT).to_radians();
+    let x = (lon + 180.0) / 360.0 * WORLD;
+    let y = (1.0 - lat.tan().asinh() / PI) / 2.0 * WORLD;
+    grid_point(x, y)
 }
 
 // The one rounding to the grid: nearest grid point per axis, ties to even; x wraps, y clamped to 0..=2^32 - 16.
 pub fn grid_point(x: f64, y: f64) -> WorldXY {
-    todo!()
+    let step = f64::from(1u32 << GRID_SHIFT);
+    let steps = |v: f64| (v / step).round_ties_even() as i64;
+    let y_steps = steps(y).clamp(0, (1 << (32 - GRID_SHIFT)) - 1);
+    WorldXY {
+        x: wrap_x(steps(x) << GRID_SHIFT),
+        y: (y_steps << GRID_SHIFT) as u32,
+    }
 }
 
 pub fn unproject(p: WorldXY) -> (f64, f64) {
-    todo!()
+    const WORLD: f64 = 4_294_967_296.0;
+    let lon = f64::from(p.x) / WORLD * 360.0 - 180.0;
+    let lat = (PI * (1.0 - 2.0 * f64::from(p.y) / WORLD)).sinh().atan();
+    (lon, lat.to_degrees())
 }
 
 // World units per pixel of a 256 px tile at zoom z.
 pub fn world_per_px(z: u8) -> f64 {
-    todo!()
+    2f64.powi(24 - i32::from(z))
 }
 
 pub fn wrap_x(x: i64) -> u32 {
-    todo!()
+    x as u32
 }
 
 // Grid steps from a frame origin; never wrapped.
@@ -75,15 +90,61 @@ impl Frame {
 
     // (p - origin) >> GRID_SHIFT, no wrap.
     pub fn to_grid(&self, p: WorldXY) -> GridXY {
-        todo!()
+        GridXY {
+            x: ((i64::from(p.x) - self.x) >> GRID_SHIFT) as i32,
+            y: ((i64::from(p.y) - self.y) >> GRID_SHIFT) as i32,
+        }
     }
 
     // Wraps x into the world.
     pub fn to_world(&self, p: GridXY) -> WorldXY {
-        todo!()
+        WorldXY {
+            x: wrap_x(self.x + (i64::from(p.x) << GRID_SHIFT)),
+            y: (self.y + (i64::from(p.y) << GRID_SHIFT)) as u32,
+        }
     }
 
+    // Outward: min rounds down, max rounds up to the grid.
     pub fn rect(&self, r: WorldRect) -> GridRect {
-        todo!()
+        const UP: i64 = (1 << GRID_SHIFT) - 1;
+        GridRect {
+            min_x: ((r.min_x - self.x) >> GRID_SHIFT) as i32,
+            min_y: ((r.min_y - self.y) >> GRID_SHIFT) as i32,
+            max_x: ((r.max_x - self.x + UP) >> GRID_SHIFT) as i32,
+            max_y: ((r.max_y - self.y + UP) >> GRID_SHIFT) as i32,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_round_trips_across_the_antimeridian() {
+        let frame = Frame {
+            x: (1 << 32) - 1600,
+            y: 4800,
+        };
+        for x in [0u32, 16, 1600, 1 << 31, u32::MAX - 15] {
+            let p = WorldXY { x, y: 4800 + 320 };
+            for k in [0, 1, -1] {
+                let g = frame.world_copy(k).to_grid(p);
+                assert_eq!(frame.to_world(g), p, "x {x} copy {k}");
+            }
+        }
+        let g = frame.world_copy(1).to_grid(WorldXY { x: 16, y: 4800 });
+        assert_eq!(g, GridXY { x: 101, y: 0 });
+    }
+
+    #[test]
+    fn project_round_trips_on_the_grid() {
+        for (lon, lat) in [(2.35, 48.85), (-180.0, 0.0), (179.99, -60.0), (29.0, 41.0)] {
+            let p = project(lon, lat);
+            let (lo, la) = unproject(p);
+            assert_eq!(project(lo, la), p);
+            assert_eq!((p.x | p.y) & 15, 0);
+        }
+        assert_eq!(project(180.0, 0.0).x, 0);
     }
 }

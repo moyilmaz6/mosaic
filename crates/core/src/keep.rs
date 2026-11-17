@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
-
 // Zoom in 1/16 steps, signed: a part can be present from below zoom 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct KeepZoom(pub i16);
@@ -12,22 +10,34 @@ impl KeepZoom {
 
     // Ceil to the 1/16 grid, clamped to MIN..=MAX.
     pub fn from_zoom(z: f64) -> KeepZoom {
-        todo!()
+        let steps = (z * 16.0)
+            .ceil()
+            .clamp(f64::from(Self::MIN.0), f64::from(Self::MAX.0));
+        KeepZoom(steps as i16)
     }
 
     // floor16(z - log2(factor)), may be negative; factor = profile value / limit value, >= 1.
     pub fn threshold(z: u8, factor: f64) -> KeepZoom {
-        todo!()
+        let steps = ((f64::from(z) - factor.log2()) * 16.0)
+            .floor()
+            .clamp(f64::from(Self::MIN.0), f64::from(Self::MAX.0));
+        KeepZoom(steps as i16)
     }
 
     // First zoom at which a ring of planar `area` (world units^2) reaches floor_px^2 square pixels.
     pub fn from_area(area: f64, floor_px: f64) -> KeepZoom {
-        todo!()
+        if area.is_nan() || area <= 0.0 {
+            return KeepZoom::NEVER;
+        }
+        Self::from_zoom(24.0 - (area.sqrt() / floor_px).log2())
     }
 
     // First zoom at which a line of planar `length` (world units) reaches floor_px pixels.
     pub fn from_length(length: f64, floor_px: f64) -> KeepZoom {
-        todo!()
+        if length.is_nan() || length <= 0.0 {
+            return KeepZoom::NEVER;
+        }
+        Self::from_zoom(24.0 - (length / floor_px).log2())
     }
 
     // The presence rule: present at threshold t when self <= t.

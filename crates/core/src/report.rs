@@ -1,8 +1,6 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
-
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -24,35 +22,71 @@ struct State {
     layers: Vec<LayerReport>,
 }
 
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Run {
     // `build`: the engine build id, computed by the binary's build script.
     pub fn new(command: &str, build: [u8; 32]) -> Run {
-        todo!()
+        let state = State {
+            command: command.to_owned(),
+            build,
+            stages: Vec::new(),
+            counters: BTreeMap::new(),
+            disk: BTreeMap::new(),
+            layers: Vec::new(),
+        };
+        Run {
+            state: Arc::new(Mutex::new(state)),
+        }
     }
 
     pub fn build(&self) -> [u8; 32] {
-        todo!()
+        lock(&self.state).build
     }
 
     pub fn stage(&self, name: &'static str) -> StageGuard {
-        todo!()
+        StageGuard {
+            state: Arc::clone(&self.state),
+            name,
+            start: Instant::now(),
+            cpu_start_s: crate::rusage::usage().0,
+            bytes_written: 0,
+        }
     }
 
     pub fn add_counters(&self, counters: &Counters) {
-        todo!()
+        let mut state = lock(&self.state);
+        for (name, n) in counters {
+            *state.counters.entry((*name).to_owned()).or_default() += n;
+        }
     }
 
     pub fn add_disk(&self, path: &Path, bytes: u64) {
-        todo!()
+        lock(&self.state)
+            .disk
+            .insert(path.display().to_string(), bytes);
     }
 
     pub fn add_layers(&self, layers: Vec<LayerReport>) {
-        todo!()
+        lock(&self.state).layers.extend(layers);
     }
 
     // Writes the report as JSON to `path`.
     pub fn finish(self, path: &Path) -> std::io::Result<RunReport> {
-        todo!()
+        let state = lock(&self.state);
+        let report = RunReport {
+            command: state.command.clone(),
+            build_id: blake3::Hash::from_bytes(state.build).to_hex().to_string(),
+            stages: state.stages.clone(),
+            counters: state.counters.clone(),
+            disk: state.disk.clone(),
+            layers: state.layers.clone(),
+        };
+        drop(state);
+        std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
+        Ok(report)
     }
 }
 
@@ -68,13 +102,24 @@ pub struct StageGuard {
 
 impl StageGuard {
     pub fn add_bytes(&mut self, bytes: u64) {
-        todo!()
+        self.bytes_written += bytes;
     }
 }
 
 impl Drop for StageGuard {
     fn drop(&mut self) {
-        todo!()
+        let wall_s = self.start.elapsed().as_secs_f64();
+        let (cpu_total_s, peak_rss_bytes) = crate::rusage::usage();
+        let cpu_s = (cpu_total_s - self.cpu_start_s).max(0.0);
+        let stage = StageReport {
+            name: self.name.to_owned(),
+            wall_s,
+            cpu_s,
+            cores: if wall_s > 0.0 { cpu_s / wall_s } else { 0.0 },
+            peak_rss_bytes,
+            bytes_written: self.bytes_written,
+        };
+        lock(&self.state).stages.push(stage);
     }
 }
 

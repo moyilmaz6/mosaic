@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
-
 use std::path::PathBuf;
 
 // Resource flags; they never change output bytes. None = default.
@@ -13,11 +11,13 @@ pub struct Resources {
 impl Resources {
     // Default: all cores.
     pub fn threads(&self) -> usize {
-        todo!()
+        self.threads
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
     }
 
     // Default: a placeholder share of physical RAM.
     pub fn memory_mb(&self) -> u64 {
-        todo!()
+        self.memory_mb
+            .unwrap_or_else(|| crate::rusage::physical_memory_bytes() / (2 << 20))
     }
 }

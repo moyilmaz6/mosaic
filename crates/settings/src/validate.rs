@@ -1,12 +1,98 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
+use kiln_core::GeomKind;
 
-use crate::{IngestSettings, Profile};
+use crate::{IngestSettings, Layer, Profile};
+
+const MAX_ZOOM: u8 = 30;
+
+fn zoom(key: &str, z: u8) -> Result<(), String> {
+    if z > MAX_ZOOM {
+        return Err(format!("{key} = {z} is above the maximum zoom {MAX_ZOOM}"));
+    }
+    Ok(())
+}
 
 // Checks that need more than the TOML shape; the message names the key.
 pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
-    todo!()
+    let limits = &settings.limits;
+    zoom("store.low_levels", settings.store.low_levels)?;
+    zoom("limits.max_zoom", limits.max_zoom)?;
+    zoom("limits.thinning_ceiling", limits.thinning_ceiling)?;
+    zoom("limits.stroke_join_level", limits.stroke_join_level)?;
+    for (key, z) in &limits.earliest_zoom {
+        zoom(&format!("limits.earliest_zoom.{key}"), *z)?;
+    }
+    if limits.thinning_ceiling <= settings.store.low_levels {
+        return Err("limits.thinning_ceiling must be above store.low_levels".to_owned());
+    }
+    Ok(())
 }
 
 pub(crate) fn profile(profile: &Profile) -> Result<(), String> {
-    todo!()
+    zoom("max_zoom", profile.max_zoom)?;
+    profile
+        .layers
+        .iter()
+        .try_for_each(|l| layer(l).map_err(|e| format!("layer {:?}: {e}", l.name)))
+}
+
+fn layer(layer: &Layer) -> Result<(), String> {
+    zoom("min_zoom", layer.min_zoom)?;
+    zoom("max_zoom", layer.max_zoom)?;
+    for z in layer.tolerance_px_at.keys() {
+        zoom("tolerance_px_at", *z)?;
+    }
+    for z in layer.min_size_px_at.keys() {
+        zoom("min_size_px_at", *z)?;
+    }
+    if let Some(grid) = &layer.label_grid {
+        zoom("label_grid.max_zoom", grid.max_zoom)?;
+    }
+    for (i, class) in layer.classes.iter().enumerate() {
+        let key = |k: &str| format!("class[{i}].{k}");
+        if let Some(z) = class.min_zoom {
+            zoom(&key("min_zoom"), z)?;
+        }
+        for (_, z) in class.min_zoom_by.iter().flat_map(|by| &by.steps) {
+            zoom(&key("min_zoom_by"), *z)?;
+        }
+        for (_, z) in &class.min_zoom_by_area {
+            zoom(&key("min_zoom_by_area"), *z)?;
+        }
+    }
+    for (i, attr) in layer.attributes.iter().enumerate() {
+        let key = |k: &str| format!("attribute[{i}].{k}");
+        if let Some(z) = attr.min_zoom {
+            zoom(&key("min_zoom"), z)?;
+        }
+        for (_, z) in &attr.min_zoom_by_area {
+            zoom(&key("min_zoom_by_area"), *z)?;
+        }
+    }
+
+    let kind = layer
+        .datasets
+        .first()
+        .map(|d| d.kind)
+        .ok_or("datasets is empty")?;
+    if layer.datasets.iter().any(|d| d.kind != kind) {
+        return Err("datasets must share one geometry kind".to_owned());
+    }
+    if layer.merge && kind != GeomKind::Polygon {
+        return Err("merge is only for polygon layers".to_owned());
+    }
+    if kind == GeomKind::Line {
+        for (i, class) in layer.classes.iter().enumerate() {
+            let used = [
+                ("match", class.matches.is_some()),
+                ("min_zoom_by", class.min_zoom_by.is_some()),
+                ("min_zoom_by_area", !class.min_zoom_by_area.is_empty()),
+                ("area_m2", class.area_m2.is_some()),
+                ("require", !class.require.is_empty()),
+            ];
+            if let Some((name, _)) = used.iter().find(|(_, used)| *used) {
+                return Err(format!("class[{i}].{name} is not allowed in a line layer"));
+            }
+        }
+    }
+    Ok(())
 }

@@ -1,5 +1,3 @@
-#![allow(unused_variables, dead_code, clippy::ptr_arg)] // skeleton: remove with the last todo!()
-
 use std::fmt;
 use std::str::FromStr;
 
@@ -165,13 +163,28 @@ impl FromStr for GersId {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<GersId, ParseError> {
-        todo!()
+        let digits: String = s.chars().filter(|c| *c != '-').collect();
+        if digits.len() != 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(ParseError::GersId(s.to_owned()));
+        }
+        u128::from_str_radix(&digits, 16)
+            .map(GersId)
+            .map_err(|_| ParseError::GersId(s.to_owned()))
     }
 }
 
 impl fmt::Display for GersId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        todo!()
+        let v = self.0;
+        write!(
+            f,
+            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+            v >> 96,
+            (v >> 80) & 0xffff,
+            (v >> 64) & 0xffff,
+            (v >> 48) & 0xffff,
+            v & 0xffff_ffff_ffff
+        )
     }
 }
 
