@@ -30,12 +30,28 @@ pub(crate) fn run(ctx: &IngestCtx, run: &mut Run) -> Result<()> {
         .collect();
     let mut counters = Counters::new();
 
-    split::<PieceRec>(&runs(ctx, WorkFile::Pieces), &dir, PIECES, budget)?;
-    split::<InteriorRec>(&runs(ctx, WorkFile::Interiors), &dir, INTERIORS, budget)?;
-
     let mut writer = StoreWriter::create(&ctx.opts.store, manifest_base(ctx, &plan))?;
     let feature_runs = runs(ctx, WorkFile::Features);
-    tuples(&feature_runs, &mut writer, &datasets, &dir, budget)?;
+    // Independent sorts, so they run side by side, sharing the budget.
+    let ((pieces, interiors), tuples) = rayon::join(
+        || {
+            rayon::join(
+                || split::<PieceRec>(&runs(ctx, WorkFile::Pieces), &dir, PIECES, budget / 4),
+                || {
+                    split::<InteriorRec>(
+                        &runs(ctx, WorkFile::Interiors),
+                        &dir,
+                        INTERIORS,
+                        budget / 4,
+                    )
+                },
+            )
+        },
+        || tuples(&feature_runs, &mut writer, &datasets, &dir, budget / 2),
+    );
+    pieces?;
+    interiors?;
+    tuples?;
     let mut tuple_ids = Merged::<TupleAnswer>::open(&[dir.join(TUPLE_ANSWERS)])?.peekable();
     let mut features = Merged::<FeatureRec>::open(&feature_runs)?.peekable();
     for &(code, ds) in &datasets {

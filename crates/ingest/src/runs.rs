@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rayon::slice::ParallelSliceMut;
+use rayon::prelude::*;
 
 use crate::{IngestError, Result};
 
@@ -19,6 +19,7 @@ pub(crate) trait Record: Send + Sized {
 
 const BUFFER_BYTES: usize = 1 << 20;
 const MIN_SORT_BYTES: u64 = 1 << 20;
+const DECODE_BYTES: usize = 1 << 18;
 
 static CHUNKS: AtomicU64 = AtomicU64::new(0);
 
@@ -172,11 +173,13 @@ impl<R: Record> RunWriter<R> {
     }
 }
 
+// Reads a run file in batches of about DECODE_BYTES, each decoded in parallel and yielded in order.
 pub(crate) struct RunReader<R> {
     path: PathBuf,
     file: BufReader<File>,
-    buf: Vec<u8>,
-    _records: PhantomData<R>,
+    raw: Vec<u8>,
+    ends: Vec<usize>,
+    decoded: std::vec::IntoIter<std::io::Result<R>>,
 }
 
 impl<R: Record> RunReader<R> {
@@ -185,36 +188,62 @@ impl<R: Record> RunReader<R> {
         Ok(RunReader {
             path: path.to_owned(),
             file: BufReader::with_capacity(BUFFER_BYTES, file),
-            buf: Vec::new(),
-            _records: PhantomData,
+            raw: Vec::new(),
+            ends: Vec::new(),
+            decoded: Vec::new().into_iter(),
         })
     }
 
-    fn read(&mut self) -> std::io::Result<Option<R>> {
-        if self.file.fill_buf()?.is_empty() {
-            return Ok(None);
+    // Reads the next batch of raw records and decodes them; false at the end of the file.
+    fn refill(&mut self) -> std::io::Result<bool> {
+        self.raw.clear();
+        self.ends.clear();
+        while self.raw.len() < DECODE_BYTES && !self.file.fill_buf()?.is_empty() {
+            let mut len = [0; 4];
+            self.file.read_exact(&mut len)?;
+            let start = self.raw.len();
+            self.raw.resize(start + u32::from_le_bytes(len) as usize, 0);
+            self.file.read_exact(&mut self.raw[start..])?;
+            self.ends.push(self.raw.len());
         }
-        let mut len = [0; 4];
-        self.file.read_exact(&mut len)?;
-        self.buf.resize(u32::from_le_bytes(len) as usize, 0);
-        self.file.read_exact(&mut self.buf)?;
-        let mut input = self.buf.as_slice();
-        let rec = R::decode(&mut input)?;
-        if !input.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "record has trailing bytes",
-            ));
-        }
-        Ok(Some(rec))
+        let raw = &self.raw;
+        let decoded: Vec<std::io::Result<R>> = (0..self.ends.len())
+            .into_par_iter()
+            .map(|i| {
+                let start = i.checked_sub(1).map_or(0, |j| self.ends[j]);
+                decode_one(&raw[start..self.ends[i]])
+            })
+            .collect();
+        self.decoded = decoded.into_iter();
+        Ok(!self.ends.is_empty())
     }
+}
+
+fn decode_one<R: Record>(mut input: &[u8]) -> std::io::Result<R> {
+    let rec = R::decode(&mut input)?;
+    if !input.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "record has trailing bytes",
+        ));
+    }
+    Ok(rec)
 }
 
 impl<R: Record> Iterator for RunReader<R> {
     type Item = Result<R>;
 
     fn next(&mut self) -> Option<Result<R>> {
-        self.read().map_err(io_error(&self.path)).transpose()
+        loop {
+            if let Some(rec) = self.decoded.next() {
+                return Some(rec.map_err(io_error(&self.path)));
+            }
+            match self.refill() {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(e) => return Some(Err(io_error(&self.path)(e))),
+            }
+        }
     }
 }
 
