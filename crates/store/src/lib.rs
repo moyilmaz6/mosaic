@@ -11,7 +11,8 @@ pub use build::{
     AttrMut, AttrSize, KeepBuf, ShardBuf, ShardMut, ShardSizes, SparseMut, StoreBuilder,
 };
 pub use format::{
-    CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, PartRole, PartRow, PieceRow, RANK_ROWS,
+    BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, PartRole, PartRow, PieceRow,
+    RANK_ROWS,
 };
 pub use manifest::{DatasetManifest, Extent, Manifest, ShardEntry, SourceFile};
 pub use view::{

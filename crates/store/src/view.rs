@@ -195,13 +195,16 @@ fn open_shard(
     if keep_header.counts[..2] != [e.parts, e.pieces] {
         return Err(k.bad("counts differ from the manifest"));
     }
+    let blocks = keep_header.counts[2];
+    m.require(tag::BLOCK_BBOX, blocks * 8)?;
     k.require(tag::PART_KEEP, e.parts * 2)?;
     k.require(tag::PIECE_KEEP, e.pieces * 2)?;
-    let order_ok = k
-        .sections
-        .iter()
-        .map(|s| s.tag)
-        .eq([tag::PART_KEEP, tag::PIECE_KEEP]);
+    k.require(tag::BLOCK_KEEP, blocks * 2)?;
+    let order_ok =
+        k.sections
+            .iter()
+            .map(|s| s.tag)
+            .eq([tag::PART_KEEP, tag::PIECE_KEEP, tag::BLOCK_KEEP]);
     if !order_ok {
         return Err(k.bad("unexpected sections"));
     }
@@ -251,6 +254,8 @@ pub struct ShardView<'a> {
     cell_keys: &'a [u64],
     cells: &'a [CellRow],
     runs: &'a [ClassRun],
+    blocks: &'a [[i16; 4]],
+    block_keep: &'a [KeepZoom],
     xy: &'a [Pos],
     keep: &'a [KeepZoom],
     interior_keys: &'a [u64],
@@ -261,7 +266,8 @@ pub struct ShardView<'a> {
     sections: &'a [Section],
 }
 
-// One z13 cell of a shard: its pieces in (class, feature row, part, offset) order and their vertices.
+// One z13 cell of a shard: its pieces in (class, ordinary first, feature row, part, offset) order,
+// their vertices, and the block rows of its runs' ordinary pieces.
 #[derive(Clone, Copy, Debug)]
 pub struct CellView<'a> {
     pub hilbert: u64,
@@ -269,6 +275,8 @@ pub struct CellView<'a> {
     pub pieces: &'a [PieceRow],
     pub bbox: &'a [[i16; 4]],
     pub piece_keep: &'a [KeepZoom],
+    pub blocks: &'a [[i16; 4]],
+    pub block_keep: &'a [KeepZoom],
     pub xy: &'a [Pos],
     pub keep: &'a [KeepZoom],
 }
@@ -305,6 +313,8 @@ impl<'a> ShardView<'a> {
             cell_keys: section(b, s, tag::CELL_KEYS),
             cells: section(b, s, tag::CELLS),
             runs: section(b, s, tag::RUNS),
+            blocks: section(b, s, tag::BLOCK_BBOX),
+            block_keep: section(&f.keep, ks, tag::BLOCK_KEEP),
             xy: section(b, s, tag::XY),
             keep: section(b, s, tag::KEEP),
             interior_keys: section(b, s, tag::INTERIOR_KEYS),
@@ -333,12 +343,15 @@ impl<'a> ShardView<'a> {
         let (c, next) = (self.cells[i], self.cells[i + 1]);
         let pieces = c.piece as usize..next.piece as usize;
         let vertices = c.vertex as usize..next.vertex as usize;
+        let blocks = c.block as usize..next.block as usize;
         CellView {
             hilbert: self.cell_keys[i],
             runs: &self.runs[c.run as usize..next.run as usize],
             pieces: &self.pieces[pieces.clone()],
             bbox: &self.bbox[pieces.clone()],
             piece_keep: &self.piece_keep[pieces],
+            blocks: &self.blocks[blocks.clone()],
+            block_keep: &self.block_keep[blocks],
             xy: &self.xy[vertices.clone()],
             keep: &self.keep[vertices],
         }

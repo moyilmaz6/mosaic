@@ -3,9 +3,9 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 1;
+pub(crate) const VERSION: u32 = 2;
 
-// counts: shard [features, parts, pieces, cells, vertices, interiors]; keep file [parts, pieces, 0..].
+// counts: shard [features, parts, pieces, cells, vertices, interiors]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Header {
@@ -39,8 +39,10 @@ pub(crate) mod tag {
     pub const INTERIORS: u32 = 11;
     pub const CLASSES: u32 = 12;
     pub const CLASS_BYTES: u32 = 13;
+    pub const BLOCK_BBOX: u32 = 14;
     pub const PART_KEEP: u32 = 1;
     pub const PIECE_KEEP: u32 = 2;
+    pub const BLOCK_KEEP: u32 = 3;
 
     pub const VALID: u32 = 0;
     pub const RANK: u32 = 1;
@@ -56,6 +58,10 @@ pub(crate) mod tag {
 
 // Rows per rank entry of a sparse column.
 pub const RANK_ROWS: u32 = 512;
+
+// Ordinary pieces per block row: a run's ordinary pieces have ceil(n / BLOCK) block rows, each the
+// union of its pieces' boxes and their smallest piece keep; a cell's rows follow its runs in order.
+pub const BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartRole {
@@ -127,22 +133,24 @@ impl PieceRow {
     pub const LOCAL: u8 = 2;
 }
 
-// One row per cell and one closing row: where the cell's pieces, vertices and class runs start.
+// One row per cell and one closing row: where the cell's pieces, vertices, class runs and block rows start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct CellRow {
     pub piece: u64,
     pub vertex: u64,
     pub run: u32,
-    pub _0: u32,
+    pub block: u32,
 }
 
-// end: the cell's piece count up to the end of this run.
+// A run's ordinary pieces (every piece of the feature is a whole ring of this cell) come first, then
+// the rest; ordinary and end: the cell's piece count up to the end of each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct ClassRun {
     pub class: u16,
     pub _0: u16,
+    pub ordinary: u32,
     pub end: u32,
 }
 

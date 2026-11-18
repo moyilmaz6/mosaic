@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::Instant;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
@@ -6,7 +7,7 @@ use kiln_geom::{
     reduce_ring, snap, union,
 };
 use kiln_mlt::{EncodeScratch, LayerView, encode_layer};
-use kiln_store::{CellView, PieceRow};
+use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
 use crate::attrs::Columns;
 use crate::chain::{PieceRef, join_part};
@@ -44,6 +45,7 @@ pub(crate) struct UnitScratch {
     out: Rings,
     feats: Vec<OutFeat>,
     gather: Vec<Gathered>,
+    hits: Vec<u32>,
     kept: Chains,
     links: Vec<bool>,
     clip: ClipScratch,
@@ -135,7 +137,8 @@ struct At {
 // The clip square against one cell's piece boxes (2 grid steps per unit from the cell centre,
 // saturated): `meets` is conservative, `inside` exact.
 struct Probe {
-    meet: [i32; 4],
+    // A box meets the square when its max x, min x, max y, min y are >=, <=, >=, <= these.
+    meet: [i16; 4],
     inside: [i32; 4],
     ox: i64,
     oy: i64,
@@ -161,13 +164,7 @@ impl Probe {
             lo(sq.min_y, cy),
             hi(sq.max_y, cy),
         ];
-        let meet = [
-            b[0].clamp(min - 1, max - 1),
-            b[1].clamp(min + 1, max + 1),
-            b[2].clamp(min - 1, max - 1),
-            b[3].clamp(min + 1, max + 1),
-        ]
-        .map(|v| v as i32);
+        let meet = [b[0] + 1, b[1] - 1, b[2] + 1, b[3] - 1].map(|v| v.clamp(min, max) as i16);
         let inside = b.map(|v| v.clamp(min, max) as i32);
         let size = 1i64 << CELL_STEPS;
         Probe {
@@ -188,10 +185,18 @@ impl Probe {
     #[inline]
     fn meets(&self, b: [i16; 4]) -> bool {
         let m = &self.meet;
-        i32::from(b[2]) > m[0]
-            && i32::from(b[0]) < m[1]
-            && i32::from(b[3]) > m[2]
-            && i32::from(b[1]) < m[3]
+        (b[2] >= m[0]) & (b[0] <= m[1]) & (b[3] >= m[2]) & (b[1] <= m[3])
+    }
+
+    // Bit i: box i meets the square and keep i is present at `t`; at most 64 boxes.
+    #[inline]
+    fn mask(&self, bbox: &[[i16; 4]], keep: &[KeepZoom], t: KeepZoom) -> u64 {
+        bbox.iter()
+            .zip(keep)
+            .enumerate()
+            .fold(0, |m, (i, (&b, &k))| {
+                m | u64::from(k.present(t) & self.meets(b)) << i
+            })
     }
 
     // The piece lies strictly inside the open square.
@@ -316,6 +321,8 @@ pub(crate) fn unit(
     if fill { Unit::Fill } else { Unit::Data }
 }
 
+const _: () = assert!(BLOCK <= 64);
+
 fn scan_cell(
     rule: &Rule<'_>,
     si: usize,
@@ -333,51 +340,106 @@ fn scan_cell(
         wc,
         probe: Probe::new(at, wc.x, wc.y),
     };
-    let mut start = 0usize;
+    let copy = wc.x.div_euclid(CELLS);
+    let (mut start, mut block) = (0usize, 0usize);
     for run in cell.runs {
-        let r = start..run.end as usize;
-        start = run.end as usize;
+        let (first, ordinary, end) = (start, run.ordinary as usize, run.end as usize);
+        let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
+        (start, block) = (end, blocks.end);
         if !shard.takes(run.class) {
             continue;
         }
-        counts[Counter::PiecesScanned] += r.len() as u64;
-        let mut i = r.start;
-        while i < r.end {
-            let row = cell.pieces[i].feature;
-            let mut j = i + 1;
-            while j < r.end && cell.pieces[j].feature == row {
-                j += 1;
-            }
-            let local = at.single_copy
-                && cell.pieces[i..j]
-                    .iter()
-                    .all(|p| p.flags & PieceRow::LOCAL != 0 && p.flags & PieceRow::WHOLE != 0);
-            if local {
-                local_feature(rule, &c, i..j, at, s, counts);
-            } else {
-                let copy = wc.x.div_euclid(CELLS);
-                for k in i..j {
-                    let p = &cell.pieces[k];
-                    let inside =
-                        cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
-                    s.gather.push(Gathered {
-                        src: si as u8,
-                        shard: wc.shard,
-                        row,
-                        interior: false,
-                        copy,
-                        part: p.part,
-                        offset: p.offset,
-                        inside,
-                        hilbert: cell.hilbert,
-                        at: wi as u32,
-                        piece: k as u32,
-                    });
+        let rest = if at.single_copy {
+            let mut hits = std::mem::take(&mut s.hits);
+            hits.clear();
+            scan_blocks(
+                cell,
+                first..ordinary,
+                blocks,
+                &c.probe,
+                at.part_t,
+                &mut hits,
+                counts,
+            );
+            let mut done = first;
+            for &h in &hits {
+                let k = h as usize;
+                if k < done {
+                    continue;
                 }
+                let row = cell.pieces[k].feature;
+                let same = |p: &PieceRow| p.feature == row;
+                let i = k - cell.pieces[first..k]
+                    .iter()
+                    .rev()
+                    .take_while(|p| same(p))
+                    .count();
+                done = k
+                    + 1
+                    + cell.pieces[k + 1..ordinary]
+                        .iter()
+                        .take_while(|p| same(p))
+                        .count();
+                local_feature(rule, &c, i..done, at, s, counts);
             }
-            i = j;
+            s.hits = hits;
+            ordinary..end
+        } else {
+            first..end
+        };
+        for k in rest {
+            let p = &cell.pieces[k];
+            let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
+            s.gather.push(Gathered {
+                src: si as u8,
+                shard: wc.shard,
+                row: p.feature,
+                interior: false,
+                copy,
+                part: p.part,
+                offset: p.offset,
+                inside,
+                hilbert: cell.hilbert,
+                at: wi as u32,
+                piece: k as u32,
+            });
         }
     }
+}
+
+// The ordinary pieces of one run that are present at `t` and may meet the square, as cell piece
+// indexes: block rows first, then the pieces of the blocks that pass.
+#[inline(never)]
+fn scan_blocks(
+    cell: &CellView<'_>,
+    pieces: Range<usize>,
+    blocks: Range<usize>,
+    probe: &Probe,
+    t: KeepZoom,
+    hits: &mut Vec<u32>,
+    counts: &mut Counts,
+) {
+    let (bbox, keep) = (&cell.bbox[pieces.clone()], &cell.piece_keep[pieces.clone()]);
+    let (block_bbox, block_keep) = (&cell.blocks[blocks.clone()], &cell.block_keep[blocks]);
+    let (mut opened, mut tested) = (0, 0);
+    for (w, (bb, bk)) in block_bbox.chunks(64).zip(block_keep.chunks(64)).enumerate() {
+        let mut open = probe.mask(bb, bk, t);
+        while open != 0 {
+            let first = (w * 64 + open.trailing_zeros() as usize) * BLOCK;
+            open &= open - 1;
+            let r = first..(first + BLOCK).min(bbox.len());
+            (opened, tested) = (opened + 1, tested + r.len());
+            let mut hit = probe.mask(&bbox[r.clone()], &keep[r], t);
+            while hit != 0 {
+                hits.push((pieces.start + first + hit.trailing_zeros() as usize) as u32);
+                hit &= hit - 1;
+            }
+        }
+    }
+    counts[Counter::BlocksTested] += block_bbox.len() as u64;
+    counts[Counter::BlocksOpened] += opened;
+    counts[Counter::PiecesTested] += tested as u64;
+    counts[Counter::PiecesHit] += hits.len() as u64;
 }
 
 // The interior records of the unit's read region (PLAN 4.3 D); only the general path reads them.
@@ -409,26 +471,18 @@ fn gather_interiors(si: usize, dw: &DatasetWindow<'_>, at: &At, out: &mut Vec<Ga
     }
 }
 
-// A feature whose every piece is a whole ring of this cell, read in one world copy.
+// A feature whose every piece is a whole ring of this cell, read in one world copy, with a present
+// piece that may meet the square.
 fn local_feature(
     rule: &Rule<'_>,
     c: &ScanCell<'_, '_>,
-    g: std::ops::Range<usize>,
+    g: Range<usize>,
     at: &At,
     s: &mut UnitScratch,
     counts: &mut Counts,
 ) {
     let (shard, probe) = (c.shard, &c.probe);
     let cell = &c.wc.view;
-    let hits = g
-        .clone()
-        .filter(|&k| cell.piece_keep[k].present(at.part_t) && probe.meets(cell.bbox[k]))
-        .count();
-    // No present ring reaches the square: the feature adds nothing to the unit.
-    if hits == 0 {
-        return;
-    }
-    counts[Counter::PiecesHit] += hits as u64;
     let row = cell.pieces[g.start].feature;
     let Some(class) = rule.evaluate(shard, row) else {
         return;
@@ -479,12 +533,23 @@ fn local_feature(
         }
     }
     let stored = |st: &mut Chains| {
+        let parts = view.parts(row);
+        let mut extent = Extent::new();
+        for k in g.clone() {
+            if cell.piece_keep[k].present(at.part_t) {
+                let role = parts[cell.pieces[k].part as usize].role();
+                extent.add(probe, cell.bbox[k], role);
+            }
+        }
+        if extent.outside(at) {
+            return None;
+        }
         for k in g.clone() {
             if cell.piece_keep[k].present(at.part_t) {
                 join_part(1, |_| probe.piece(cell, k), true, KeepZoom::MAX, links, st);
             }
         }
-        at.complete
+        Some(at.complete)
     };
     if clip_close(kept, at.square, held, stored, clip, out) {
         counts[Counter::PathSlow] += 1;
@@ -756,13 +821,23 @@ fn general(
             part_keep[p as usize].present(at.part_t)
                 && (polygon == p || part_keep[polygon as usize].present(at.part_t))
         };
-        if outside(
-            group,
-            at,
-            |e| cell(e),
-            |p| parts[p as usize].role(),
-            present,
-        ) {
+        let mut extent = Extent::new();
+        for e in group {
+            if e.interior {
+                extent.known = false;
+                break;
+            }
+            if present(e.part) {
+                let c = cell(e);
+                let probe = Probe::new(at, c.x, c.y);
+                extent.add(
+                    &probe,
+                    c.view.bbox[e.piece as usize],
+                    parts[e.part as usize].role(),
+                );
+            }
+        }
+        if extent.miss && extent.outside(at) {
             counts[Counter::DroppedEmptyAfterClip] += 1;
             continue;
         }
@@ -820,6 +895,9 @@ fn general(
         }
         counts[Counter::PathGeneral] += 1;
         let stored = |st: &mut Chains| {
+            if extent.outside(at) {
+                return None;
+            }
             for part in group.chunk_by(same_part) {
                 if present(part[0].part) && !part[0].interior {
                     join_part(
@@ -832,7 +910,7 @@ fn general(
                     );
                 }
             }
-            at.complete
+            Some(at.complete)
         };
         let f = out.features.len();
         if clip_close(kept, at.square, held, stored, clip, out) {
@@ -850,49 +928,70 @@ fn general(
     s.gather = gather;
 }
 
-// No kept ring can reach the square and the stored rings of the read cells, outer rings closed inside
-// the cells, cannot hold its centre: 4.3 D's rule gives nothing, so the feature is not assembled.
-fn outside<'w, 's: 'w>(
-    group: &[Gathered],
-    at: &At,
-    cell: impl Fn(&Gathered) -> &'w WinCell<'s>,
-    role: impl Fn(u32) -> kiln_store::PartRole,
-    present: impl Fn(u32) -> bool,
-) -> bool {
-    let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
-    for e in group {
-        if e.interior || role(e.part) != kiln_store::PartRole::Outer {
-            return false;
+// The boxes of a feature's present rings in the unit frame, in grid steps: what 4.3 D's rule would
+// find at the square's centre when no kept ring reaches the square, without the stored rings.
+struct Extent {
+    b: [i64; 4],
+    // The smallest min x of an outer ring's box, and of a hole's.
+    outer_x: i64,
+    hole_x: i64,
+    // No present ring's box meets the square.
+    miss: bool,
+    // Every present ring is a polygon ring with an unsaturated box, and no interior record is read.
+    known: bool,
+}
+
+impl Extent {
+    fn new() -> Extent {
+        Extent {
+            b: [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
+            outer_x: i64::MAX,
+            hole_x: i64::MAX,
+            miss: true,
+            known: true,
         }
-        if !present(e.part) {
-            continue;
-        }
-        let c = cell(e);
-        let probe = Probe::new(at, c.x, c.y);
-        let bbox = c.view.bbox[e.piece as usize];
-        if probe.meets(bbox) {
-            return false;
-        }
-        let Some(r) = probe.bounds(bbox) else {
-            return false;
+    }
+
+    fn add(&mut self, probe: &Probe, bbox: [i16; 4], role: PartRole) {
+        self.miss &= !probe.meets(bbox);
+        let (Some(r), PartRole::Outer | PartRole::Inner) = (probe.bounds(bbox), role) else {
+            self.known = false;
+            return;
         };
-        b = [
+        let b = &mut self.b;
+        *b = [
             b[0].min(r[0]),
             b[1].min(r[1]),
             b[2].max(r[2]),
             b[3].max(r[3]),
         ];
+        let x = if role == PartRole::Outer {
+            &mut self.outer_x
+        } else {
+            &mut self.hole_x
+        };
+        *x = (*x).min(r[0]);
     }
-    let q = at.complete;
-    let inside = i64::from(q.min_x) < b[0]
-        && i64::from(q.min_y) < b[1]
-        && b[2] < i64::from(q.max_x)
-        && b[3] < i64::from(q.max_y);
-    let sq = at.square;
-    let px = i64::from(sq.min_x) + i64::from(sq.max_x);
-    let py = i64::from(sq.min_y) + i64::from(sq.max_y);
-    let holds = 2 * b[0] <= px && px <= 2 * b[2] && 2 * b[1] <= py && py <= 2 * b[3];
-    b[0] > b[2] || (inside && !holds)
+
+    // The stored rings cannot hold the square's centre: each closes inside the read cells, no ring's
+    // box holds the centre, and an outer ring lies left of every hole, so the outermost ring is an
+    // outer and no background winding is added.
+    fn outside(&self, at: &At) -> bool {
+        let b = self.b;
+        if !self.known || b[0] > b[2] {
+            return self.known;
+        }
+        let q = at.complete;
+        let inside = i64::from(q.min_x) < b[0]
+            && i64::from(q.min_y) < b[1]
+            && b[2] < i64::from(q.max_x)
+            && b[3] < i64::from(q.max_y);
+        let sq = at.square;
+        let px = i64::from(sq.min_x) + i64::from(sq.max_x);
+        let py = i64::from(sq.min_y) + i64::from(sq.max_y);
+        let holds = 2 * b[0] <= px && px <= 2 * b[2] && 2 * b[1] <= py && py <= 2 * b[3];
+        inside && !holds && self.outer_x.saturating_add(2) <= self.hole_x
+    }
 }
 
 // One polygon feature whose only ring is the clip square.

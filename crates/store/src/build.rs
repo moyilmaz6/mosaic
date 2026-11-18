@@ -18,6 +18,7 @@ pub struct ShardSizes {
     pub pieces: usize,
     pub cells: usize,
     pub runs: usize,
+    pub blocks: usize,
     pub vertices: usize,
     pub interiors: usize,
     pub classes: usize,
@@ -77,6 +78,7 @@ pub struct ShardMut<'a> {
     // cells + 1 rows.
     pub cells: &'a mut [CellRow],
     pub runs: &'a mut [ClassRun],
+    pub blocks: &'a mut [[i16; 4]],
     pub xy: &'a mut [Pos],
     pub keep: &'a mut [KeepZoom],
     pub interior_keys: &'a mut [u64],
@@ -177,6 +179,7 @@ impl ShardBuf {
         l.push::<u64>(tag::CELL_KEYS, sizes.cells);
         l.push::<CellRow>(tag::CELLS, sizes.cells + 1);
         l.push::<ClassRun>(tag::RUNS, sizes.runs);
+        l.push::<[i16; 4]>(tag::BLOCK_BBOX, sizes.blocks);
         l.push::<Pos>(tag::XY, sizes.vertices);
         l.push::<KeepZoom>(tag::KEEP, sizes.vertices);
         l.push::<u64>(tag::INTERIOR_KEYS, sizes.interiors);
@@ -242,6 +245,7 @@ impl ShardBuf {
             cell_keys: c.take(),
             cells: c.take(),
             runs: c.take(),
+            blocks: c.take(),
             xy: c.take(),
             keep: c.take(),
             interior_keys: c.take(),
@@ -294,31 +298,33 @@ impl ShardBuf {
     }
 }
 
-// The derived keeps of one shard: part keep per part, piece keep per piece.
+// The derived keeps of one shard: part keep per part, piece keep per piece, block keep per block row.
 pub struct KeepBuf {
     words: Vec<u64>,
     sections: Vec<Section>,
 }
 
 impl KeepBuf {
-    pub fn new(parts: usize, pieces: usize) -> KeepBuf {
+    pub fn new(parts: usize, pieces: usize, blocks: usize) -> KeepBuf {
         let mut l = Layout {
             sections: Vec::new(),
         };
         l.push::<KeepZoom>(tag::PART_KEEP, parts);
         l.push::<KeepZoom>(tag::PIECE_KEEP, pieces);
-        let (words, sections) = l.into_file(KEEP_MAGIC, [parts as u64, pieces as u64, 0, 0, 0, 0]);
+        l.push::<KeepZoom>(tag::BLOCK_KEEP, blocks);
+        let counts = [parts as u64, pieces as u64, blocks as u64, 0, 0, 0];
+        let (words, sections) = l.into_file(KEEP_MAGIC, counts);
         KeepBuf { words, sections }
     }
 
-    // (part keep, piece keep).
-    pub fn slices(&mut self) -> (&mut [KeepZoom], &mut [KeepZoom]) {
+    // (part keep, piece keep, block keep).
+    pub fn slices(&mut self) -> (&mut [KeepZoom], &mut [KeepZoom], &mut [KeepZoom]) {
         let mut c = Cutter {
             rest: bytemuck::cast_slice_mut(&mut self.words),
             at: 0,
             sections: self.sections.iter(),
         };
-        (c.take(), c.take())
+        (c.take(), c.take(), c.take())
     }
 
     pub fn bytes(&self) -> &[u8] {

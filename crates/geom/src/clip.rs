@@ -16,13 +16,13 @@ pub struct ClipScratch {
 
 // Appends one feature: `kept` clipped to `rect` and closed along it by ring direction. When no kept
 // ring decides the square's side, `stored` fills every stored chain of the feature and returns where
-// they are complete, and `held` stands for an interior record or a hidden hole in the tile (PLAN 4.3 D).
-// Returns true when the stored geometry was gathered.
+// they are complete, or None when it has shown they cannot hold the square, and `held` stands for an
+// interior record or a hidden hole in the tile (PLAN 4.3 D). Returns true when the stored geometry was gathered.
 pub fn clip_close(
     kept: &Chains,
     rect: GridRect,
     held: bool,
-    stored: impl FnOnce(&mut Chains) -> GridRect,
+    stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
     s: &mut ClipScratch,
     out: &mut Rings,
 ) -> bool {
@@ -36,10 +36,11 @@ pub fn clip_close(
         let inside = match k.outermost() {
             Some(c) => c.area < 0,
             None => {
-                slow = true;
                 s.chains.clear();
-                let complete = stored(&mut s.chains);
-                s.stored.square_inside(&s.chains, complete, held, &sq)
+                stored(&mut s.chains).is_some_and(|complete| {
+                    slow = true;
+                    s.stored.square_inside(&s.chains, complete, held, &sq)
+                })
             }
         };
         if inside {
@@ -724,7 +725,7 @@ mod tests {
         let mut out = Rings::default();
         let stored = |s: &mut Chains| {
             s.clone_from(input);
-            complete
+            Some(complete)
         };
         clip_close(
             input,

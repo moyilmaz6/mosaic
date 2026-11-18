@@ -1,18 +1,18 @@
 use kiln_core::{Counter, Counts, KeepZoom, Pos};
 use kiln_settings::AttrKind;
 use kiln_store::{
-    AttrMut, AttrSize, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, KeepBuf, PartRow,
-    PieceRow, RANK_ROWS, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut, StoreBuilder,
-    section,
+    AttrMut, AttrSize, BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, KeepBuf,
+    PartRow, PieceRow, RANK_ROWS, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut,
+    StoreBuilder, section,
 };
 use rayon::prelude::*;
 
-use crate::chunk::{AttrValues, Chunk, ClassDict};
+use crate::chunk::{AttrValues, Chunk, ClassDict, PieceDesc};
 use crate::plan::MappedDataset;
 use crate::{IngestError, Result, check};
 
 // Rows or pieces per parallel gather block.
-const BLOCK: usize = 16 * 1024;
+const GATHER: usize = 16 * 1024;
 const DROPPED: u32 = u32::MAX;
 
 pub(crate) struct Written {
@@ -48,7 +48,7 @@ pub(crate) fn write_shard(
         });
     }
     let (pieces, interiors, vertices) = piece_order(chunks, &features, &classes);
-    let (cells, runs) = cell_counts(&pieces);
+    let (cells, runs, blocks) = cell_counts(&pieces);
     let src = SrcCols::new(ds, chunks);
     let attrs = (0..ds.attrs.len())
         .map(|a| src.size(a, &features.dropped))
@@ -59,6 +59,7 @@ pub(crate) fn write_shard(
         pieces: pieces.len(),
         cells,
         runs,
+        blocks,
         vertices,
         interiors: interiors.len(),
         classes: classes.entries.len(),
@@ -66,8 +67,8 @@ pub(crate) fn write_shard(
         attrs,
     };
     let mut shard = ShardBuf::new(&sizes);
-    let mut keep = KeepBuf::new(sizes.parts, sizes.pieces);
-    let (part_keep, piece_keep) = keep.slices();
+    let mut keep = KeepBuf::new(sizes.parts, sizes.pieces, sizes.blocks);
+    let (part_keep, piece_keep, block_keep) = keep.slices();
     let ShardMut {
         features: feature_rows,
         parts,
@@ -76,6 +77,7 @@ pub(crate) fn write_shard(
         cell_keys,
         cells: cell_rows,
         runs: class_runs,
+        blocks: block_bbox,
         xy,
         keep: vertex_keep,
         interior_keys,
@@ -97,6 +99,8 @@ pub(crate) fn write_shard(
                 cell_keys,
                 cells: cell_rows,
                 runs: class_runs,
+                blocks: block_bbox,
+                block_keep,
             };
             let starts = walk_pieces(chunks, features, pieces, &mut out);
             copy_vertices(chunks, features, pieces, &starts, xy, vertex_keep);
@@ -126,7 +130,7 @@ pub(crate) fn write_shard(
         (Counter::BytesParts, bytes(&[section::PARTS])),
         (
             Counter::BytesPieces,
-            bytes(&[section::PIECES, section::BBOX]),
+            bytes(&[section::PIECES, section::BBOX, section::BLOCK_BBOX]),
         ),
         (Counter::BytesVertices, bytes(&[section::XY, section::KEEP])),
         (
@@ -316,7 +320,7 @@ impl FeatureOrder {
     }
 }
 
-// [cell << 16 | class, row << 32 | part, offset << 32 | chunk piece index]; the row gives the chunk.
+// [cell << 17 | class << 1 | not ordinary, row << 32 | part, offset << 32 | chunk piece index]; the row gives the chunk.
 type PieceKey = [u64; 3];
 // [key, row << 32 | part].
 type InteriorKey = [u64; 2];
@@ -339,9 +343,12 @@ fn piece_order(
         .map(|(ci, ((out, int_out), c))| {
             let rows = &f.row_of[f.base[ci] as usize..][..c.features.len()];
             let (mut at, mut vertices, mut dropped) = (0, 0, 0);
-            for ((j, p), k) in (0u64..).zip(&c.pieces).zip(out) {
+            let both = PieceDesc::LOCAL | PieceDesc::WHOLE;
+            let mut ordinary = None;
+            for ((j, p), k) in c.pieces.iter().enumerate().zip(out) {
                 while c.features[at].local != p.local {
                     at += 1;
+                    ordinary = None;
                 }
                 let row = rows[at];
                 if row == DROPPED {
@@ -349,10 +356,18 @@ fn piece_order(
                     dropped += 1;
                     continue;
                 }
+                let rest = !*ordinary.get_or_insert_with(|| {
+                    c.pieces[j..]
+                        .iter()
+                        .take_while(|q| q.local == p.local)
+                        .all(|q| q.flags & both == both)
+                });
                 *k = [
-                    u64::from(p.cell) << 16 | u64::from(classes.code(ci, p.class)),
+                    u64::from(p.cell) << 17
+                        | u64::from(classes.code(ci, p.class)) << 1
+                        | u64::from(rest),
                     u64::from(row) << 32 | u64::from(p.part),
-                    u64::from(p.offset) << 32 | j,
+                    u64::from(p.offset) << 32 | j as u64,
                 ];
                 vertices += p.count as usize;
             }
@@ -384,19 +399,23 @@ fn piece_order(
     (pieces, interiors, vertices)
 }
 
-// (cells, class runs) of sorted piece keys.
-fn cell_counts(pieces: &[PieceKey]) -> (usize, usize) {
-    let (mut cells, mut runs) = (0, 0);
-    let mut last = None;
+// (cells, class runs, block rows) of sorted piece keys.
+fn cell_counts(pieces: &[PieceKey]) -> (usize, usize, usize) {
+    let (mut cells, mut runs, mut blocks) = (0, 0, 0);
+    let (mut last, mut ordinary) = (None, 0);
     for k in pieces {
         match last {
-            Some(h) if h == k[0] => {}
-            Some(h) if h >> 16 == k[0] >> 16 => runs += 1,
-            _ => (cells, runs) = (cells + 1, runs + 1),
+            Some(h) if h >> 1 == k[0] >> 1 => {}
+            Some(h) if h >> 17 == k[0] >> 17 => (runs, ordinary) = (runs + 1, 0),
+            _ => (cells, runs, ordinary) = (cells + 1, runs + 1, 0),
+        }
+        if k[0] & 1 == 0 {
+            blocks += usize::from(ordinary % BLOCK == 0);
+            ordinary += 1;
         }
         last = Some(k[0]);
     }
-    (cells, runs)
+    (cells, runs, blocks)
 }
 
 fn gather_features(
@@ -417,18 +436,18 @@ fn gather_features(
         class: 0,
         _0: 0,
     };
-    let starts: Vec<usize> = (0..n).step_by(BLOCK).chain([n]).collect();
+    let starts: Vec<usize> = (0..n).step_by(GATHER).chain([n]).collect();
     let part_lens = starts
         .windows(2)
         .map(|w| (f.first_part[w[1]] - f.first_part[w[0]]) as usize);
-    let row_blocks = rows.par_chunks_mut(BLOCK);
+    let row_blocks = rows.par_chunks_mut(GATHER);
     let part_blocks = split_mut(parts, part_lens.clone());
     let keep_blocks = split_mut(keep, part_lens);
     row_blocks
         .zip(part_blocks)
         .zip(keep_blocks)
-        .zip(f.order.par_chunks(BLOCK))
-        .zip(f.first_part.par_chunks(BLOCK))
+        .zip(f.order.par_chunks(GATHER))
+        .zip(f.first_part.par_chunks(GATHER))
         .for_each(|((((rows, parts), keep), order), first_part)| {
             let mut out = parts.iter_mut().zip(keep);
             for ((row, &[c, i]), &first) in rows.iter_mut().zip(order).zip(first_part) {
@@ -463,48 +482,53 @@ struct PieceOut<'a> {
     cell_keys: &'a mut [u64],
     cells: &'a mut [CellRow],
     runs: &'a mut [ClassRun],
+    blocks: &'a mut [[i16; 4]],
+    block_keep: &'a mut [KeepZoom],
 }
 
-// Piece rows, bbox, piece keep, cells and class runs in one pass; returns the first vertex of every BLOCK pieces.
+// Piece rows, bbox, piece keep, cells, class runs and block rows in one pass; returns the first vertex of every GATHER pieces.
 fn walk_pieces(
     chunks: &[Chunk],
     f: &FeatureOrder,
     keys: &[PieceKey],
     out: &mut PieceOut,
 ) -> Vec<u64> {
-    let mut starts = Vec::with_capacity(keys.len().div_ceil(BLOCK) + 1);
-    let (mut cell, mut run) = (0usize, 0usize);
-    let (mut v, mut cell_start, mut cell_v) = (0u64, 0usize, 0u64);
+    let mut starts = Vec::with_capacity(keys.len().div_ceil(GATHER) + 1);
+    let (mut cell, mut run, mut block) = (0usize, 0usize, 0usize);
+    let (mut v, mut cell_start, mut cell_v, mut run_start) = (0u64, 0usize, 0u64, 0usize);
     let mut last = None;
     for (j, k) in keys.iter().enumerate() {
-        if j % BLOCK == 0 {
+        if j % GATHER == 0 {
             starts.push(v);
         }
         let (row, part) = ((k[1] >> 32) as u32, k[1] as u32);
         let [c, i] = f.order[row as usize];
         let chunk = &chunks[c as usize];
         let p = &chunk.pieces[k[2] as u32 as usize];
-        let new_cell = last.is_none_or(|h: u64| h >> 16 != k[0] >> 16);
+        let new_cell = last.is_none_or(|h: u64| h >> 17 != k[0] >> 17);
         if new_cell {
-            out.cell_keys[cell] = k[0] >> 16;
+            out.cell_keys[cell] = k[0] >> 17;
             out.cells[cell] = CellRow {
                 piece: j as u64,
                 vertex: v,
                 run: run as u32,
-                _0: 0,
+                block: block as u32,
             };
             (cell, cell_start, cell_v) = (cell + 1, j, v);
         }
-        if new_cell || last != Some(k[0]) {
+        if new_cell || last.is_none_or(|h| h >> 1 != k[0] >> 1) {
+            let at = (j - cell_start) as u32;
             out.runs[run] = ClassRun {
-                class: k[0] as u16,
+                class: (k[0] >> 1) as u16,
                 _0: 0,
-                end: 0,
+                ordinary: at,
+                end: at,
             };
-            run += 1;
+            (run, run_start) = (run + 1, j);
         }
         last = Some(k[0]);
-        out.runs[run - 1].end = (j + 1 - cell_start) as u32;
+        let r = &mut out.runs[run - 1];
+        r.end = (j + 1 - cell_start) as u32;
         out.pieces[j] = PieceRow {
             feature: row,
             part,
@@ -518,14 +542,32 @@ fn walk_pieces(
         out.bbox[j] = p.bbox;
         let first = chunk.features[i as usize].part as usize;
         let own = &chunk.parts[first + part as usize];
-        out.keep[j] = own.keep.max(chunk.parts[first + own.polygon as usize].keep);
+        let keep = own.keep.max(chunk.parts[first + own.polygon as usize].keep);
+        out.keep[j] = keep;
+        if k[0] & 1 == 0 {
+            r.ordinary = r.end;
+            if (j - run_start) % BLOCK == 0 {
+                (out.blocks[block], out.block_keep[block]) = (p.bbox, keep);
+                block += 1;
+            } else {
+                let (b, q) = (&mut out.blocks[block - 1], p.bbox);
+                *b = [
+                    b[0].min(q[0]),
+                    b[1].min(q[1]),
+                    b[2].max(q[2]),
+                    b[3].max(q[3]),
+                ];
+                let bk = &mut out.block_keep[block - 1];
+                *bk = (*bk).min(keep);
+            }
+        }
         v += u64::from(p.count);
     }
     out.cells[cell] = CellRow {
         piece: keys.len() as u64,
         vertex: v,
         run: run as u32,
-        _0: 0,
+        block: block as u32,
     };
     starts.push(v);
     starts
@@ -542,7 +584,7 @@ fn copy_vertices(
     let lens = starts.windows(2).map(|w| (w[1] - w[0]) as usize);
     let xy_blocks = split_mut(xy, lens.clone());
     let keep_blocks = split_mut(keep, lens);
-    keys.par_chunks(BLOCK)
+    keys.par_chunks(GATHER)
         .zip(xy_blocks)
         .zip(keep_blocks)
         .for_each(|((keys, mut xy), mut keep)| {

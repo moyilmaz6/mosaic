@@ -41,20 +41,29 @@ enum Meet {
     Overlap,
 }
 
-// Below this many segments every pair is tested without a sort.
+// Up to this many segments every pair is tested in place: n^2 / 2 box tests on ring points stay below
+// building n segment records, sorting them and sweeping.
 const PAIRS: usize = 48;
 // Coordinates below this magnitude keep every product of the predicate in i64.
 const SMALL: u32 = 1 << 29;
 
+fn ring_xy(rings: &Rings, r: u32) -> &[GridXY] {
+    let range = rings.rings[r as usize].clone();
+    &rings.xy[range.start as usize..range.end as usize]
+}
+
+fn ring_ids(rings: &Rings, f: usize) -> impl Iterator<Item = u32> + '_ {
+    rings.features[f]
+        .clone()
+        .flat_map(|p| rings.polygons[p as usize].clone())
+}
+
 // `is_valid` for feature `f`.
 pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
-    let segs = &mut s.segs;
-    segs.clear();
-    let mut small = true;
+    let (mut small, mut count) = (true, 0);
     for p in rings.features[f].clone() {
         for (k, r) in rings.polygons[p as usize].clone().enumerate() {
-            let range = rings.rings[r as usize].clone();
-            let ring = &rings.xy[range.start as usize..range.end as usize];
+            let ring = ring_xy(rings, r);
             let n = ring.len();
             if n < 3 {
                 return false;
@@ -69,21 +78,22 @@ pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
                     return false;
                 }
                 small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
-                segs.push(Seg {
-                    prev: ring[(i + n - 1) % n],
-                    a,
-                    b,
-                    next: ring[(i + 2) % n],
-                    ring: r,
-                    at: i as u32,
-                    len: n as u32,
-                    min_x: a.x.min(b.x),
-                    max_x: a.x.max(b.x),
-                    min_y: a.y.min(b.y),
-                    max_y: a.y.max(b.y),
-                });
             }
+            count += n;
         }
+    }
+    if count <= PAIRS {
+        return if small {
+            pairs_free::<i64>(rings, f)
+        } else {
+            pairs_free::<i128>(rings, f)
+        };
+    }
+    let segs = &mut s.segs;
+    segs.clear();
+    for r in ring_ids(rings, f) {
+        let ring = ring_xy(rings, r);
+        segs.extend((0..ring.len()).map(|i| seg(ring, r, i)));
     }
     if small {
         crossing_free::<i64>(segs, &mut s.active)
@@ -92,19 +102,54 @@ pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
     }
 }
 
+// Segment i of ring r.
+#[inline]
+fn seg(ring: &[GridXY], r: u32, i: usize) -> Seg {
+    let n = ring.len();
+    let (a, b) = (ring[i], ring[(i + 1) % n]);
+    Seg {
+        prev: ring[(i + n - 1) % n],
+        a,
+        b,
+        next: ring[(i + 2) % n],
+        ring: r,
+        at: i as u32,
+        len: n as u32,
+        min_x: a.x.min(b.x),
+        max_x: a.x.max(b.x),
+        min_y: a.y.min(b.y),
+        max_y: a.y.max(b.y),
+    }
+}
+
+// `crossing_free` straight from the rings: each segment against every earlier one, a record made
+// only for a pair whose closed boxes meet.
+fn pairs_free<T: Wide>(rings: &Rings, f: usize) -> bool {
+    for (u, r) in ring_ids(rings, f).enumerate() {
+        let ring = ring_xy(rings, r);
+        for i in 0..ring.len() {
+            let s = seg(ring, r, i);
+            for q in ring_ids(rings, f).take(u + 1) {
+                let other = ring_xy(rings, q);
+                let m = if q == r { i } else { other.len() };
+                for j in 0..m {
+                    let (a, b) = (other[j], other[if j + 1 < other.len() { j + 1 } else { 0 }]);
+                    let near = a.x.min(b.x) <= s.max_x
+                        && s.min_x <= a.x.max(b.x)
+                        && a.y.min(b.y) <= s.max_y
+                        && s.min_y <= a.y.max(b.y);
+                    if near && conflict::<T>(&s, &seg(other, q, j)) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 // Every pair of segments whose closed boxes meet is tested; the result does not depend on the order.
 fn crossing_free<T: Wide>(segs: &mut [Seg], active: &mut Vec<u32>) -> bool {
-    let near = |s: &Seg, t: &Seg| {
-        t.min_x <= s.max_x && s.min_x <= t.max_x && t.min_y <= s.max_y && s.min_y <= t.max_y
-    };
-    if segs.len() <= PAIRS {
-        return (0..segs.len()).all(|i| {
-            let s = &segs[i];
-            segs[..i]
-                .iter()
-                .all(|t| !(near(s, t) && conflict::<T>(s, t)))
-        });
-    }
     segs.sort_unstable_by_key(|s| s.min_x);
     active.clear();
     for (i, s) in segs.iter().enumerate() {
