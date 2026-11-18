@@ -189,7 +189,7 @@ impl Ctx<'_> {
         let points = f.parts.iter().flat_map(|p| &p.xy);
         let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
         for p in points {
-            let (x, y) = (i64::from(p.x), i64::from(p.y));
+            let (x, y) = (p.x as i64, i64::from(p.y));
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
         }
         if x0 > x1 {
@@ -314,9 +314,9 @@ impl Ctx<'_> {
     }
 }
 
-// World copies k whose x range [k * 2^32, (k + 1) * 2^32) meets the half-open rect.
+// World copies k whose positions [k * 2^32, (k + 1) * 2^32] (east edge included) meet the half-open rect.
 fn world_copies(r: WorldRect) -> std::ops::RangeInclusive<i64> {
-    r.min_x.div_euclid(WORLD)..=(r.max_x - 1).div_euclid(WORLD)
+    (r.min_x - 1).div_euclid(WORLD)..=(r.max_x - 1).div_euclid(WORLD)
 }
 
 // Half-open, as every rectangle (PLAN 2.1).

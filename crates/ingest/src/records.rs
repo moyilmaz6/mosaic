@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::io;
 
 use kiln_core::{
-    ClassCode, ClassKey, DatasetId, GeomKind, GersId, KeepZoom, OvertureType, WorldXY,
+    ClassCode, ClassKey, DatasetId, GRID_SHIFT, GeomKind, GersId, KeepZoom, OvertureType, WorldXY,
 };
 use kiln_store::{AttrValue, PartRole, PartRow};
 
@@ -55,7 +55,7 @@ pub struct WholePart {
     pub vertex_keep: Vec<KeepZoom>,
 }
 
-// One segment of a shared-dataset ring; `a < b`. Sorted by (ds, a, b).
+// One segment of a shared-dataset ring, positions wrapped so twins meet across the 180° line; `a < b`. Sorted by (ds, a, b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SegmentRec {
     pub ds: u8,
@@ -550,9 +550,10 @@ fn put_keeps(out: &mut Vec<u8>, keeps: &[KeepZoom]) {
     keeps.iter().for_each(|&k| put_keep(out, k));
 }
 
+// In grid steps: every position is a grid point, and x = 2^32 fits.
 fn put_point(out: &mut Vec<u8>, p: WorldXY) {
-    put_u32(out, p.x);
-    put_u32(out, p.y);
+    put_u32(out, (p.x >> GRID_SHIFT) as u32);
+    put_u32(out, p.y >> GRID_SHIFT);
 }
 
 fn put_xy(out: &mut Vec<u8>, xy: &[WorldXY]) {
@@ -677,8 +678,8 @@ fn get_keeps(input: &mut &[u8]) -> io::Result<Vec<KeepZoom>> {
 
 fn get_point(input: &mut &[u8]) -> io::Result<WorldXY> {
     Ok(WorldXY {
-        x: get_u32(input)?,
-        y: get_u32(input)?,
+        x: u64::from(get_u32(input)?) << GRID_SHIFT,
+        y: get_u32(input)? << GRID_SHIFT,
     })
 }
 

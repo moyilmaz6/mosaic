@@ -100,11 +100,12 @@ pub(crate) fn class_code(plan: &IngestPlan, wf: &WholeFeature) -> Result<ClassCo
     })
 }
 
-// 62-bit Hilbert index of a world point.
+// 62-bit Hilbert index of a world point, the east edge read as the west edge.
 pub(crate) fn tiebreak(p: WorldXY) -> u64 {
+    let p = p.wrapped();
     Node {
         z: 31,
-        x: p.x >> 1,
+        x: (p.x >> 1) as u32,
         y: p.y >> 1,
     }
     .hilbert()
@@ -367,17 +368,9 @@ fn line_rec(
     xy: Vec<WorldXY>,
     join_level: u8,
 ) -> LineRec {
-    let shift = 32 - u32::from(join_level);
-    let first = xy[0];
-    let cell = |v: u32| (u64::from(v) >> shift) as u32;
     LineRec {
         ds,
-        join_cell: Node {
-            z: join_level,
-            x: cell(first.x),
-            y: cell(first.y),
-        }
-        .hilbert(),
+        join_cell: Node::at(join_level, xy[0]).hilbert(),
         id,
         source_part,
         class,
@@ -474,7 +467,7 @@ pub(crate) fn part_size(part: &WholePart) -> f64 {
             .xy
             .windows(2)
             .map(|w| {
-                let dx = f64::from(w[1].x) - f64::from(w[0].x);
+                let dx = w[1].x as f64 - w[0].x as f64;
                 let dy = f64::from(w[1].y) - f64::from(w[0].y);
                 dx.hypot(dy)
             })
@@ -815,7 +808,7 @@ impl WholeSink {
                     n: n as u32,
                 });
                 out.segments.extend((0..n).map(|i| {
-                    let (u, v) = (part.xy[i], part.xy[(i + 1) % n]);
+                    let (u, v) = (part.xy[i].wrapped(), part.xy[(i + 1) % n].wrapped());
                     SegmentRec {
                         ds,
                         a: u.min(v),

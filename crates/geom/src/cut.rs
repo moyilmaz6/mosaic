@@ -9,8 +9,10 @@ pub fn cut(part: &PartGeom, keep: &[KeepZoom], grid: u8, out: &mut PieceSink) {
     if n == 0 {
         return;
     }
-    let shift = 32 - u32::from(grid);
-    let cell = |i: usize| cell_of(part.xy[i % n], shift);
+    let cell = |i: usize| {
+        let c = Node::at(grid, part.xy[i % n]);
+        (c.x, c.y)
+    };
     // Positions run over three turns of a ring so every staircase window is one plain range.
     let len = if part.closed { 3 * n } else { n };
     let key = |p: usize| keep[p % n];
@@ -35,7 +37,7 @@ pub fn cut(part: &PartGeom, keep: &[KeepZoom], grid: u8, out: &mut PieceSink) {
         let j = (i + 1..end).find(|&j| cell(j) != c).unwrap_or(end);
         cutter.piece(out, &mut stair, c, i, j - i);
         if part.closed || j < n {
-            walk(part.xy[(j - 1) % n], part.xy[j % n], shift, &mut cells);
+            walk(part.xy[(j - 1) % n], part.xy[j % n], grid, &mut cells);
             if let [_, inner @ .., _] = cells.as_slice() {
                 for &c in inner {
                     cutter.piece(out, &mut stair, c, j, 0);
@@ -126,22 +128,19 @@ fn nearest_smaller(
     out
 }
 
-// Half-open cells: a point belongs to (x >> shift, y >> shift).
-fn cell_of(p: WorldXY, shift: u32) -> (u32, u32) {
-    (
-        (u64::from(p.x) >> shift) as u32,
-        (u64::from(p.y) >> shift) as u32,
-    )
-}
-
-// Every half-open cell the closed segment a-b has a point in, in order from a's cell to b's.
-pub(crate) fn walk(a: WorldXY, b: WorldXY, shift: u32, cells: &mut Vec<(u32, u32)>) {
+// Every cell (as `Node::at` assigns points) the closed segment a-b has a point in, in order from a's cell to b's.
+pub(crate) fn walk(a: WorldXY, b: WorldXY, z: u8, cells: &mut Vec<(u32, u32)>) {
     cells.clear();
-    let (ax, ay) = (i64::from(a.x), i64::from(a.y));
-    let (dx, dy) = (i64::from(b.x) - ax, i64::from(b.y) - ay);
+    let shift = 32 - u32::from(z);
+    let cell = |p: WorldXY| {
+        let c = Node::at(z, p);
+        (i64::from(c.x), i64::from(c.y))
+    };
+    let (ax, ay) = (a.x as i64, i64::from(a.y));
+    let (dx, dy) = (b.x as i64 - ax, i64::from(b.y) - ay);
     let (sx, sy) = (dx.signum(), dy.signum());
-    let (mut cx, mut cy) = (ax >> shift, ay >> shift);
-    let end = (i64::from(b.x) >> shift, i64::from(b.y) >> shift);
+    let (mut cx, mut cy) = cell(a);
+    let end = cell(b);
     cells.push((cx as u32, cy as u32));
     while (cx, cy) != end {
         // Distance along each axis to the boundary where the cell changes: entering a higher
@@ -164,8 +163,9 @@ pub(crate) fn walk(a: WorldXY, b: WorldXY, shift: u32, cells: &mut Vec<(u32, u32
             _ if sx == sy => (true, true),
             _ => (sx > 0, sy > 0),
         };
-        cx += sx * i64::from(step_x);
-        cy += sy * i64::from(step_y);
+        // The world's east edge is no cell boundary: an axis never steps past its end cell.
+        cx += sx * i64::from(step_x && cx != end.0);
+        cy += sy * i64::from(step_y && cy != end.1);
         cells.push((cx as u32, cy as u32));
     }
 }

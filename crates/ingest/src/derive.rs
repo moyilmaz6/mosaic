@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use kiln_core::report::{Counters, Run};
 use kiln_core::{
-    BASE_LEVEL, ClassCode, DatasetId, FeatureRef, Frame, GRID_SHIFT, GeomKind, GersId, GridXY,
-    KeepZoom, Node, WorldXY,
+    BASE_LEVEL, ClassCode, DatasetId, FeatureRef, Frame, GRID_SHIFT, GeomKind, GersId, KeepZoom,
+    Node, WorldXY,
 };
 use kiln_settings::{AttrKind, SettingsError};
 use kiln_store::{
@@ -194,7 +194,7 @@ impl<'s> Derive<'s> {
                         Some(Value::Bool(v)) => f64::from(u8::from(v)),
                         _ => f64::NEG_INFINITY,
                     });
-                    let at = world(batch.xy[p.xy.start as usize]);
+                    let at = ORIGIN.to_world(batch.xy[p.xy.start as usize]);
                     found.push((
                         thinning.cell(at),
                         Candidate {
@@ -298,7 +298,10 @@ impl<'s> Derive<'s> {
                     _ => self.size_keep(self.store.feature(d.id, p.feature).part(p.part)),
                 };
                 let r = p.xy.start as usize..p.xy.end as usize;
-                let xy: Vec<WorldXY> = batch.xy[r.clone()].iter().map(|&v| world(v)).collect();
+                let xy: Vec<WorldXY> = batch.xy[r.clone()]
+                    .iter()
+                    .map(|&v| ORIGIN.to_world(v))
+                    .collect();
                 let (left, right) = (usize::from(p.left), usize::from(p.right));
                 let mut s = Strand {
                     ds: d.code,
@@ -498,7 +501,7 @@ impl<'s> Derive<'s> {
 
 // Groups of one part's strands in cell `c`, sorted by (filled, offset), into the part's runs in c.
 fn join(c: Node, group: &mut Vec<Strand>, out: &mut Vec<Strand>) {
-    let inside = |p: Option<WorldXY>| p.is_some_and(|p| holds(c, p));
+    let inside = |p: Option<WorldXY>| p.is_some_and(|p| Node::at(c.z, p) == c);
     let filled = group.split_off(group.partition_point(|s| !s.filled));
     // A segment crossing c with neither end in it is a piece of its own; its copies share one offset.
     let mut last = None;
@@ -676,15 +679,16 @@ fn keep_range<T>(v: &mut Vec<T>, r: Range<usize>) {
     }
 }
 
+// In grid steps: every position is a grid point, and x = 2^32 fits.
 fn put_xy(out: &mut Vec<u8>, p: WorldXY) {
-    out.extend_from_slice(&p.x.to_le_bytes());
-    out.extend_from_slice(&p.y.to_le_bytes());
+    out.extend_from_slice(&((p.x >> GRID_SHIFT) as u32).to_le_bytes());
+    out.extend_from_slice(&(p.y >> GRID_SHIFT).to_le_bytes());
 }
 
 fn get_xy(input: &mut &[u8]) -> std::io::Result<WorldXY> {
     Ok(WorldXY {
-        x: u32::from_le_bytes(take(input)?),
-        y: u32::from_le_bytes(take(input)?),
+        x: u64::from(u32::from_le_bytes(take(input)?)) << GRID_SHIFT,
+        y: u32::from_le_bytes(take(input)?) << GRID_SHIFT,
     })
 }
 
@@ -890,13 +894,7 @@ impl<'w> Thinning<'w> {
 
     // The Hilbert index of p's finest thinning cell.
     fn cell(&self, p: WorldXY) -> u64 {
-        let shift = 32 - u32::from(self.deep);
-        Node {
-            z: self.deep,
-            x: (u64::from(p.x) >> shift) as u32,
-            y: (u64::from(p.y) >> shift) as u32,
-        }
-        .hilbert()
+        Node::at(self.deep, p).hilbert()
     }
 
     // Candidates of one group arrive in Hilbert order of their finest cell.
@@ -1042,17 +1040,4 @@ fn cell_range(level: u8, h: u64, ds: DatasetId) -> CellRange {
 
 fn cell_count(level: u8) -> u64 {
     1 << (2 * u32::from(level))
-}
-
-fn world(p: GridXY) -> WorldXY {
-    WorldXY {
-        x: (p.x as u32) << GRID_SHIFT,
-        y: (p.y as u32) << GRID_SHIFT,
-    }
-}
-
-// Half-open, as the cut assigns points to cells.
-fn holds(c: Node, p: WorldXY) -> bool {
-    let shift = 32 - u32::from(c.z);
-    (u64::from(p.x) >> shift, u64::from(p.y) >> shift) == (u64::from(c.x), u64::from(c.y))
 }

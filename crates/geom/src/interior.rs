@@ -21,7 +21,7 @@ pub fn interior_nodes(polygon: &PolygonGeom, max_level: u8, out: &mut Vec<Node>)
     let mut touched = Vec::new();
     let mut cells = Vec::new();
     for (a, b) in segments() {
-        walk(a, b, shift, &mut cells);
+        walk(a, b, max_level, &mut cells);
         touched.extend(cells.iter().map(|&(x, y)| morton(x, y)));
     }
     touched.sort_unstable();

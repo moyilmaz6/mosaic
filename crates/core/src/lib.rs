@@ -18,5 +18,5 @@ pub use node::{BASE_LEVEL, ItemId, Node};
 pub use resources::Resources;
 pub use world::{
     Frame, GRID_SHIFT, GridRect, GridXY, WorldRect, WorldXY, grid_point, project, unproject,
-    world_per_px, wrap_x,
+    world_per_px,
 };

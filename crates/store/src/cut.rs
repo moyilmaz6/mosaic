@@ -167,13 +167,9 @@ fn world_rect(bbox: &Bbox) -> WorldRect {
     let top_left = project(bbox.min_lon, bbox.max_lat);
     let bottom_right = project(bbox.max_lon, bbox.min_lat);
     WorldRect {
-        min_x: top_left.x.into(),
+        min_x: top_left.x as i64,
         min_y: top_left.y.into(),
-        max_x: if bbox.max_lon >= 180.0 {
-            1 << 32
-        } else {
-            bottom_right.x.into()
-        },
+        max_x: bottom_right.x as i64,
         max_y: bottom_right.y.into(),
     }
 }

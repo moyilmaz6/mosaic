@@ -78,7 +78,7 @@ pub fn dp_keep(
 }
 
 fn dist2(a: WorldXY, b: WorldXY) -> u64 {
-    let dx = u64::from(a.x.abs_diff(b.x) >> GRID_SHIFT);
+    let dx = a.x.abs_diff(b.x) >> GRID_SHIFT;
     let dy = u64::from(a.y.abs_diff(b.y) >> GRID_SHIFT);
     dx * dx + dy * dy
 }
@@ -88,7 +88,7 @@ fn dist2(a: WorldXY, b: WorldXY) -> u64 {
 fn farthest(xy: &[WorldXY], seq: &[usize]) -> Option<(usize, f64)> {
     let grid = |i: usize| {
         (
-            i64::from(xy[i].x >> GRID_SHIFT),
+            (xy[i].x >> GRID_SHIFT) as i64,
             i64::from(xy[i].y >> GRID_SHIFT),
         )
     };

@@ -439,7 +439,8 @@ impl StoreWriter {
             sink.put(c.piece_vertex_start, c.vertices + u64::from(p.xy.start));
         }
         self.scratch_x.clear();
-        self.scratch_x.extend(xy.iter().map(|p| p.x >> GRID_SHIFT));
+        self.scratch_x
+            .extend(xy.iter().map(|p| (p.x >> GRID_SHIFT) as u32));
         sink.put_slice(c.vertex_x, &self.scratch_x);
         self.scratch_y.clear();
         self.scratch_y.extend(xy.iter().map(|p| p.y >> GRID_SHIFT));
