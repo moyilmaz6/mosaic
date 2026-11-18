@@ -39,11 +39,34 @@ counters! {
     DroppedDatasetDisabled => "dropped.dataset_disabled",
     DroppedOutsideExtent => "dropped.outside_extent",
     DroppedDegenerate => "dropped.degenerate",
+    DroppedDuplicateId => "dropped.duplicate_id",
+    ShardsWritten => "shards.written",
+    FeaturesWritten => "features.written",
+    PartsWritten => "parts.written",
+    PiecesWritten => "pieces.written",
+    CellsWritten => "cells.written",
+    VerticesWritten => "vertices.written",
+    InteriorsWritten => "interiors.written",
+    BytesFeatures => "store.bytes.features",
+    BytesParts => "store.bytes.parts",
+    BytesPieces => "store.bytes.pieces",
+    BytesVertices => "store.bytes.vertices",
+    BytesAttributes => "store.bytes.attributes",
+    BytesCells => "store.bytes.cells",
+    BytesInteriors => "store.bytes.interiors",
+    BytesOther => "store.bytes.other",
+    BytesKeeps => "store.bytes.keeps",
 }
 
 // One u64 per `Counter`, added per block; `Run::add_counts` reports them by name.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Counts(pub [u64; Counter::ALL.len()]);
+
+impl Default for Counts {
+    fn default() -> Counts {
+        Counts([0; Counter::ALL.len()])
+    }
+}
 
 impl Index<Counter> for Counts {
     type Output = u64;

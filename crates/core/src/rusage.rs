@@ -1,7 +1,7 @@
 #![allow(unsafe_code)] // the getrusage and sysconf calls
 
 // Process CPU time (user + system) in seconds and peak RSS in bytes, from getrusage(RUSAGE_SELF).
-pub(crate) fn usage() -> (f64, u64) {
+pub fn usage() -> (f64, u64) {
     let mut ru = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `ru` is a valid out pointer for one rusage, and RUSAGE_SELF is always valid.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, ru.as_mut_ptr()) } != 0 {
@@ -19,6 +19,19 @@ pub(crate) fn usage() -> (f64, u64) {
         secs(ru.ru_utime) + secs(ru.ru_stime),
         u64::try_from(ru.ru_maxrss).unwrap_or(0) * unit,
     )
+}
+
+// CPU time of the calling thread in seconds.
+pub fn thread_cpu_s() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid out pointer, and CLOCK_THREAD_CPUTIME_ID is supported here.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return 0.0;
+    }
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }
 
 // Installed RAM in bytes; 8 GiB when the system does not say.

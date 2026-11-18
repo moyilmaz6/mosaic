@@ -38,6 +38,8 @@ impl IngestSettings {
 #[serde(deny_unknown_fields)]
 pub struct StoreSettings {
     pub low_levels: u8,
+    // Compressed input bytes per store shard; a fixed setting, so store bytes never depend on resources.
+    pub shard_bytes: u64,
 }
 
 // Part of the map; copied into the store manifest.

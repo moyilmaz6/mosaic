@@ -6,7 +6,9 @@ use arrow_array::types::Int32Type;
 use arrow_array::{
     Array, ArrayRef, BinaryViewArray, DictionaryArray, RecordBatch, StringArray, StringViewArray,
 };
-use kiln_core::{BASE_LEVEL, Counter, GRID_SHIFT, GersId, KeepZoom, Node, Pos, WorldXY, unproject};
+use kiln_core::{
+    BASE_LEVEL, Counter, GRID_SHIFT, GersId, KeepZoom, Node, Pos, WorldXY, thread_cpu_s, unproject,
+};
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
 };
@@ -16,7 +18,7 @@ use rayon::prelude::*;
 use crate::chunk::{Chunk, FeatDesc, InteriorDesc, PartDesc, PieceDesc};
 use crate::plan::PlannedFile;
 use crate::wkb::Wkb;
-use crate::{IngestCtx, IngestError, Result, attrs};
+use crate::{Clock, IngestCtx, IngestError, Result, attrs};
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 // Metres per world unit at the equator.
@@ -26,13 +28,19 @@ const AREA_LOG_ERROR: f64 = 9.999_500_033_330_834e-5;
 // A z13 cell is 2^CELL_SHIFT steps wide.
 const CELL_SHIFT: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
 
-// The chunks of one file, one per row group in row-group order, mapped in parallel.
-pub(crate) fn map_file(ctx: &IngestCtx, file: &PlannedFile) -> Result<Vec<Chunk>> {
-    file.row_groups
-        .par_iter()
-        .enumerate()
-        .map_init(Scratch::default, |s, (k, &rg)| {
-            map_row_group(ctx, file, file.first_unit + k as u32, rg, s)
+// The chunks of row groups `rgs` of one file, in that order, mapped in parallel.
+pub(crate) fn map_row_groups(
+    ctx: &IngestCtx,
+    file: &PlannedFile,
+    rgs: &[usize],
+    clock: &Clock,
+) -> Result<Vec<Chunk>> {
+    rgs.par_iter()
+        .map_init(Scratch::default, |s, &rg| {
+            let cpu = thread_cpu_s();
+            let chunk = map_row_group(ctx, file, rg, s);
+            clock.mapped(thread_cpu_s() - cpu);
+            chunk
         })
         .collect()
 }
@@ -70,13 +78,7 @@ struct Polygon {
     hi: Pos,
 }
 
-fn map_row_group(
-    ctx: &IngestCtx,
-    file: &PlannedFile,
-    unit: u32,
-    rg: usize,
-    s: &mut Scratch,
-) -> Result<Chunk> {
+fn map_row_group(ctx: &IngestCtx, file: &PlannedFile, rg: usize, s: &mut Scratch) -> Result<Chunk> {
     let meta = &file.open.row_groups()[rg];
     let geometry_bytes = meta
         .columns()
@@ -88,7 +90,6 @@ fn map_row_group(
         file,
         chunk: Chunk::new(
             &file.dataset,
-            unit,
             meta.num_rows() as usize,
             geometry_bytes as usize / 16,
         ),

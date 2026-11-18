@@ -6,11 +6,9 @@ use kiln_settings::AttrKind;
 
 use crate::plan::MappedDataset;
 
-// One row group's output for one dataset, flat arrays written by copy and read by cast; a feature's handle is (unit, local).
+// One row group's output for one dataset in flat arrays; `local` is a feature's row in the row group.
 #[derive(Debug)]
 pub(crate) struct Chunk {
-    pub dataset: u8,
-    pub unit: u32,
     pub features: Vec<FeatDesc>,
     pub parts: Vec<PartDesc>,
     pub pieces: Vec<PieceDesc>,
@@ -148,7 +146,7 @@ impl ClassDict {
 }
 
 impl Chunk {
-    pub fn new(ds: &MappedDataset, unit: u32, rows: usize, vertices: usize) -> Chunk {
+    pub fn new(ds: &MappedDataset, rows: usize, vertices: usize) -> Chunk {
         let words = rows.div_ceil(64);
         let attrs = ds
             .attrs
@@ -177,8 +175,6 @@ impl Chunk {
             })
             .collect();
         Chunk {
-            dataset: ds.code,
-            unit,
             features: Vec::with_capacity(rows),
             parts: Vec::with_capacity(rows),
             pieces: Vec::with_capacity(rows),

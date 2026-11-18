@@ -21,6 +21,9 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     for (key, z) in &limits.earliest_zoom {
         zoom(&format!("limits.earliest_zoom.{key}"), *z)?;
     }
+    if settings.store.shard_bytes == 0 {
+        return Err("store.shard_bytes must be above 0".to_owned());
+    }
     if limits.thinning_ceiling <= settings.store.low_levels {
         return Err("limits.thinning_ceiling must be above store.low_levels".to_owned());
     }

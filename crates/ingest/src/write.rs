@@ -1,0 +1,787 @@
+use kiln_core::{Counter, Counts, KeepZoom, Pos};
+use kiln_settings::AttrKind;
+use kiln_store::{
+    AttrMut, AttrSize, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, KeepBuf, PartRow,
+    PieceRow, RANK_ROWS, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut, StoreBuilder,
+    section,
+};
+use rayon::prelude::*;
+
+use crate::chunk::{AttrValues, Chunk, ClassDict};
+use crate::plan::MappedDataset;
+use crate::{IngestError, Result, check};
+
+// Rows or pieces per parallel gather block.
+const BLOCK: usize = 16 * 1024;
+const DROPPED: u32 = u32::MAX;
+
+pub(crate) struct Written {
+    pub entry: Option<ShardEntry>,
+    pub counts: Counts,
+    // The order-independent checksum of what the chunks hold, when verifying.
+    pub check: u128,
+}
+
+// Sorts one shard's chunks once on small keys, gathers every section straight into the file buffer, then hashes and writes it.
+pub(crate) fn write_shard(
+    builder: &StoreBuilder,
+    ds: &MappedDataset,
+    name: &str,
+    chunks: &[Chunk],
+    verify: bool,
+) -> Result<Written> {
+    let mut counts = Counts::default();
+    let classes = Classes::new(chunks)?;
+    let features = FeatureOrder::new(chunks);
+    counts[Counter::DroppedDuplicateId] = features.dropped.len() as u64;
+    let check = if verify {
+        check::chunks(ds, chunks, &features.row_of, &features.base)
+    } else {
+        0
+    };
+    let n = features.order.len();
+    if n == 0 {
+        return Ok(Written {
+            entry: None,
+            counts,
+            check,
+        });
+    }
+    let (pieces, interiors, vertices) = piece_order(chunks, &features, &classes);
+    let (cells, runs) = cell_counts(&pieces);
+    let src = SrcCols::new(ds, chunks);
+    let attrs = (0..ds.attrs.len())
+        .map(|a| src.size(a, &features.dropped))
+        .collect::<Result<Vec<_>>>()?;
+    let sizes = ShardSizes {
+        features: n,
+        parts: features.first_part[n] as usize,
+        pieces: pieces.len(),
+        cells,
+        runs,
+        vertices,
+        interiors: interiors.len(),
+        classes: classes.entries.len(),
+        class_bytes: classes.bytes.len(),
+        attrs,
+    };
+    let mut shard = ShardBuf::new(&sizes);
+    let mut keep = KeepBuf::new(sizes.parts, sizes.pieces);
+    let (part_keep, piece_keep) = keep.slices();
+    let ShardMut {
+        features: feature_rows,
+        parts,
+        pieces: piece_rows,
+        bbox,
+        cell_keys,
+        cells: cell_rows,
+        runs: class_runs,
+        xy,
+        keep: vertex_keep,
+        interior_keys,
+        interiors: interior_rows,
+        classes: class_entries,
+        class_bytes,
+        attrs: attr_out,
+    } = shard.slices();
+    rayon::scope(|s| {
+        let (chunks, features, classes, src, pieces) = (chunks, &features, &classes, &src, &pieces);
+        s.spawn(move |_| {
+            gather_features(chunks, features, classes, feature_rows, parts, part_keep)
+        });
+        s.spawn(move |_| {
+            let mut out = PieceOut {
+                pieces: piece_rows,
+                bbox,
+                keep: piece_keep,
+                cell_keys,
+                cells: cell_rows,
+                runs: class_runs,
+            };
+            let starts = walk_pieces(chunks, features, pieces, &mut out);
+            copy_vertices(chunks, features, pieces, &starts, xy, vertex_keep);
+        });
+        s.spawn(move |_| {
+            for ((k, key), row) in interiors.iter().zip(interior_keys).zip(interior_rows) {
+                *key = k[0];
+                *row = InteriorRow {
+                    feature: (k[1] >> 32) as u32,
+                    part: k[1] as u32,
+                };
+            }
+            class_entries.copy_from_slice(&classes.entries);
+            class_bytes.copy_from_slice(&classes.bytes);
+        });
+        s.spawn(move |_| {
+            attr_out
+                .into_par_iter()
+                .enumerate()
+                .for_each(|(a, out)| src.gather(a, &features.order, out));
+        });
+    });
+    let entry = builder.write_shard(ds.id, name, &shard, &keep)?;
+    let bytes = |tags: &[u32]| shard.section_bytes(|t| tags.contains(&t));
+    let by_kind = [
+        (Counter::BytesFeatures, bytes(&[section::FEATURES])),
+        (Counter::BytesParts, bytes(&[section::PARTS])),
+        (
+            Counter::BytesPieces,
+            bytes(&[section::PIECES, section::BBOX]),
+        ),
+        (Counter::BytesVertices, bytes(&[section::XY, section::KEEP])),
+        (
+            Counter::BytesAttributes,
+            shard.section_bytes(|t| t >= section::attr(0, 0)),
+        ),
+        (
+            Counter::BytesCells,
+            bytes(&[section::CELL_KEYS, section::CELLS, section::RUNS]),
+        ),
+        (
+            Counter::BytesInteriors,
+            bytes(&[section::INTERIOR_KEYS, section::INTERIORS]),
+        ),
+    ];
+    let mut kinds = 0;
+    for (c, b) in by_kind {
+        counts[c] = b;
+        kinds += b;
+    }
+    counts[Counter::BytesOther] = entry.bytes - kinds;
+    counts[Counter::BytesKeeps] = entry.keep_bytes;
+    counts[Counter::ShardsWritten] = 1;
+    counts[Counter::FeaturesWritten] = entry.features;
+    counts[Counter::PartsWritten] = entry.parts;
+    counts[Counter::PiecesWritten] = entry.pieces;
+    counts[Counter::CellsWritten] = entry.cells;
+    counts[Counter::VerticesWritten] = entry.vertices;
+    counts[Counter::InteriorsWritten] = entry.interiors;
+    Ok(Written {
+        entry: Some(entry),
+        counts,
+        check,
+    })
+}
+
+// Splits `s` into consecutive slices of the given lengths.
+fn split_mut<T>(mut s: &mut [T], lens: impl Iterator<Item = usize>) -> Vec<&mut [T]> {
+    lens.map(|n| {
+        let (a, b) = std::mem::take(&mut s).split_at_mut(n);
+        s = b;
+        a
+    })
+    .collect()
+}
+
+// The shard's class dictionary: the sorted union of the chunks' keys, so codes order as their strings do.
+pub(crate) struct Classes {
+    // Shard code by `base[chunk] + chunk code`.
+    pub map: Vec<u16>,
+    pub base: Vec<u32>,
+    entries: Vec<ClassEntry>,
+    bytes: Vec<u8>,
+}
+
+pub(crate) fn class_keys(d: &ClassDict) -> impl Iterator<Item = [Option<&[u8]>; 2]> {
+    let mut at = 0;
+    d.lens.iter().map(move |lens| {
+        lens.map(|len| {
+            (len != ClassDict::NONE).then(|| {
+                let b = &d.bytes[at..at + len as usize];
+                at += len as usize;
+                b
+            })
+        })
+    })
+}
+
+impl Classes {
+    fn new(chunks: &[Chunk]) -> Result<Classes> {
+        let mut base = Vec::with_capacity(chunks.len());
+        let mut keys = Vec::new();
+        for c in chunks {
+            base.push(keys.len() as u32);
+            keys.extend(class_keys(&c.classes));
+        }
+        let mut sorted: Vec<u32> = (0..keys.len() as u32).collect();
+        sorted.sort_unstable_by_key(|&k| keys[k as usize]);
+        let mut map = vec![0u16; keys.len()];
+        let (mut entries, mut bytes) = (Vec::new(), Vec::new());
+        let mut last = None;
+        for k in sorted {
+            let key = keys[k as usize];
+            if last != Some(key) {
+                let mut put = |v: Option<&[u8]>| {
+                    v.map_or([0, ClassEntry::NONE], |b| {
+                        bytes.extend_from_slice(b);
+                        [(bytes.len() - b.len()) as u32, b.len() as u32]
+                    })
+                };
+                let subtype = put(key[0]);
+                entries.push(ClassEntry {
+                    subtype,
+                    class: put(key[1]),
+                });
+                last = Some(key);
+            }
+            map[k as usize] = u16::try_from(entries.len() - 1)
+                .map_err(|_| IngestError::Source("more than 65536 classes in a shard".into()))?;
+        }
+        Ok(Classes {
+            map,
+            base,
+            entries,
+            bytes,
+        })
+    }
+
+    #[inline]
+    pub fn code(&self, chunk: usize, local: u16) -> u16 {
+        self.map[self.base[chunk] as usize + usize::from(local)]
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct FeatKey {
+    tiebreak: u64,
+    id_hi: u64,
+    id_lo: u64,
+    // chunk << 32 | index: source order.
+    src: u64,
+}
+
+// Features in (tiebreak, id) order; of rows equal in both the first in source order stays.
+struct FeatureOrder {
+    // [chunk, index] per row.
+    order: Vec<[u32; 2]>,
+    // Row by `base[chunk] + index`, DROPPED for a copy.
+    row_of: Vec<u32>,
+    base: Vec<u32>,
+    // n + 1 entries.
+    first_part: Vec<u32>,
+    dropped: Vec<[u32; 2]>,
+}
+
+impl FeatureOrder {
+    fn new(chunks: &[Chunk]) -> FeatureOrder {
+        let mut base = Vec::with_capacity(chunks.len());
+        let mut n = 0u32;
+        for c in chunks {
+            base.push(n);
+            n += c.features.len() as u32;
+        }
+        let mut keys = vec![FeatKey::default(); n as usize];
+        split_mut(&mut keys, chunks.iter().map(|c| c.features.len()))
+            .into_par_iter()
+            .zip(chunks)
+            .enumerate()
+            .for_each(|(ci, (out, c))| {
+                for ((i, f), k) in (0u64..).zip(&c.features).zip(out) {
+                    *k = FeatKey {
+                        tiebreak: f.tiebreak,
+                        id_hi: f.id[1],
+                        id_lo: f.id[0],
+                        src: (ci as u64) << 32 | i,
+                    };
+                }
+            });
+        keys.par_sort_unstable();
+        let mut order = Vec::with_capacity(keys.len());
+        let mut row_of = vec![DROPPED; keys.len()];
+        let mut first_part = Vec::with_capacity(keys.len() + 1);
+        let mut dropped = Vec::new();
+        let mut parts = 0u32;
+        let mut last = None;
+        for k in &keys {
+            let src = [(k.src >> 32) as u32, k.src as u32];
+            let same = Some((k.tiebreak, k.id_hi, k.id_lo));
+            if last == same {
+                dropped.push(src);
+                continue;
+            }
+            last = same;
+            row_of[(base[src[0] as usize] + src[1]) as usize] = order.len() as u32;
+            order.push(src);
+            first_part.push(parts);
+            parts += chunks[src[0] as usize].features[src[1] as usize].parts;
+        }
+        first_part.push(parts);
+        FeatureOrder {
+            order,
+            row_of,
+            base,
+            first_part,
+            dropped,
+        }
+    }
+}
+
+// [cell << 16 | class, row << 32 | part, offset << 32 | chunk piece index]; the row gives the chunk.
+type PieceKey = [u64; 3];
+// [key, row << 32 | part].
+type InteriorKey = [u64; 2];
+
+// Sorted piece and interior keys of the kept features, and the vertex count of their pieces.
+fn piece_order(
+    chunks: &[Chunk],
+    f: &FeatureOrder,
+    classes: &Classes,
+) -> (Vec<PieceKey>, Vec<InteriorKey>, usize) {
+    let mut pieces = vec![[0u64; 3]; chunks.iter().map(|c| c.pieces.len()).sum()];
+    let mut interiors = vec![[0u64; 2]; chunks.iter().map(|c| c.interiors.len()).sum()];
+    let piece_slices = split_mut(&mut pieces, chunks.iter().map(|c| c.pieces.len()));
+    let interior_slices = split_mut(&mut interiors, chunks.iter().map(|c| c.interiors.len()));
+    let tallies: Vec<[usize; 3]> = piece_slices
+        .into_par_iter()
+        .zip(interior_slices)
+        .zip(chunks)
+        .enumerate()
+        .map(|(ci, ((out, int_out), c))| {
+            let rows = &f.row_of[f.base[ci] as usize..][..c.features.len()];
+            let (mut at, mut vertices, mut dropped) = (0, 0, 0);
+            for ((j, p), k) in (0u64..).zip(&c.pieces).zip(out) {
+                while c.features[at].local != p.local {
+                    at += 1;
+                }
+                let row = rows[at];
+                if row == DROPPED {
+                    *k = [u64::MAX; 3];
+                    dropped += 1;
+                    continue;
+                }
+                *k = [
+                    u64::from(p.cell) << 16 | u64::from(classes.code(ci, p.class)),
+                    u64::from(row) << 32 | u64::from(p.part),
+                    u64::from(p.offset) << 32 | j,
+                ];
+                vertices += p.count as usize;
+            }
+            let (mut at, mut int_dropped) = (0, 0);
+            for (d, k) in c.interiors.iter().zip(int_out) {
+                while c.features[at].local != d.local {
+                    at += 1;
+                }
+                let row = rows[at];
+                *k = if row == DROPPED {
+                    int_dropped += 1;
+                    [u64::MAX; 2]
+                } else {
+                    [d.key, u64::from(row) << 32 | u64::from(d.part)]
+                };
+            }
+            [vertices, dropped, int_dropped]
+        })
+        .collect();
+    let [vertices, dropped, int_dropped] = tallies
+        .iter()
+        .fold([0; 3], |a, t| [a[0] + t[0], a[1] + t[1], a[2] + t[2]]);
+    rayon::join(
+        || pieces.par_sort_unstable(),
+        || interiors.par_sort_unstable(),
+    );
+    pieces.truncate(pieces.len() - dropped);
+    interiors.truncate(interiors.len() - int_dropped);
+    (pieces, interiors, vertices)
+}
+
+// (cells, class runs) of sorted piece keys.
+fn cell_counts(pieces: &[PieceKey]) -> (usize, usize) {
+    let (mut cells, mut runs) = (0, 0);
+    let mut last = None;
+    for k in pieces {
+        match last {
+            Some(h) if h == k[0] => {}
+            Some(h) if h >> 16 == k[0] >> 16 => runs += 1,
+            _ => (cells, runs) = (cells + 1, runs + 1),
+        }
+        last = Some(k[0]);
+    }
+    (cells, runs)
+}
+
+fn gather_features(
+    chunks: &[Chunk],
+    f: &FeatureOrder,
+    classes: &Classes,
+    rows: &mut [FeatureRow],
+    parts: &mut [PartRow],
+    keep: &mut [KeepZoom],
+) {
+    let n = f.order.len();
+    let (rows, closing) = rows.split_at_mut(n);
+    closing[0] = FeatureRow {
+        id: [0; 2],
+        tiebreak: 0,
+        fact: 0.0,
+        first_part: f.first_part[n],
+        class: 0,
+        _0: 0,
+    };
+    let starts: Vec<usize> = (0..n).step_by(BLOCK).chain([n]).collect();
+    let part_lens = starts
+        .windows(2)
+        .map(|w| (f.first_part[w[1]] - f.first_part[w[0]]) as usize);
+    let row_blocks = rows.par_chunks_mut(BLOCK);
+    let part_blocks = split_mut(parts, part_lens.clone());
+    let keep_blocks = split_mut(keep, part_lens);
+    row_blocks
+        .zip(part_blocks)
+        .zip(keep_blocks)
+        .zip(f.order.par_chunks(BLOCK))
+        .zip(f.first_part.par_chunks(BLOCK))
+        .for_each(|((((rows, parts), keep), order), first_part)| {
+            let mut out = parts.iter_mut().zip(keep);
+            for ((row, &[c, i]), &first) in rows.iter_mut().zip(order).zip(first_part) {
+                let chunk = &chunks[c as usize];
+                let d = &chunk.features[i as usize];
+                *row = FeatureRow {
+                    id: d.id,
+                    tiebreak: d.tiebreak,
+                    fact: d.fact,
+                    first_part: first,
+                    class: classes.code(c as usize, d.class),
+                    _0: 0,
+                };
+                for p in &chunk.parts[d.part as usize..(d.part + d.parts) as usize] {
+                    let (part, k) = out.next().expect("parts sized by first_part");
+                    *part = PartRow {
+                        size: p.size,
+                        polygon: p.polygon,
+                        role: p.role,
+                        _0: [0; 3],
+                    };
+                    *k = p.keep;
+                }
+            }
+        });
+}
+
+struct PieceOut<'a> {
+    pieces: &'a mut [PieceRow],
+    bbox: &'a mut [[i16; 4]],
+    keep: &'a mut [KeepZoom],
+    cell_keys: &'a mut [u64],
+    cells: &'a mut [CellRow],
+    runs: &'a mut [ClassRun],
+}
+
+// Piece rows, bbox, piece keep, cells and class runs in one pass; returns the first vertex of every BLOCK pieces.
+fn walk_pieces(
+    chunks: &[Chunk],
+    f: &FeatureOrder,
+    keys: &[PieceKey],
+    out: &mut PieceOut,
+) -> Vec<u64> {
+    let mut starts = Vec::with_capacity(keys.len().div_ceil(BLOCK) + 1);
+    let (mut cell, mut run) = (0usize, 0usize);
+    let (mut v, mut cell_start, mut cell_v) = (0u64, 0usize, 0u64);
+    let mut last = None;
+    for (j, k) in keys.iter().enumerate() {
+        if j % BLOCK == 0 {
+            starts.push(v);
+        }
+        let (row, part) = ((k[1] >> 32) as u32, k[1] as u32);
+        let [c, i] = f.order[row as usize];
+        let chunk = &chunks[c as usize];
+        let p = &chunk.pieces[k[2] as u32 as usize];
+        let new_cell = last.is_none_or(|h: u64| h >> 16 != k[0] >> 16);
+        if new_cell {
+            out.cell_keys[cell] = k[0] >> 16;
+            out.cells[cell] = CellRow {
+                piece: j as u64,
+                vertex: v,
+                run: run as u32,
+                _0: 0,
+            };
+            (cell, cell_start, cell_v) = (cell + 1, j, v);
+        }
+        if new_cell || last != Some(k[0]) {
+            out.runs[run] = ClassRun {
+                class: k[0] as u16,
+                _0: 0,
+                end: 0,
+            };
+            run += 1;
+        }
+        last = Some(k[0]);
+        out.runs[run - 1].end = (j + 1 - cell_start) as u32;
+        out.pieces[j] = PieceRow {
+            feature: row,
+            part,
+            offset: p.offset,
+            vertex: (v - cell_v) as u32,
+            left: p.left,
+            right: p.right,
+            flags: p.flags as u8,
+            _0: [0; 3],
+        };
+        out.bbox[j] = p.bbox;
+        let first = chunk.features[i as usize].part as usize;
+        let own = &chunk.parts[first + part as usize];
+        out.keep[j] = own.keep.max(chunk.parts[first + own.polygon as usize].keep);
+        v += u64::from(p.count);
+    }
+    out.cells[cell] = CellRow {
+        piece: keys.len() as u64,
+        vertex: v,
+        run: run as u32,
+        _0: 0,
+    };
+    starts.push(v);
+    starts
+}
+
+fn copy_vertices(
+    chunks: &[Chunk],
+    f: &FeatureOrder,
+    keys: &[PieceKey],
+    starts: &[u64],
+    xy: &mut [Pos],
+    keep: &mut [KeepZoom],
+) {
+    let lens = starts.windows(2).map(|w| (w[1] - w[0]) as usize);
+    let xy_blocks = split_mut(xy, lens.clone());
+    let keep_blocks = split_mut(keep, lens);
+    keys.par_chunks(BLOCK)
+        .zip(xy_blocks)
+        .zip(keep_blocks)
+        .for_each(|((keys, mut xy), mut keep)| {
+            for k in keys {
+                let c = f.order[(k[1] >> 32) as usize][0] as usize;
+                let chunk = &chunks[c];
+                let p = &chunk.pieces[k[2] as u32 as usize];
+                let src = p.vertex as usize..(p.vertex + p.count) as usize;
+                let (x, rest) = std::mem::take(&mut xy).split_at_mut(p.count as usize);
+                x.copy_from_slice(&chunk.xy[src.clone()]);
+                xy = rest;
+                let (kp, rest) = std::mem::take(&mut keep).split_at_mut(p.count as usize);
+                kp.copy_from_slice(&chunk.keep[src]);
+                keep = rest;
+            }
+        });
+}
+
+// One chunk's attribute column with the prefix tables a random read needs.
+struct SrcCol<'a> {
+    valid: &'a [u64],
+    // Set bits before each word.
+    rank: Vec<u32>,
+    values: SrcValues<'a>,
+}
+
+enum SrcValues<'a> {
+    Bool(&'a [u64]),
+    Int(&'a [i64]),
+    Float(&'a [f64]),
+    // offsets: values + 1 into bytes.
+    Str(Vec<u32>, &'a [u8]),
+    // lists: values + 1 into items; offsets: items + 1 into bytes.
+    List(Vec<u32>, Vec<u32>, &'a [u8]),
+}
+
+fn prefix(lens: impl Iterator<Item = u32>) -> Vec<u32> {
+    let mut at = 0;
+    std::iter::once(0)
+        .chain(lens.map(|n| {
+            at += n;
+            at
+        }))
+        .collect()
+}
+
+impl SrcCol<'_> {
+    #[inline]
+    fn slot(&self, i: u32) -> Option<usize> {
+        let (w, bit) = ((i >> 6) as usize, i & 63);
+        let word = self.valid[w];
+        (word >> bit & 1 != 0)
+            .then(|| (self.rank[w] + (word & ((1 << bit) - 1)).count_ones()) as usize)
+    }
+}
+
+// Every chunk's columns, by `attr * chunks + chunk`.
+struct SrcCols<'a> {
+    cols: Vec<SrcCol<'a>>,
+    kinds: Vec<AttrKind>,
+    chunks: usize,
+}
+
+impl<'a> SrcCols<'a> {
+    fn new(ds: &MappedDataset, chunks: &'a [Chunk]) -> SrcCols<'a> {
+        let m = chunks.len();
+        let cols = (0..ds.attrs.len() * m)
+            .into_par_iter()
+            .map(|j| {
+                let (a, c) = (j / m, j % m);
+                let col = &chunks[c].attrs[a];
+                let rank = prefix(col.valid.iter().map(|w| w.count_ones()));
+                let values = match &col.values {
+                    AttrValues::Bool(b) => SrcValues::Bool(b),
+                    AttrValues::Int(v) => SrcValues::Int(v),
+                    AttrValues::Float(v) => SrcValues::Float(v),
+                    AttrValues::Str { lens, bytes } => {
+                        SrcValues::Str(prefix(lens.iter().copied()), bytes)
+                    }
+                    AttrValues::List {
+                        counts,
+                        lens,
+                        bytes,
+                    } => {
+                        let per = if ds.attrs[a].kind == AttrKind::StringMap {
+                            2
+                        } else {
+                            1
+                        };
+                        SrcValues::List(
+                            prefix(counts.iter().map(|n| n * per)),
+                            prefix(lens.iter().copied()),
+                            bytes,
+                        )
+                    }
+                };
+                SrcCol {
+                    valid: &col.valid,
+                    rank,
+                    values,
+                }
+            })
+            .collect();
+        SrcCols {
+            cols,
+            kinds: ds.attrs.iter().map(|a| a.kind).collect(),
+            chunks: m,
+        }
+    }
+
+    fn col(&self, a: usize) -> &[SrcCol<'a>] {
+        &self.cols[a * self.chunks..(a + 1) * self.chunks]
+    }
+
+    // The column's stored size: the chunks' values less those of dropped copies.
+    fn size(&self, a: usize, dropped: &[[u32; 2]]) -> Result<AttrSize> {
+        let (mut values, mut items, mut bytes) = (0usize, 0usize, 0usize);
+        for s in self.col(a) {
+            let n = s.rank.last().copied().unwrap_or(0) as usize;
+            values += n;
+            match &s.values {
+                SrcValues::Str(off, _) => bytes += off[n] as usize,
+                SrcValues::List(lists, off, _) => {
+                    items += lists[n] as usize;
+                    bytes += off[lists[n] as usize] as usize;
+                }
+                _ => {}
+            }
+        }
+        for &[c, i] in dropped {
+            let s = &self.col(a)[c as usize];
+            let Some(k) = s.slot(i) else {
+                continue;
+            };
+            values -= 1;
+            match &s.values {
+                SrcValues::Str(off, _) => bytes -= (off[k + 1] - off[k]) as usize,
+                SrcValues::List(lists, off, _) => {
+                    let (first, last) = (lists[k] as usize, lists[k + 1] as usize);
+                    items -= last - first;
+                    bytes -= (off[last] - off[first]) as usize;
+                }
+                _ => {}
+            }
+        }
+        if bytes > u32::MAX as usize || items > u32::MAX as usize {
+            return Err(IngestError::Source(
+                "an attribute column of a shard holds more than 4 GiB".into(),
+            ));
+        }
+        Ok(match self.kinds[a] {
+            AttrKind::Bool => AttrSize::Bool { values },
+            AttrKind::Int => AttrSize::Int { values },
+            AttrKind::Float => AttrSize::Float { values },
+            AttrKind::String => AttrSize::Str { values, bytes },
+            _ => AttrSize::List {
+                values,
+                items,
+                bytes,
+            },
+        })
+    }
+
+    fn gather(&self, a: usize, order: &[[u32; 2]], out: AttrMut) {
+        let src = self.col(a);
+        match out {
+            AttrMut::Null => {}
+            AttrMut::Bool(sparse, bits) => each(order, src, sparse, |s, k, j| {
+                let SrcValues::Bool(b) = s.values else {
+                    unreachable!()
+                };
+                bits[j >> 6] |= (b[k >> 6] >> (k & 63) & 1) << (j & 63);
+            }),
+            AttrMut::Int(sparse, out) => each(order, src, sparse, |s, k, j| {
+                let SrcValues::Int(v) = s.values else {
+                    unreachable!()
+                };
+                out[j] = v[k];
+            }),
+            AttrMut::Float(sparse, out) => each(order, src, sparse, |s, k, j| {
+                let SrcValues::Float(v) = s.values else {
+                    unreachable!()
+                };
+                out[j] = v[k];
+            }),
+            AttrMut::Str(sparse, offsets, bytes) => {
+                let mut at = 0usize;
+                offsets[0] = 0;
+                each(order, src, sparse, |s, k, j| {
+                    let SrcValues::Str(off, b) = &s.values else {
+                        unreachable!()
+                    };
+                    let v = &b[off[k] as usize..off[k + 1] as usize];
+                    bytes[at..at + v.len()].copy_from_slice(v);
+                    at += v.len();
+                    offsets[j + 1] = at as u32;
+                });
+            }
+            AttrMut::List(sparse, lists, offsets, bytes) => {
+                let (mut item, mut at) = (0usize, 0usize);
+                lists[0] = 0;
+                offsets[0] = 0;
+                each(order, src, sparse, |s, k, j| {
+                    let SrcValues::List(l, off, b) = &s.values else {
+                        unreachable!()
+                    };
+                    let (first, last) = (l[k] as usize, l[k + 1] as usize);
+                    let v = &b[off[first] as usize..off[last] as usize];
+                    bytes[at..at + v.len()].copy_from_slice(v);
+                    for o in &off[first + 1..=last] {
+                        item += 1;
+                        offsets[item] = (at as u32) + o - off[first];
+                    }
+                    at += v.len();
+                    lists[j + 1] = item as u32;
+                });
+            }
+        }
+    }
+}
+
+// Valid bits and ranks of the rows in `order`; `put(src, value, slot)` copies each non-null value.
+#[inline]
+fn each(
+    order: &[[u32; 2]],
+    src: &[SrcCol],
+    out: SparseMut,
+    mut put: impl FnMut(&SrcCol, usize, usize),
+) {
+    let mut j = 0usize;
+    for (r, &[c, i]) in order.iter().enumerate() {
+        if r % RANK_ROWS as usize == 0 {
+            out.rank[r / RANK_ROWS as usize] = j as u32;
+        }
+        let s = &src[c as usize];
+        if let Some(k) = s.slot(i) {
+            out.valid[r >> 6] |= 1 << (r & 63);
+            put(s, k, j);
+            j += 1;
+        }
+    }
+}

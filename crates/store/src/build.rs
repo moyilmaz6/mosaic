@@ -1,0 +1,438 @@
+use std::path::{Path, PathBuf};
+
+use bytemuck::Pod;
+use kiln_core::{BASE_LEVEL, DatasetId, KeepZoom, Node, Pos};
+
+use crate::format::{
+    CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
+    RANK_ROWS, SHARD_MAGIC, Section, VERSION, tag,
+};
+use crate::manifest::{self, Manifest, ShardEntry};
+use crate::{Result, StoreError, io_err};
+
+// Element counts of a shard's sections; `features` excludes the closing row.
+#[derive(Clone, Debug, Default)]
+pub struct ShardSizes {
+    pub features: usize,
+    pub parts: usize,
+    pub pieces: usize,
+    pub cells: usize,
+    pub runs: usize,
+    pub vertices: usize,
+    pub interiors: usize,
+    pub classes: usize,
+    pub class_bytes: usize,
+    pub attrs: Vec<AttrSize>,
+}
+
+// values: non-null rows. A column with no value has no section. List items of a map are its keys and values.
+#[derive(Clone, Copy, Debug)]
+pub enum AttrSize {
+    Bool {
+        values: usize,
+    },
+    Int {
+        values: usize,
+    },
+    Float {
+        values: usize,
+    },
+    Str {
+        values: usize,
+        bytes: usize,
+    },
+    List {
+        values: usize,
+        items: usize,
+        bytes: usize,
+    },
+}
+
+impl AttrSize {
+    fn values(self) -> usize {
+        match self {
+            AttrSize::Bool { values }
+            | AttrSize::Int { values }
+            | AttrSize::Float { values }
+            | AttrSize::Str { values, .. }
+            | AttrSize::List { values, .. } => values,
+        }
+    }
+}
+
+// One shard file in memory: header, section table and zeroed sections, filled through `ShardBuf::slices`.
+pub struct ShardBuf {
+    words: Vec<u64>,
+    sections: Vec<Section>,
+    attrs: Vec<AttrSize>,
+}
+
+pub struct ShardMut<'a> {
+    // features + 1 rows.
+    pub features: &'a mut [FeatureRow],
+    pub parts: &'a mut [PartRow],
+    pub pieces: &'a mut [PieceRow],
+    pub bbox: &'a mut [[i16; 4]],
+    pub cell_keys: &'a mut [u64],
+    // cells + 1 rows.
+    pub cells: &'a mut [CellRow],
+    pub runs: &'a mut [ClassRun],
+    pub xy: &'a mut [Pos],
+    pub keep: &'a mut [KeepZoom],
+    pub interior_keys: &'a mut [u64],
+    pub interiors: &'a mut [InteriorRow],
+    pub classes: &'a mut [ClassEntry],
+    pub class_bytes: &'a mut [u8],
+    pub attrs: Vec<AttrMut<'a>>,
+}
+
+// valid: one bit per row; rank: non-null rows before each block of `RANK_ROWS` rows.
+pub struct SparseMut<'a> {
+    pub valid: &'a mut [u64],
+    pub rank: &'a mut [u32],
+}
+
+// Str offsets and List lists/items hold values + 1 and items + 1 offsets.
+pub enum AttrMut<'a> {
+    Null,
+    Bool(SparseMut<'a>, &'a mut [u64]),
+    Int(SparseMut<'a>, &'a mut [i64]),
+    Float(SparseMut<'a>, &'a mut [f64]),
+    Str(SparseMut<'a>, &'a mut [u32], &'a mut [u8]),
+    List(SparseMut<'a>, &'a mut [u32], &'a mut [u32], &'a mut [u8]),
+}
+
+struct Layout {
+    sections: Vec<Section>,
+}
+
+impl Layout {
+    fn push<T>(&mut self, tag: u32, n: usize) {
+        self.sections.push(Section {
+            tag,
+            _0: 0,
+            offset: 0,
+            len: (n * size_of::<T>()) as u64,
+        });
+    }
+
+    // Places the sections after the header and table, 8-byte aligned; returns the words of the file.
+    fn place(&mut self) -> usize {
+        let mut at = (size_of::<Header>() + self.sections.len() * size_of::<Section>()) as u64;
+        for s in &mut self.sections {
+            s.offset = at;
+            at = (at + s.len).next_multiple_of(8);
+        }
+        (at / 8) as usize
+    }
+
+    fn into_file(mut self, magic: [u8; 8], counts: [u64; 6]) -> (Vec<u64>, Vec<Section>) {
+        let mut words = vec![0u64; self.place()];
+        let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
+        let (head, rest) = bytes.split_at_mut(size_of::<Header>());
+        head.copy_from_slice(bytemuck::bytes_of(&Header {
+            magic,
+            version: VERSION,
+            sections: self.sections.len() as u32,
+            counts,
+        }));
+        let table = &mut rest[..self.sections.len() * size_of::<Section>()];
+        table.copy_from_slice(bytemuck::cast_slice(&self.sections));
+        (words, self.sections)
+    }
+}
+
+// Hands out the sections of a file as disjoint typed slices, in table order.
+struct Cutter<'a> {
+    rest: &'a mut [u8],
+    at: u64,
+    sections: std::slice::Iter<'a, Section>,
+}
+
+impl<'a> Cutter<'a> {
+    fn take<T: Pod>(&mut self) -> &'a mut [T] {
+        let s = self.sections.next().expect("a section per take");
+        let rest = std::mem::take(&mut self.rest);
+        let (_, rest) = rest.split_at_mut((s.offset - self.at) as usize);
+        let (out, rest) = rest.split_at_mut(s.len as usize);
+        self.rest = rest;
+        self.at = s.offset + s.len;
+        bytemuck::cast_slice_mut(out)
+    }
+}
+
+fn sparse_words(rows: usize) -> (usize, usize) {
+    (rows.div_ceil(64), rows.div_ceil(RANK_ROWS as usize))
+}
+
+impl ShardBuf {
+    pub fn new(sizes: &ShardSizes) -> ShardBuf {
+        let mut l = Layout {
+            sections: Vec::new(),
+        };
+        l.push::<FeatureRow>(tag::FEATURES, sizes.features + 1);
+        l.push::<PartRow>(tag::PARTS, sizes.parts);
+        l.push::<PieceRow>(tag::PIECES, sizes.pieces);
+        l.push::<[i16; 4]>(tag::BBOX, sizes.pieces);
+        l.push::<u64>(tag::CELL_KEYS, sizes.cells);
+        l.push::<CellRow>(tag::CELLS, sizes.cells + 1);
+        l.push::<ClassRun>(tag::RUNS, sizes.runs);
+        l.push::<Pos>(tag::XY, sizes.vertices);
+        l.push::<KeepZoom>(tag::KEEP, sizes.vertices);
+        l.push::<u64>(tag::INTERIOR_KEYS, sizes.interiors);
+        l.push::<InteriorRow>(tag::INTERIORS, sizes.interiors);
+        l.push::<ClassEntry>(tag::CLASSES, sizes.classes);
+        l.push::<u8>(tag::CLASS_BYTES, sizes.class_bytes);
+        let (words, ranks) = sparse_words(sizes.features);
+        for (a, size) in (0u32..).zip(&sizes.attrs) {
+            if size.values() == 0 {
+                continue;
+            }
+            l.push::<u64>(tag::attr(a, tag::VALID), words);
+            l.push::<u32>(tag::attr(a, tag::RANK), ranks);
+            match *size {
+                AttrSize::Bool { values } => {
+                    l.push::<u64>(tag::attr(a, tag::VALUES), values.div_ceil(64))
+                }
+                AttrSize::Int { values } => l.push::<i64>(tag::attr(a, tag::VALUES), values),
+                AttrSize::Float { values } => l.push::<f64>(tag::attr(a, tag::VALUES), values),
+                AttrSize::Str { values, bytes } => {
+                    l.push::<u32>(tag::attr(a, tag::VALUES), values + 1);
+                    l.push::<u8>(tag::attr(a, tag::BYTES), bytes);
+                }
+                AttrSize::List {
+                    values,
+                    items,
+                    bytes,
+                } => {
+                    l.push::<u32>(tag::attr(a, tag::VALUES), values + 1);
+                    l.push::<u32>(tag::attr(a, tag::ITEMS), items + 1);
+                    l.push::<u8>(tag::attr(a, tag::BYTES), bytes);
+                }
+            }
+        }
+        let counts = [
+            sizes.features,
+            sizes.parts,
+            sizes.pieces,
+            sizes.cells,
+            sizes.vertices,
+            sizes.interiors,
+        ]
+        .map(|n| n as u64);
+        let (words, sections) = l.into_file(SHARD_MAGIC, counts);
+        ShardBuf {
+            words,
+            sections,
+            attrs: sizes.attrs.clone(),
+        }
+    }
+
+    pub fn slices(&mut self) -> ShardMut<'_> {
+        let mut c = Cutter {
+            rest: bytemuck::cast_slice_mut(&mut self.words),
+            at: 0,
+            sections: self.sections.iter(),
+        };
+        let mut s = ShardMut {
+            features: c.take(),
+            parts: c.take(),
+            pieces: c.take(),
+            bbox: c.take(),
+            cell_keys: c.take(),
+            cells: c.take(),
+            runs: c.take(),
+            xy: c.take(),
+            keep: c.take(),
+            interior_keys: c.take(),
+            interiors: c.take(),
+            classes: c.take(),
+            class_bytes: c.take(),
+            attrs: Vec::with_capacity(self.attrs.len()),
+        };
+        for size in &self.attrs {
+            if size.values() == 0 {
+                s.attrs.push(AttrMut::Null);
+                continue;
+            }
+            let sparse = SparseMut {
+                valid: c.take(),
+                rank: c.take(),
+            };
+            s.attrs.push(match size {
+                AttrSize::Bool { .. } => AttrMut::Bool(sparse, c.take()),
+                AttrSize::Int { .. } => AttrMut::Int(sparse, c.take()),
+                AttrSize::Float { .. } => AttrMut::Float(sparse, c.take()),
+                AttrSize::Str { .. } => AttrMut::Str(sparse, c.take(), c.take()),
+                AttrSize::List { .. } => AttrMut::List(sparse, c.take(), c.take(), c.take()),
+            });
+        }
+        s
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.words)
+    }
+
+    // Bytes of the sections with these tags, padding included.
+    pub fn section_bytes(&self, tags: impl Fn(u32) -> bool) -> u64 {
+        self.sections
+            .iter()
+            .filter(|s| tags(s.tag))
+            .map(|s| s.len.next_multiple_of(8))
+            .sum()
+    }
+
+    fn header(&self) -> Header {
+        *bytemuck::from_bytes(&self.bytes()[..size_of::<Header>()])
+    }
+
+    fn cell_keys(&self) -> &[u64] {
+        let s = self.sections[4];
+        debug_assert_eq!(s.tag, tag::CELL_KEYS);
+        bytemuck::cast_slice(&self.bytes()[s.offset as usize..(s.offset + s.len) as usize])
+    }
+}
+
+// The derived keeps of one shard: part keep per part, piece keep per piece.
+pub struct KeepBuf {
+    words: Vec<u64>,
+    sections: Vec<Section>,
+}
+
+impl KeepBuf {
+    pub fn new(parts: usize, pieces: usize) -> KeepBuf {
+        let mut l = Layout {
+            sections: Vec::new(),
+        };
+        l.push::<KeepZoom>(tag::PART_KEEP, parts);
+        l.push::<KeepZoom>(tag::PIECE_KEEP, pieces);
+        let (words, sections) = l.into_file(KEEP_MAGIC, [parts as u64, pieces as u64, 0, 0, 0, 0]);
+        KeepBuf { words, sections }
+    }
+
+    // (part keep, piece keep).
+    pub fn slices(&mut self) -> (&mut [KeepZoom], &mut [KeepZoom]) {
+        let mut c = Cutter {
+            rest: bytemuck::cast_slice_mut(&mut self.words),
+            at: 0,
+            sections: self.sections.iter(),
+        };
+        (c.take(), c.take())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.words)
+    }
+}
+
+// Writes shard files from any thread, then the manifest.
+pub struct StoreBuilder {
+    dir: PathBuf,
+}
+
+impl StoreBuilder {
+    // Removes an earlier store at `dir`; refuses a non-empty directory that is not a store.
+    pub fn create(dir: &Path, datasets: &[DatasetId]) -> Result<StoreBuilder> {
+        clear_store(dir)?;
+        for ds in datasets {
+            for top in ["base", "derived"] {
+                let path = dir.join(top).join(ds.to_string());
+                std::fs::create_dir_all(&path).map_err(io_err(&path))?;
+            }
+        }
+        Ok(StoreBuilder {
+            dir: dir.to_owned(),
+        })
+    }
+
+    // Hashes both files from memory and writes each with one call.
+    pub fn write_shard(
+        &self,
+        ds: DatasetId,
+        name: &str,
+        shard: &ShardBuf,
+        keep: &KeepBuf,
+    ) -> Result<ShardEntry> {
+        let hash = |bytes: &[u8]| {
+            let h = blake3::Hasher::new().update_rayon(bytes).finalize();
+            u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
+        };
+        let (base, keep_hash) = (hash(shard.bytes()), hash(keep.bytes()));
+        for (path, bytes) in [
+            (manifest::shard_path(&self.dir, ds, name), shard.bytes()),
+            (manifest::keep_path(&self.dir, ds, name), keep.bytes()),
+        ] {
+            std::fs::write(&path, bytes).map_err(io_err(&path))?;
+        }
+        let [features, parts, pieces, cells, vertices, interiors] = shard.header().counts;
+        let keys = shard.cell_keys();
+        let mut cell_box = [u32::MAX, u32::MAX, 0, 0];
+        for &h in keys {
+            let n = Node::from_hilbert(BASE_LEVEL, h);
+            cell_box = [
+                cell_box[0].min(n.x),
+                cell_box[1].min(n.y),
+                cell_box[2].max(n.x),
+                cell_box[3].max(n.y),
+            ];
+        }
+        Ok(ShardEntry {
+            name: name.to_owned(),
+            features,
+            parts,
+            pieces,
+            cells,
+            vertices,
+            interiors,
+            bytes: shard.bytes().len() as u64,
+            keep_bytes: keep.bytes().len() as u64,
+            hilbert: [
+                keys.first().copied().unwrap_or(1),
+                keys.last().copied().unwrap_or(0),
+            ],
+            cell_box,
+            base,
+            keep: keep_hash,
+        })
+    }
+
+    // Fills in the roots and writes the manifest, last; returns its bytes.
+    pub fn finish(self, manifest: &mut Manifest) -> Result<u64> {
+        manifest.seal();
+        manifest::write(&self.dir, manifest)
+    }
+}
+
+fn clear_store(dir: &Path) -> Result<()> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err(dir)(e)),
+    };
+    let mut owned = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(io_err(dir))?;
+        if !entry.file_name().to_string_lossy().starts_with('.') {
+            owned.push(entry.path());
+        }
+    }
+    if owned.is_empty() {
+        return Ok(());
+    }
+    if !dir.join(manifest::FILE).is_file() {
+        return Err(StoreError::Format {
+            path: dir.to_owned(),
+            message: "not empty and not a store; refusing to write a store here".to_owned(),
+        });
+    }
+    for path in owned {
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.map_err(io_err(&path))?;
+    }
+    Ok(())
+}

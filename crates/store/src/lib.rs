@@ -1,23 +1,27 @@
-// The on-disk form is private to this crate: other crates use only `Store` and `StoreWriter`.
+// A store is a manifest and, per dataset, self-contained shard files read by cast; the format is private to this crate.
 
-mod attrs;
-mod columns;
-mod cut;
-mod hash;
+mod build;
+mod format;
 mod manifest;
-mod reader;
-mod rows;
-mod writer;
+mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub use cut::{CutOptions, cut};
-pub use manifest::{DatasetBase, DatasetManifest, Extent, Manifest, ManifestBase, SourceFile};
-pub use reader::{
-    Batch, CellEntry, CellInfo, CellRange, FeatureView, Interior, Piece, Store, TupleView,
+pub use build::{
+    AttrMut, AttrSize, KeepBuf, ShardBuf, ShardMut, ShardSizes, SparseMut, StoreBuilder,
 };
-pub use rows::{AttrValue, PartRole, PartRow, RangeRow, StrList, StrMap, Value};
-pub use writer::{CellKey, FeatureIn, InteriorIn, PieceIn, StoreWriter, TupleIn};
+pub use format::{
+    CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, PartRole, PartRow, PieceRow, RANK_ROWS,
+};
+pub use manifest::{DatasetManifest, Extent, Manifest, ShardEntry, SourceFile};
+pub use view::{
+    Attr, CellView, Column, DatasetView, Lists, ShardView, Sparse, Store, StrList, Strs, Value,
+};
+
+// Section tags the writer's byte accounting groups by.
+pub mod section {
+    pub use crate::format::tag::*;
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -33,3 +37,10 @@ pub enum StoreError {
 }
 
 pub type Result<T, E = StoreError> = std::result::Result<T, E>;
+
+pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
+    move |source| StoreError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}

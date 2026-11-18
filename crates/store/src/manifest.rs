@@ -1,33 +1,32 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use kiln_core::{Bbox, ClassCode, ClassKey, DatasetId};
+use kiln_core::{Bbox, DatasetId};
 use kiln_settings::{AttributeSpec, Limits};
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, io_err};
 
-// The logical manifest; its TOML form (`manifest.toml`) is private to this crate.
-#[derive(Clone, Debug, PartialEq)]
+pub(crate) const FORMAT: u32 = 2;
+pub(crate) const FILE: &str = "manifest.toml";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub format: u32,
+    #[serde(with = "hex_build")]
     pub engine_build: [u8; 32],
     pub release: String,
+    #[serde(with = "extent")]
     pub extent: Extent,
     pub base_level: u8,
-    pub low_levels: u8,
-    pub merkle_root: u128,
-    // Merkle root of the parent store, for cuts.
-    pub cut_of: Option<u128>,
+    // blake3 of every dataset's id and roots; set by `StoreBuilder::finish`.
+    #[serde(with = "hex128")]
+    pub root: u128,
     pub limits: Limits,
+    #[serde(default, rename = "source")]
     pub sources: Vec<SourceFile>,
+    #[serde(rename = "dataset")]
     pub datasets: BTreeMap<DatasetId, DatasetManifest>,
-}
-
-impl Manifest {
-    pub fn class_key(&self, ds: DatasetId, class: ClassCode) -> Option<&ClassKey> {
-        self.datasets.get(&ds)?.classes.get(usize::from(class.0))
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,234 +35,189 @@ pub enum Extent {
     Bbox(Bbox),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFile {
     pub path: String,
     pub bytes: u64,
-    pub etag: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatasetManifest {
     // The dataset's u8 code.
     pub index: u8,
     pub features: u64,
-    // Sorted; a ClassCode indexes this list.
-    pub classes: Vec<ClassKey>,
     pub attributes: Vec<AttributeSpec>,
-    pub range_attributes: Vec<AttributeSpec>,
     // Listed paths missing from the source.
-    pub absent: Vec<String>,
-}
-
-// What `StoreWriter::create` needs; the writer fills in format, engine build, counts, codes and root.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ManifestBase {
-    pub release: String,
-    pub extent: Extent,
-    pub low_levels: u8,
-    pub limits: Limits,
-    pub cut_of: Option<u128>,
-    pub sources: Vec<SourceFile>,
-    pub datasets: BTreeMap<DatasetId, DatasetBase>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct DatasetBase {
-    pub classes: Vec<ClassKey>,
-    pub attributes: Vec<AttributeSpec>,
-    pub range_attributes: Vec<AttributeSpec>,
-    pub absent: Vec<String>,
-}
-
-pub(crate) const FORMAT: u32 = 1;
-pub(crate) const FILE: &str = "manifest.toml";
-
-#[derive(Serialize, Deserialize)]
-struct Repr {
-    format: u32,
-    engine_build: String,
-    release: String,
-    extent: ExtentRepr,
-    base_level: u8,
-    low_levels: u8,
-    merkle_root: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cut_of: Option<String>,
-    limits: Limits,
-    #[serde(default, rename = "source")]
-    sources: Vec<SourceRepr>,
-    #[serde(rename = "dataset")]
-    datasets: BTreeMap<DatasetId, DatasetRepr>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum ExtentRepr {
-    Name(String),
-    Bbox([f64; 4]),
-}
-
-#[derive(Serialize, Deserialize)]
-struct SourceRepr {
-    path: String,
-    bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    etag: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct ClassRepr {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    subtype: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    class: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DatasetRepr {
-    index: u8,
-    features: u64,
-    classes: Vec<ClassRepr>,
-    attributes: Vec<AttributeSpec>,
     #[serde(default)]
-    range_attributes: Vec<AttributeSpec>,
-    #[serde(default)]
-    absent: Vec<String>,
+    pub absent: Vec<String>,
+    // blake3 of the shards' base (keep) hashes in shard order.
+    #[serde(with = "hex128")]
+    pub base_root: u128,
+    #[serde(with = "hex128")]
+    pub keep_root: u128,
+    #[serde(default, rename = "shard")]
+    pub shards: Vec<ShardEntry>,
 }
 
-fn hex(v: u128) -> String {
-    format!("{v:032x}")
+// hilbert: first and last z13 cell; cell_box: min x, min y, max x, max y of its z13 cells, inclusive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShardEntry {
+    pub name: String,
+    pub features: u64,
+    pub parts: u64,
+    pub pieces: u64,
+    pub cells: u64,
+    pub vertices: u64,
+    pub interiors: u64,
+    pub bytes: u64,
+    pub keep_bytes: u64,
+    pub hilbert: [u64; 2],
+    pub cell_box: [u32; 4],
+    #[serde(with = "hex128")]
+    pub base: u128,
+    #[serde(with = "hex128")]
+    pub keep: u128,
+}
+
+impl ShardEntry {
+    // Whether any cell of the shard may lie in the z13 Hilbert range `h`.
+    #[inline]
+    pub fn overlaps(&self, h: &std::ops::Range<u64>) -> bool {
+        h.start <= self.hilbert[1] && self.hilbert[0] < h.end
+    }
+}
+
+fn root(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> u128 {
+    let mut h = blake3::Hasher::new();
+    for p in parts {
+        let p = p.as_ref();
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p);
+    }
+    u128::from_le_bytes(h.finalize().as_bytes()[..16].try_into().expect("16 bytes"))
+}
+
+impl Manifest {
+    pub(crate) fn seal(&mut self) {
+        self.format = FORMAT;
+        for d in self.datasets.values_mut() {
+            d.features = d.shards.iter().map(|s| s.features).sum();
+            d.base_root = root(d.shards.iter().map(|s| s.base.to_le_bytes()));
+            d.keep_root = root(d.shards.iter().map(|s| s.keep.to_le_bytes()));
+        }
+        self.root = root(self.datasets.iter().flat_map(|(id, d)| {
+            [
+                id.to_string().into_bytes(),
+                d.base_root.to_le_bytes().to_vec(),
+                d.keep_root.to_le_bytes().to_vec(),
+            ]
+        }));
+    }
+}
+
+pub(crate) fn shard_path(dir: &Path, ds: DatasetId, name: &str) -> PathBuf {
+    dir.join("base")
+        .join(ds.to_string())
+        .join(format!("{name}.shard"))
+}
+
+pub(crate) fn keep_path(dir: &Path, ds: DatasetId, name: &str) -> PathBuf {
+    dir.join("derived")
+        .join(ds.to_string())
+        .join(format!("{name}.keep"))
 }
 
 pub(crate) fn read(dir: &Path) -> Result<Manifest> {
     let path = dir.join(FILE);
-    let text = std::fs::read_to_string(&path).map_err(|source| StoreError::Io {
-        path: path.clone(),
-        source,
-    })?;
-    let bad = |message: String| StoreError::Manifest {
-        path: path.clone(),
-        message,
-    };
-    let repr: Repr = toml::from_str(&text).map_err(|e| bad(e.to_string()))?;
-    let hex128 = |s: &str| u128::from_str_radix(s, 16).map_err(|e| bad(format!("{s:?}: {e}")));
-    let mut engine_build = [0u8; 32];
-    if repr.engine_build.len() != 64 {
-        return Err(bad("engine_build is not 64 hex digits".to_owned()));
-    }
-    for (i, byte) in engine_build.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&repr.engine_build[2 * i..2 * i + 2], 16)
-            .map_err(|e| bad(format!("engine_build: {e}")))?;
-    }
-    let extent = match repr.extent {
-        ExtentRepr::Name(name) if name == "planet" => Extent::Planet,
-        ExtentRepr::Name(name) => return Err(bad(format!("unknown extent {name:?}"))),
-        ExtentRepr::Bbox([min_lon, min_lat, max_lon, max_lat]) => Extent::Bbox(Bbox {
-            min_lon,
-            min_lat,
-            max_lon,
-            max_lat,
-        }),
-    };
-    Ok(Manifest {
-        format: repr.format,
-        engine_build,
-        release: repr.release,
-        extent,
-        base_level: repr.base_level,
-        low_levels: repr.low_levels,
-        merkle_root: hex128(&repr.merkle_root)?,
-        cut_of: repr.cut_of.as_deref().map(hex128).transpose()?,
-        limits: repr.limits,
-        sources: repr
-            .sources
-            .into_iter()
-            .map(|s| SourceFile {
-                path: s.path,
-                bytes: s.bytes,
-                etag: s.etag,
-            })
-            .collect(),
-        datasets: repr
-            .datasets
-            .into_iter()
-            .map(|(id, d)| {
-                let manifest = DatasetManifest {
-                    index: d.index,
-                    features: d.features,
-                    classes: d
-                        .classes
-                        .into_iter()
-                        .map(|c| ClassKey {
-                            subtype: c.subtype,
-                            class: c.class,
-                        })
-                        .collect(),
-                    attributes: d.attributes,
-                    range_attributes: d.range_attributes,
-                    absent: d.absent,
-                };
-                (id, manifest)
-            })
-            .collect(),
-    })
-}
-
-pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<()> {
-    let path = dir.join(FILE);
-    let repr = Repr {
-        format: manifest.format,
-        engine_build: manifest
-            .engine_build
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-        release: manifest.release.clone(),
-        extent: match manifest.extent {
-            Extent::Planet => ExtentRepr::Name("planet".to_owned()),
-            Extent::Bbox(b) => ExtentRepr::Bbox([b.min_lon, b.min_lat, b.max_lon, b.max_lat]),
-        },
-        base_level: manifest.base_level,
-        low_levels: manifest.low_levels,
-        merkle_root: hex(manifest.merkle_root),
-        cut_of: manifest.cut_of.map(hex),
-        limits: manifest.limits.clone(),
-        sources: manifest
-            .sources
-            .iter()
-            .map(|s| SourceRepr {
-                path: s.path.clone(),
-                bytes: s.bytes,
-                etag: s.etag.clone(),
-            })
-            .collect(),
-        datasets: manifest
-            .datasets
-            .iter()
-            .map(|(id, d)| {
-                let repr = DatasetRepr {
-                    index: d.index,
-                    features: d.features,
-                    classes: d
-                        .classes
-                        .iter()
-                        .map(|c| ClassRepr {
-                            subtype: c.subtype.clone(),
-                            class: c.class.clone(),
-                        })
-                        .collect(),
-                    attributes: d.attributes.clone(),
-                    range_attributes: d.range_attributes.clone(),
-                    absent: d.absent.clone(),
-                };
-                (*id, repr)
-            })
-            .collect(),
-    };
-    let text = toml::to_string(&repr).map_err(|e| StoreError::Manifest {
+    let text = std::fs::read_to_string(&path).map_err(io_err(&path))?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|e| StoreError::Manifest {
         path: path.clone(),
         message: e.to_string(),
     })?;
-    std::fs::write(&path, text).map_err(|source| StoreError::Io { path, source })
+    if manifest.format != FORMAT {
+        return Err(StoreError::Manifest {
+            path,
+            message: format!("format {} is not {FORMAT}", manifest.format),
+        });
+    }
+    Ok(manifest)
+}
+
+pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<u64> {
+    let path = dir.join(FILE);
+    let text = toml::to_string(manifest).map_err(|e| StoreError::Manifest {
+        path: path.clone(),
+        message: e.to_string(),
+    })?;
+    std::fs::write(&path, &text).map_err(io_err(&path))?;
+    Ok(text.len() as u64)
+}
+
+mod hex128 {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(v: &u128, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{v:032x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u128, D::Error> {
+        let s = String::deserialize(d)?;
+        u128::from_str_radix(&s, 16).map_err(|e| D::Error::custom(format!("{s:?}: {e}")))
+    }
+}
+
+mod hex_build {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&v.iter().map(|b| format!("{b:02x}")).collect::<String>())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error> {
+        let s = String::deserialize(d)?;
+        let bad = || D::Error::custom(format!("engine_build {s:?} is not 64 hex digits"));
+        if s.len() != 64 {
+            return Err(bad());
+        }
+        let mut out = [0u8; 32];
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
+        }
+        Ok(out)
+    }
+}
+
+mod extent {
+    use kiln_core::Bbox;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    use super::Extent;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum Repr {
+        Name(String),
+        Bbox([f64; 4]),
+    }
+
+    pub fn serialize<S: Serializer>(v: &Extent, s: S) -> Result<S::Ok, S::Error> {
+        match v {
+            Extent::Planet => Repr::Name("planet".to_owned()),
+            Extent::Bbox(b) => Repr::Bbox([b.min_lon, b.min_lat, b.max_lon, b.max_lat]),
+        }
+        .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Extent, D::Error> {
+        match Repr::deserialize(d)? {
+            Repr::Name(name) if name == "planet" => Ok(Extent::Planet),
+            Repr::Name(name) => Err(D::Error::custom(format!("unknown extent {name:?}"))),
+            Repr::Bbox([min_lon, min_lat, max_lon, max_lat]) => Ok(Extent::Bbox(Bbox {
+                min_lon,
+                min_lat,
+                max_lon,
+                max_lat,
+            })),
+        }
+    }
 }

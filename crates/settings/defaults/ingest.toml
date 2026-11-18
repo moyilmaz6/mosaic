@@ -3,6 +3,7 @@
 
 [store]
 low_levels = 8                          # ph; P; speed only; derive re-run
+shard_bytes = 134217728                 # ph; compressed input bytes per store shard (128 MiB); re-ingest
 
 [limits]                                # part of the map; copied into the manifest
 max_zoom = 15                           # ph

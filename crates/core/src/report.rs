@@ -74,6 +74,11 @@ impl Run {
         }
     }
 
+    // A stage measured by its caller, for stages that overlap in time.
+    pub fn add_stage(&self, stage: StageReport) {
+        lock(&self.state).stages.push(stage);
+    }
+
     pub fn add_note(&self, note: String) {
         lock(&self.state).notes.push(note);
     }

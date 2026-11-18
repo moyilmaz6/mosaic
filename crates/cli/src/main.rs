@@ -2,11 +2,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
-use kiln_bake::BakeOptions;
 use kiln_core::report::Run;
 use kiln_core::{Bbox, Resources, ZoomRange};
 use kiln_ingest::{IngestOptions, Source};
-use kiln_store::CutOptions;
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
 
@@ -55,6 +53,9 @@ struct IngestArgs {
     /// Ingest settings TOML; the embedded default when omitted
     #[arg(long)]
     settings: Option<PathBuf>,
+    /// Read the store back and check it holds what the map pass produced
+    #[arg(long)]
+    verify: bool,
     #[command(flatten)]
     resources: ResourceArgs,
 }
@@ -128,31 +129,13 @@ fn main() -> anyhow::Result<()> {
                 store: a.store,
                 bbox: a.bbox,
                 settings: a.settings,
+                verify: a.verify,
                 resources: a.resources.into(),
             };
             with_report(&opts.store, |run| Ok(kiln_ingest::run(&opts, run)?))
         }
-        Command::Cut(a) => {
-            let opts = CutOptions {
-                store: a.store,
-                bbox: a.bbox,
-                out: a.out,
-            };
-            with_report(&opts.out, |run| Ok(kiln_store::cut(&opts, run)?))
-        }
-        Command::Bake(a) => {
-            let opts = BakeOptions {
-                store: a.store,
-                out: a.out,
-                profile: a.profile,
-                zooms: a.zooms,
-                bbox: a.bbox,
-                cold: a.cold,
-                watch: a.watch,
-                resources: a.resources.into(),
-            };
-            with_report(&opts.out, |run| Ok(kiln_bake::run(&opts, run)?))
-        }
+        Command::Cut(_) => anyhow::bail!("kiln cut is not built yet on the new store"),
+        Command::Bake(_) => anyhow::bail!("kiln bake is not built yet on the new store"),
         Command::Release {
             command: ReleaseCommand::Latest,
         } => {
