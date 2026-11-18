@@ -59,6 +59,20 @@ impl Columns {
                         }
                         src.columns[p].get(f.row)
                     }
+                    AttrSource::Fn(func, p) => {
+                        if !rule.attr_active(a, src.view.feature(f.row).fact) {
+                            continue;
+                        }
+                        let start = self.arena.len() as u32;
+                        let Some(word) = func.word(src, p, f.row, &mut self.arena) else {
+                            continue;
+                        };
+                        if a.ty == OutType::Str {
+                            self.spans[fi] = start..self.arena.len() as u32;
+                        }
+                        self.set(ai, fi, word);
+                        continue;
+                    }
                 };
                 let word = match (a.ty, value) {
                     (OutType::Bool, Some(Value::Bool(b))) => u64::from(b),
@@ -132,7 +146,7 @@ impl Columns {
             .map(|(ai, a)| {
                 let (dict, bytes) = match a.source {
                     AttrSource::Class => (&layer.class_dict[..], &layer.class_bytes[..]),
-                    AttrSource::Path(_) => {
+                    AttrSource::Path(_) | AttrSource::Fn(..) => {
                         let r = &self.dict_at[ai];
                         (
                             &self.dict[r.start as usize..r.end as usize],

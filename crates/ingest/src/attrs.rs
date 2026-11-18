@@ -140,6 +140,17 @@ pub(crate) fn gather(
                     push_str(a.value(r).as_bytes(), lens, bytes);
                     true
                 });
+            } else if let Some(d) = leaf.as_dictionary_opt::<Int32Type>()
+                && let Some(v) = d.values().as_string_opt::<i32>()
+            {
+                let keys = d.keys();
+                out.each(valid, |r, _| {
+                    let k = keys.value(r) as usize;
+                    v.is_valid(k) && {
+                        push_str(v.value(k).as_bytes(), lens, bytes);
+                        true
+                    }
+                });
             }
         }
         (
@@ -203,7 +214,10 @@ fn push_str(s: &[u8], lens: &mut Vec<u32>, bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(s);
 }
 
-fn descend<'a>(root: &'a ArrayRef, tail: &[String]) -> Option<(&'a ArrayRef, Option<NullBuffer>)> {
+pub(crate) fn descend<'a>(
+    root: &'a ArrayRef,
+    tail: &[String],
+) -> Option<(&'a ArrayRef, Option<NullBuffer>)> {
     let mut array = root;
     let mut valid = root.nulls().cloned();
     for name in tail {

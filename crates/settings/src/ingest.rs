@@ -89,6 +89,9 @@ pub struct DatasetSettings {
     // Line datasets only: values along the segment, tuple fields.
     #[serde(default)]
     pub range_attributes: Vec<AttributeSpec>,
+    // A string column read as the class in place of `class`, e.g. "taxonomy.primary".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_from: Option<String>,
 }
 
 impl DatasetSettings {

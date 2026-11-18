@@ -16,6 +16,7 @@ use parquet::file::metadata::RowGroupMetaData;
 use parquet::file::reader::{ChunkReader, Length};
 use parquet::file::statistics::Statistics;
 
+use crate::attrs::AttrPath;
 use crate::remote::HttpFile;
 use crate::{IngestError, Result, Source, io_error};
 
@@ -80,14 +81,14 @@ pub(crate) fn list_files(
         .collect()
 }
 
-// A source file with its footer read once; strings and binaries read as views of the pages, `subtype` and `class` as dictionaries.
+// A source file with its footer read once; strings and binaries read as views of the pages, `subtype`, `class` and the class column as dictionaries.
 pub(crate) struct OpenFile {
     pub file: SourceFile,
     meta: ArrowReaderMetadata,
 }
 
 impl OpenFile {
-    pub fn open(file: SourceFile) -> Result<OpenFile> {
+    pub fn open(file: SourceFile, class_from: Option<&AttrPath>) -> Result<OpenFile> {
         let handle = Handle::open(&file)?;
         let plain = ArrowReaderMetadata::load(
             &handle,
@@ -97,10 +98,9 @@ impl OpenFile {
             .schema()
             .fields()
             .iter()
-            .map(|f| match (f.name().as_str(), f.data_type()) {
-                ("subtype" | "class", DataType::Utf8) => f.as_ref().clone().with_data_type(
-                    DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
-                ),
+            .map(|f| match (f.name().as_str(), class_from) {
+                ("subtype" | "class", _) => dictionary(f, &[]),
+                (name, Some(p)) if name == p.root => dictionary(f, &p.tail),
                 _ => viewed(f),
             })
             .collect();
@@ -181,6 +181,29 @@ fn viewed(f: &Field) -> Field {
         DataType::List(item) => DataType::List(Arc::new(viewed(item))),
         DataType::Map(entries, sorted) => DataType::Map(Arc::new(viewed(entries)), *sorted),
         other => other.clone(),
+    };
+    f.clone().with_data_type(dt)
+}
+
+// The field viewed, with the Utf8 leaf at `path` read as a dictionary.
+fn dictionary(f: &Field, path: &[String]) -> Field {
+    let dt = match (path.split_first(), f.data_type()) {
+        (None, DataType::Utf8) => {
+            DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8))
+        }
+        (Some((name, rest)), DataType::Struct(fields)) => DataType::Struct(
+            fields
+                .iter()
+                .map(|c| {
+                    if c.name() == name {
+                        dictionary(c, rest)
+                    } else {
+                        viewed(c)
+                    }
+                })
+                .collect(),
+        ),
+        _ => return viewed(f),
     };
     f.clone().with_data_type(dt)
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::mem::size_of_val;
 
 use bytemuck::{Pod, Zeroable};
@@ -111,6 +112,8 @@ pub(crate) enum AttrValues {
 pub(crate) struct ClassDict {
     pub lens: Vec<[u32; 2]>,
     pub bytes: Vec<u8>,
+    index: HashMap<Vec<u8>, u16>,
+    probe: Vec<u8>,
 }
 
 impl ClassDict {
@@ -118,29 +121,22 @@ impl ClassDict {
 
     // The code of a key, added when new; None past u16 codes.
     pub fn code(&mut self, key: [Option<&[u8]>; 2]) -> Option<u16> {
-        let mut at = 0;
-        for (code, lens) in self.lens.iter().enumerate() {
-            let mut same = true;
-            for (want, &len) in key.iter().zip(lens) {
-                let have = (len != Self::NONE).then(|| {
-                    let b = &self.bytes[at..at + len as usize];
-                    at += len as usize;
-                    b
-                });
-                same &= have == *want;
-            }
-            if same {
-                return u16::try_from(code).ok();
-            }
+        let lens = key.map(|k| k.map_or(Self::NONE, |b| b.len() as u32));
+        self.probe.clear();
+        lens.iter()
+            .for_each(|l| self.probe.extend_from_slice(&l.to_le_bytes()));
+        key.iter()
+            .flatten()
+            .for_each(|b| self.probe.extend_from_slice(b));
+        if let Some(&code) = self.index.get(&self.probe[..]) {
+            return Some(code);
         }
         let code = u16::try_from(self.lens.len())
             .ok()
             .filter(|&c| c < u16::MAX)?;
-        self.lens
-            .push(key.map(|k| k.map_or(Self::NONE, |b| b.len() as u32)));
-        for b in key.into_iter().flatten() {
-            self.bytes.extend_from_slice(b);
-        }
+        self.index.insert(self.probe.clone(), code);
+        self.lens.push(lens);
+        self.bytes.extend_from_slice(&self.probe[8..]);
         Some(code)
     }
 }

@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use kiln_core::report::Run;
 use kiln_core::{DatasetId, GeomKind, OvertureType};
+use kiln_settings::AttrKind;
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
@@ -40,6 +41,8 @@ pub(crate) struct PlannedShard {
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
     pub attrs: Vec<AttrPath>,
+    // Read as a string dictionary in place of the `class` column.
+    pub class_from: Option<AttrPath>,
 }
 
 const REQUIRED: [&str; 4] = ["id", "geometry", "subtype", "class"];
@@ -57,8 +60,10 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .copied()
             .filter(|ds| ds.ty == ty)
             .collect();
-        let built = |ds: &DatasetId| {
-            ds.kind == GeomKind::Polygon && !ctx.settings.limits.shared_stretches.contains(ds)
+        let built = |ds: &DatasetId| match ds.kind {
+            GeomKind::Point => true,
+            GeomKind::Polygon => !ctx.settings.limits.shared_stretches.contains(ds),
+            GeomKind::Line => false,
         };
         if !datasets.iter().all(built) {
             for ds in &datasets {
@@ -67,19 +72,23 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             continue;
         }
         let [id] = datasets[..] else {
-            unreachable!("a type has one polygon dataset")
+            unreachable!("a type has one point or polygon dataset")
         };
-        let specs = &ctx.settings.datasets[&id].attributes;
+        let settings = &ctx.settings.datasets[&id];
+        let specs = &settings.attributes;
+        let class_from = settings.class_from.as_deref();
         let dataset = MappedDataset {
             id,
             attrs: specs
                 .iter()
                 .map(|a| AttrPath::new(&a.path, a.kind))
                 .collect(),
+            class_from: class_from.map(|p| AttrPath::new(p, AttrKind::String)),
         };
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(specs.iter().map(|a| a.path.as_str()))
+            .chain(class_from)
             .collect();
         let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
@@ -155,12 +164,13 @@ fn plan_file(
     dataset: &MappedDataset,
     paths: &[&str],
 ) -> Result<(PlannedFile, Vec<bool>)> {
-    let open = OpenFile::open(file)?;
+    let open = OpenFile::open(file, dataset.class_from.as_ref())?;
     let row_groups = (0..open.row_groups().len())
         .filter(|&rg| ctx.opts.bbox.is_none_or(|b| open.overlaps(rg, &b)))
         .collect();
     let (mask, mut found) = open.mask(paths.iter().copied());
-    let attrs = found.split_off(REQUIRED.len());
+    let mut attrs = found.split_off(REQUIRED.len());
+    attrs.truncate(dataset.attrs.len());
     Ok((
         PlannedFile {
             open,

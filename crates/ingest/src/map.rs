@@ -7,7 +7,8 @@ use arrow_array::{
     Array, ArrayRef, BinaryViewArray, DictionaryArray, RecordBatch, StringArray, StringViewArray,
 };
 use kiln_core::{
-    BASE_LEVEL, Counter, GRID_SHIFT, GersId, KeepZoom, Node, Pos, WorldXY, thread_cpu_s, unproject,
+    BASE_LEVEL, Counter, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom, Node, Pos, WorldXY,
+    thread_cpu_s, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
@@ -134,12 +135,15 @@ impl Mapper<'_> {
         let geometry = column("geometry")?
             .as_binary_view_opt()
             .ok_or_else(|| bad("geometry"))?;
-        let classes = Classes::new(
-            batch.column_by_name("subtype"),
-            batch.column_by_name("class"),
-            &mut self.s.classes,
-        )
-        .ok_or_else(|| bad("subtype or class"))?;
+        let class = match &self.file.dataset.class_from {
+            Some(p) => batch
+                .column_by_name(&p.root)
+                .and_then(|c| attrs::descend(c, &p.tail))
+                .map(|(leaf, _)| leaf),
+            None => batch.column_by_name("class"),
+        };
+        let classes = Classes::new(batch.column_by_name("subtype"), class, &mut self.s.classes)
+            .ok_or_else(|| bad("subtype or class"))?;
         let first = self.chunk.features.len();
         self.s.rows.clear();
         for row in 0..batch.num_rows() {
@@ -150,7 +154,10 @@ impl Mapper<'_> {
                         .ok_or_else(|| {
                             IngestError::Source("more than 65535 classes in a row group".into())
                         })?;
-                    self.polygon_feature(local + row as u32, id, class);
+                    match self.file.dataset.id.kind {
+                        GeomKind::Point => self.point_feature(local + row as u32, id, class),
+                        _ => self.polygon_feature(local + row as u32, id, class),
+                    }
                     self.s.rows.push(row as u32);
                     None
                 }
@@ -194,7 +201,11 @@ impl Mapper<'_> {
         {
             return Err(Counter::DroppedOutsideExtent);
         }
-        if !self.clean() {
+        let kept = match kind {
+            GeomKind::Point => !self.s.wkb.xy.is_empty(),
+            _ => self.clean(),
+        };
+        if !kept {
             return Err(Counter::DroppedDegenerate);
         }
         Ok(id)
@@ -373,6 +384,64 @@ impl Mapper<'_> {
             id: [id.0 as u64, (id.0 >> 64) as u64],
             tiebreak,
             fact: area.max(0.0),
+            local,
+            part: first_part,
+            parts,
+            range: 0,
+            ranges: 0,
+            class,
+            flags: 0,
+        });
+    }
+
+    // One part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
+    fn point_feature(&mut self, local: u32, id: GersId, class: u16) {
+        let Mapper { chunk, s, .. } = self;
+        let first_part = chunk.parts.len() as u32;
+        let first_piece = chunk.pieces.len();
+        for (part, &[x, y]) in (0u32..).zip(&s.wkb.xy) {
+            let p = [x % GRID_STEPS, y];
+            let cell = [p[0] >> CELL_SHIFT, p[1] >> CELL_SHIFT];
+            let vertex = chunk.xy.len() as u32;
+            chunk.xy.push(p);
+            chunk.keep.push(KeepZoom(0));
+            chunk.pieces.push(PieceDesc {
+                cell: cell_node(cell).hilbert() as u32,
+                local,
+                part,
+                offset: 0,
+                vertex,
+                count: 1,
+                left: 0,
+                right: 0,
+                class,
+                flags: PieceDesc::WHOLE,
+                bbox: piece_bbox(cell, &[p]),
+            });
+            chunk.parts.push(PartDesc {
+                size: 0.0,
+                polygon: part,
+                keep: KeepZoom(0),
+                role: PartRole::Point as u8,
+                _0: 0,
+            });
+        }
+        let pieces = &mut chunk.pieces[first_piece..];
+        if pieces.iter().all(|p| p.cell == pieces[0].cell) {
+            pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
+        }
+        let parts = chunk.parts.len() as u32 - first_part;
+        let counts = &mut chunk.counts;
+        counts[Counter::FeaturesMapped] += 1;
+        counts[Counter::PartsMapped] += u64::from(parts);
+        counts[Counter::PiecesMapped] += u64::from(parts);
+        counts[Counter::VerticesMapped] += u64::from(parts);
+        counts[Counter::VerticesStored] += u64::from(parts);
+        counts[Counter::VerticesRead] += s.wkb.coords;
+        chunk.features.push(FeatDesc {
+            id: [id.0 as u64, (id.0 >> 64) as u64],
+            tiebreak: tiebreak(s.wkb.xy[0]),
+            fact: 0.0,
             local,
             part: first_part,
             parts,

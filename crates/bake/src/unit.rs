@@ -6,7 +6,7 @@ use kiln_geom::{
     Chains, ClipScratch, RingGroups, Rings, TileGrid, ValidScratch, clip_close, feature_valid,
     reduce_ring, snap, union,
 };
-use kiln_mlt::{EncodeScratch, LayerView, encode_layer};
+use kiln_mlt::{EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
 use crate::attrs::Columns;
@@ -43,18 +43,21 @@ pub(crate) struct OutFeat {
 #[derive(Default)]
 pub(crate) struct UnitScratch {
     out: Rings,
-    feats: Vec<OutFeat>,
+    pub(crate) feats: Vec<OutFeat>,
     gather: Vec<Gathered>,
-    hits: Vec<u32>,
+    pub(crate) hits: Vec<u32>,
     kept: Chains,
     links: Vec<bool>,
     clip: ClipScratch,
     valid: ValidScratch,
     groups: RingGroups,
     unioned: Rings,
-    cols: Columns,
-    order: Vec<u32>,
-    enc: EncodeScratch,
+    pub(crate) cols: Columns,
+    pub(crate) order: Vec<u32>,
+    pub(crate) enc: EncodeScratch,
+    // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
+    pub(crate) points: Vec<GridXY>,
+    pub(crate) cell_count: Vec<u32>,
 }
 
 // A selected feature: where it is stored and the class rule it takes.
@@ -136,25 +139,31 @@ struct At {
 
 // The clip square against one cell's piece boxes (2 grid steps per unit from the cell centre,
 // saturated): `meets` is conservative, `inside` exact.
-struct Probe {
+pub(crate) struct Probe {
     // A box meets the square when its max x, min x, max y, min y are >=, <=, >=, <= these.
     meet: [i16; 4],
     inside: [i32; 4],
-    ox: i64,
-    oy: i64,
+    // Added to a stored position of the cell, it is in frame grid steps.
+    pub(crate) ox: i64,
+    pub(crate) oy: i64,
     rect: GridRect,
 }
 
 impl Probe {
     fn new(at: &At, x: i64, y: u32) -> Probe {
+        Probe::at(at.frame, at.square, x, y)
+    }
+
+    // Cell (x, y) against `square` in the grid steps of `frame`.
+    pub(crate) fn at(frame: Frame, square: GridRect, x: i64, y: u32) -> Probe {
         let copy = x.div_euclid(CELLS);
-        let ox = (copy << (32 - GRID_SHIFT)) - (at.frame.x >> GRID_SHIFT);
-        let oy = -(at.frame.y >> GRID_SHIFT);
+        let ox = (copy << (32 - GRID_SHIFT)) - (frame.x >> GRID_SHIFT);
+        let oy = -(frame.y >> GRID_SHIFT);
         let gx = (x.rem_euclid(CELLS) << CELL_STEPS) + ox;
         let gy = (i64::from(y) << CELL_STEPS) + oy;
         let half = 1i64 << (CELL_STEPS - 1);
         let (cx, cy) = (gx + half, gy + half);
-        let sq = at.square;
+        let sq = square;
         let lo = |s: i32, c: i64| (i64::from(s) - c).div_euclid(2);
         let hi = |s: i32, c: i64| (i64::from(s) - c + 1).div_euclid(2);
         let (min, max) = (i64::from(i16::MIN), i64::from(i16::MAX));
@@ -183,7 +192,7 @@ impl Probe {
 
     // The piece box shares area with the open square, or may.
     #[inline]
-    fn meets(&self, b: [i16; 4]) -> bool {
+    pub(crate) fn meets(&self, b: [i16; 4]) -> bool {
         let m = &self.meet;
         (b[2] >= m[0]) & (b[0] <= m[1]) & (b[3] >= m[2]) & (b[1] <= m[3])
     }
@@ -308,10 +317,12 @@ pub(crate) fn unit(
         name: &layer.name,
         extent: rule.extent,
         order: &s.order,
-        features: &s.out.features,
-        polygons: &s.out.polygons,
-        rings: &s.out.rings,
-        xy: &s.out.xy,
+        geometry: Geometry::Polygons(Polygons {
+            features: &s.out.features,
+            polygons: &s.out.polygons,
+            rings: &s.out.rings,
+            xy: &s.out.xy,
+        }),
         attrs: &attrs,
     };
     encode_layer(&view, &mut s.enc, bytes);
@@ -410,7 +421,7 @@ fn scan_cell(
 // The ordinary pieces of one run that are present at `t` and may meet the square, as cell piece
 // indexes: block rows first, then the pieces of the blocks that pass.
 #[inline(never)]
-fn scan_blocks(
+pub(crate) fn scan_blocks(
     cell: &CellView<'_>,
     pieces: Range<usize>,
     blocks: Range<usize>,

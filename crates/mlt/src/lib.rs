@@ -7,19 +7,31 @@ use std::ops::Range;
 pub use encode::{EncodeScratch, encode_layer};
 use kiln_core::GridXY;
 
-// One polygon unit as the bake leaves it: rings unclosed and wound, vertices in tile extent units.
-// Features are read in `order`; attribute rows are indexed by feature, not by position in `order`.
+// One unit as the bake leaves it, vertices in tile extent units. Features are read in `order`;
+// geometry and attribute rows are indexed by feature, not by position in `order`.
 #[derive(Clone, Copy, Debug)]
 pub struct LayerView<'a> {
     pub name: &'a str,
     pub extent: u32,
     pub order: &'a [u32],
-    // feature -> polygons -> rings (first outer) -> xy.
+    pub geometry: Geometry<'a>,
+    pub attrs: &'a [AttrView<'a>],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Geometry<'a> {
+    Polygons(Polygons<'a>),
+    // One vertex per feature.
+    Points(&'a [GridXY]),
+}
+
+// feature -> polygons -> rings (first outer, unclosed and wound) -> xy.
+#[derive(Clone, Copy, Debug)]
+pub struct Polygons<'a> {
     pub features: &'a [Range<u32>],
     pub polygons: &'a [Range<u32>],
     pub rings: &'a [Range<u32>],
     pub xy: &'a [GridXY],
-    pub attrs: &'a [AttrView<'a>],
 }
 
 // One output attribute: a present bit and a value word per feature; a column with no value in the

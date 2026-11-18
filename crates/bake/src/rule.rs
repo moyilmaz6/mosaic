@@ -6,6 +6,8 @@ use kiln_mlt::OutType;
 use kiln_settings::{AttrKind, AttrMatch, ClassRule, Layer, Limits, Profile, Scalar, ZoomSteps};
 use kiln_store::{Column, DatasetView, ShardView, Store, Value};
 
+use crate::functions::{self, Func, NOT_BUILT};
+
 // Every rule of the bake, compiled once against the store: no name is looked up after this.
 pub(crate) struct Rules<'s> {
     pub layers: Vec<LayerOut>,
@@ -29,6 +31,7 @@ pub(crate) struct LayerOut {
 pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
+    pub kind: GeomKind,
     pub extent: u32,
     // Clip buffer in world units.
     pub buffer: i64,
@@ -41,6 +44,15 @@ pub(crate) struct Rule<'s> {
     pub classes: Vec<ClassOut>,
     pub attrs: Vec<OutAttr>,
     pub sort_by: Vec<SortKey>,
+    // Point layers at or below label_grid.max_zoom.
+    pub grid: Option<LabelCells>,
+}
+
+// The label grid at one zoom: 2^level cells across a tile, at most `limit` points each.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LabelCells {
+    pub level: u32,
+    pub limit: u32,
 }
 
 // One dataset of the layer with a class taken at this zoom.
@@ -58,6 +70,8 @@ pub(crate) struct ShardRule<'s> {
     pub candidates: Vec<u16>,
     // Per path of the layer (`Rule` path indexes): the shard's column.
     pub columns: Vec<Column<'s>>,
+    // Per class code: `functions::subtype_rank` of its subtype.
+    pub subtype_rank: Vec<u8>,
 }
 
 impl ShardRule<'_> {
@@ -104,6 +118,8 @@ pub(crate) enum AttrSource {
     Class,
     // A path index.
     Path(usize),
+    // A function over a path index.
+    Fn(Func, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +192,7 @@ impl Rule<'_> {
                 AttrSource::Path(p) => {
                     self.attr_active(a, area) && shard.columns[p].get(row).is_some()
                 }
+                AttrSource::Fn(func, p) => self.attr_active(a, area) && func.present(shard, p, row),
             }
         });
         (shown && required).then_some(order)
@@ -372,13 +389,12 @@ impl<'a, 's> LayerShape<'a, 's> {
         Ok(shape)
     }
 
-    // Only plain polygon layers are baked in this engine step.
+    // Point and plain polygon layers are baked in this engine step.
     fn supported(&self) -> Result<(), LimitError> {
         let missing = match self.kind {
             GeomKind::Line => Some("line layers"),
-            GeomKind::Point => Some("point layers"),
             GeomKind::Polygon if self.layer.merge => Some("merged polygon layers"),
-            GeomKind::Polygon => None,
+            GeomKind::Point | GeomKind::Polygon => None,
         };
         match missing {
             Some(what) => Err(self.profile_err(format!("{what} are not built yet"))),
@@ -461,14 +477,27 @@ impl<'a, 's> LayerShape<'a, 's> {
                     self.profile_err(format!("output attribute {:?} is defined twice", a.name))
                 );
             }
-            if a.from.starts_with("fn:") {
-                return Err(self.profile_err(format!("{} is not built yet", a.from)));
-            }
-            let ty = out_type(self.field(&a.from)?);
+            let (ty, source) = match a.from.strip_prefix("fn:") {
+                Some(name) => {
+                    let Some((func, path, ty)) = functions::function(name) else {
+                        let why = if NOT_BUILT.contains(&name) {
+                            "is not built yet"
+                        } else {
+                            "is not a known function"
+                        };
+                        return Err(self.profile_err(format!("{} {why}", a.from)));
+                    };
+                    (ty, AttrSource::Fn(func, self.path(path)?))
+                }
+                None => (
+                    out_type(self.field(&a.from)?),
+                    AttrSource::Path(self.path(&a.from)?),
+                ),
+            };
             attrs.push(OutAttr {
                 name: a.name.clone(),
                 ty,
-                source: AttrSource::Path(self.path(&a.from)?),
+                source,
                 min_zoom: a.min_zoom,
                 by_area: a.min_zoom_by_area.clone(),
             });
@@ -533,22 +562,43 @@ impl<'a, 's> LayerShape<'a, 's> {
             return Ok(None);
         }
         let vertex_t = KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px);
-        let part_t = match self.kind {
-            GeomKind::Point => KeepZoom::threshold(z, 1.0),
-            _ => KeepZoom::threshold(z, min_size / limits.size_floor_px),
+        let point = self.kind == GeomKind::Point;
+        let part_t = if point {
+            KeepZoom::threshold(z, 1.0)
+        } else {
+            KeepZoom::threshold(z, min_size / limits.size_floor_px)
         };
+        // A point shows in the one tile whose half-open square holds it: no buffer, no margin.
+        let (buffer, margin) = if point {
+            (0, 0)
+        } else {
+            (
+                (layer.buffer_px * world_per_px(z)).ceil() as i64,
+                margin(limits.finest_tolerance_px, vertex_t),
+            )
+        };
+        let grid = layer
+            .label_grid
+            .as_ref()
+            .filter(|g| point && z <= g.max_zoom)
+            .map(|g| LabelCells {
+                level: ((256.0 / g.size_px) as u32).trailing_zeros(),
+                limit: g.limit,
+            });
         Ok(Some(Rule {
             layer: self.index,
             zoom: z,
+            kind: self.kind,
             extent: self.profile.extent,
-            buffer: (layer.buffer_px * world_per_px(z)).ceil() as i64,
-            margin: margin(limits.finest_tolerance_px, vertex_t),
+            buffer,
+            margin,
             part_t,
             vertex_t,
             sources,
             classes,
             attrs: self.attrs.iter().map(OutAttr::copy).collect(),
             sort_by: self.sort_by.clone(),
+            grid,
         }))
     }
 
@@ -567,11 +617,12 @@ impl<'a, 's> LayerShape<'a, 's> {
             cands: Vec::with_capacity(codes),
             candidates: Vec::new(),
             columns: Vec::with_capacity(self.paths.len()),
+            subtype_rank: Vec::with_capacity(codes),
         };
         for code in 0..codes as u16 {
-            let [subtype, class] = view
-                .class(code)
-                .map(|v| v.map(|b| String::from_utf8_lossy(b).into_owned()));
+            let raw = view.class(code);
+            s.subtype_rank.push(functions::subtype_rank(raw[0]));
+            let [subtype, class] = raw.map(|v| v.map(|b| String::from_utf8_lossy(b).into_owned()));
             let key = ClassKey { subtype, class };
             let start = s.candidates.len() as u32;
             for (i, rule) in self.layer.classes.iter().enumerate() {

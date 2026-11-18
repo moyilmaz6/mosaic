@@ -1,4 +1,6 @@
-use crate::{AttrView, LayerView, OutType};
+use kiln_core::GridXY;
+
+use crate::{AttrView, Geometry, LayerView, OutType, Polygons};
 
 const LAYER_TAG: u8 = 0x01;
 
@@ -24,6 +26,7 @@ const COMPONENTWISE_DELTA: u8 = 0x42;
 const RLE_VARINT: u8 = 0x62;
 const BYTE_RLE: u8 = 0x60;
 
+const POINT: u32 = 0;
 const POLYGON: u32 = 2;
 const MULTI_POLYGON: u32 = 5;
 
@@ -72,7 +75,10 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
         });
         string(body, a.name.as_bytes());
     }
-    geometry(v, body, buf, ints);
+    match v.geometry {
+        Geometry::Polygons(p) => polygon_geometry(v.order, &p, body, buf, ints),
+        Geometry::Points(xy) => point_geometry(v.order, xy, body, buf, ints),
+    }
     for a in v.attrs.iter().filter(|a| shown(a)) {
         let [codes, ..] = ints;
         let strs = Strs {
@@ -91,22 +97,58 @@ fn bit(bits: &[u64], i: u32) -> bool {
     bits[(i >> 6) as usize] >> (i & 63) & 1 != 0
 }
 
-fn geometry(v: &LayerView<'_>, out: &mut Vec<u8>, buf: &mut Vec<u8>, ints: &mut [Vec<u32>; 4]) {
+// Every feature a point: one RLE type stream and the vertices in order.
+fn point_geometry(
+    order: &[u32],
+    xy: &[GridXY],
+    out: &mut Vec<u8>,
+    buf: &mut Vec<u8>,
+    ints: &mut [Vec<u32>; 4],
+) {
+    let types = &mut ints[0];
+    types.clear();
+    types.resize(order.len(), POINT);
+    varint(out, 2);
+    int_stream(out, buf, DATA, types, true);
+    buf.clear();
+    let (mut px, mut py) = (0i32, 0i32);
+    for &f in order {
+        let q = xy[f as usize];
+        varint(buf, u64::from(zigzag32(q.x.wrapping_sub(px))));
+        varint(buf, u64::from(zigzag32(q.y.wrapping_sub(py))));
+        (px, py) = (q.x, q.y);
+    }
+    stream(out, VERTEX, COMPONENTWISE_DELTA, 2 * order.len(), None, buf);
+}
+
+fn polygon_geometry(
+    order: &[u32],
+    g: &Polygons<'_>,
+    out: &mut Vec<u8>,
+    buf: &mut Vec<u8>,
+    ints: &mut [Vec<u32>; 4],
+) {
     let [types, geometries, parts, rings] = ints;
     for s in [&mut *types, &mut *geometries, &mut *parts, &mut *rings] {
         s.clear();
     }
-    for &f in v.order {
-        let polygons = v.features[f as usize].clone();
-        let n = polygons.len() as u32;
+    let Polygons {
+        features,
+        polygons,
+        rings: ring_ends,
+        xy,
+    } = *g;
+    for &f in order {
+        let polygons_of = features[f as usize].clone();
+        let n = polygons_of.len() as u32;
         types.push(if n == 1 { POLYGON } else { MULTI_POLYGON });
         if n != 1 {
             geometries.push(n);
         }
-        for p in polygons {
-            let rs = v.polygons[p as usize].clone();
+        for p in polygons_of {
+            let rs = polygons[p as usize].clone();
             parts.push(rs.len() as u32);
-            rings.extend(rs.map(|r| v.rings[r as usize].len() as u32));
+            rings.extend(rs.map(|r| ring_ends[r as usize].len() as u32));
         }
     }
     let lengths = [
@@ -125,11 +167,11 @@ fn geometry(v: &LayerView<'_>, out: &mut Vec<u8>, buf: &mut Vec<u8>, ints: &mut 
 
     buf.clear();
     let (mut px, mut py, mut count) = (0i32, 0i32, 0usize);
-    for &f in v.order {
-        for p in v.features[f as usize].clone() {
-            for r in v.polygons[p as usize].clone() {
-                let r = v.rings[r as usize].clone();
-                for q in &v.xy[r.start as usize..r.end as usize] {
+    for &f in order {
+        for p in features[f as usize].clone() {
+            for r in polygons[p as usize].clone() {
+                let r = ring_ends[r as usize].clone();
+                for q in &xy[r.start as usize..r.end as usize] {
                     varint(buf, u64::from(zigzag32(q.x.wrapping_sub(px))));
                     varint(buf, u64::from(zigzag32(q.y.wrapping_sub(py))));
                     (px, py) = (q.x, q.y);

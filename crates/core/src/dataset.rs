@@ -155,6 +155,22 @@ impl From<DatasetId> for String {
     }
 }
 
+const HEX: [u8; 256] = {
+    let mut t = [0xFF; 256];
+    let mut i = 0;
+    while i < 10 {
+        t[b'0' as usize + i] = i as u8;
+        i += 1;
+    }
+    let mut i = 0;
+    while i < 6 {
+        t[b'a' as usize + i] = 10 + i as u8;
+        t[b'A' as usize + i] = 10 + i as u8;
+        i += 1;
+    }
+    t
+};
+
 // Overture UUID; FromStr ignores dashes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GersId(pub u128);
@@ -163,6 +179,31 @@ impl GersId {
     // 32 hex digits; dashes are ignored.
     #[inline]
     pub fn parse(s: &[u8]) -> Option<GersId> {
+        let packed = match s.len() {
+            32 => s.as_array::<32>().copied(),
+            36 if [8, 13, 18, 23].iter().all(|&i| s[i] == b'-') => {
+                let mut d = [0; 32];
+                d[..8].copy_from_slice(&s[..8]);
+                d[8..12].copy_from_slice(&s[9..13]);
+                d[12..16].copy_from_slice(&s[14..18]);
+                d[16..20].copy_from_slice(&s[19..23]);
+                d[20..].copy_from_slice(&s[24..]);
+                Some(d)
+            }
+            _ => None,
+        };
+        if let Some(hex) = packed {
+            let half = |h: &[u8]| {
+                h.iter().fold((0u64, 0u8), |(v, bad), &b| {
+                    let d = HEX[usize::from(b)];
+                    (v << 4 | u64::from(d & 15), bad | d)
+                })
+            };
+            let ((hi, a), (lo, b)) = (half(&hex[..16]), half(&hex[16..]));
+            if (a | b) < 16 {
+                return Some(GersId(u128::from(hi) << 64 | u128::from(lo)));
+            }
+        }
         let (mut v, mut digits) = (0u128, 0u32);
         for &b in s {
             let d = match b {

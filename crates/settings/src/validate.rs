@@ -49,6 +49,14 @@ fn layer(layer: &Layer) -> Result<(), String> {
     }
     if let Some(grid) = &layer.label_grid {
         zoom("label_grid.max_zoom", grid.max_zoom)?;
+        // A label cell is a quadtree node inside the tile: 256 / size_px must be a power of two.
+        let size = grid.size_px;
+        if !(1.0..=64.0).contains(&size) || size.fract() != 0.0 || !(size as u32).is_power_of_two()
+        {
+            return Err(format!(
+                "label_grid.size_px = {size} must be a power of two from 1 to 64 (1, 2, 4, ..., 64)"
+            ));
+        }
     }
     for (i, class) in layer.classes.iter().enumerate() {
         let key = |k: &str| format!("class[{i}].{k}");

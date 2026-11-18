@@ -345,7 +345,27 @@ min_size_px = 1.0                       # ph
 label_grid = { size_px = 64.0, limit = 4, max_zoom = 15 }   # ph
 
   [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["museum", "town_hall", "library", "hospital", "university"] }   # ph
+  class = "museum"   # ph
+  out = "civic"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "town_hall"
+  out = "civic"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "library"
+  out = "civic"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "hospital"
+  out = "civic"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "university"
   out = "civic"
   require = ["name"]
 
@@ -364,7 +384,17 @@ min_size_px = 1.0                       # ph
 label_grid = { size_px = 64.0, limit = 4, max_zoom = 15 }   # ph
 
   [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["train_station", "metro_station", "bus_station"] }   # ph
+  class = "train_station"   # ph
+  out = "station"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "metro_station"
+  out = "station"
+  require = ["name"]
+
+  [[layer.class]]
+  class = "bus_station"
   out = "station"
   require = ["name"]
 

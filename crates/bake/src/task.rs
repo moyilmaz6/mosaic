@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
-use kiln_core::{Counter, Counts, Node, WorldRect};
+use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::TaskOut;
 
 use crate::plan::{Task, contains, overlaps};
+use crate::points;
 use crate::rule::{Rule, Rules};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Window};
@@ -100,6 +101,11 @@ impl Walk<'_, '_> {
             let layer = &self.rules.layers[usize::from(rule.layer)];
             let before = res.out.bytes.len();
             let c = &mut res.counts;
+            let unit = if rule.kind == GeomKind::Point {
+                points::unit
+            } else {
+                unit
+            };
             match unit(rule, layer, tile, self.window, s, c, &mut res.out.bytes) {
                 Unit::Empty => c[Counter::UnitsEmpty] += 1,
                 Unit::Fill => {

@@ -189,6 +189,7 @@ attributes = [
 ]
 
 [dataset."place.point"]
+class_from = "taxonomy.primary"         # places have no subtype or class; layers select places by this
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },

@@ -1,6 +1,6 @@
 use kiln_core::{Bbox, GeomKind, Pos, project_pos};
 
-// One decoded WKB geometry: polygon rings projected to the grid without consecutive repeats; points and lines only checked.
+// One decoded WKB geometry: polygon rings projected to the grid without consecutive repeats, points projected one each; lines only checked.
 #[derive(Debug)]
 pub(crate) struct Wkb {
     pub xy: Vec<Pos>,
@@ -81,7 +81,7 @@ impl Wkb {
         }
         self.kind = Some(kind);
         match base {
-            1 => self.coords(input, little, dims, 1, false),
+            1 => self.coords(input, little, dims, 1, true),
             2 => {
                 let n = read_u32(input, little)? as usize;
                 self.coords(input, little, dims, n, false)
