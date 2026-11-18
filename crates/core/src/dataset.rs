@@ -205,14 +205,6 @@ impl fmt::Display for GersId {
     }
 }
 
-// Row in a dataset's feature table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FeatureRef(pub u64);
-
-// Index into the dataset's class dictionary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ClassCode(pub u16);
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ClassKey {
     pub subtype: Option<String>,

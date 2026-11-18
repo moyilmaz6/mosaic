@@ -1,16 +1,55 @@
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::ops::Range;
 
 use kiln_core::{GridRect, GridXY};
 
 use crate::valid::{area2, cross, turn_order, vector};
-use crate::{Chain, Lines, PiecesInRegion, Rings};
+use crate::{Chain, Chains, Lines, Rings};
 
-// Appends one feature: the input clipped to `rect` and closed along it by ring direction.
-pub fn clip_close(input: &PiecesInRegion, rect: GridRect, out: &mut Rings) {
-    SCRATCH
-        .with_borrow_mut(|(kept, stored)| kept.clip_close(input, Square::new(rect), stored, out));
+// One thread's buffers for `clip_close`; nothing in them outlives a call but capacity.
+#[derive(Default)]
+pub struct ClipScratch {
+    kept: Scratch,
+    stored: Scratch,
+    chains: Chains,
+}
+
+// Appends one feature: `kept` clipped to `rect` and closed along it by ring direction. When no kept
+// ring decides the square's side, `stored` fills every stored chain of the feature and returns where
+// they are complete, and `held` stands for an interior record or a hidden hole in the tile (PLAN 4.3 D).
+// Returns true when the stored geometry was gathered.
+pub fn clip_close(
+    kept: &Chains,
+    rect: GridRect,
+    held: bool,
+    stored: impl FnOnce(&mut Chains) -> GridRect,
+    s: &mut ClipScratch,
+    out: &mut Rings,
+) -> bool {
+    let sq = Square::new(rect);
+    let k = &mut s.kept;
+    k.region(&kept.xy, &kept.chains, &sq);
+    let mut slow = false;
+    if !k.frags.is_empty() {
+        k.close(&sq);
+    } else {
+        let inside = match k.outermost() {
+            Some(c) => c.area < 0,
+            None => {
+                slow = true;
+                s.chains.clear();
+                let complete = stored(&mut s.chains);
+                s.stored.square_inside(&s.chains, complete, held, &sq)
+            }
+        };
+        if inside {
+            let start = k.ring_xy.len();
+            k.ring_xy.extend(sq.corners().map(|c| c.1));
+            seal(&mut k.ring_xy, &mut k.cands, start);
+        }
+    }
+    k.emit(out);
+    slow
 }
 
 // Clips one line to the half-open `rect` (a stretch along a max edge is outside), with the same crossing
@@ -54,11 +93,6 @@ fn push_new(xy: &mut Vec<GridXY>, p: GridXY) {
     }
 }
 
-thread_local! {
-    // The kept geometry's closing, and the stored geometry's when it decides the square's side.
-    static SCRATCH: RefCell<(Scratch, Scratch)> = RefCell::default();
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Left,
@@ -96,6 +130,21 @@ impl Square {
 
     fn chord(&self, a: GridXY, b: GridXY) -> Option<Chord> {
         if a == b {
+            return None;
+        }
+        let r = &self.rect;
+        let inner = |p: GridXY| r.min_x < p.x && p.x < r.max_x && r.min_y < p.y && p.y < r.max_y;
+        if inner(a) && inner(b) {
+            return Some(Chord {
+                enter: None,
+                leave: None,
+            });
+        }
+        if (a.x < r.min_x && b.x < r.min_x)
+            || (a.x > r.max_x && b.x > r.max_x)
+            || (a.y < r.min_y && b.y < r.min_y)
+            || (a.y > r.max_y && b.y > r.max_y)
+        {
             return None;
         }
         let ([dx, dy], ax, ay) = (vector(a, b), i64::from(a.x), i64::from(a.y));
@@ -165,13 +214,13 @@ impl Square {
                 let x = if side == Side::Left { self.x0 } else { self.x1 };
                 GridXY {
                     x: x as i32,
-                    y: (py + round_div(i128::from(dy) * i128::from(x - px), dx.into())) as i32,
+                    y: (py + round_div(dy, x - px, dx)) as i32,
                 }
             }
             Side::Top | Side::Bottom => {
                 let y = if side == Side::Top { self.y0 } else { self.y1 };
                 GridXY {
-                    x: (px + round_div(i128::from(dx) * i128::from(y - py), dy.into())) as i32,
+                    x: (px + round_div(dx, y - py, dy)) as i32,
                     y: y as i32,
                 }
             }
@@ -268,14 +317,26 @@ impl Square {
     }
 }
 
+const SMALL: u64 = 1 << 30;
+
 fn less(a: (i64, i64), b: (i64, i64)) -> bool {
+    let small = |v: i64| v.unsigned_abs() < SMALL;
+    if small(a.0) && small(a.1) && small(b.0) && small(b.1) {
+        return a.0 * b.1 < b.0 * a.1;
+    }
     i128::from(a.0) * i128::from(b.1) < i128::from(b.0) * i128::from(a.1)
 }
 
-// n / d to the nearest integer, ties up.
-fn round_div(n: i128, d: i128) -> i64 {
-    let (n, d) = if d < 0 { (-n, -d) } else { (n, d) };
-    (2 * n + d).div_euclid(2 * d) as i64
+// n * m / d to the nearest integer, ties up.
+fn round_div(n: i64, m: i64, d: i64) -> i64 {
+    let small = |v: i64| v.unsigned_abs() < SMALL;
+    if small(n) && small(m) && small(d) {
+        let (p, d) = if d < 0 { (-(n * m), -d) } else { (n * m, d) };
+        return (2 * p + d).div_euclid(2 * d);
+    }
+    let (p, d) = (i128::from(n) * i128::from(m), i128::from(d));
+    let (p, d) = if d < 0 { (-p, -d) } else { (p, d) };
+    (2 * p + d).div_euclid(2 * d) as i64
 }
 
 // Inside, outside, or `None` on the boundary; `p` is in doubled coordinates.
@@ -336,28 +397,11 @@ struct Scratch {
     ring_xy: Vec<GridXY>,
     cands: Vec<Cand>,
     order: Vec<u32>,
+    outers: Vec<u32>,
     holes: Vec<(u32, u32)>,
 }
 
 impl Scratch {
-    fn clip_close(
-        &mut self,
-        input: &PiecesInRegion,
-        sq: Square,
-        stored: &mut Scratch,
-        out: &mut Rings,
-    ) {
-        self.region(&input.xy, &input.chains, &sq);
-        if !self.frags.is_empty() {
-            self.close(&sq);
-        } else if self.square_inside(input, &sq, stored) {
-            let start = self.ring_xy.len();
-            self.ring_xy.extend(sq.corners().map(|c| c.1));
-            seal(&mut self.ring_xy, &mut self.cands, start);
-        }
-        self.emit(out);
-    }
-
     // The runs of `chains` through the square as fragments, and the rings wholly inside it as candidates.
     fn region(&mut self, xy: &[GridXY], chains: &[Chain], sq: &Square) {
         self.pts.clear();
@@ -505,26 +549,28 @@ impl Scratch {
         }
     }
 
-    // Whether the whole square is inside the feature when no kept boundary runs through it (PLAN 4.3 D):
-    // the outermost kept ring inside the square, else the stored geometry at the square's centre.
-    fn square_inside(&self, input: &PiecesInRegion, sq: &Square, stored: &mut Scratch) -> bool {
-        if let Some(c) = self.outermost() {
-            return c.area < 0;
-        }
+    // With no kept ring deciding, whether the square is inside the stored geometry at its centre.
+    fn square_inside(
+        &mut self,
+        stored: &Chains,
+        complete: GridRect,
+        held: bool,
+        sq: &Square,
+    ) -> bool {
         // Odd doubled coordinates: never on a grid line.
         let probe = [(sq.x0 + sq.x1) | 1, (sq.y0 + sq.y1) | 1];
-        let q = Square::new(input.complete);
-        stored.region(&input.xy, &input.stored, &q);
-        let background = if stored.frags.is_empty() {
-            stored.outermost().map_or(input.held, |c| c.area < 0)
+        let q = Square::new(complete);
+        self.region(&stored.xy, &stored.chains, &q);
+        let background = if self.frags.is_empty() {
+            self.outermost().map_or(held, |c| c.area < 0)
         } else {
-            stored.close(&q);
+            self.close(&q);
             false
         };
-        let winding: i64 = stored
+        let winding: i64 = self
             .cands
             .iter()
-            .filter(|c| locate(stored.ring(c), probe) == Some(true))
+            .filter(|c| locate(self.ring(c), probe) == Some(true))
             .map(|c| c.area.signum() as i64)
             .sum();
         i64::from(background) + winding > 0
@@ -549,6 +595,7 @@ impl Scratch {
             ring_xy,
             cands,
             order,
+            outers,
             holes,
             ..
         } = self;
@@ -559,11 +606,13 @@ impl Scratch {
             let (a, b) = (&cands[a as usize], &cands[b as usize]);
             ring(a).cmp(ring(b)).then(a.area.cmp(&b.area))
         });
-        let outers: Vec<u32> = order
-            .iter()
-            .copied()
-            .filter(|&c| cands[c as usize].area > 0)
-            .collect();
+        outers.clear();
+        outers.extend(
+            order
+                .iter()
+                .copied()
+                .filter(|&c| cands[c as usize].area > 0),
+        );
         holes.clear();
         for &h in order.iter().filter(|&&c| cands[c as usize].area < 0) {
             let hole = &cands[h as usize];
@@ -671,9 +720,20 @@ mod tests {
         GridXY { x, y }
     }
 
-    fn filled(input: &PiecesInRegion, rect: GridRect) -> bool {
+    fn filled(input: &Chains, complete: GridRect, rect: GridRect) -> bool {
         let mut out = Rings::default();
-        clip_close(input, rect, &mut out);
+        let stored = |s: &mut Chains| {
+            s.clone_from(input);
+            complete
+        };
+        clip_close(
+            input,
+            rect,
+            false,
+            stored,
+            &mut ClipScratch::default(),
+            &mut out,
+        );
         match out.polygons.len() {
             0 => false,
             1 => {
@@ -690,27 +750,24 @@ mod tests {
     fn a_square_nothing_crosses_follows_the_stored_winding() {
         let outer = [at(0, 0), at(100, 0), at(100, 100), at(0, 100)];
         let hole = [at(30, 30), at(30, 70), at(70, 70), at(70, 30)];
-        let chains = vec![
-            Chain {
-                xy: 0..4,
-                closed: true,
-            },
-            Chain {
-                xy: 4..8,
-                closed: true,
-            },
-        ];
-        let input = PiecesInRegion {
+        let input = Chains {
             xy: [outer, hole].concat(),
-            chains: chains.clone(),
-            stored: chains,
-            complete: GridRect {
-                min_x: -50,
-                min_y: -50,
-                max_x: 150,
-                max_y: 150,
-            },
-            held: false,
+            chains: vec![
+                Chain {
+                    xy: 0..4,
+                    closed: true,
+                },
+                Chain {
+                    xy: 4..8,
+                    closed: true,
+                },
+            ],
+        };
+        let complete = GridRect {
+            min_x: -50,
+            min_y: -50,
+            max_x: 150,
+            max_y: 150,
         };
         let square = |lo, hi| GridRect {
             min_x: lo,
@@ -718,7 +775,10 @@ mod tests {
             max_x: hi,
             max_y: hi,
         };
-        assert!(filled(&input, square(5, 15)), "inside the polygon");
-        assert!(!filled(&input, square(40, 50)), "inside its hole");
+        assert!(
+            filled(&input, complete, square(5, 15)),
+            "inside the polygon"
+        );
+        assert!(!filled(&input, complete, square(40, 50)), "inside its hole");
     }
 }

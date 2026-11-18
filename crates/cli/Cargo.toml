@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+kiln_bake.workspace = true
 kiln_core.workspace = true
 kiln_ingest.workspace = true
 

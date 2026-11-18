@@ -6,14 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-blake3.workspace = true
 kiln_core.workspace = true
 kiln_geom.workspace = true
 kiln_mlt.workspace = true
 kiln_pmtiles.workspace = true
 kiln_settings.workspace = true
 kiln_store.workspace = true
-notify.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

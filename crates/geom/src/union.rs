@@ -1,8 +1,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use kiln_core::GridXY;
-use kiln_core::report::Counters;
+use kiln_core::{Counter, Counts, GridXY};
 
 use crate::{RingGroups, Rings, is_valid};
 
@@ -11,7 +10,7 @@ const NONE: u32 = u32::MAX;
 const UNSET: i32 = i32::MIN;
 
 // One output feature per group, in group order; a result still invalid is dropped and counted.
-pub fn union(groups: &RingGroups, out: &mut Rings, counters: &mut Counters) {
+pub fn union(groups: &RingGroups, out: &mut Rings, counts: &mut Counts) {
     out.clear();
     let mut work = Work::default();
     for group in &groups.groups {
@@ -19,11 +18,11 @@ pub fn union(groups: &RingGroups, out: &mut Rings, counters: &mut Counters) {
         let built = work.group(&groups.rings, group.clone());
         let start = out.polygons.len() as u32;
         if !built {
-            *counters.entry("dropped.invalid_after_union").or_default() += 1;
+            counts[Counter::DroppedInvalidAfterUnion] += 1;
         } else if work.one.polygons.is_empty() {
-            *counters.entry("dropped.degenerate").or_default() += 1;
+            counts[Counter::DroppedDegenerate] += 1;
         } else if !is_valid(&work.one) {
-            *counters.entry("dropped.invalid_after_union").or_default() += 1;
+            counts[Counter::DroppedInvalidAfterUnion] += 1;
         } else {
             append(&work.one, out);
         }
@@ -837,7 +836,7 @@ mod tests {
     type Polygon<'a> = &'a [&'a [(i32, i32)]];
 
     // One group of one feature holding these polygons (first ring outer, wound as `is_valid` wants).
-    fn united(polygons: &[Polygon]) -> (Rings, Counters) {
+    fn united(polygons: &[Polygon]) -> (Rings, Counts) {
         let mut rings = Rings::default();
         let start = rings.polygons.len() as u32;
         for polygon in polygons {
@@ -854,9 +853,9 @@ mod tests {
             rings,
             groups: std::iter::once(0..1).collect(),
         };
-        let (mut out, mut counters) = (Rings::default(), Counters::new());
-        union(&groups, &mut out, &mut counters);
-        (out, counters)
+        let (mut out, mut counts) = (Rings::default(), Counts::default());
+        union(&groups, &mut out, &mut counts);
+        (out, counts)
     }
 
     const A: &[(i32, i32)] = &[(0, 0), (10, 0), (10, 10), (0, 10)];
@@ -865,8 +864,8 @@ mod tests {
     #[test]
     fn squares_sharing_an_edge_merge_and_squares_sharing_a_corner_do_not() {
         let beside: &[(i32, i32)] = &[(10, 0), (20, 0), (20, 10), (10, 10)];
-        let (out, counters) = united(&[&[A], &[beside]]);
-        assert!(counters.is_empty());
+        let (out, counts) = united(&[&[A], &[beside]]);
+        assert_eq!(counts, Counts::default());
         assert_eq!((out.polygons.len(), out.rings.len()), (1, 1));
         let mut ring = out.xy.clone();
         ring.sort();
@@ -874,8 +873,8 @@ mod tests {
         assert_eq!(ring, corners);
 
         let diagonal: &[(i32, i32)] = &[(10, 10), (20, 10), (20, 20), (10, 20)];
-        let (out, counters) = united(&[&[A], &[diagonal]]);
-        assert!(counters.is_empty());
+        let (out, counts) = united(&[&[A], &[diagonal]]);
+        assert_eq!(counts, Counts::default());
         assert_eq!(out.polygons.len(), 2);
         assert!(out.rings.iter().all(|r| r.len() == 4));
     }
@@ -885,8 +884,8 @@ mod tests {
     fn a_hole_touching_its_shell_at_one_point_is_kept() {
         let shell: &[(i32, i32)] = &[(0, 0), (30, 0), (30, 30), (0, 30)];
         let hole: &[(i32, i32)] = &[(0, 15), (10, 20), (10, 10)];
-        let (out, counters) = united(&[&[shell, hole]]);
-        assert!(counters.is_empty());
+        let (out, counts) = united(&[&[shell, hole]]);
+        assert_eq!(counts, Counts::default());
         assert!(is_valid(&out));
         assert_eq!((out.polygons.len(), out.rings.len()), (1, 2));
         assert_eq!(out.rings[1].len(), 3);

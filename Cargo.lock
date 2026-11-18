@@ -613,8 +613,24 @@ dependencies = [
  "anyhow",
  "blake3",
  "clap",
+ "kiln_bake",
  "kiln_core",
  "kiln_ingest",
+]
+
+[[package]]
+name = "kiln_bake"
+version = "0.1.0"
+dependencies = [
+ "kiln_core",
+ "kiln_geom",
+ "kiln_mlt",
+ "kiln_pmtiles",
+ "kiln_settings",
+ "kiln_store",
+ "rayon",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -670,6 +686,7 @@ dependencies = [
  "blake3",
  "kiln_core",
  "memmap2",
+ "rayon",
  "serde_json",
  "thiserror",
 ]

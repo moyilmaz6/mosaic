@@ -1,34 +1,24 @@
 use std::ops::Range;
 
-use kiln_core::{GridRect, GridXY};
+use kiln_core::GridXY;
 
-// One polygon feature's geometry in a unit's read region, in the unit frame (PLAN 4.3 D).
+// Rings or stretches of one feature in a unit's frame, for `clip_close`.
 #[derive(Clone, Debug, Default)]
-pub struct PiecesInRegion {
+pub struct Chains {
     pub xy: Vec<GridXY>,
-    // The kept geometry: every chain of the present parts in the cells read, keep filter applied.
     pub chains: Vec<Chain>,
-    // The same parts at every vertex the read level stores: with nothing kept crossing the square,
-    // they decide its side.
-    pub stored: Vec<Chain>,
-    // Where `stored` is complete: the read cells' rectangle, shrunk at a low read level.
-    pub complete: GridRect,
-    // An interior record, or a piece of a hole too small to show, in a cell sharing area with the tile.
-    pub held: bool,
 }
 
-impl PiecesInRegion {
+impl Chains {
     pub fn clear(&mut self) {
         self.xy.clear();
         self.chains.clear();
-        self.stored.clear();
-        self.held = false;
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chain {
-    // Indexes PiecesInRegion.xy, in ring direction.
+    // Indexes Chains.xy, in ring direction.
     pub xy: Range<u32>,
     // True: a whole ring (unclosed); false: a stretch that enters and leaves the region.
     pub closed: bool,

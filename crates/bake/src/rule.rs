@@ -1,89 +1,115 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
-use kiln_core::{
-    ClassCode, ClassKey, DatasetId, GRID_SHIFT, GeomKind, KeepZoom, StableHash, world_per_px,
-};
-use kiln_settings::{
-    AttrKind, AttrMatch, ClassRule, DatasetSettings, Layer, Limits, Profile, Scalar, ZoomBy,
-    ZoomSteps,
-};
-use kiln_store::{DatasetManifest, Manifest};
+use kiln_core::{ClassKey, DatasetId, GRID_SHIFT, GeomKind, KeepZoom, world_per_px};
+use kiln_mlt::OutType;
+use kiln_settings::{AttrKind, AttrMatch, ClassRule, Layer, Limits, Profile, Scalar, ZoomSteps};
+use kiln_store::{Column, DatasetView, ShardView, Store, Value};
 
-use crate::features::out_type;
-use crate::functions::{Function, OutType, function};
-
-// The effective rule of one (layer, zoom), limits applied. Fields beyond these are package I's.
-pub struct LayerZoomRule {
-    // Index in profile layer order.
-    pub(crate) layer: u16,
-    pub(crate) zoom: u8,
-    pub(crate) kind: GeomKind,
-    // One entry per layer dataset, in DatasetId order.
-    pub(crate) select: Vec<DatasetSelect>,
-    // Polygon layers: `merge::merge` when true, `merge::repair` otherwise.
-    pub(crate) merge: bool,
-    pub(crate) name: String,
-    pub(crate) extent: u32,
-    // Clip buffer in world units.
-    pub(crate) buffer: i64,
-    // The read margin beyond the clip square, in world units (`margin`).
-    pub(crate) margin: i64,
-    pub(crate) part_t: KeepZoom,
-    pub(crate) vertex_t: KeepZoom,
-    // Every [[layer.class]] in profile order; the index is the feature's class_order.
-    pub(crate) classes: Vec<ClassOut>,
-    // Output attributes: "class" first, then every [[layer.attribute]].
-    pub(crate) attrs: Vec<OutAttr>,
-    pub(crate) sort_by: Vec<SortKey>,
-    pub(crate) label_grid: Option<LabelCells>,
+// Every rule of the bake, compiled once against the store: no name is looked up after this.
+pub(crate) struct Rules<'s> {
+    pub layers: Vec<LayerOut>,
+    // zooms[z]: the rules of zoom z in layer order.
+    pub zooms: Vec<Vec<Rule<'s>>>,
 }
 
-pub(crate) struct DatasetSelect {
+// What a layer shows at every zoom.
+pub(crate) struct LayerOut {
+    pub name: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    // "class" first, then every [[layer.attribute]].
+    pub fields: Vec<(String, OutType)>,
+    // The distinct class outputs in byte order: the dictionary of "class".
+    pub class_dict: Vec<Range<u32>>,
+    pub class_bytes: Vec<u8>,
+}
+
+// The effective rule of one (layer, zoom), limits applied.
+pub(crate) struct Rule<'s> {
+    pub layer: u16,
+    pub zoom: u8,
+    pub extent: u32,
+    // Clip buffer in world units.
+    pub buffer: i64,
+    // The read margin beyond the clip square, in world units.
+    pub margin: i64,
+    pub part_t: KeepZoom,
+    pub vertex_t: KeepZoom,
+    pub sources: Vec<Source<'s>>,
+    // Every [[layer.class]] in profile order; the index is the feature's class order.
+    pub classes: Vec<ClassOut>,
+    pub attrs: Vec<OutAttr>,
+    pub sort_by: Vec<SortKey>,
+}
+
+// One dataset of the layer with a class taken at this zoom.
+pub(crate) struct Source<'s> {
     pub ds: DatasetId,
-    // Sorted class codes the rule takes from this dataset.
-    pub classes: Vec<ClassCode>,
-    // Parallel with `classes`: the class key and the candidate class rules, first match wins.
-    pub keys: Vec<ClassKey>,
-    pub candidates: Vec<Vec<u16>>,
+    pub shards: Vec<ShardRule<'s>>,
+}
+
+pub(crate) struct ShardRule<'s> {
+    pub view: ShardView<'s>,
+    // One bit per shard class code: the rule takes the class.
+    pub select: Vec<u64>,
+    // Per class code: its candidate class rules in `candidates`, first match wins.
+    pub cands: Vec<Range<u32>>,
+    pub candidates: Vec<u16>,
+    // Per path of the layer (`Rule` path indexes): the shard's column.
+    pub columns: Vec<Column<'s>>,
+}
+
+impl ShardRule<'_> {
+    #[inline]
+    pub fn takes(&self, code: u16) -> bool {
+        self.select
+            .get(usize::from(code >> 6))
+            .is_some_and(|w| w >> (code & 63) & 1 != 0)
+    }
 }
 
 pub(crate) struct ClassOut {
-    pub out: String,
-    pub matches: Option<AttrMatch>,
+    // Code into the layer's class dictionary.
+    pub out: u32,
+    pub matches: Option<(usize, Vec<Want>)>,
     // max(layer min_zoom, class min_zoom).
     pub min_zoom: u8,
-    pub by: Option<ZoomBy>,
+    pub by: Option<(usize, ZoomSteps)>,
     pub by_area: ZoomSteps,
     pub area_m2: Option<(f64, f64)>,
     // Indexes into the output attributes.
     pub require: Vec<usize>,
 }
 
+// A match value, typed once.
+#[derive(Clone)]
+pub(crate) enum Want {
+    Bool(bool),
+    Number(f64),
+    Str(Vec<u8>),
+}
+
 pub(crate) struct OutAttr {
     pub name: String,
     pub ty: OutType,
-    pub source: Source,
+    pub source: AttrSource,
     pub min_zoom: Option<u8>,
     pub by_area: ZoomSteps,
 }
 
-pub(crate) enum Source {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AttrSource {
     // The matched class rule's `out`.
     Class,
-    Path(String),
-    Fn(&'static Function),
+    // A path index.
+    Path(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SortKey {
     ClassOrder,
     Attr(usize),
-}
-
-pub(crate) struct LabelCells {
-    // Cell side in world units.
-    pub size: f64,
-    pub limit: u32,
 }
 
 // The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
@@ -103,192 +129,98 @@ pub(crate) fn step_zoom(steps: &ZoomSteps, value: f64) -> Option<u8> {
         .min()
 }
 
-impl LayerZoomRule {
-    // Parts present at this (layer, zoom) have part.keep <= this (PLAN 2.6, effective thresholds).
-    pub fn part_threshold(&self) -> KeepZoom {
-        self.part_t
-    }
-
-    // Vertices present at this (layer, zoom) have keep <= this (PLAN 2.6, effective thresholds).
-    pub fn vertex_threshold(&self) -> KeepZoom {
-        self.vertex_t
-    }
-
-    pub(crate) fn dataset(&self, ds: DatasetId) -> Option<&DatasetSelect> {
-        self.select.iter().find(|s| s.ds == ds)
-    }
-
+impl Rule<'_> {
     // An output attribute is shown at this zoom for a feature of this area.
-    pub(crate) fn attr_active(&self, a: &OutAttr, area_m2: f64) -> bool {
+    #[inline]
+    pub fn attr_active(&self, a: &OutAttr, area_m2: f64) -> bool {
         a.min_zoom.is_none_or(|z| z <= self.zoom)
             && (a.by_area.is_empty()
                 || step_zoom(&a.by_area, area_m2).is_some_and(|z| z <= self.zoom))
     }
-}
 
-impl StableHash for LayerZoomRule {
-    fn stable_hash(&self, h: &mut blake3::Hasher) {
-        let mut w = Hash(h);
-        w.str("kiln-rule/1");
-        w.str(&self.name);
-        w.u64(self.layer.into());
-        w.u64(self.zoom.into());
-        w.str(self.kind.name());
-        w.u64(self.merge.into());
-        w.u64(self.extent.into());
-        w.i64(self.buffer);
-        w.i64(self.margin);
-        w.i64(self.part_t.0.into());
-        w.i64(self.vertex_t.0.into());
-        w.u64(self.select.len() as u64);
-        for s in &self.select {
-            w.str(&s.ds.to_string());
-            w.u64(s.keys.len() as u64);
-            for (key, candidates) in s.keys.iter().zip(&s.candidates) {
-                w.opt_str(key.subtype.as_deref());
-                w.opt_str(key.class.as_deref());
-                w.u64(candidates.len() as u64);
-                candidates.iter().for_each(|&c| w.u64(c.into()));
-            }
-        }
-        w.u64(self.classes.len() as u64);
-        for c in &self.classes {
-            w.str(&c.out);
-            match &c.matches {
-                None => w.u64(0),
-                Some(m) => {
-                    w.u64(1);
-                    w.str(&m.attr);
-                    w.u64(m.values.len() as u64);
-                    m.values.iter().for_each(|v| w.scalar(v));
+    // The class rule the feature takes at this zoom, or None when the unit does not show it.
+    pub fn evaluate(&self, shard: &ShardRule<'_>, row: u32) -> Option<u16> {
+        let f = shard.view.feature(row);
+        let r = shard.cands.get(usize::from(f.class))?;
+        let order = *shard.candidates[r.start as usize..r.end as usize]
+            .iter()
+            .find(|&&c| {
+                self.classes[usize::from(c)]
+                    .matches
+                    .as_ref()
+                    .is_none_or(|(path, wants)| {
+                        shard.columns[*path]
+                            .get(row)
+                            .is_some_and(|v| wants.iter().any(|w| equal(&v, w)))
+                    })
+            })?;
+        let class = &self.classes[usize::from(order)];
+        let area = f.fact;
+        let shown = class.min_zoom <= self.zoom
+            && class.by.as_ref().is_none_or(|(path, steps)| {
+                shard.columns[*path]
+                    .get(row)
+                    .and_then(number)
+                    .and_then(|v| step_zoom(steps, v))
+                    .is_some_and(|z| z <= self.zoom)
+            })
+            && (class.by_area.is_empty()
+                || step_zoom(&class.by_area, area).is_some_and(|z| z <= self.zoom))
+            && class
+                .area_m2
+                .is_none_or(|(lo, hi)| lo <= area && area <= hi);
+        let required = class.require.iter().all(|&r| {
+            let a = &self.attrs[r];
+            match a.source {
+                AttrSource::Class => true,
+                AttrSource::Path(p) => {
+                    self.attr_active(a, area) && shard.columns[p].get(row).is_some()
                 }
             }
-            w.u64(c.min_zoom.into());
-            match &c.by {
-                None => w.u64(0),
-                Some(by) => {
-                    w.u64(1);
-                    w.str(&by.attr);
-                    w.steps(&by.steps);
-                }
-            }
-            w.steps(&c.by_area);
-            match c.area_m2 {
-                None => w.u64(0),
-                Some((lo, hi)) => {
-                    w.u64(1);
-                    w.f64(lo);
-                    w.f64(hi);
-                }
-            }
-            w.u64(c.require.len() as u64);
-            c.require.iter().for_each(|&r| w.u64(r as u64));
-        }
-        w.u64(self.attrs.len() as u64);
-        for a in &self.attrs {
-            w.str(&a.name);
-            w.u64(a.ty as u64);
-            match &a.source {
-                Source::Class => w.str("$class"),
-                Source::Path(p) => w.str(p),
-                Source::Fn(f) => w.str(&format!("fn:{}", f.name)),
-            }
-            w.u64(a.min_zoom.map_or(u64::MAX, u64::from));
-            w.steps(&a.by_area);
-        }
-        w.u64(self.sort_by.len() as u64);
-        for k in &self.sort_by {
-            match *k {
-                SortKey::ClassOrder => w.u64(u64::MAX),
-                SortKey::Attr(i) => w.u64(i as u64),
-            }
-        }
-        match &self.label_grid {
-            None => w.u64(0),
-            Some(g) => {
-                w.u64(1);
-                w.f64(g.size);
-                w.u64(g.limit.into());
-            }
-        }
+        });
+        (shown && required).then_some(order)
     }
 }
 
-struct Hash<'a>(&'a mut blake3::Hasher);
-
-impl Hash<'_> {
-    fn u64(&mut self, v: u64) {
-        self.0.update(&v.to_le_bytes());
-    }
-
-    fn i64(&mut self, v: i64) {
-        self.0.update(&v.to_le_bytes());
-    }
-
-    fn f64(&mut self, v: f64) {
-        self.u64(v.to_bits());
-    }
-
-    fn str(&mut self, s: &str) {
-        self.u64(s.len() as u64);
-        self.0.update(s.as_bytes());
-    }
-
-    fn opt_str(&mut self, s: Option<&str>) {
-        match s {
-            None => self.u64(0),
-            Some(s) => {
-                self.u64(1);
-                self.str(s);
-            }
-        }
-    }
-
-    fn steps(&mut self, steps: &ZoomSteps) {
-        self.u64(steps.len() as u64);
-        for &(t, z) in steps {
-            self.f64(t);
-            self.u64(z.into());
-        }
-    }
-
-    fn scalar(&mut self, v: &Scalar) {
-        match v {
-            Scalar::Bool(b) => {
-                self.u64(0);
-                self.u64((*b).into());
-            }
-            Scalar::Int(i) => {
-                self.u64(1);
-                self.i64(*i);
-            }
-            Scalar::Float(f) => {
-                self.u64(2);
-                self.f64(*f);
-            }
-            Scalar::Str(s) => {
-                self.u64(3);
-                self.str(s);
-            }
-        }
+pub(crate) fn number(v: Value<'_>) -> Option<f64> {
+    match v {
+        Value::Int(i) => Some(i as f64),
+        Value::Float(x) => Some(x),
+        _ => None,
     }
 }
 
-pub struct RuleSet {
-    names: Vec<String>,
-    // Per layer, its output attributes and their types: "class", then every [[layer.attribute]].
-    fields: Vec<Vec<(String, OutType)>>,
-    // by_layer[layer][zoom]; None where the layer is not in the tile.
-    by_layer: Vec<Vec<Option<LayerZoomRule>>>,
+fn equal(v: &Value<'_>, w: &Want) -> bool {
+    match (v, w) {
+        (Value::Bool(a), Want::Bool(b)) => a == b,
+        (Value::Str(a), Want::Str(b)) => *a == b.as_slice(),
+        (Value::List(l), Want::Str(b)) => l.clone().any(|a| a == b.as_slice()),
+        (v, Want::Number(b)) => number(v.clone()).is_some_and(|a| a == *b),
+        _ => false,
+    }
 }
 
-impl RuleSet {
-    pub fn build(profile: &Profile, manifest: &Manifest) -> Result<RuleSet, LimitError> {
-        let mut names = Vec::with_capacity(profile.layers.len());
-        let mut fields = Vec::with_capacity(profile.layers.len());
-        let mut by_layer = Vec::with_capacity(profile.layers.len());
+// The output type of a stored attribute kind (PLAN 2.6, output values).
+fn out_type(kind: AttrKind) -> OutType {
+    match kind {
+        AttrKind::Bool => OutType::Bool,
+        AttrKind::Int | AttrKind::RulesInt => OutType::I64,
+        AttrKind::Float => OutType::F64,
+        AttrKind::String
+        | AttrKind::RulesString
+        | AttrKind::StringList
+        | AttrKind::Flags
+        | AttrKind::StringMap => OutType::Str,
+    }
+}
+
+impl<'s> Rules<'s> {
+    pub fn build(profile: &Profile, store: &'s Store) -> Result<Rules<'s>, LimitError> {
+        let manifest = store.manifest();
+        let mut layers = Vec::with_capacity(profile.layers.len());
+        let mut zooms: Vec<Vec<Rule<'s>>> = Vec::new();
         for (index, layer) in profile.layers.iter().enumerate() {
-            let shape = LayerShape::new(profile, layer, index, manifest)?;
+            let shape = LayerShape::new(profile, layer, index, store)?;
             let top = layer.max_zoom.min(profile.max_zoom);
             if top > manifest.limits.max_zoom {
                 return Err(shape.limit(
@@ -297,66 +229,82 @@ impl RuleSet {
                     format!("the layer shows up to zoom {top}"),
                 ));
             }
-            let rules = (0..=top)
-                .map(|z| shape.rule(z))
-                .collect::<Result<Vec<_>, _>>()?;
-            names.push(layer.name.clone());
-            fields.push(shape.attrs.iter().map(|a| (a.name.clone(), a.ty)).collect());
-            by_layer.push(rules);
+            for z in 0..=top {
+                if let Some(rule) = shape.rule(z)? {
+                    shape.supported()?;
+                    if zooms.len() <= usize::from(z) {
+                        zooms.resize_with(usize::from(z) + 1, Vec::new);
+                    }
+                    zooms[usize::from(z)].push(rule);
+                }
+            }
+            let mut class_bytes = Vec::new();
+            let class_dict = shape
+                .class_outs
+                .iter()
+                .map(|s| {
+                    let start = class_bytes.len() as u32;
+                    class_bytes.extend_from_slice(s.as_bytes());
+                    start..class_bytes.len() as u32
+                })
+                .collect();
+            layers.push(LayerOut {
+                name: layer.name.clone(),
+                min_zoom: layer.min_zoom,
+                max_zoom: top,
+                fields: shape.attrs.iter().map(|a| (a.name.clone(), a.ty)).collect(),
+                class_dict,
+                class_bytes,
+            });
         }
-        Ok(RuleSet {
-            names,
-            fields,
-            by_layer,
-        })
+        Ok(Rules { layers, zooms })
     }
 
-    pub fn rule(&self, layer: usize, z: u8) -> Option<&LayerZoomRule> {
-        self.by_layer.get(layer)?.get(usize::from(z))?.as_ref()
-    }
-
-    pub fn layer_count(&self) -> usize {
-        self.names.len()
-    }
-
-    pub fn layer_name(&self, layer: usize) -> &str {
-        &self.names[layer]
-    }
-
-    pub(crate) fn layer_fields(&self, layer: usize) -> &[(String, OutType)] {
-        &self.fields[layer]
+    pub fn at(&self, z: u8) -> &[Rule<'s>] {
+        self.zooms.get(usize::from(z)).map_or(&[], Vec::as_slice)
     }
 }
 
 // The zoom-independent part of a layer's rules, checked against the store.
-struct LayerShape<'a> {
+struct LayerShape<'a, 's> {
     profile: &'a Profile,
     layer: &'a Layer,
     index: u16,
     kind: GeomKind,
-    limits: &'a Limits,
+    limits: &'s Limits,
     // The layer's datasets present in the store, in DatasetId order.
-    datasets: Vec<(DatasetId, &'a DatasetManifest)>,
+    datasets: Vec<(DatasetId, DatasetView<'s>)>,
+    // Every store path the layer reads.
+    paths: Vec<String>,
     attrs: Vec<OutAttr>,
+    class_outs: Vec<String>,
+    // Per class rule: its code into `class_outs`, its match and its zoom-by attribute.
+    class_codes: Vec<u32>,
+    matches: Vec<Option<(usize, Vec<Want>)>>,
+    by: Vec<Option<usize>>,
     require: Vec<Vec<usize>>,
     sort_by: Vec<SortKey>,
 }
 
-impl<'a> LayerShape<'a> {
+impl<'a, 's> LayerShape<'a, 's> {
     fn new(
         profile: &'a Profile,
         layer: &'a Layer,
         index: usize,
-        manifest: &'a Manifest,
-    ) -> Result<LayerShape<'a>, LimitError> {
+        store: &'s Store,
+    ) -> Result<LayerShape<'a, 's>, LimitError> {
+        let manifest = store.manifest();
         let kind = layer.datasets.first().map_or(GeomKind::Polygon, |d| d.kind);
-        let mut datasets: Vec<(DatasetId, &DatasetManifest)> = layer
-            .datasets
-            .iter()
-            .filter_map(|ds| manifest.datasets.get(ds).map(|d| (*ds, d)))
+        let mut ids = layer.datasets.clone();
+        ids.sort_unstable();
+        ids.dedup();
+        let datasets = ids
+            .into_iter()
+            .filter_map(|ds| Some((ds, store.dataset(ds)?)))
             .collect();
-        datasets.sort_by_key(|(ds, _)| *ds);
-        datasets.dedup_by_key(|(ds, _)| *ds);
+        let mut class_outs: Vec<String> = layer.classes.iter().map(|c| c.out.clone()).collect();
+        class_outs.sort_unstable();
+        class_outs.dedup();
         let mut shape = LayerShape {
             profile,
             layer,
@@ -364,21 +312,55 @@ impl<'a> LayerShape<'a> {
             kind,
             limits: &manifest.limits,
             datasets,
+            paths: Vec::new(),
             attrs: Vec::new(),
+            class_codes: layer
+                .classes
+                .iter()
+                .map(|c| class_outs.binary_search(&c.out).unwrap_or(0) as u32)
+                .collect(),
+            class_outs,
+            matches: Vec::new(),
+            by: Vec::new(),
             require: Vec::new(),
             sort_by: Vec::new(),
         };
+        if shape.datasets.is_empty() {
+            // As the metadata lists it: every attribute a string.
+            shape.attrs = std::iter::once("class")
+                .chain(layer.attributes.iter().map(|a| a.name.as_str()))
+                .map(|name| OutAttr {
+                    name: name.to_owned(),
+                    ty: OutType::Str,
+                    source: AttrSource::Class,
+                    min_zoom: None,
+                    by_area: ZoomSteps::new(),
+                })
+                .collect();
+            return Ok(shape);
+        }
         shape.attrs = shape.out_attrs()?;
-        shape.require = layer
-            .classes
-            .iter()
-            .map(|c| {
-                c.require
-                    .iter()
-                    .map(|name| shape.attr_index(name))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<_, _>>()?;
+        for c in &layer.classes {
+            let matches = match &c.matches {
+                None => None,
+                Some(AttrMatch { attr, values }) => {
+                    let path = shape.path(attr)?;
+                    Some((path, values.iter().map(want).collect()))
+                }
+            };
+            shape.matches.push(matches);
+            let by = match &c.min_zoom_by {
+                None => None,
+                Some(by) => Some(shape.path(&by.attr)?),
+            };
+            shape.by.push(by);
+            let require = c
+                .require
+                .iter()
+                .map(|name| shape.attr_index(name))
+                .collect::<Result<Vec<_>, _>>()?;
+            shape.require.push(require);
+        }
         shape.sort_by = layer
             .sort_by
             .iter()
@@ -387,13 +369,21 @@ impl<'a> LayerShape<'a> {
                 name => shape.attr_index(name).map(SortKey::Attr),
             })
             .collect::<Result<_, _>>()?;
-        for c in &layer.classes {
-            let reads = c.matches.iter().map(|m| m.attr.as_str());
-            for path in reads.chain(c.min_zoom_by.iter().map(|b| b.attr.as_str())) {
-                shape.field(path)?;
-            }
-        }
         Ok(shape)
+    }
+
+    // Only plain polygon layers are baked in this engine step.
+    fn supported(&self) -> Result<(), LimitError> {
+        let missing = match self.kind {
+            GeomKind::Line => Some("line layers"),
+            GeomKind::Point => Some("point layers"),
+            GeomKind::Polygon if self.layer.merge => Some("merged polygon layers"),
+            GeomKind::Polygon => None,
+        };
+        match missing {
+            Some(what) => Err(self.profile_err(format!("{what} are not built yet"))),
+            None => Ok(()),
+        }
     }
 
     fn profile_err(&self, message: String) -> LimitError {
@@ -419,29 +409,18 @@ impl<'a> LayerShape<'a> {
             .ok_or_else(|| self.profile_err(format!("no output attribute named {name:?}")))
     }
 
-    // The kind of a store path in every dataset of the layer (tuple fields in a line layer).
-    fn field(&self, path: &str) -> Result<Option<AttrKind>, LimitError> {
+    // The kind of a store path in every dataset of the layer.
+    fn field(&self, path: &str) -> Result<AttrKind, LimitError> {
         let mut kind = None;
         for (_, d) in &self.datasets {
-            let fields = if self.kind == GeomKind::Line {
-                DatasetSettings {
-                    attributes: d.attributes.clone(),
-                    range_attributes: d.range_attributes.clone(),
-                }
-                .tuple_fields(GeomKind::Line)
-            } else {
-                d.attributes
-                    .iter()
-                    .map(|a| (a.path.clone(), a.kind))
-                    .collect()
-            };
+            let d = d.manifest;
             let absent = d.absent.iter().any(|a| {
                 path == a
                     || path
                         .strip_prefix(a.as_str())
                         .is_some_and(|r| r.starts_with('.'))
             });
-            let found = fields.iter().find(|(f, _)| f == path).map(|(_, k)| *k);
+            let found = d.attributes.iter().find(|a| a.path == path).map(|a| a.kind);
             let Some(k) = found.filter(|_| !absent) else {
                 return Err(LimitError::Absent {
                     layer: self.layer.name.clone(),
@@ -453,14 +432,26 @@ impl<'a> LayerShape<'a> {
             }
             kind = Some(k);
         }
-        Ok(kind)
+        kind.ok_or_else(|| self.profile_err(format!("{path}: the layer has no dataset")))
     }
 
-    fn out_attrs(&self) -> Result<Vec<OutAttr>, LimitError> {
+    // The index of a store path, checked in every dataset.
+    fn path(&mut self, path: &str) -> Result<usize, LimitError> {
+        self.field(path)?;
+        Ok(match self.paths.iter().position(|p| p == path) {
+            Some(i) => i,
+            None => {
+                self.paths.push(path.to_owned());
+                self.paths.len() - 1
+            }
+        })
+    }
+
+    fn out_attrs(&mut self) -> Result<Vec<OutAttr>, LimitError> {
         let mut attrs = vec![OutAttr {
             name: "class".to_owned(),
             ty: OutType::Str,
-            source: Source::Class,
+            source: AttrSource::Class,
             min_zoom: None,
             by_area: ZoomSteps::new(),
         }];
@@ -470,29 +461,14 @@ impl<'a> LayerShape<'a> {
                     self.profile_err(format!("output attribute {:?} is defined twice", a.name))
                 );
             }
-            let (ty, source) = match a.from.strip_prefix("fn:") {
-                Some(name) => {
-                    let f = function(name)
-                        .ok_or_else(|| self.profile_err(format!("unknown function fn:{name}")))?;
-                    if self.kind == GeomKind::Line && f.tuple.is_none() {
-                        return Err(
-                            self.profile_err(format!("fn:{name} is not available in a line layer"))
-                        );
-                    }
-                    for path in f.reads {
-                        self.field(path)?;
-                    }
-                    (f.ty, Source::Fn(f))
-                }
-                None => {
-                    let ty = self.field(&a.from)?.map_or(OutType::Str, out_type);
-                    (ty, Source::Path(a.from.clone()))
-                }
-            };
+            if a.from.starts_with("fn:") {
+                return Err(self.profile_err(format!("{} is not built yet", a.from)));
+            }
+            let ty = out_type(self.field(&a.from)?);
             attrs.push(OutAttr {
                 name: a.name.clone(),
                 ty,
-                source,
+                source: AttrSource::Path(self.path(&a.from)?),
                 min_zoom: a.min_zoom,
                 by_area: a.min_zoom_by_area.clone(),
             });
@@ -500,9 +476,9 @@ impl<'a> LayerShape<'a> {
         Ok(attrs)
     }
 
-    fn rule(&self, z: u8) -> Result<Option<LayerZoomRule>, LimitError> {
+    fn rule(&self, z: u8) -> Result<Option<Rule<'s>>, LimitError> {
         let layer = self.layer;
-        if z < layer.min_zoom {
+        if z < layer.min_zoom || self.datasets.is_empty() {
             return Ok(None);
         }
         let limits = self.limits;
@@ -522,48 +498,38 @@ impl<'a> LayerShape<'a> {
                 format!("min_size_px at zoom {z} is {min_size}"),
             ));
         }
-        let label_grid = match &layer.label_grid {
-            Some(g) if self.kind == GeomKind::Point && z <= g.max_zoom => {
-                let asked = f64::from(g.limit) * (limits.point_grid_px / g.size_px).powi(2);
-                if z < limits.thinning_ceiling && asked > f64::from(limits.point_quota) {
-                    return Err(self.limit(
-                        "limits.point_quota",
-                        asked.ceil().to_string(),
-                        format!(
-                            "label_grid asks for {} per {} px at zoom {z}",
-                            g.limit, g.size_px
-                        ),
-                    ));
-                }
-                Some(LabelCells {
-                    size: g.size_px * world_per_px(z),
-                    limit: g.limit,
-                })
-            }
-            _ => None,
-        };
         let classes: Vec<ClassOut> = layer
             .classes
             .iter()
-            .zip(&self.require)
-            .map(|(c, require)| ClassOut {
-                out: c.out.clone(),
-                matches: c.matches.clone(),
+            .enumerate()
+            .map(|(i, c)| ClassOut {
+                out: self.class_codes[i],
+                matches: self.matches[i].as_ref().map(|(p, w)| (*p, w.clone())),
                 min_zoom: c.min_zoom.unwrap_or(0).max(layer.min_zoom),
-                by: c.min_zoom_by.clone(),
+                by: c
+                    .min_zoom_by
+                    .as_ref()
+                    .zip(self.by[i])
+                    .map(|(by, p)| (p, by.steps.clone())),
                 by_area: c.min_zoom_by_area.clone(),
                 area_m2: c.area_m2,
-                require: require.clone(),
+                require: self.require[i].clone(),
             })
             .collect();
-        let mut select = Vec::new();
+        let mut sources = Vec::new();
         for (ds, d) in &self.datasets {
-            let s = self.dataset_select(*ds, d, &classes, z)?;
-            if !s.classes.is_empty() {
-                select.push(s);
+            let mut taken = Vec::with_capacity(d.shards.len());
+            for view in &d.shards {
+                taken.push(self.shard_rule(*ds, d, *view, &classes, z)?);
+            }
+            if taken.iter().any(|s| s.select.iter().any(|&w| w != 0)) {
+                sources.push(Source {
+                    ds: *ds,
+                    shards: taken,
+                });
             }
         }
-        if select.is_empty() {
+        if sources.is_empty() {
             return Ok(None);
         }
         let vertex_t = KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px);
@@ -571,56 +537,60 @@ impl<'a> LayerShape<'a> {
             GeomKind::Point => KeepZoom::threshold(z, 1.0),
             _ => KeepZoom::threshold(z, min_size / limits.size_floor_px),
         };
-        Ok(Some(LayerZoomRule {
+        Ok(Some(Rule {
             layer: self.index,
             zoom: z,
-            kind: self.kind,
-            select,
-            merge: layer.merge && self.kind == GeomKind::Polygon,
-            name: layer.name.clone(),
             extent: self.profile.extent,
             buffer: (layer.buffer_px * world_per_px(z)).ceil() as i64,
             margin: margin(limits.finest_tolerance_px, vertex_t),
             part_t,
             vertex_t,
+            sources,
             classes,
             attrs: self.attrs.iter().map(OutAttr::copy).collect(),
             sort_by: self.sort_by.clone(),
-            label_grid,
         }))
     }
 
-    fn dataset_select(
+    fn shard_rule(
         &self,
         ds: DatasetId,
-        d: &DatasetManifest,
+        dataset: &DatasetView<'s>,
+        view: ShardView<'s>,
         classes: &[ClassOut],
         z: u8,
-    ) -> Result<DatasetSelect, LimitError> {
-        let mut s = DatasetSelect {
-            ds,
-            classes: Vec::new(),
-            keys: Vec::new(),
+    ) -> Result<ShardRule<'s>, LimitError> {
+        let codes = view.class_count();
+        let mut s = ShardRule {
+            view,
+            select: vec![0; codes.div_ceil(64)],
+            cands: Vec::with_capacity(codes),
             candidates: Vec::new(),
+            columns: Vec::with_capacity(self.paths.len()),
         };
-        for (code, key) in d.classes.iter().enumerate() {
-            let mut candidates = Vec::new();
+        for code in 0..codes as u16 {
+            let [subtype, class] = view
+                .class(code)
+                .map(|v| v.map(|b| String::from_utf8_lossy(b).into_owned()));
+            let key = ClassKey { subtype, class };
+            let start = s.candidates.len() as u32;
             for (i, rule) in self.layer.classes.iter().enumerate() {
-                if !matches_key(rule, key) {
+                if !matches_key(rule, &key) {
                     continue;
                 }
-                candidates.push(i as u16);
+                s.candidates.push(i as u16);
                 if rule.matches.is_none() {
                     break;
                 }
             }
-            let shown = candidates
+            s.cands.push(start..s.candidates.len() as u32);
+            let shown = s.candidates[start as usize..]
                 .iter()
                 .any(|&i| may_show(&classes[usize::from(i)], z));
             if !shown {
                 continue;
             }
-            let earliest = self.limits.earliest_zoom_for(ds, key);
+            let earliest = self.limits.earliest_zoom_for(ds, &key);
             if earliest > z {
                 let mut name = ds.to_string();
                 for part in [&key.subtype, &key.class].into_iter().flatten() {
@@ -632,11 +602,24 @@ impl<'a> LayerShape<'a> {
                     format!("class {name} shows from zoom {z}"),
                 ));
             }
-            s.classes.push(ClassCode(code as u16));
-            s.keys.push(key.clone());
-            s.candidates.push(candidates);
+            s.select[usize::from(code >> 6)] |= 1 << (code & 63);
+        }
+        for path in &self.paths {
+            let column = dataset
+                .attribute(path)
+                .map_or(Column::Null, |a| view.column(a));
+            s.columns.push(column);
         }
         Ok(s)
+    }
+}
+
+fn want(s: &Scalar) -> Want {
+    match s {
+        Scalar::Bool(b) => Want::Bool(*b),
+        Scalar::Int(i) => Want::Number(*i as f64),
+        Scalar::Float(f) => Want::Number(*f),
+        Scalar::Str(s) => Want::Str(s.as_bytes().to_vec()),
     }
 }
 
@@ -645,11 +628,7 @@ impl OutAttr {
         OutAttr {
             name: self.name.clone(),
             ty: self.ty,
-            source: match &self.source {
-                Source::Class => Source::Class,
-                Source::Path(p) => Source::Path(p.clone()),
-                Source::Fn(f) => Source::Fn(f),
-            },
+            source: self.source,
             min_zoom: self.min_zoom,
             by_area: self.by_area.clone(),
         }
@@ -667,7 +646,7 @@ fn may_show(c: &ClassOut, z: u8) -> bool {
     c.min_zoom <= z
         && c.by
             .as_ref()
-            .is_none_or(|by| steps_allow(&by.steps) && !by.steps.is_empty())
+            .is_none_or(|(_, steps)| steps_allow(steps) && !steps.is_empty())
         && steps_allow(&c.by_area)
 }
 

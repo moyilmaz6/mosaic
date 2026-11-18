@@ -1,8 +1,4 @@
-use std::collections::HashMap;
-
-use kiln_core::GeomKind;
-
-use crate::{AttrColumn, AttrValues, LayerColumns};
+use crate::{AttrView, LayerView, OutType};
 
 const LAYER_TAG: u8 = 0x01;
 
@@ -28,81 +24,99 @@ const COMPONENTWISE_DELTA: u8 = 0x42;
 const RLE_VARINT: u8 = 0x62;
 const BYTE_RLE: u8 = 0x60;
 
-const POINT: u32 = 0;
-const LINE_STRING: u32 = 1;
 const POLYGON: u32 = 2;
-const MULTI_LINE_STRING: u32 = 4;
 const MULTI_POLYGON: u32 = 5;
 
-// Appends one MLT v1 layer frame; fixed encodings, dictionaries in first-use order.
-pub fn encode_layer(cols: &LayerColumns, out: &mut Vec<u8>) {
-    let start = out.len();
-    let mut buf = Vec::new();
+const UNSET: u32 = u32::MAX;
 
-    out.push(LAYER_TAG);
-    string(out, &cols.name);
-    varint(out, u64::from(cols.extent));
-    varint(out, 1 + cols.attrs.len() as u64);
-    out.push(COL_GEOMETRY);
-    for attr in &cols.attrs {
-        out.push(column_type(&attr.values));
-        string(out, &attr.name);
-    }
-
-    geometry(cols, out, &mut buf);
-    for attr in &cols.attrs {
-        property(attr, out, &mut buf);
-    }
-
-    let mut prefix = Vec::with_capacity(5);
-    varint(&mut prefix, (out.len() - start) as u64);
-    out.splice(start..start, prefix);
+// One thread's buffers for `encode_layer`; cleared, never freed.
+#[derive(Default)]
+pub struct EncodeScratch {
+    body: Vec<u8>,
+    buf: Vec<u8>,
+    ints: [Vec<u32>; 4],
+    bits: Bits,
+    recode: Vec<u32>,
+    entries: Vec<u32>,
 }
 
-fn column_type(values: &AttrValues) -> u8 {
-    match values {
-        AttrValues::Bool(_) => COL_BOOL,
-        AttrValues::I64(_) => COL_I64,
-        AttrValues::F64(_) => COL_F64,
-        AttrValues::Str(_) => COL_STR,
-    }
+#[derive(Default)]
+struct Bits {
+    packed: Vec<u8>,
+    rle: Vec<u8>,
 }
 
-fn geometry(cols: &LayerColumns, out: &mut Vec<u8>, buf: &mut Vec<u8>) {
-    let diffs = |offsets: &[u32]| -> Vec<u32> { offsets.windows(2).map(|w| w[1] - w[0]).collect() };
-    let single_or_multi = |single, multi| -> Vec<u32> {
-        diffs(&cols.geom_offsets)
-            .into_iter()
-            .map(|n| if n == 1 { single } else { multi })
-            .collect()
-    };
-    let multi_counts = || -> Vec<u32> {
-        diffs(&cols.geom_offsets)
-            .into_iter()
-            .filter(|&n| n != 1)
-            .collect()
-    };
-    let (types, geometries, parts, rings) = match cols.kind {
-        GeomKind::Point => (vec![POINT; cols.xy.len()], vec![], vec![], vec![]),
-        GeomKind::Line => (
-            single_or_multi(LINE_STRING, MULTI_LINE_STRING),
-            multi_counts(),
-            diffs(&cols.ring_offsets),
-            vec![],
-        ),
-        GeomKind::Polygon => (
-            single_or_multi(POLYGON, MULTI_POLYGON),
-            multi_counts(),
-            diffs(&cols.part_offsets),
-            diffs(&cols.ring_offsets),
-        ),
-    };
+// Appends one MLT v1 layer frame, its length first; fixed encodings, dictionaries in first-use order.
+pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>) {
+    let EncodeScratch {
+        body,
+        buf,
+        ints,
+        bits,
+        recode,
+        entries,
+    } = s;
+    body.clear();
+    let shown = |a: &AttrView<'_>| v.order.iter().any(|&f| bit(a.present, f));
+    body.push(LAYER_TAG);
+    string(body, v.name.as_bytes());
+    varint(body, u64::from(v.extent));
+    varint(body, 1 + v.attrs.iter().filter(|a| shown(a)).count() as u64);
+    body.push(COL_GEOMETRY);
+    for a in v.attrs.iter().filter(|a| shown(a)) {
+        body.push(match a.ty {
+            OutType::Bool => COL_BOOL,
+            OutType::I64 => COL_I64,
+            OutType::F64 => COL_F64,
+            OutType::Str => COL_STR,
+        });
+        string(body, a.name.as_bytes());
+    }
+    geometry(v, body, buf, ints);
+    for a in v.attrs.iter().filter(|a| shown(a)) {
+        let [codes, ..] = ints;
+        let strs = Strs {
+            recode,
+            entries,
+            codes,
+        };
+        property(v.order, a, body, buf, bits, strs);
+    }
+    varint(out, body.len() as u64);
+    out.extend_from_slice(body);
+}
 
-    let lengths = [(GEOMETRIES, &geometries), (PARTS, &parts), (RINGS, &rings)];
+#[inline]
+fn bit(bits: &[u64], i: u32) -> bool {
+    bits[(i >> 6) as usize] >> (i & 63) & 1 != 0
+}
+
+fn geometry(v: &LayerView<'_>, out: &mut Vec<u8>, buf: &mut Vec<u8>, ints: &mut [Vec<u32>; 4]) {
+    let [types, geometries, parts, rings] = ints;
+    for s in [&mut *types, &mut *geometries, &mut *parts, &mut *rings] {
+        s.clear();
+    }
+    for &f in v.order {
+        let polygons = v.features[f as usize].clone();
+        let n = polygons.len() as u32;
+        types.push(if n == 1 { POLYGON } else { MULTI_POLYGON });
+        if n != 1 {
+            geometries.push(n);
+        }
+        for p in polygons {
+            let rs = v.polygons[p as usize].clone();
+            parts.push(rs.len() as u32);
+            rings.extend(rs.map(|r| v.rings[r as usize].len() as u32));
+        }
+    }
+    let lengths = [
+        (GEOMETRIES, &*geometries),
+        (PARTS, &*parts),
+        (RINGS, &*rings),
+    ];
     let present = lengths.iter().filter(|(_, v)| !v.is_empty()).count();
     varint(out, 2 + present as u64);
-
-    int_stream(out, buf, DATA, &types, true);
+    int_stream(out, buf, DATA, types, true);
     for (kind, values) in lengths {
         if !values.is_empty() {
             int_stream(out, buf, kind, values, kind != RINGS);
@@ -110,74 +124,96 @@ fn geometry(cols: &LayerColumns, out: &mut Vec<u8>, buf: &mut Vec<u8>) {
     }
 
     buf.clear();
-    let (mut px, mut py) = (0i32, 0i32);
-    for &[x, y] in &cols.xy {
-        varint(buf, u64::from(zigzag32(x.wrapping_sub(px))));
-        varint(buf, u64::from(zigzag32(y.wrapping_sub(py))));
-        (px, py) = (x, y);
+    let (mut px, mut py, mut count) = (0i32, 0i32, 0usize);
+    for &f in v.order {
+        for p in v.features[f as usize].clone() {
+            for r in v.polygons[p as usize].clone() {
+                let r = v.rings[r as usize].clone();
+                for q in &v.xy[r.start as usize..r.end as usize] {
+                    varint(buf, u64::from(zigzag32(q.x.wrapping_sub(px))));
+                    varint(buf, u64::from(zigzag32(q.y.wrapping_sub(py))));
+                    (px, py) = (q.x, q.y);
+                    count += 1;
+                }
+            }
+        }
     }
-    stream(
-        out,
-        VERTEX,
-        COMPONENTWISE_DELTA,
-        2 * cols.xy.len(),
-        None,
-        buf,
-    );
+    stream(out, VERTEX, COMPONENTWISE_DELTA, 2 * count, None, buf);
 }
 
-fn property(attr: &AttrColumn, out: &mut Vec<u8>, buf: &mut Vec<u8>) {
-    match &attr.values {
-        AttrValues::Bool(v) => {
-            bits(out, PRESENT, v.iter().map(Option::is_some));
-            bits(out, DATA, v.iter().flatten().copied());
-        }
-        AttrValues::I64(v) => {
-            bits(out, PRESENT, v.iter().map(Option::is_some));
+struct Strs<'s> {
+    recode: &'s mut Vec<u32>,
+    entries: &'s mut Vec<u32>,
+    codes: &'s mut Vec<u32>,
+}
+
+fn property(
+    order: &[u32],
+    a: &AttrView<'_>,
+    out: &mut Vec<u8>,
+    buf: &mut Vec<u8>,
+    b: &mut Bits,
+    s: Strs<'_>,
+) {
+    let Strs {
+        recode,
+        entries,
+        codes,
+    } = s;
+    let present = |f: &&u32| bit(a.present, **f);
+    let values = || order.iter().filter(present).map(|&f| a.values[f as usize]);
+    if a.ty == OutType::Str {
+        varint(out, 4);
+    }
+    bits(out, PRESENT, order.iter().map(|&f| bit(a.present, f)), b);
+    match a.ty {
+        OutType::Bool => bits(out, DATA, values().map(|x| x != 0), b),
+        OutType::I64 => {
             buf.clear();
             let mut count = 0;
-            for &x in v.iter().flatten() {
-                varint(buf, zigzag64(x));
+            for x in values() {
+                varint(buf, zigzag64(x as i64));
                 count += 1;
             }
             stream(out, DATA, VARINT, count, None, buf);
         }
-        AttrValues::F64(v) => {
-            bits(out, PRESENT, v.iter().map(Option::is_some));
+        OutType::F64 => {
             buf.clear();
             let mut count = 0;
-            for x in v.iter().flatten() {
-                buf.extend_from_slice(&x.to_le_bytes());
+            for x in values() {
+                buf.extend_from_slice(&f64::from_bits(x).to_le_bytes());
                 count += 1;
             }
             stream(out, DATA, RAW, count, None, buf);
         }
-        AttrValues::Str(v) => strings(v, out, buf),
+        OutType::Str => {
+            recode.clear();
+            recode.resize(a.dict.len(), UNSET);
+            entries.clear();
+            codes.clear();
+            for x in values() {
+                let slot = &mut recode[x as usize];
+                if *slot == UNSET {
+                    *slot = entries.len() as u32;
+                    entries.push(x as u32);
+                }
+                codes.push(*slot);
+            }
+            let lengths = |e: &u32| a.dict[*e as usize].len() as u32;
+            buf.clear();
+            for e in entries.iter() {
+                varint(buf, u64::from(lengths(e)));
+            }
+            stream(out, DICT_LENGTHS, VARINT, entries.len(), None, buf);
+            int_stream(out, buf, STRING_CODES, codes, false);
+            buf.clear();
+            for &e in entries.iter() {
+                let r = a.dict[e as usize].clone();
+                buf.extend_from_slice(&a.bytes[r.start as usize..r.end as usize]);
+            }
+            stream(out, DICT_DATA, RAW, buf.len(), None, buf);
+        }
     }
-}
-
-fn strings(values: &[Option<String>], out: &mut Vec<u8>, buf: &mut Vec<u8>) {
-    let mut index: HashMap<&str, u32> = HashMap::new();
-    let mut entries: Vec<&str> = Vec::new();
-    let mut codes = Vec::new();
-    for s in values.iter().flatten() {
-        let code = *index.entry(s).or_insert_with(|| {
-            entries.push(s);
-            entries.len() as u32 - 1
-        });
-        codes.push(code);
-    }
-
-    varint(out, 4);
-    bits(out, PRESENT, values.iter().map(Option::is_some));
-    let lengths: Vec<u32> = entries.iter().map(|s| s.len() as u32).collect();
-    int_stream(out, buf, DICT_LENGTHS, &lengths, false);
-    int_stream(out, buf, STRING_CODES, &codes, false);
-    buf.clear();
-    for s in &entries {
-        buf.extend_from_slice(s.as_bytes());
-    }
-    stream(out, DICT_DATA, RAW, buf.len(), None, buf);
 }
 
 // Run-length streams hold the run lengths first, then the values; the header counts both halves.
@@ -208,19 +244,22 @@ fn int_stream(out: &mut Vec<u8>, buf: &mut Vec<u8>, kind: u8, values: &[u32], rl
     );
 }
 
-fn bits(out: &mut Vec<u8>, kind: u8, bits: impl Iterator<Item = bool>) {
-    let mut packed: Vec<u8> = Vec::new();
+fn bits(out: &mut Vec<u8>, kind: u8, bits: impl Iterator<Item = bool>, b: &mut Bits) {
+    let Bits { packed, rle } = b;
+    packed.clear();
     let mut count = 0;
     for bit in bits {
         if count % 8 == 0 {
             packed.push(0);
         }
-        *packed.last_mut().expect("pushed above") |= u8::from(bit) << (count % 8);
+        if let Some(last) = packed.last_mut() {
+            *last |= u8::from(bit) << (count % 8);
+        }
         count += 1;
     }
-    let mut rle = Vec::new();
-    byte_rle(&packed, &mut rle);
-    stream(out, kind, BYTE_RLE, count, None, &rle);
+    rle.clear();
+    byte_rle(packed, rle);
+    stream(out, kind, BYTE_RLE, count, None, rle);
 }
 
 // ORC byte RLE: runs of 3..=130 equal bytes, literal groups of 1..=128.
@@ -268,9 +307,9 @@ fn stream(
     out.extend_from_slice(payload);
 }
 
-fn string(out: &mut Vec<u8>, s: &str) {
+fn string(out: &mut Vec<u8>, s: &[u8]) {
     varint(out, s.len() as u64);
-    out.extend_from_slice(s.as_bytes());
+    out.extend_from_slice(s);
 }
 
 fn varint(out: &mut Vec<u8>, mut v: u64) {

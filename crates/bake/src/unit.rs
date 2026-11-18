@@ -1,597 +1,927 @@
-use std::cell::RefCell;
-use std::ops::Range;
+use std::time::Instant;
 
-use kiln_core::report::Counters;
-use kiln_core::{FeatureRef, Frame, GeomKind, GersId, GridRect, GridXY, KeepZoom, Node};
+use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_geom::{
-    Chain, Lines, PiecesInRegion, RingGroups, Rings, clip_close, clip_lines, is_valid, snap,
-    snap_lines, snap_xy,
+    Chains, ClipScratch, RingGroups, Rings, TileGrid, ValidScratch, clip_close, feature_valid,
+    reduce_ring, snap, union,
 };
-use kiln_mlt::{AttrColumn, AttrValues, LayerColumns};
-use kiln_store::{Batch, FeatureView, PartRole, Store};
+use kiln_mlt::{EncodeScratch, LayerView, encode_layer};
+use kiln_store::{CellView, PieceRow};
 
-use crate::assemble::{Entry, Joined, entries, join_part};
-use crate::features::{OutFeature, OutValue, UnitFeatures};
-use crate::functions::OutType;
-use crate::order::{cmp_attrs, layer_order};
-use crate::points::place;
-use crate::read::{CellRead, clip_rect, complete_rect, read_unit, unit_frame};
-use crate::rule::Source;
-use crate::spans::{SpanField, SpanFrom, StrokePart, spans};
-use crate::{LayerZoomRule, Scratch, merge};
+use crate::attrs::Columns;
+use crate::chain::{PieceRef, join_part};
+use crate::order::layer_order;
+use crate::rule::{LayerOut, Rule, ShardRule};
+use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Unit {
+const WORLD: i64 = 1 << 32;
+// Grid steps per base cell side.
+const CELL_STEPS: u32 = CELL_SHIFT - GRID_SHIFT;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unit {
     Empty,
     // Geometry is exactly the tile square.
-    Fill(LayerColumns),
-    Data(LayerColumns),
+    Fill,
+    Data,
 }
 
-// One layer of one tile: select, assemble, clip, snap, merge or spans or label grid, order.
-pub fn compute_unit(
-    store: &Store,
-    rule: &LayerZoomRule,
-    tile: Node,
-    scratch: &mut Scratch,
-) -> (Unit, Counters) {
-    WORK.with_borrow_mut(|w| {
-        let mut counters = Counters::new();
-        let at = w.gather(store, rule, tile, &mut scratch.batch, Mode::Compute);
-        let feats = &mut w.feats;
-        let empty_before = feats.features.len();
-        match rule.kind {
-            GeomKind::Polygon => {
-                snap(&mut feats.rings, tile, at.frame, rule.extent);
-                let rings = &feats.rings;
-                feats
-                    .features
-                    .retain(|f| !rings.features[f.geom as usize].is_empty());
-            }
-            GeomKind::Line => {
-                w.lines.clear();
-                for f in &mut feats.features {
-                    let (l0, f0) = (w.lines.lines.len() as u32, w.lines.features.len());
-                    for r in feats.lines.features[f.geom as usize].clone() {
-                        let r = &feats.lines.lines[r as usize];
-                        clip_lines(
-                            &feats.lines.xy[r.start as usize..r.end as usize],
-                            at.square,
-                            &mut w.lines,
-                        );
-                    }
-                    w.lines.features.truncate(f0);
-                    f.geom = f0 as u32;
-                    w.lines.features.push(l0..w.lines.lines.len() as u32);
-                }
-                std::mem::swap(&mut feats.lines, &mut w.lines);
-                snap_lines(&mut feats.lines, tile, at.frame, rule.extent);
-                let lines = &feats.lines;
-                feats
-                    .features
-                    .retain(|f| !lines.features[f.geom as usize].is_empty());
-            }
-            GeomKind::Point => {
-                place(rule, at.frame, at.square, true, feats);
-                snap_xy(&mut feats.points, tile, at.frame, rule.extent);
-            }
-        }
-        let dropped = (empty_before - feats.features.len()) as u64;
-        if dropped > 0 && rule.kind != GeomKind::Point {
-            *counters.entry("dropped.empty_after_clip").or_default() += dropped;
-        }
-        let done = if rule.kind == GeomKind::Polygon {
-            let order = |a: &OutFeature, b: &OutFeature| layer_order(rule, a, b);
-            if rule.merge {
-                merge::merge(&w.feats, order, &mut w.out, &mut counters);
-            } else {
-                merge::repair(&w.feats, &mut w.out, &mut counters);
-            }
-            &mut w.out
-        } else {
-            &mut w.feats
-        };
-        done.features.sort_by(|a, b| layer_order(rule, a, b));
-        if done.features.is_empty() {
-            return (Unit::Empty, counters);
-        }
-        let cols = columns(rule, done);
-        let unit = if is_fill(done, tile, at, rule.extent) {
-            Unit::Fill(cols)
-        } else {
-            Unit::Data(cols)
-        };
-        (unit, counters)
-    })
+// One output feature of a unit, index-parallel with the unit's `Rings` features.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OutFeat {
+    pub tiebreak: u64,
+    pub id: u128,
+    // Index of the matched [[layer.class]] rule.
+    pub class: u16,
+    pub src: u8,
+    pub shard: u16,
+    pub row: u32,
 }
 
-// For kiln-check: a unit's geometry after clip and snap, before merge, spans or label grid.
-#[derive(Clone, Debug)]
-pub struct UnitInspect {
-    pub kind: GeomKind,
-    // Feature ids (stroke ids for lines), index-parallel with rings.features, lines.features or points.
-    pub ids: Vec<GersId>,
-    pub rings: Rings,
-    pub lines: Lines,
-    pub points: Vec<GridXY>,
-    // Polygon layers: the groups handed to merge or repair.
-    pub groups: RingGroups,
+// One thread's buffers for `unit`; nothing in them outlives a unit but capacity.
+#[derive(Default)]
+pub(crate) struct UnitScratch {
+    out: Rings,
+    feats: Vec<OutFeat>,
+    gather: Vec<Gathered>,
+    kept: Chains,
+    links: Vec<bool>,
+    clip: ClipScratch,
+    valid: ValidScratch,
+    groups: RingGroups,
+    unioned: Rings,
+    cols: Columns,
+    order: Vec<u32>,
+    enc: EncodeScratch,
 }
 
-pub fn inspect_unit(
-    store: &Store,
-    rule: &LayerZoomRule,
-    tile: Node,
-    scratch: &mut Scratch,
-    out: &mut UnitInspect,
-) -> Counters {
-    WORK.with_borrow_mut(|w| {
-        let at = w.gather(store, rule, tile, &mut scratch.batch, Mode::Inspect);
-        let feats = &mut w.feats;
-        out.kind = rule.kind;
-        out.rings.clear();
-        out.lines.clear();
-        out.points.clear();
-        out.groups.clear();
-        match rule.kind {
-            GeomKind::Polygon => {
-                snap(&mut feats.rings, tile, at.frame, rule.extent);
-                out.rings.clone_from(&feats.rings);
-                union_groups(rule, feats, &mut out.groups);
-            }
-            GeomKind::Line => {
-                snap_xy(&mut feats.lines.xy, tile, at.frame, rule.extent);
-                out.lines.clone_from(&feats.lines);
-            }
-            GeomKind::Point => {
-                place(rule, at.frame, at.square, false, feats);
-                snap_xy(&mut feats.points, tile, at.frame, rule.extent);
-                out.points.clone_from(&feats.points);
-            }
-        }
-        out.ids.clear();
-        out.ids.extend(feats.features.iter().map(|f| f.id));
-        Counters::new()
-    })
-}
-
-thread_local! {
-    static WORK: RefCell<Work> = RefCell::new(Work::default());
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Inspect,
-    Compute,
-}
-
+// A selected feature: where it is stored and the class rule it takes.
 #[derive(Clone, Copy)]
-struct At {
-    frame: Frame,
-    // The clip square in the unit frame.
-    square: GridRect,
+struct Found {
+    src: u8,
+    shard: u16,
+    row: u32,
+    class: u16,
 }
 
-// One thread's buffers; nothing in them outlives a unit but capacity.
-struct Work {
-    reads: Vec<CellRead>,
-    copies: Vec<i64>,
-    entries: Vec<Entry>,
-    joined: Joined,
-    stored: Joined,
-    region: PiecesInRegion,
-    feats: UnitFeatures,
-    out: UnitFeatures,
-    lines: Lines,
+// One window cell as the scan reads it.
+struct ScanCell<'a, 's> {
+    src: u8,
+    shard: &'a ShardRule<'s>,
+    wc: &'a WinCell<'s>,
+    probe: Probe,
 }
 
-impl Default for Work {
-    fn default() -> Work {
-        Work {
-            reads: Vec::new(),
-            copies: Vec::new(),
-            entries: Vec::new(),
-            joined: Joined::default(),
-            stored: Joined::default(),
-            region: PiecesInRegion::default(),
-            feats: UnitFeatures::new(GeomKind::Polygon),
-            out: UnitFeatures::new(GeomKind::Polygon),
-            lines: Lines::default(),
-        }
+// A piece or interior record of a feature the scan could not settle in its cell, keyed so that a
+// sort groups features, then world copies and parts, with each part's pieces in offset order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Gathered {
+    src: u8,
+    shard: u16,
+    row: u32,
+    interior: bool,
+    copy: i64,
+    part: u32,
+    offset: u32,
+    inside: bool,
+    hilbert: u64,
+    // Index into the dataset window's cells, or its interiors.
+    at: u32,
+    piece: u32,
+}
+
+// Tile + buffer + tolerance in unwrapped world units: x may extend past the world edge, y is clamped.
+pub(crate) fn read_region(rule: &Rule<'_>, tile: Node) -> WorldRect {
+    let r = grow(clip_rect(rule, tile), rule.margin);
+    WorldRect {
+        min_y: r.min_y.max(0),
+        max_y: r.max_y.min(WORLD),
+        ..r
     }
 }
 
-impl Work {
-    // The selected features of the unit, in the unit frame. Polygons: clipped and closed, one rings
-    // feature each. Lines: clipped per stroke (Inspect) or unclipped spans (Compute). Points: every
-    // present point read, unplaced. Nothing is snapped yet.
-    fn gather(
-        &mut self,
-        store: &Store,
-        rule: &LayerZoomRule,
-        tile: Node,
-        batch: &mut Batch,
-        mode: Mode,
-    ) -> At {
-        let Work {
-            reads,
-            copies,
-            entries: list,
-            joined,
-            stored,
-            region,
-            feats,
-            ..
-        } = self;
-        read_unit(store, rule, tile, reads, batch, copies);
-        entries(rule, batch, copies, list);
-        let frame = unit_frame(tile);
-        let at = At {
-            frame,
-            square: frame.rect(clip_rect(rule, tile)),
-        };
-        feats.clear(rule.kind);
-        let (part_t, vertex_t) = (rule.part_t, rule.vertex_t);
-        let tile_rect = frame.rect(tile.rect());
-        if rule.kind == GeomKind::Polygon {
-            region.complete = frame.rect(complete_rect(store, rule, tile));
-        }
-        for group in list.chunk_by(Entry::same_feature) {
-            let ds = rule.select[usize::from(group[0].ds)].ds;
-            let view = store.feature(ds, FeatureRef(group[0].feature));
-            if rule.kind == GeomKind::Polygon && rings_apart(batch, &view, group, at.square) {
-                continue;
-            }
-            let Some(base) = rule.evaluate(ds, &view) else {
-                continue;
-            };
-            let present = |part: u32| {
-                let row = view.part(part);
-                row.keep.present(part_t)
-                    && (row.polygon == part || view.part(row.polygon).keep.present(part_t))
-            };
-            match rule.kind {
-                GeomKind::Polygon => {
-                    region.clear();
-                    joined.clear();
-                    stored.clear();
-                    for part in group.chunk_by(Entry::same_part) {
-                        let copy = frame.world_copy(part[0].copy);
-                        let in_tile = |e: &Entry| {
-                            let node = if e.interior {
-                                batch.interiors[e.at as usize].node
-                            } else {
-                                batch.cells[e.cell as usize].node
-                            };
-                            shares_area(copy.rect(node.rect()), tile_rect)
-                        };
-                        let p = part[0].part;
-                        if !present(p) {
-                            // A hole too small to show lies inside its polygon.
-                            let polygon = view.part(p).polygon;
-                            if polygon != p && present(polygon) {
-                                region.held |= part.iter().any(in_tile);
-                            }
-                        } else if part[0].interior {
-                            region.held |= part.iter().any(in_tile);
-                        } else {
-                            join_part(batch, part, true, vertex_t, joined);
-                            join_part(batch, part, true, KeepZoom::MAX, stored);
-                        }
-                    }
-                    for (is_stored, from) in [(false, &*joined), (true, &*stored)] {
-                        for c in &from.chains {
-                            let start = region.xy.len() as u32;
-                            region.xy.extend(from.kept_xy(c));
-                            let chain = Chain {
-                                xy: start..region.xy.len() as u32,
-                                closed: c.closed,
-                            };
-                            if is_stored {
-                                region.stored.push(chain);
-                            } else {
-                                region.chains.push(chain);
-                            }
-                        }
-                    }
-                    if region.chains.is_empty() && !region.held {
-                        continue;
-                    }
-                    clip_close(region, at.square, &mut feats.rings);
-                    feats.features.push(OutFeature {
-                        geom: feats.rings.features.len() as u32 - 1,
-                        ..base
-                    });
-                }
-                GeomKind::Line => {
-                    joined.clear();
-                    let parts = group.chunk_by(Entry::same_part);
-                    for part in parts.filter(|p| !p[0].interior && present(p[0].part)) {
-                        join_part(batch, part, false, vertex_t, joined);
-                    }
-                    if joined.chains.is_empty() {
-                        continue;
-                    }
-                    if mode == Mode::Compute {
-                        let fields = span_fields(rule, view.area_m2());
-                        for c in &joined.chains {
-                            let r = c.xy.start as usize..c.xy.end as usize;
-                            let part = StrokePart {
-                                feature: view,
-                                xy: &joined.xy[r.clone()],
-                                index: joined.index.get(r).unwrap_or(&[]),
-                                kept: &joined.kept[c.kept.start as usize..c.kept.end as usize],
-                            };
-                            spans(&part, &fields, &base, feats);
-                        }
-                        continue;
-                    }
-                    let (l0, f0) = (feats.lines.lines.len() as u32, feats.lines.features.len());
-                    let mut kept = Vec::new();
-                    for c in &joined.chains {
-                        kept.clear();
-                        kept.extend(joined.kept_xy(c));
-                        clip_lines(&kept, at.square, &mut feats.lines);
-                    }
-                    feats.lines.features.truncate(f0);
-                    feats
-                        .lines
-                        .features
-                        .push(l0..feats.lines.lines.len() as u32);
-                    feats.features.push(OutFeature {
-                        geom: f0 as u32,
-                        ..base
-                    });
-                }
-                GeomKind::Point => {
-                    let parts = group.chunk_by(Entry::same_part);
-                    let parts = parts.filter(|p| present(p[0].part));
-                    for e in parts.flatten().filter(|e| !e.interior) {
-                        let v = batch.pieces[e.at as usize].xy.start as usize;
-                        if !batch.keep[v].present(vertex_t) {
-                            continue;
-                        }
-                        feats.features.push(OutFeature {
-                            geom: feats.points.len() as u32,
-                            ..base.clone()
-                        });
-                        feats.points.push(batch.xy[v]);
-                    }
-                }
-            }
-        }
-        at
-    }
+// Tile + buffer in unwrapped world units, half-open: the square the unit clips to.
+fn clip_rect(rule: &Rule<'_>, tile: Node) -> WorldRect {
+    grow(tile.rect(), rule.buffer)
 }
 
-// Every piece is a whole outer ring whose bounding box shares no area with the square: the feature
-// adds nothing to the unit, whatever its keeps (a hole would put the square inside its polygon).
-fn rings_apart(batch: &Batch, view: &FeatureView<'_>, group: &[Entry], square: GridRect) -> bool {
-    group.iter().all(|e| {
-        if e.interior {
-            return false;
-        }
-        let p = &batch.pieces[e.at as usize];
-        if p.left != 0 || p.right != 0 || view.part(e.part).role != PartRole::Outer {
-            return false;
-        }
-        let xy = &batch.xy[p.xy.start as usize..p.xy.end as usize];
-        let (x0, x1) = xy
-            .iter()
-            .fold((i32::MAX, i32::MIN), |(a, b), v| (a.min(v.x), b.max(v.x)));
-        let (y0, y1) = xy
-            .iter()
-            .fold((i32::MAX, i32::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
-        x1 <= square.min_x || x0 >= square.max_x || y1 <= square.min_y || y0 >= square.max_y
-    })
+pub(crate) fn grow(r: WorldRect, by: i64) -> WorldRect {
+    WorldRect {
+        min_x: r.min_x - by,
+        min_y: r.min_y - by,
+        max_x: r.max_x + by,
+        max_y: r.max_y + by,
+    }
 }
 
 fn shares_area(a: GridRect, b: GridRect) -> bool {
     a.min_x < b.max_x && b.min_x < a.max_x && a.min_y < b.max_y && b.min_y < a.max_y
 }
 
-// The tuple-borne output attributes of a line layer shown at this zoom.
-fn span_fields(rule: &LayerZoomRule, area_m2: f64) -> Vec<SpanField> {
-    rule.attrs
-        .iter()
-        .enumerate()
-        .filter(|(_, a)| rule.attr_active(a, area_m2))
-        .filter_map(|(out, a)| {
-            let from = match &a.source {
-                Source::Class => return None,
-                Source::Path(p) => SpanFrom::Field(p.clone()),
-                Source::Fn(f) => SpanFrom::Fn(f.tuple?),
-            };
-            Some(SpanField { out, from })
-        })
-        .collect()
+// What every feature of one unit is measured against, in the unit's frame (the tile's origin).
+struct At {
+    frame: Frame,
+    square: GridRect,
+    tile: GridRect,
+    // Where the read cells' stored geometry is complete: their rectangle.
+    complete: GridRect,
+    region: WorldRect,
+    grid: TileGrid,
+    single_copy: bool,
+    part_t: KeepZoom,
+    vertex_t: KeepZoom,
 }
 
-// What merge or repair hands to the union: groups of more than one shape, and invalid single shapes.
-fn union_groups(rule: &LayerZoomRule, feats: &UnitFeatures, out: &mut RingGroups) {
-    let fs = &feats.features;
-    let mut order: Vec<usize> = (0..fs.len())
-        .filter(|&i| !feats.rings.features[fs[i].geom as usize].is_empty())
-        .collect();
-    order.sort_by(|&a, &b| {
-        let attrs = if rule.merge {
-            cmp_attrs(&fs[a].attrs, &fs[b].attrs)
-        } else {
-            a.cmp(&b)
+// The clip square against one cell's piece boxes (2 grid steps per unit from the cell centre,
+// saturated): `meets` is conservative, `inside` exact.
+struct Probe {
+    meet: [i32; 4],
+    inside: [i32; 4],
+    ox: i64,
+    oy: i64,
+    rect: GridRect,
+}
+
+impl Probe {
+    fn new(at: &At, x: i64, y: u32) -> Probe {
+        let copy = x.div_euclid(CELLS);
+        let ox = (copy << (32 - GRID_SHIFT)) - (at.frame.x >> GRID_SHIFT);
+        let oy = -(at.frame.y >> GRID_SHIFT);
+        let gx = (x.rem_euclid(CELLS) << CELL_STEPS) + ox;
+        let gy = (i64::from(y) << CELL_STEPS) + oy;
+        let half = 1i64 << (CELL_STEPS - 1);
+        let (cx, cy) = (gx + half, gy + half);
+        let sq = at.square;
+        let lo = |s: i32, c: i64| (i64::from(s) - c).div_euclid(2);
+        let hi = |s: i32, c: i64| (i64::from(s) - c + 1).div_euclid(2);
+        let (min, max) = (i64::from(i16::MIN), i64::from(i16::MAX));
+        let b = [
+            lo(sq.min_x, cx),
+            hi(sq.max_x, cx),
+            lo(sq.min_y, cy),
+            hi(sq.max_y, cy),
+        ];
+        let meet = [
+            b[0].clamp(min - 1, max - 1),
+            b[1].clamp(min + 1, max + 1),
+            b[2].clamp(min - 1, max - 1),
+            b[3].clamp(min + 1, max + 1),
+        ]
+        .map(|v| v as i32);
+        let inside = b.map(|v| v.clamp(min, max) as i32);
+        let size = 1i64 << CELL_STEPS;
+        Probe {
+            meet,
+            inside,
+            ox,
+            oy,
+            rect: GridRect {
+                min_x: gx as i32,
+                min_y: gy as i32,
+                max_x: (gx + size) as i32,
+                max_y: (gy + size) as i32,
+            },
+        }
+    }
+
+    // The piece box shares area with the open square, or may.
+    #[inline]
+    fn meets(&self, b: [i16; 4]) -> bool {
+        let m = &self.meet;
+        i32::from(b[2]) > m[0]
+            && i32::from(b[0]) < m[1]
+            && i32::from(b[3]) > m[2]
+            && i32::from(b[1]) < m[3]
+    }
+
+    // The piece lies strictly inside the open square.
+    #[inline]
+    fn inside(&self, b: [i16; 4]) -> bool {
+        let m = &self.inside;
+        i32::from(b[0]) > m[0]
+            && i32::from(b[2]) < m[1]
+            && i32::from(b[1]) > m[2]
+            && i32::from(b[3]) < m[3]
+    }
+
+    // The piece box in frame grid steps, or None when saturated.
+    fn bounds(&self, b: [i16; 4]) -> Option<[i64; 4]> {
+        let (min, max) = (i16::MIN, i16::MAX);
+        if b[0] == min || b[1] == min || b[2] == max || b[3] == max {
+            return None;
+        }
+        let half = 1i64 << (CELL_STEPS - 1);
+        let (cx, cy) = (
+            i64::from(self.rect.min_x) + half,
+            i64::from(self.rect.min_y) + half,
+        );
+        Some([
+            cx + 2 * i64::from(b[0]),
+            cy + 2 * i64::from(b[1]),
+            cx + 2 * i64::from(b[2]),
+            cy + 2 * i64::from(b[3]),
+        ])
+    }
+
+    fn piece<'s>(&self, cell: &CellView<'s>, k: usize) -> PieceRef<'s> {
+        let v = cell.vertices(k);
+        let p = &cell.pieces[k];
+        PieceRef {
+            xy: &cell.xy[v.clone()],
+            keep: &cell.keep[v],
+            left: usize::from(p.left),
+            right: usize::from(p.right),
+            ox: self.ox,
+            oy: self.oy,
+        }
+    }
+}
+
+// One layer of one tile: scan the window cells, settle each feature on the common or the general
+// path, then attributes, order and the frame appended to `bytes`. Pure.
+pub(crate) fn unit(
+    rule: &Rule<'_>,
+    layer: &LayerOut,
+    tile: Node,
+    window: &Window<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+    bytes: &mut Vec<u8>,
+) -> Unit {
+    let t0 = Instant::now();
+    let region = read_region(rule, tile);
+    let r = tile.rect();
+    let frame = Frame {
+        x: r.min_x,
+        y: r.min_y,
+    };
+    let b = CellBox::of(region);
+    let at = At {
+        frame,
+        square: frame.rect(clip_rect(rule, tile)),
+        tile: frame.rect(r),
+        complete: frame.rect(b.rect()),
+        region,
+        grid: TileGrid::new(tile, frame, rule.extent),
+        single_copy: b.x0.div_euclid(CELLS) == b.x1.div_euclid(CELLS),
+        part_t: rule.part_t,
+        vertex_t: rule.vertex_t,
+    };
+    s.out.clear();
+    s.feats.clear();
+    s.gather.clear();
+    for (si, src) in rule.sources.iter().enumerate() {
+        let Some(dw) = window.dataset(src.ds) else {
+            continue;
         };
-        attrs.then_with(|| layer_order(rule, &fs[a], &fs[b]))
-    });
-    let same = |a: &usize, b: &usize| rule.merge && cmp_attrs(&fs[*a].attrs, &fs[*b].attrs).is_eq();
-    let mut one = Rings::default();
-    for group in order.chunk_by(same) {
-        if let &[f] = group {
-            one.clear();
-            copy_feature(&feats.rings, fs[f].geom, &mut one);
-            if is_valid(&one) {
-                continue;
+        for y in b.y0..=b.y1 {
+            for (wi, wc) in dw.row(y, b.x0, b.x1) {
+                scan_cell(rule, si, wi, wc, &at, s, counts);
             }
         }
-        let start = out.rings.features.len() as u32;
-        for &f in group {
-            copy_feature(&feats.rings, fs[f].geom, &mut out.rings);
+        gather_interiors(si, dw, &at, &mut s.gather);
+    }
+    let t1 = Instant::now();
+    counts[Counter::NsScan] += (t1 - t0).as_nanos() as u64;
+    if !s.gather.is_empty() {
+        general(rule, window, &at, s, counts);
+    }
+    let t2 = Instant::now();
+    counts[Counter::NsGeneral] += (t2 - t1).as_nanos() as u64;
+    if s.feats.is_empty() {
+        return Unit::Empty;
+    }
+    s.cols.fill(rule, &s.feats);
+    let t3 = Instant::now();
+    counts[Counter::NsAttributes] += (t3 - t2).as_nanos() as u64;
+    layer_order(rule, &s.feats, &s.cols, &mut s.order);
+    let t4 = Instant::now();
+    counts[Counter::NsOrder] += (t4 - t3).as_nanos() as u64;
+    let fill = is_fill(&s.out, &at);
+    let attrs = s.cols.views(rule, layer);
+    let view = LayerView {
+        name: &layer.name,
+        extent: rule.extent,
+        order: &s.order,
+        features: &s.out.features,
+        polygons: &s.out.polygons,
+        rings: &s.out.rings,
+        xy: &s.out.xy,
+        attrs: &attrs,
+    };
+    encode_layer(&view, &mut s.enc, bytes);
+    counts[Counter::FeaturesOut] += s.feats.len() as u64;
+    counts[Counter::VerticesOut] += s.out.xy.len() as u64;
+    counts[Counter::NsEncode] += t4.elapsed().as_nanos() as u64;
+    if fill { Unit::Fill } else { Unit::Data }
+}
+
+fn scan_cell(
+    rule: &Rule<'_>,
+    si: usize,
+    wi: usize,
+    wc: &WinCell<'_>,
+    at: &At,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) {
+    let shard = &rule.sources[si].shards[usize::from(wc.shard)];
+    let cell = &wc.view;
+    let c = ScanCell {
+        src: si as u8,
+        shard,
+        wc,
+        probe: Probe::new(at, wc.x, wc.y),
+    };
+    let mut start = 0usize;
+    for run in cell.runs {
+        let r = start..run.end as usize;
+        start = run.end as usize;
+        if !shard.takes(run.class) {
+            continue;
         }
-        out.groups.push(start..out.rings.features.len() as u32);
+        counts[Counter::PiecesScanned] += r.len() as u64;
+        let mut i = r.start;
+        while i < r.end {
+            let row = cell.pieces[i].feature;
+            let mut j = i + 1;
+            while j < r.end && cell.pieces[j].feature == row {
+                j += 1;
+            }
+            let local = at.single_copy
+                && cell.pieces[i..j]
+                    .iter()
+                    .all(|p| p.flags & PieceRow::LOCAL != 0 && p.flags & PieceRow::WHOLE != 0);
+            if local {
+                local_feature(rule, &c, i..j, at, s, counts);
+            } else {
+                let copy = wc.x.div_euclid(CELLS);
+                for k in i..j {
+                    let p = &cell.pieces[k];
+                    let inside =
+                        cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
+                    s.gather.push(Gathered {
+                        src: si as u8,
+                        shard: wc.shard,
+                        row,
+                        interior: false,
+                        copy,
+                        part: p.part,
+                        offset: p.offset,
+                        inside,
+                        hilbert: cell.hilbert,
+                        at: wi as u32,
+                        piece: k as u32,
+                    });
+                }
+            }
+            i = j;
+        }
     }
 }
 
-fn copy_feature(src: &Rings, f: u32, dst: &mut Rings) {
-    let p0 = dst.polygons.len() as u32;
-    for p in src.features[f as usize].clone() {
-        let r0 = dst.rings.len() as u32;
-        for r in src.polygons[p as usize].clone() {
-            let xy = &src.rings[r as usize];
-            let x0 = dst.xy.len() as u32;
-            dst.xy
-                .extend_from_slice(&src.xy[xy.start as usize..xy.end as usize]);
-            dst.rings.push(x0..dst.xy.len() as u32);
+// The interior records of the unit's read region (PLAN 4.3 D); only the general path reads them.
+fn gather_interiors(si: usize, dw: &DatasetWindow<'_>, at: &At, out: &mut Vec<Gathered>) {
+    for (ii, w) in dw.interiors.iter().enumerate() {
+        let n = w.node.rect();
+        let shift = w.copy * WORLD;
+        let r = &at.region;
+        if !(n.min_x + shift < r.max_x
+            && r.min_x < n.max_x + shift
+            && n.min_y < r.max_y
+            && r.min_y < n.max_y)
+        {
+            continue;
         }
-        dst.polygons.push(r0..dst.rings.len() as u32);
+        out.push(Gathered {
+            src: si as u8,
+            shard: w.shard,
+            row: w.row.feature,
+            interior: true,
+            copy: w.copy,
+            part: w.row.part,
+            offset: 0,
+            inside: false,
+            hilbert: 0,
+            at: ii as u32,
+            piece: 0,
+        });
     }
-    dst.features.push(p0..dst.polygons.len() as u32);
+}
+
+// A feature whose every piece is a whole ring of this cell, read in one world copy.
+fn local_feature(
+    rule: &Rule<'_>,
+    c: &ScanCell<'_, '_>,
+    g: std::ops::Range<usize>,
+    at: &At,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) {
+    let (shard, probe) = (c.shard, &c.probe);
+    let cell = &c.wc.view;
+    let hits = g
+        .clone()
+        .filter(|&k| cell.piece_keep[k].present(at.part_t) && probe.meets(cell.bbox[k]))
+        .count();
+    // No present ring reaches the square: the feature adds nothing to the unit.
+    if hits == 0 {
+        return;
+    }
+    counts[Counter::PiecesHit] += hits as u64;
+    let row = cell.pieces[g.start].feature;
+    let Some(class) = rule.evaluate(shard, row) else {
+        return;
+    };
+    let found = Found {
+        src: c.src,
+        shard: c.wc.shard,
+        row,
+        class,
+    };
+    let f = s.out.features.len();
+    if g.len() == 1 && probe.inside(cell.bbox[g.start]) {
+        match common(&probe.piece(cell, g.start), at, &mut s.out) {
+            Common::Ring => {
+                counts[Counter::PathCommon] += 1;
+                finish(rule, found, f, true, at, s, counts);
+                return;
+            }
+            Common::Collapsed | Common::Nothing => {
+                counts[Counter::PathCommon] += 1;
+                counts[Counter::DroppedEmptyAfterClip] += 1;
+                return;
+            }
+            Common::Undecided => {}
+        }
+    }
+    counts[Counter::PathGeneral] += 1;
+    let UnitScratch {
+        out,
+        kept,
+        links,
+        clip,
+        ..
+    } = s;
+    kept.clear();
+    let mut held = false;
+    let view = &shard.view;
+    for k in g.clone() {
+        if cell.piece_keep[k].present(at.part_t) {
+            join_part(1, |_| probe.piece(cell, k), true, at.vertex_t, links, kept);
+            continue;
+        }
+        // A hole too small to show lies inside its polygon.
+        let part = cell.pieces[k].part;
+        let polygon = view.parts(row)[part as usize].polygon;
+        if polygon != part && view.part_keep(row)[polygon as usize].present(at.part_t) {
+            held |= shares_area(probe.rect, at.tile);
+        }
+    }
+    let stored = |st: &mut Chains| {
+        for k in g.clone() {
+            if cell.piece_keep[k].present(at.part_t) {
+                join_part(1, |_| probe.piece(cell, k), true, KeepZoom::MAX, links, st);
+            }
+        }
+        at.complete
+    };
+    if clip_close(kept, at.square, held, stored, clip, out) {
+        counts[Counter::PathSlow] += 1;
+    }
+    finish(rule, found, f, false, at, s, counts);
+}
+
+enum Common {
+    Ring,
+    // Snapped to nothing.
+    Collapsed,
+    // The square's side decided without a ring: outside.
+    Nothing,
+    // The general path decides.
+    Undecided,
+}
+
+// One ring strictly inside the square, in one fused pass: keep filter, rebase, snap, drop repeats
+// and spikes, start at the smallest vertex; equal to clip_close then snap. A kept ring without
+// area leaves the side to the stored ring at the square's centre (4.3 D), settled here when the
+// stored ring is wound as an outer and cannot hold the centre.
+fn common(p: &PieceRef<'_>, at: &At, out: &mut Rings) -> Common {
+    let t = at.vertex_t;
+    let n = p.xy.len();
+    let (mut kept, mut stored) = (Shoelace::default(), Shoelace::default());
+    let (mut min, mut min_at) = (GridXY::default(), 0);
+    let (mut lo, mut hi) = (
+        GridXY {
+            x: i32::MAX,
+            y: i32::MAX,
+        },
+        GridXY {
+            x: i32::MIN,
+            y: i32::MIN,
+        },
+    );
+    for k in 0..n {
+        let keep = p.keep[k];
+        if !keep.present(KeepZoom::MAX) {
+            continue;
+        }
+        let q = p.at(k);
+        stored.add(q);
+        (lo.x, lo.y, hi.x, hi.y) = (lo.x.min(q.x), lo.y.min(q.y), hi.x.max(q.x), hi.y.max(q.y));
+        if !keep.present(t) {
+            continue;
+        }
+        if kept.first.is_none() || q < min {
+            (min, min_at) = (q, k);
+        }
+        kept.add(q);
+    }
+    let area = kept.area();
+    if area == 0 {
+        let sq = at.square;
+        let probe = [
+            (i64::from(sq.min_x) + i64::from(sq.max_x)) | 1,
+            (i64::from(sq.min_y) + i64::from(sq.max_y)) | 1,
+        ];
+        let holds = 2 * i64::from(lo.x) < probe[0]
+            && probe[0] < 2 * i64::from(hi.x)
+            && 2 * i64::from(lo.y) < probe[1]
+            && probe[1] < 2 * i64::from(hi.y);
+        let stored = stored.area();
+        return if stored == 0 || (stored > 0 && !holds) {
+            Common::Nothing
+        } else {
+            Common::Undecided
+        };
+    }
+    if area < 0 {
+        return Common::Undecided;
+    }
+    let start = out.xy.len();
+    let mut last = None;
+    for k in (min_at..n).chain(0..min_at) {
+        if !p.keep[k].present(t) {
+            continue;
+        }
+        let q = p.at(k);
+        if last == Some(q) {
+            continue;
+        }
+        last = Some(q);
+        out.xy.push(at.grid.point(q));
+    }
+    // The closing vertex: a run of the smallest vertex that wraps past the ring's end.
+    if last == Some(min) && out.xy.len() > start + 1 {
+        out.xy.pop();
+    }
+    if !reduce_ring(&mut out.xy, start) {
+        return Common::Collapsed;
+    }
+    let ring = out.rings.len() as u32;
+    out.rings.push(start as u32..out.xy.len() as u32);
+    let polygon = out.polygons.len() as u32;
+    out.polygons.push(ring..ring + 1);
+    out.features.push(polygon..polygon + 1);
+    Common::Ring
+}
+
+// Twice a ring's signed area, summed as its vertices come; exact while coordinates stay under 2^29
+// (a ring inside a square of the unit frame).
+#[derive(Default)]
+struct Shoelace {
+    first: Option<GridXY>,
+    prev: GridXY,
+    sum: i64,
+}
+
+impl Shoelace {
+    #[inline]
+    fn add(&mut self, q: GridXY) {
+        if self.first.is_none() {
+            self.first = Some(q);
+        } else {
+            let p = self.prev;
+            let t = i64::from(p.x) * i64::from(q.y) - i64::from(q.x) * i64::from(p.y);
+            self.sum = self.sum.wrapping_add(t);
+        }
+        self.prev = q;
+    }
+
+    fn area(&self) -> i64 {
+        let Some(f) = self.first else {
+            return 0;
+        };
+        let p = self.prev;
+        self.sum
+            .wrapping_add(i64::from(p.x) * i64::from(f.y) - i64::from(f.x) * i64::from(p.y))
+    }
+}
+
+// Feature `f` of the unit buffer, just appended: snapped unless done, dropped when empty, repaired
+// when invalid, and recorded when it survives.
+fn finish(
+    rule: &Rule<'_>,
+    found: Found,
+    f: usize,
+    snapped: bool,
+    at: &At,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) {
+    let out = &mut s.out;
+    if !snapped {
+        snap(out, f, &at.grid);
+    }
+    if out.features[f].is_empty() {
+        out.features.pop();
+        counts[Counter::DroppedEmptyAfterClip] += 1;
+        return;
+    }
+    if !feature_valid(out, f, &mut s.valid) {
+        counts[Counter::FeaturesRepaired] += 1;
+        repair(out, f, &mut s.groups, &mut s.unioned, counts);
+        if out.features.len() == f {
+            return;
+        }
+    }
+    let Found {
+        src,
+        shard,
+        row,
+        class,
+    } = found;
+    let view = &rule.sources[usize::from(src)].shards[usize::from(shard)].view;
+    let feature = view.feature(row);
+    s.feats.push(OutFeat {
+        tiebreak: feature.tiebreak,
+        id: feature.id().0,
+        class,
+        src,
+        shard,
+        row,
+    });
+}
+
+// Replaces feature `f`, the last one, by its union; drops it when the union leaves nothing valid.
+fn repair(
+    out: &mut Rings,
+    f: usize,
+    groups: &mut RingGroups,
+    unioned: &mut Rings,
+    counts: &mut Counts,
+) {
+    groups.clear();
+    let g = &mut groups.rings;
+    let p0 = out.features[f].start as usize;
+    let r0 = out.polygons[p0].start as usize;
+    let x0 = out.rings[r0].start as usize;
+    g.xy.extend_from_slice(&out.xy[x0..]);
+    g.rings.extend(
+        out.rings[r0..]
+            .iter()
+            .map(|r| r.start - x0 as u32..r.end - x0 as u32),
+    );
+    g.polygons.extend(
+        out.polygons[p0..]
+            .iter()
+            .map(|p| p.start - r0 as u32..p.end - r0 as u32),
+    );
+    g.features.push(0..g.polygons.len() as u32);
+    groups.groups.push(0..1);
+    union(groups, unioned, counts);
+    out.features.truncate(f);
+    out.polygons.truncate(p0);
+    out.rings.truncate(r0);
+    out.xy.truncate(x0);
+    let Some(src) = unioned.features.first().filter(|r| !r.is_empty()) else {
+        return;
+    };
+    let first_polygon = out.polygons.len() as u32;
+    for p in src.clone() {
+        let first_ring = out.rings.len() as u32;
+        for r in unioned.polygons[p as usize].clone() {
+            let xy = &unioned.rings[r as usize];
+            let start = out.xy.len() as u32;
+            out.xy
+                .extend_from_slice(&unioned.xy[xy.start as usize..xy.end as usize]);
+            out.rings.push(start..out.xy.len() as u32);
+        }
+        out.polygons.push(first_ring..out.rings.len() as u32);
+    }
+    out.features.push(first_polygon..out.polygons.len() as u32);
+}
+
+// The features the scan handed on, grouped and settled as 4.3 D says, over every piece and interior
+// record of the feature in the read cells.
+fn general(
+    rule: &Rule<'_>,
+    window: &Window<'_>,
+    at: &At,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) {
+    let mut gather = std::mem::take(&mut s.gather);
+    gather.sort_unstable();
+    for group in gather.chunk_by(|a, b| (a.src, a.shard, a.row) == (b.src, b.shard, b.row)) {
+        let (si, shard_index, row) = (usize::from(group[0].src), group[0].shard, group[0].row);
+        let src = &rule.sources[si];
+        let Some(dw) = window.dataset(src.ds) else {
+            continue;
+        };
+        let shard = &src.shards[usize::from(shard_index)];
+        let view = &shard.view;
+        let parts = view.parts(row);
+        let part_keep = view.part_keep(row);
+        let cell = |e: &Gathered| &dw.cells[e.at as usize];
+        // Every piece is a whole outer ring whose box shares no area with the square: the feature
+        // adds nothing, whatever its keeps (a hole would put the square inside its polygon).
+        let apart = group.iter().all(|e| {
+            if e.interior {
+                return false;
+            }
+            let c = cell(e);
+            let k = e.piece as usize;
+            let p = &c.view.pieces[k];
+            p.left == 0
+                && p.right == 0
+                && parts[p.part as usize].role() == kiln_store::PartRole::Outer
+                && !Probe::new(at, c.x, c.y).meets(c.view.bbox[k])
+        });
+        if apart {
+            continue;
+        }
+        let present = |p: u32| {
+            let polygon = parts[p as usize].polygon;
+            part_keep[p as usize].present(at.part_t)
+                && (polygon == p || part_keep[polygon as usize].present(at.part_t))
+        };
+        if outside(
+            group,
+            at,
+            |e| cell(e),
+            |p| parts[p as usize].role(),
+            present,
+        ) {
+            counts[Counter::DroppedEmptyAfterClip] += 1;
+            continue;
+        }
+        let Some(class) = rule.evaluate(shard, row) else {
+            continue;
+        };
+        let in_tile = |e: &Gathered| {
+            let rect = if e.interior {
+                let w = &dw.interiors[e.at as usize];
+                at.frame.world_copy(w.copy).rect(w.node.rect())
+            } else {
+                let c = cell(e);
+                Probe::new(at, c.x, c.y).rect
+            };
+            shares_area(rect, at.tile)
+        };
+        let same_part = |a: &Gathered, b: &Gathered| {
+            (a.interior, a.copy, a.part) == (b.interior, b.copy, b.part)
+        };
+        let piece = |e: &Gathered| {
+            let c = cell(e);
+            Probe::new(at, c.x, c.y).piece(&c.view, e.piece as usize)
+        };
+        let UnitScratch {
+            out,
+            kept,
+            links,
+            clip,
+            ..
+        } = &mut *s;
+        kept.clear();
+        let mut held = false;
+        for part in group.chunk_by(same_part) {
+            let p = part[0].part;
+            if !present(p) {
+                let polygon = parts[p as usize].polygon;
+                if polygon != p && present(polygon) {
+                    held |= part.iter().any(in_tile);
+                }
+            } else if part[0].interior {
+                held |= part.iter().any(in_tile);
+            } else {
+                join_part(
+                    part.len(),
+                    |i| piece(&part[i]),
+                    true,
+                    at.vertex_t,
+                    links,
+                    kept,
+                );
+            }
+        }
+        if kept.chains.is_empty() && !held {
+            continue;
+        }
+        counts[Counter::PathGeneral] += 1;
+        let stored = |st: &mut Chains| {
+            for part in group.chunk_by(same_part) {
+                if present(part[0].part) && !part[0].interior {
+                    join_part(
+                        part.len(),
+                        |i| piece(&part[i]),
+                        true,
+                        KeepZoom::MAX,
+                        links,
+                        st,
+                    );
+                }
+            }
+            at.complete
+        };
+        let f = out.features.len();
+        if clip_close(kept, at.square, held, stored, clip, out) {
+            counts[Counter::PathSlow] += 1;
+        }
+        let found = Found {
+            src: si as u8,
+            shard: shard_index,
+            row,
+            class,
+        };
+        finish(rule, found, f, false, at, s, counts);
+    }
+    gather.clear();
+    s.gather = gather;
+}
+
+// No kept ring can reach the square and the stored rings of the read cells, outer rings closed inside
+// the cells, cannot hold its centre: 4.3 D's rule gives nothing, so the feature is not assembled.
+fn outside<'w, 's: 'w>(
+    group: &[Gathered],
+    at: &At,
+    cell: impl Fn(&Gathered) -> &'w WinCell<'s>,
+    role: impl Fn(u32) -> kiln_store::PartRole,
+    present: impl Fn(u32) -> bool,
+) -> bool {
+    let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+    for e in group {
+        if e.interior || role(e.part) != kiln_store::PartRole::Outer {
+            return false;
+        }
+        if !present(e.part) {
+            continue;
+        }
+        let c = cell(e);
+        let probe = Probe::new(at, c.x, c.y);
+        let bbox = c.view.bbox[e.piece as usize];
+        if probe.meets(bbox) {
+            return false;
+        }
+        let Some(r) = probe.bounds(bbox) else {
+            return false;
+        };
+        b = [
+            b[0].min(r[0]),
+            b[1].min(r[1]),
+            b[2].max(r[2]),
+            b[3].max(r[3]),
+        ];
+    }
+    let q = at.complete;
+    let inside = i64::from(q.min_x) < b[0]
+        && i64::from(q.min_y) < b[1]
+        && b[2] < i64::from(q.max_x)
+        && b[3] < i64::from(q.max_y);
+    let sq = at.square;
+    let px = i64::from(sq.min_x) + i64::from(sq.max_x);
+    let py = i64::from(sq.min_y) + i64::from(sq.max_y);
+    let holds = 2 * b[0] <= px && px <= 2 * b[2] && 2 * b[1] <= py && py <= 2 * b[3];
+    b[0] > b[2] || (inside && !holds)
 }
 
 // One polygon feature whose only ring is the clip square.
-fn is_fill(f: &UnitFeatures, tile: Node, at: At, extent: u32) -> bool {
-    if f.kind != GeomKind::Polygon || f.features.len() != 1 {
+fn is_fill(out: &Rings, at: &At) -> bool {
+    let [f] = &out.features[..] else {
+        return false;
+    };
+    if f.len() != 1 {
         return false;
     }
-    let polygons = &f.rings.features[f.features[0].geom as usize];
-    if polygons.len() != 1 {
-        return false;
-    }
-    let rings = &f.rings.polygons[polygons.start as usize];
+    let rings = &out.polygons[f.start as usize];
     if rings.len() != 1 {
         return false;
     }
-    let r = &f.rings.rings[rings.start as usize];
+    let r = &out.rings[rings.start as usize];
+    let ring = &out.xy[r.start as usize..r.end as usize];
+    let Ok(ring) = <[GridXY; 4]>::try_from(ring) else {
+        return false;
+    };
     let s = at.square;
     let mut corners = [
-        GridXY {
-            x: s.min_x,
-            y: s.min_y,
-        },
-        GridXY {
-            x: s.max_x,
-            y: s.min_y,
-        },
-        GridXY {
-            x: s.max_x,
-            y: s.max_y,
-        },
-        GridXY {
-            x: s.min_x,
-            y: s.max_y,
-        },
-    ];
-    snap_xy(&mut corners, tile, at.frame, extent);
+        (s.min_x, s.min_y),
+        (s.max_x, s.min_y),
+        (s.max_x, s.max_y),
+        (s.min_x, s.max_y),
+    ]
+    .map(|(x, y)| at.grid.point(GridXY { x, y }));
     corners.sort_unstable();
-    let mut ring = f.rings.xy[r.start as usize..r.end as usize].to_vec();
+    let mut ring = ring;
     ring.sort_unstable();
     ring == corners
-}
-
-fn columns(rule: &LayerZoomRule, f: &UnitFeatures) -> LayerColumns {
-    let mut c = LayerColumns {
-        name: rule.name.clone(),
-        extent: rule.extent,
-        kind: f.kind,
-        geom_offsets: Vec::new(),
-        part_offsets: Vec::new(),
-        ring_offsets: Vec::new(),
-        xy: Vec::new(),
-        attrs: Vec::new(),
-    };
-    let xy = |c: &mut LayerColumns, src: &[GridXY], r: &Range<u32>| {
-        c.xy.extend(
-            src[r.start as usize..r.end as usize]
-                .iter()
-                .map(|p| [p.x, p.y]),
-        );
-    };
-    match f.kind {
-        GeomKind::Polygon => {
-            let rings = &f.rings;
-            c.geom_offsets.push(0);
-            c.part_offsets.push(0);
-            c.ring_offsets.push(0);
-            for feat in &f.features {
-                for p in rings.features[feat.geom as usize].clone() {
-                    for r in rings.polygons[p as usize].clone() {
-                        xy(&mut c, &rings.xy, &rings.rings[r as usize]);
-                        c.ring_offsets.push(c.xy.len() as u32);
-                    }
-                    c.part_offsets.push(c.ring_offsets.len() as u32 - 1);
-                }
-                c.geom_offsets.push(c.part_offsets.len() as u32 - 1);
-            }
-        }
-        GeomKind::Line => {
-            let lines = &f.lines;
-            c.geom_offsets.push(0);
-            c.ring_offsets.push(0);
-            for feat in &f.features {
-                for l in lines.features[feat.geom as usize].clone() {
-                    xy(&mut c, &lines.xy, &lines.lines[l as usize]);
-                    c.ring_offsets.push(c.xy.len() as u32);
-                }
-                c.geom_offsets.push(c.ring_offsets.len() as u32 - 1);
-            }
-        }
-        GeomKind::Point => {
-            c.xy.extend(f.features.iter().map(|feat| {
-                let p = f.points[feat.geom as usize];
-                [p.x, p.y]
-            }));
-        }
-    }
-    for (i, a) in rule.attrs.iter().enumerate() {
-        let values = f.features.iter().map(|feat| feat.attrs[i].as_ref());
-        if values.clone().all(|v| v.is_none()) {
-            continue;
-        }
-        let values = match a.ty {
-            OutType::Bool => AttrValues::Bool(
-                values
-                    .map(|v| match v {
-                        Some(OutValue::Bool(b)) => Some(*b),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-            OutType::I64 => AttrValues::I64(
-                values
-                    .map(|v| match v {
-                        Some(OutValue::I64(x)) => Some(*x),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-            OutType::F64 => AttrValues::F64(
-                values
-                    .map(|v| match v {
-                        Some(OutValue::F64(x)) => Some(*x),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-            OutType::Str => AttrValues::Str(
-                values
-                    .map(|v| match v {
-                        Some(OutValue::Str(s)) => Some(s.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-            ),
-        };
-        c.attrs.push(AttrColumn {
-            name: a.name.clone(),
-            values,
-        });
-    }
-    c
 }

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
+use kiln_bake::BakeOptions;
 use kiln_core::report::Run;
 use kiln_core::{Bbox, Resources, ZoomRange};
 use kiln_ingest::{IngestOptions, Source};
@@ -76,7 +77,7 @@ struct CutArgs {
 struct BakeArgs {
     #[arg(long)]
     store: PathBuf,
-    /// The archive to write; an existing one there is the cache
+    /// The archive to write
     #[arg(long)]
     out: PathBuf,
     /// Profile TOML; the embedded default when omitted
@@ -88,12 +89,6 @@ struct BakeArgs {
     /// minlon,minlat,maxlon,maxlat
     #[arg(long)]
     bbox: Option<Bbox>,
-    /// Ignore the existing archive and its key file
-    #[arg(long)]
-    cold: bool,
-    /// Re-bake whenever the profile changes
-    #[arg(long)]
-    watch: bool,
     #[command(flatten)]
     resources: ResourceArgs,
 }
@@ -135,7 +130,17 @@ fn main() -> anyhow::Result<()> {
             with_report(&opts.store, |run| Ok(kiln_ingest::run(&opts, run)?))
         }
         Command::Cut(_) => anyhow::bail!("kiln cut is not built yet on the new store"),
-        Command::Bake(_) => anyhow::bail!("kiln bake is not built yet on the new store"),
+        Command::Bake(a) => {
+            let opts = BakeOptions {
+                store: a.store,
+                out: a.out,
+                profile: a.profile,
+                zooms: a.zooms,
+                bbox: a.bbox,
+                resources: a.resources.into(),
+            };
+            with_report(&opts.out, |run| Ok(kiln_bake::bake(&opts, run)?))
+        }
         Command::Release {
             command: ReleaseCommand::Latest,
         } => {

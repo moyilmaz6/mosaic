@@ -5,17 +5,24 @@ use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 use crate::valid::area2;
 use crate::{Lines, Rings};
 
-// Frame grid steps -> the tile extent grid of `tile`, world-aligned; drops what collapses.
-pub fn snap(rings: &mut Rings, tile: Node, frame: Frame, extent: u32) {
-    TileGrid::new(tile, frame, extent).apply(&mut rings.xy);
+// Frame grid steps -> the tile extent grid, world-aligned; features from `first` on, dropping what collapses.
+pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
     let Rings {
         xy,
         rings,
         polygons,
         features,
     } = rings;
-    let (mut n_xy, mut n_rings, mut n_polygons) = (0, 0, 0);
-    for f in features.iter_mut() {
+    let Some(head) = features.get(first) else {
+        return;
+    };
+    let mut n_polygons = head.start as usize;
+    let mut n_rings = polygons
+        .get(n_polygons)
+        .map_or(rings.len(), |p| p.start as usize);
+    let mut n_xy = rings.get(n_rings).map_or(xy.len(), |r| r.start as usize);
+    grid.apply(&mut xy[n_xy..]);
+    for f in &mut features[first..] {
         let first_polygon = n_polygons;
         for p in f.clone() {
             let first_ring = n_rings;
@@ -41,9 +48,21 @@ pub fn snap(rings: &mut Rings, tile: Node, frame: Frame, extent: u32) {
     polygons.truncate(n_polygons);
 }
 
+// Reduces the snapped ring at `start..` in place as `snap` does; false (and truncated) when it collapses.
+pub fn reduce_ring(xy: &mut Vec<GridXY>, start: usize) -> bool {
+    let end = xy.len();
+    let n = reduce(xy, start..end, start);
+    xy.truncate(start + n);
+    if n >= 3 && area2(&xy[start..]) != 0 {
+        return true;
+    }
+    xy.truncate(start);
+    false
+}
+
 // Lines to the tile extent grid; drops repeated points and the lines that collapse to one point.
-pub fn snap_lines(lines: &mut Lines, tile: Node, frame: Frame, extent: u32) {
-    TileGrid::new(tile, frame, extent).apply(&mut lines.xy);
+pub fn snap_lines(lines: &mut Lines, grid: &TileGrid) {
+    grid.apply(&mut lines.xy);
     let Lines {
         xy,
         lines,
@@ -74,41 +93,57 @@ pub fn snap_lines(lines: &mut Lines, tile: Node, frame: Frame, extent: u32) {
 }
 
 // The same coordinate mapping for points and for lines as they are; removes nothing.
-pub fn snap_xy(xy: &mut [GridXY], tile: Node, frame: Frame, extent: u32) {
-    TileGrid::new(tile, frame, extent).apply(xy);
+pub fn snap_xy(xy: &mut [GridXY], grid: &TileGrid) {
+    grid.apply(xy);
 }
 
-struct TileGrid {
+// The map from a unit frame's grid steps to a tile's extent units.
+#[derive(Clone, Copy, Debug)]
+pub struct TileGrid {
     x: i64,
     y: i64,
-    extent: i128,
-    size: i128,
+    extent: i64,
+    shift: u32,
 }
 
 impl TileGrid {
-    fn new(tile: Node, frame: Frame, extent: u32) -> TileGrid {
+    pub fn new(tile: Node, frame: Frame, extent: u32) -> TileGrid {
         let shift = 32 - u32::from(tile.z);
         TileGrid {
             x: frame.x - (i64::from(tile.x) << shift),
             y: frame.y - (i64::from(tile.y) << shift),
-            extent: i128::from(extent),
-            size: 1 << shift,
+            extent: i64::from(extent),
+            shift,
         }
     }
 
     fn apply(&self, xy: &mut [GridXY]) {
         for p in xy {
-            *p = GridXY {
-                x: self.axis(self.x, p.x),
-                y: self.axis(self.y, p.y),
-            };
+            *p = self.point(*p);
         }
     }
 
-    // Nearest tile unit, ties up: shifting by whole tiles shifts the result by whole extents.
+    #[inline]
+    pub fn point(&self, p: GridXY) -> GridXY {
+        GridXY {
+            x: self.axis(self.x, p.x),
+            y: self.axis(self.y, p.y),
+        }
+    }
+
+    // Nearest tile unit, ties up: (2·w·extent + size) / (2·size), a shift since size is a power of two.
+    #[inline]
     fn axis(&self, origin: i64, g: i32) -> i32 {
-        let world = i128::from(origin + (i64::from(g) << GRID_SHIFT));
-        (2 * world * self.extent + self.size).div_euclid(2 * self.size) as i32
+        let world = origin + (i64::from(g) << GRID_SHIFT);
+        match (2 * world).checked_mul(self.extent) {
+            Some(v) if v.checked_add(1 << self.shift).is_some() => {
+                ((v + (1 << self.shift)) >> (self.shift + 1)) as i32
+            }
+            _ => {
+                let size = 1i128 << self.shift;
+                (2 * i128::from(world) * i128::from(self.extent) + size).div_euclid(2 * size) as i32
+            }
+        }
     }
 }
 

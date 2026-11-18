@@ -1,8 +1,6 @@
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::{PmtilesError, Result, io_err};
+use crate::PmtilesError;
 
 pub(crate) const HEADER_LEN: usize = 127;
 pub(crate) const ROOT_MAX: usize = 16_384 - HEADER_LEN;
@@ -17,13 +15,9 @@ pub(crate) fn le_u32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
 }
 
-pub(crate) fn le_u16(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes(b[at..at + 2].try_into().expect("2 bytes"))
-}
-
 // A directory entry; `run` is 0 for a pointer to a leaf directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Entry {
+pub(crate) struct DirEntry {
     pub tile_id: u64,
     pub offset: u64,
     pub len: u32,
@@ -51,7 +45,7 @@ fn get_varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     None
 }
 
-pub(crate) fn encode_dir(entries: &[Entry]) -> Vec<u8> {
+pub(crate) fn encode_dir(entries: &[DirEntry]) -> Vec<u8> {
     let mut out = Vec::with_capacity(entries.len() * 8 + 4);
     put_varint(&mut out, entries.len() as u64);
     let mut last = 0;
@@ -80,13 +74,13 @@ pub(crate) fn encode_dir(entries: &[Entry]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn decode_dir(buf: &[u8]) -> Option<Vec<Entry>> {
+pub(crate) fn decode_dir(buf: &[u8]) -> Option<Vec<DirEntry>> {
     let mut pos = 0;
     let n = usize::try_from(get_varint(buf, &mut pos)?).ok()?;
     if n > buf.len() {
         return None;
     }
-    let blank = Entry {
+    let blank = DirEntry {
         tile_id: 0,
         offset: 0,
         len: 0,
@@ -196,41 +190,6 @@ impl Header {
             center_zoom: b[118],
             center: [i32_at(119), i32_at(123)],
         })
-    }
-}
-
-// Fixed-size records of a file, in order; a partial trailing record is an error.
-pub(crate) struct Records<const N: usize> {
-    reader: BufReader<File>,
-    path: PathBuf,
-}
-
-impl<const N: usize> Records<N> {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).map_err(io_err(path))?;
-        Ok(Records {
-            reader: BufReader::with_capacity(1 << 20, file),
-            path: path.to_path_buf(),
-        })
-    }
-}
-
-impl<const N: usize> Iterator for Records<N> {
-    type Item = Result<[u8; N]>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.reader.fill_buf() {
-            Ok([]) => return None,
-            Ok(_) => {}
-            Err(e) => return Some(Err(io_err(&self.path)(e))),
-        }
-        let mut rec = [0u8; N];
-        Some(
-            self.reader
-                .read_exact(&mut rec)
-                .map(|()| rec)
-                .map_err(io_err(&self.path)),
-        )
     }
 }
 

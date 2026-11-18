@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::ops::Range;
+use std::ops::{Add, Mul, Sub};
 
 use kiln_core::GridXY;
 
@@ -7,12 +7,15 @@ use crate::Rings;
 
 // No crossings, no self-touch, no spikes, correct winding, in every feature.
 pub fn is_valid(rings: &Rings) -> bool {
-    let mut segs = Vec::new();
-    let mut active = Vec::new();
-    rings
-        .features
-        .iter()
-        .all(|f| feature_valid(rings, f.clone(), &mut segs, &mut active))
+    let mut s = ValidScratch::default();
+    (0..rings.features.len()).all(|f| feature_valid(rings, f, &mut s))
+}
+
+// One thread's buffers for `feature_valid`.
+#[derive(Default)]
+pub struct ValidScratch {
+    segs: Vec<Seg>,
+    active: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -38,9 +41,17 @@ enum Meet {
     Overlap,
 }
 
-fn feature_valid(rings: &Rings, f: Range<u32>, segs: &mut Vec<Seg>, active: &mut Vec<u32>) -> bool {
+// Below this many segments every pair is tested without a sort.
+const PAIRS: usize = 48;
+// Coordinates below this magnitude keep every product of the predicate in i64.
+const SMALL: u32 = 1 << 29;
+
+// `is_valid` for feature `f`.
+pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
+    let segs = &mut s.segs;
     segs.clear();
-    for p in f {
+    let mut small = true;
+    for p in rings.features[f].clone() {
         for (k, r) in rings.polygons[p as usize].clone().enumerate() {
             let range = rings.rings[r as usize].clone();
             let ring = &rings.xy[range.start as usize..range.end as usize];
@@ -57,6 +68,7 @@ fn feature_valid(rings: &Rings, f: Range<u32>, segs: &mut Vec<Seg>, active: &mut
                 if a == b {
                     return false;
                 }
+                small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
                 segs.push(Seg {
                     prev: ring[(i + n - 1) % n],
                     a,
@@ -73,6 +85,26 @@ fn feature_valid(rings: &Rings, f: Range<u32>, segs: &mut Vec<Seg>, active: &mut
             }
         }
     }
+    if small {
+        crossing_free::<i64>(segs, &mut s.active)
+    } else {
+        crossing_free::<i128>(segs, &mut s.active)
+    }
+}
+
+// Every pair of segments whose closed boxes meet is tested; the result does not depend on the order.
+fn crossing_free<T: Wide>(segs: &mut [Seg], active: &mut Vec<u32>) -> bool {
+    let near = |s: &Seg, t: &Seg| {
+        t.min_x <= s.max_x && s.min_x <= t.max_x && t.min_y <= s.max_y && s.min_y <= t.max_y
+    };
+    if segs.len() <= PAIRS {
+        return (0..segs.len()).all(|i| {
+            let s = &segs[i];
+            segs[..i]
+                .iter()
+                .all(|t| !(near(s, t) && conflict::<T>(s, t)))
+        });
+    }
     segs.sort_unstable_by_key(|s| s.min_x);
     active.clear();
     for (i, s) in segs.iter().enumerate() {
@@ -83,7 +115,7 @@ fn feature_valid(rings: &Rings, f: Range<u32>, segs: &mut Vec<Seg>, active: &mut
                 active.swap_remove(k);
                 continue;
             }
-            if t.min_y <= s.max_y && s.min_y <= t.max_y && conflict(s, t) {
+            if t.min_y <= s.max_y && s.min_y <= t.max_y && conflict::<T>(s, t) {
                 return false;
             }
             k += 1;
@@ -93,11 +125,20 @@ fn feature_valid(rings: &Rings, f: Range<u32>, segs: &mut Vec<Seg>, active: &mut
     true
 }
 
-fn conflict(s: &Seg, t: &Seg) -> bool {
-    let meet = meet(s, t);
+// The integer the predicate computes in: i64 for small coordinates, i128 otherwise.
+trait Wide:
+    Copy + Ord + Default + From<i32> + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self>
+{
+}
+
+impl Wide for i64 {}
+impl Wide for i128 {}
+
+fn conflict<T: Wide>(s: &Seg, t: &Seg) -> bool {
+    let meet = meet::<T>(s, t);
     if s.ring != t.ring {
         return match meet {
-            Meet::Touch(p) => crosses_at(s, t, p),
+            Meet::Touch(p) => crosses_at::<T>(s, t, p),
             m => m != Meet::None,
         };
     }
@@ -109,12 +150,14 @@ fn conflict(s: &Seg, t: &Seg) -> bool {
     }
 }
 
-fn meet(s: &Seg, t: &Seg) -> Meet {
-    let o1 = orient(s.a, s.b, t.a);
-    let o2 = orient(s.a, s.b, t.b);
-    let o3 = orient(t.a, t.b, s.a);
-    let o4 = orient(t.a, t.b, s.b);
-    if o1 == 0 && o2 == 0 {
+fn meet<T: Wide>(s: &Seg, t: &Seg) -> Meet {
+    let zero = T::default();
+    let o1 = orient::<T>(s.a, s.b, t.a);
+    let o2 = orient::<T>(s.a, s.b, t.b);
+    let o3 = orient::<T>(t.a, t.b, s.a);
+    let o4 = orient::<T>(t.a, t.b, s.b);
+    let sign = |o: T| o.cmp(&zero) as i8;
+    if o1 == zero && o2 == zero {
         let key = |p: GridXY| if s.a.x != s.b.x { p.x } else { p.y };
         let lo = key(s.a).min(key(s.b)).max(key(t.a).min(key(t.b)));
         let hi = key(s.a).max(key(s.b)).min(key(t.a).max(key(t.b)));
@@ -127,7 +170,7 @@ fn meet(s: &Seg, t: &Seg) -> Meet {
                 .map_or(Meet::None, Meet::Touch),
         };
     }
-    if o1.signum() * o2.signum() < 0 && o3.signum() * o4.signum() < 0 {
+    if sign(o1) * sign(o2) < 0 && sign(o3) * sign(o4) < 0 {
         return Meet::Cross;
     }
     [
@@ -137,23 +180,23 @@ fn meet(s: &Seg, t: &Seg) -> Meet {
         (o4, s.b, t.a, t.b),
     ]
     .into_iter()
-    .find(|&(o, p, a, b)| o == 0 && within(a, b, p))
+    .find(|&(o, p, a, b)| o == zero && within(a, b, p))
     .map_or(Meet::None, |(_, p, _, _)| Meet::Touch(p))
 }
 
 // Two rings that touch at `p` cross there when the second ring's rays lie on both sides of the first's.
-fn crosses_at(s: &Seg, t: &Seg, p: GridXY) -> bool {
-    let (u, v) = rays(s, p);
-    let (q1, q2) = rays(t, p);
+fn crosses_at<T: Wide>(s: &Seg, t: &Seg, p: GridXY) -> bool {
+    let (u, v) = rays::<T>(s, p);
+    let (q1, q2) = rays::<T>(t, p);
     let along = |q| same_dir(q, u) || same_dir(q, v);
     if along(q1) || along(q2) {
         return false;
     }
-    let inside = |q| turn_order(u, q, v) == Ordering::Less;
+    let inside = |q| turn::<T>(u, q, v) == Ordering::Less;
     inside(q1) != inside(q2)
 }
 
-fn rays(s: &Seg, p: GridXY) -> ([i64; 2], [i64; 2]) {
+fn rays<T: Wide>(s: &Seg, p: GridXY) -> ([T; 2], [T; 2]) {
     let (u, v) = if p == s.a {
         (s.prev, s.b)
     } else if p == s.b {
@@ -161,15 +204,38 @@ fn rays(s: &Seg, p: GridXY) -> ([i64; 2], [i64; 2]) {
     } else {
         (s.a, s.b)
     };
-    (vector(p, u), vector(p, v))
+    (vec2(p, u), vec2(p, v))
+}
+
+fn vec2<T: Wide>(a: GridXY, b: GridXY) -> [T; 2] {
+    let d = |a: i32, b: i32| T::from(b) - T::from(a);
+    [d(a.x, b.x), d(a.y, b.y)]
+}
+
+fn cross2<T: Wide>(a: [T; 2], b: [T; 2]) -> T {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn dot2<T: Wide>(a: [T; 2], b: [T; 2]) -> T {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn turn<T: Wide>(r: [T; 2], a: [T; 2], b: [T; 2]) -> Ordering {
+    let zero = T::default();
+    let half = |d| {
+        let c = cross2(r, d);
+        c < zero || (c == zero && dot2(r, d) < zero)
+    };
+    half(a).cmp(&half(b)).then_with(|| zero.cmp(&cross2(a, b)))
 }
 
 fn within(a: GridXY, b: GridXY, p: GridXY) -> bool {
     a.x.min(b.x) <= p.x && p.x <= a.x.max(b.x) && a.y.min(b.y) <= p.y && p.y <= a.y.max(b.y)
 }
 
-fn same_dir(a: [i64; 2], b: [i64; 2]) -> bool {
-    cross(a, b) == 0 && dot(a, b) > 0
+fn same_dir<T: Wide>(a: [T; 2], b: [T; 2]) -> bool {
+    let zero = T::default();
+    cross2(a, b) == zero && dot2(a, b) > zero
 }
 
 pub(crate) fn vector(a: GridXY, b: GridXY) -> [i64; 2] {
@@ -184,8 +250,8 @@ fn dot(a: [i64; 2], b: [i64; 2]) -> i128 {
     a[0] as i128 * b[0] as i128 + a[1] as i128 * b[1] as i128
 }
 
-fn orient(a: GridXY, b: GridXY, c: GridXY) -> i128 {
-    cross(vector(a, b), vector(a, c))
+fn orient<T: Wide>(a: GridXY, b: GridXY, c: GridXY) -> T {
+    cross2(vec2(a, b), vec2(a, c))
 }
 
 // Orders directions by their angle from `r`, turning from +x towards +y, in [0, 360).
@@ -200,6 +266,18 @@ pub(crate) fn turn_order(r: [i64; 2], a: [i64; 2], b: [i64; 2]) -> Ordering {
 // Twice the signed area; positive for an outer ring (clockwise with y down).
 pub(crate) fn area2(ring: &[GridXY]) -> i128 {
     let n = ring.len();
+    if ring
+        .iter()
+        .all(|p| p.x.unsigned_abs() < SMALL && p.y.unsigned_abs() < SMALL)
+    {
+        // Exact: the true sum fits i64, so wrapping partial sums do not matter.
+        let sum = (0..n).fold(0i64, |acc, i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let t = i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);
+            acc.wrapping_add(t)
+        });
+        return i128::from(sum);
+    }
     (0..n)
         .map(|i| {
             let (a, b) = (ring[i], ring[(i + 1) % n]);

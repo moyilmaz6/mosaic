@@ -123,14 +123,6 @@ impl Node {
     }
 }
 
-// A work item: every tile under `node` from `start_zoom` to `end_zoom`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ItemId {
-    pub node: Node,
-    pub start_zoom: u8,
-    pub end_zoom: u8,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

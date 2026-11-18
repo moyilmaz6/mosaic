@@ -7,9 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Counter, Counts};
 
-// Returned by pure work, merged by the caller with `Run::add_counters`.
-pub type Counters = BTreeMap<&'static str, u64>;
-
 // One command's measurements; stages may be opened while `&mut Run` is passed on.
 pub struct Run {
     state: Arc<Mutex<State>>,
@@ -57,13 +54,6 @@ impl Run {
             start: Instant::now(),
             cpu_start_s: crate::rusage::usage().0,
             bytes_written: 0,
-        }
-    }
-
-    pub fn add_counters(&self, counters: &Counters) {
-        let mut state = lock(&self.state);
-        for (name, n) in counters {
-            *state.counters.entry((*name).to_owned()).or_default() += n;
         }
     }
 
