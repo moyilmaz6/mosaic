@@ -2,13 +2,14 @@ use kiln_core::{GridXY, KeepZoom, Pos};
 use kiln_geom::{Chain, Chains};
 
 // One stored piece in a unit's frame: its vertices, of which the first `left` and the last `right`
-// are staircase vertices outside its cell.
+// are staircase vertices outside its cell; its first inside vertex is part vertex `offset`.
 #[derive(Clone, Copy)]
 pub(crate) struct PieceRef<'s> {
     pub xy: &'s [Pos],
     pub keep: &'s [KeepZoom],
     pub left: usize,
     pub right: usize,
+    pub offset: u32,
     // Frame grid = stored position + offset.
     pub ox: i64,
     pub oy: i64,
@@ -25,7 +26,7 @@ impl PieceRef<'_> {
     }
 
     // (start, inside start, inside end, end).
-    fn bounds(&self) -> (usize, usize, usize, usize) {
+    pub fn bounds(&self) -> (usize, usize, usize, usize) {
         let e = self.xy.len();
         (0, self.left, e - self.right, e)
     }
@@ -64,7 +65,8 @@ impl PieceRef<'_> {
 
 // Appends the kept chains of one part read in one world copy, its pieces in part order: consecutive
 // pieces joined along the part, inside vertices with keep <= t, and at each open end the innermost
-// staircase vertex with keep <= t.
+// staircase vertex with keep <= t. `index` gets each vertex's part-vertex index, a staircase end's
+// being just outside its piece's inside run.
 pub(crate) fn join_part<'s>(
     n: usize,
     piece: impl Fn(usize) -> PieceRef<'s>,
@@ -72,6 +74,7 @@ pub(crate) fn join_part<'s>(
     t: KeepZoom,
     links: &mut Vec<bool>,
     out: &mut Chains,
+    mut index: Option<&mut Vec<u32>>,
 ) {
     // links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex
     // between them: the last kept segment out of one is the first kept segment into the other.
@@ -89,7 +92,7 @@ pub(crate) fn join_part<'s>(
     });
     let single = n == 1 && piece(0).left == 0 && piece(0).right == 0;
     if ring && (single || (any_kept && links.iter().all(|&l| l))) {
-        emit((0..n).map(&piece), true, t, out);
+        emit((0..n).map(&piece), true, t, out, index);
         return;
     }
     // A cycle with no kept inside vertex is one kept segment seen from every piece: emit it once.
@@ -110,7 +113,8 @@ pub(crate) fn join_part<'s>(
         while e + 1 < base + n && links[e % n] {
             e += 1;
         }
-        emit((s..=e).map(|k| piece(k % n)), false, t, out);
+        let ix = index.as_deref_mut();
+        emit((s..=e).map(|k| piece(k % n)), false, t, out, ix);
         s = e + 1;
     }
 }
@@ -120,6 +124,7 @@ fn emit<'s>(
     closed: bool,
     t: KeepZoom,
     out: &mut Chains,
+    mut index: Option<&mut Vec<u32>>,
 ) {
     let x0 = out.xy.len() as u32;
     let mut first = true;
@@ -130,17 +135,31 @@ fn emit<'s>(
             // Innermost first: the left staircase ends next to the inside run.
             if let Some(k) = p.kept_back(s..l, t) {
                 out.xy.push(p.at(k));
+                if let Some(ix) = index.as_deref_mut() {
+                    ix.push(p.offset.saturating_sub(1));
+                }
             }
         }
         first = false;
-        out.xy
-            .extend((l..r).filter(|&k| p.keep[k].present(t)).map(|k| p.at(k)));
+        let kept = (l..r).filter(|&k| p.keep[k].present(t));
+        match index.as_deref_mut() {
+            Some(ix) => {
+                for k in kept {
+                    out.xy.push(p.at(k));
+                    ix.push(p.offset + (k - l) as u32);
+                }
+            }
+            None => out.xy.extend(kept.map(|k| p.at(k))),
+        }
         last = Some(p);
     }
     if let Some(p) = last.filter(|_| !closed) {
-        let (_, _, r, e) = p.bounds();
+        let (_, l, r, e) = p.bounds();
         if let Some(k) = p.kept(r..e, t) {
             out.xy.push(p.at(k));
+            if let Some(ix) = index {
+                ix.push(p.offset + (r - l) as u32);
+            }
         }
     }
     out.chains.push(Chain {

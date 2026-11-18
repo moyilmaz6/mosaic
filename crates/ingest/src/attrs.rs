@@ -8,7 +8,8 @@ use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::DataType;
 use kiln_settings::AttrKind;
 
-use crate::chunk::{AttrColumn, AttrValues};
+use crate::chunk::{AttrColumn, AttrValues, RangedRec};
+use crate::tuple::put_str;
 
 #[derive(Clone, Debug)]
 pub(crate) struct AttrPath {
@@ -299,4 +300,108 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
         }
         _ => false,
     }
+}
+
+// Appends the entries of a rules or flags list column for `rows` (rows[0] is line row `first`): each non-null entry
+// with a non-null value, its value bytes untagged and its `between` when it has two fractions.
+pub(crate) fn gather_rules(
+    batch: &RecordBatch,
+    path: &AttrPath,
+    rows: &[u32],
+    first: usize,
+    attr: u16,
+    out: &mut Vec<RangedRec>,
+    values: &mut Vec<u8>,
+) {
+    let Some(root) = batch.column_by_name(&path.root) else {
+        return;
+    };
+    let Some((leaf, valid)) = descend(root, &path.tail) else {
+        return;
+    };
+    let Some(list) = leaf.as_list_opt::<i32>() else {
+        return;
+    };
+    let Some(items) = list.values().as_struct_opt() else {
+        return;
+    };
+    let field = if path.kind == AttrKind::Flags {
+        "values"
+    } else {
+        "value"
+    };
+    let Some(value) = items.column_by_name(field) else {
+        return;
+    };
+    let between = items
+        .column_by_name("between")
+        .and_then(|b| b.as_list_opt::<i32>())
+        .and_then(|b| Some((b, b.values().as_primitive_opt::<Float64Type>()?)));
+    let flags = value
+        .as_list_opt::<i32>()
+        .map(|l| (l, l.values().as_string_view_opt()));
+    let offsets = list.value_offsets();
+    for (j, &r) in (first..).zip(rows) {
+        let r = r as usize;
+        if valid.as_ref().is_some_and(|v| v.is_null(r)) || list.is_null(r) {
+            continue;
+        }
+        for i in offsets[r] as usize..offsets[r + 1] as usize {
+            if items.is_null(i) || value.is_null(i) {
+                continue;
+            }
+            let start = values.len();
+            match path.kind {
+                AttrKind::Flags => {
+                    let Some((l, Some(strs))) = flags else {
+                        continue;
+                    };
+                    let o = l.value_offsets();
+                    let at = values.len();
+                    values.extend_from_slice(&0u32.to_le_bytes());
+                    let mut n = 0u32;
+                    for k in (o[i] as usize..o[i + 1] as usize).filter(|&k| strs.is_valid(k)) {
+                        put_str(values, strs.value(k).as_bytes());
+                        n += 1;
+                    }
+                    values[at..at + 4].copy_from_slice(&n.to_le_bytes());
+                }
+                AttrKind::RulesInt => match int_at(value, i) {
+                    Some(v) => values.extend_from_slice(&v.to_le_bytes()),
+                    None => continue,
+                },
+                _ => match value.as_string_view_opt() {
+                    Some(a) => put_str(values, a.value(i).as_bytes()),
+                    None => continue,
+                },
+            }
+            let span = between.and_then(|(b, v)| {
+                let o = b.value_offsets();
+                let (lo, hi) = (o[i] as usize, o[i + 1] as usize);
+                (b.is_valid(i) && hi - lo == 2).then(|| [v.value(lo), v.value(lo + 1)])
+            });
+            out.push(RangedRec {
+                between: span.unwrap_or([0.0, 1.0]),
+                value: start as u32,
+                len: (values.len() - start) as u32,
+                row: j as u32,
+                attr,
+                whole: u16::from(span.is_none()),
+            });
+        }
+    }
+}
+
+fn int_at(a: &ArrayRef, i: usize) -> Option<i64> {
+    macro_rules! get {
+        ($($t:ty),*) => {$(
+            if let Some(p) = a.as_primitive_opt::<$t>() {
+                return p.value(i).to_i64();
+            }
+        )*};
+    }
+    get!(
+        Int64Type, Int32Type, Int16Type, Int8Type, UInt64Type, UInt32Type, UInt16Type, UInt8Type
+    );
+    None
 }

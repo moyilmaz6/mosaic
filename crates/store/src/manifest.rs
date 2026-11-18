@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
 
-pub(crate) const FORMAT: u32 = 2;
+pub(crate) const FORMAT: u32 = 3;
 pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,6 +69,10 @@ pub struct ShardEntry {
     pub cells: u64,
     pub vertices: u64,
     pub interiors: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ranges: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tuples: u64,
     pub bytes: u64,
     pub keep_bytes: u64,
     pub hilbert: [u64; 2],
@@ -85,6 +89,10 @@ impl ShardEntry {
     pub fn overlaps(&self, h: &std::ops::Range<u64>) -> bool {
         h.start <= self.hilbert[1] && self.hilbert[0] < h.end
     }
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 fn root(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> u128 {

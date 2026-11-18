@@ -6,7 +6,7 @@ use kiln_mlt::OutType;
 use kiln_settings::{AttrKind, AttrMatch, ClassRule, Layer, Limits, Profile, Scalar, ZoomSteps};
 use kiln_store::{Column, DatasetView, ShardView, Store, Value};
 
-use crate::functions::{self, Func, NOT_BUILT};
+use crate::functions::{self, Func, NOT_BUILT, Paths};
 
 // Every rule of the bake, compiled once against the store: no name is looked up after this.
 pub(crate) struct Rules<'s> {
@@ -70,7 +70,8 @@ pub(crate) struct ShardRule<'s> {
     // Per class code: its candidate class rules in `candidates`, first match wins.
     pub cands: Vec<Range<u32>>,
     pub candidates: Vec<u16>,
-    // Per path of the layer (`Rule` path indexes): the shard's column.
+    // Per path of the layer (`Rule` path indexes): the shard's column, by feature row; in a line
+    // layer by tuple row (`RangeRow::tuple`).
     pub columns: Vec<Column<'s>>,
     // Per class code: `functions::subtype_rank` of its subtype.
     pub subtype_rank: Vec<u8>,
@@ -120,8 +121,8 @@ pub(crate) enum AttrSource {
     Class,
     // A path index.
     Path(usize),
-    // A function over a path index.
-    Fn(Func, usize),
+    // A function over path indexes.
+    Fn(Func, Paths),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,7 +251,6 @@ impl<'s> Rules<'s> {
             }
             for z in 0..=top {
                 if let Some(rule) = shape.rule(z)? {
-                    shape.supported()?;
                     if zooms.len() <= usize::from(z) {
                         zooms.resize_with(usize::from(z) + 1, Vec::new);
                     }
@@ -391,14 +391,6 @@ impl<'a, 's> LayerShape<'a, 's> {
         Ok(shape)
     }
 
-    // Point and polygon layers are baked in this engine step.
-    fn supported(&self) -> Result<(), LimitError> {
-        match self.kind {
-            GeomKind::Line => Err(self.profile_err("line layers are not built yet".to_owned())),
-            GeomKind::Point | GeomKind::Polygon => Ok(()),
-        }
-    }
-
     fn profile_err(&self, message: String) -> LimitError {
         LimitError::Profile {
             layer: self.layer.name.clone(),
@@ -476,7 +468,7 @@ impl<'a, 's> LayerShape<'a, 's> {
             }
             let (ty, source) = match a.from.strip_prefix("fn:") {
                 Some(name) => {
-                    let Some((func, path, ty)) = functions::function(name) else {
+                    let Some((func, paths, ty, lines)) = functions::function(name) else {
                         let why = if NOT_BUILT.contains(&name) {
                             "is not built yet"
                         } else {
@@ -484,7 +476,17 @@ impl<'a, 's> LayerShape<'a, 's> {
                         };
                         return Err(self.profile_err(format!("{} {why}", a.from)));
                     };
-                    (ty, AttrSource::Fn(func, self.path(path)?))
+                    if self.kind == GeomKind::Line && !lines {
+                        return Err(
+                            self.profile_err(format!("{} is not available in line layers", a.from))
+                        );
+                    }
+                    let first = self.path(paths[0])?;
+                    let second = match paths.get(1) {
+                        Some(p) => self.path(p)?,
+                        None => first,
+                    };
+                    (ty, AttrSource::Fn(func, [first, second]))
                 }
                 None => (
                     out_type(self.field(&a.from)?),
@@ -653,10 +655,15 @@ impl<'a, 's> LayerShape<'a, 's> {
             }
             s.select[usize::from(code >> 6)] |= 1 << (code & 63);
         }
+        let line = self.kind == GeomKind::Line;
         for path in &self.paths {
-            let column = dataset
-                .attribute(path)
-                .map_or(Column::Null, |a| view.column(a));
+            let column = dataset.attribute(path).map_or(Column::Null, |a| {
+                if line {
+                    view.tuple_column(a)
+                } else {
+                    view.column(a)
+                }
+            });
             s.columns.push(column);
         }
         Ok(s)

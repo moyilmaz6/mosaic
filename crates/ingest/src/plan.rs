@@ -20,11 +20,22 @@ pub(crate) struct IngestPlan {
     pub absent: BTreeMap<DatasetId, Vec<String>>,
 }
 
+// A file is read once for its type's point or polygon dataset and its line dataset; map routes rows by geometry kind.
 pub(crate) struct PlannedFile {
     pub open: OpenFile,
-    pub dataset: MappedDataset,
+    pub dataset: Option<MappedDataset>,
+    pub line: Option<LineDataset>,
     pub row_groups: Vec<usize>,
     pub mask: ProjectionMask,
+}
+
+impl PlannedFile {
+    // The point or polygon dataset of a file that has shards.
+    pub fn main(&self) -> &MappedDataset {
+        self.dataset
+            .as_ref()
+            .expect("a file with shards maps a point or polygon dataset")
+    }
 }
 
 // A run of consecutive row groups of one file, cut where its compressed bytes reach `shard_bytes`.
@@ -45,9 +56,27 @@ pub(crate) struct MappedDataset {
     pub class_from: Option<AttrPath>,
 }
 
+// A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn.
+#[derive(Clone, Debug)]
+pub(crate) struct LineDataset {
+    pub ds: MappedDataset,
+    pub ranged: Vec<AttrPath>,
+}
+
+impl LineDataset {
+    pub fn fields(&self) -> Vec<AttrKind> {
+        self.ds
+            .attrs
+            .iter()
+            .chain(&self.ranged)
+            .map(|a| a.kind)
+            .collect()
+    }
+}
+
 const REQUIRED: [&str; 4] = ["id", "geometry", "subtype", "class"];
 
-// Files, footers, row groups by bbox statistics, attribute paths; a type with a dataset not built yet is skipped and noted.
+// Files, footers, row groups by bbox statistics, attribute paths; a dataset not built yet is skipped and noted.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     let types: BTreeSet<OvertureType> = ctx.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
@@ -60,58 +89,103 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .copied()
             .filter(|ds| ds.ty == ty)
             .collect();
-        // A file feeds one dataset: its first point or polygon dataset; map takes only rows of that kind.
-        let mut built = datasets.iter().filter(|ds| ds.kind != GeomKind::Line);
-        let Some(&id) = built.next() else {
-            for ds in &datasets {
-                run.add_note(format!("{ds}: not built yet"));
-            }
-            continue;
-        };
-        for ds in datasets.iter().filter(|&&ds| ds != id) {
+        // A file feeds its first point or polygon dataset and its line dataset.
+        let main = datasets
+            .iter()
+            .copied()
+            .find(|ds| ds.kind != GeomKind::Line);
+        let line = datasets
+            .iter()
+            .copied()
+            .find(|ds| ds.kind == GeomKind::Line);
+        for ds in datasets
+            .iter()
+            .filter(|&&ds| Some(ds) != main && Some(ds) != line)
+        {
             run.add_note(format!("{ds}: not built yet"));
         }
-        let settings = &ctx.settings.datasets[&id];
-        let specs = &settings.attributes;
-        let class_from = settings.class_from.as_deref();
-        let dataset = MappedDataset {
-            id,
-            attrs: specs
+        let mapped = |id: DatasetId| {
+            let settings = &ctx.settings.datasets[&id];
+            MappedDataset {
+                id,
+                attrs: settings
+                    .attributes
+                    .iter()
+                    .map(|a| AttrPath::new(&a.path, a.kind))
+                    .collect(),
+                class_from: settings
+                    .class_from
+                    .as_deref()
+                    .map(|p| AttrPath::new(p, AttrKind::String)),
+            }
+        };
+        let dataset = main.map(mapped);
+        let line = line.map(|id| LineDataset {
+            ds: mapped(id),
+            ranged: ctx.settings.datasets[&id]
+                .range_attributes
                 .iter()
                 .map(|a| AttrPath::new(&a.path, a.kind))
                 .collect(),
-            class_from: class_from.map(|p| AttrPath::new(p, AttrKind::String)),
-        };
+        });
+        // Listed paths per dataset: the main's attributes, then the line's tuple fields.
+        let lists: Vec<(DatasetId, Vec<&str>)> = main
+            .iter()
+            .chain(line.as_ref().map(|l| &l.ds.id))
+            .map(|&id| {
+                let s = &ctx.settings.datasets[&id];
+                let tuple = id.kind == GeomKind::Line;
+                let paths = s
+                    .attributes
+                    .iter()
+                    .chain(s.range_attributes.iter().filter(|_| tuple))
+                    .map(|a| a.path.as_str())
+                    .collect();
+                (id, paths)
+            })
+            .collect();
+        let class_path = lists
+            .iter()
+            .find_map(|(id, _)| ctx.settings.datasets[id].class_from.as_deref());
+        let class_from = class_path.map(|p| AttrPath::new(p, AttrKind::String));
         let paths: Vec<&str> = REQUIRED
             .into_iter()
-            .chain(specs.iter().map(|a| a.path.as_str()))
-            .chain(class_from)
+            .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
+            .chain(class_path)
             .collect();
         let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
-            .map(|file| plan_file(ctx, file, &dataset, &paths))
+            .map(|file| plan_file(ctx, file, &dataset, &line, class_from.as_ref(), &paths))
             .collect::<Result<Vec<_>>>()?;
-        let mut present = vec![false; dataset.attrs.len()];
+        let listed: usize = lists.iter().map(|(_, p)| p.len()).sum();
+        let mut present = vec![false; listed];
         for (file, found) in planned {
             present.iter_mut().zip(found).for_each(|(p, f)| *p |= f);
             if !file.row_groups.is_empty() {
                 files.push(file);
             }
         }
-        let missing: Vec<String> = specs
-            .iter()
-            .zip(present)
-            .filter(|(_, p)| !p)
-            .map(|(spec, _)| spec.path.clone())
-            .collect();
-        for path in &missing {
-            run.add_note(format!("{id}: no source column for {path}"));
+        let mut present = present.into_iter();
+        for (id, paths) in lists {
+            let missing: Vec<String> = paths
+                .iter()
+                .zip(present.by_ref())
+                .filter(|(_, p)| !p)
+                .map(|(path, _)| (*path).to_owned())
+                .collect();
+            for path in &missing {
+                run.add_note(format!("{id}: no source column for {path}"));
+            }
+            absent.insert(id, missing);
         }
-        absent.insert(id, missing);
     }
     let shard_bytes = ctx.settings.store.shard_bytes;
     let mut shards = Vec::new();
-    for (f, file) in files.iter().enumerate() {
+    for (f, file) in files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.dataset.is_some())
+    {
         let groups = file.open.row_groups();
         let mut start = 0;
         let mut bytes = 0u64;
@@ -155,23 +229,26 @@ fn is_release(name: &str) -> bool {
     digits(patch) && date.split('-').count() == 3 && date.split('-').all(digits)
 }
 
+// Returns the file and, per listed path after REQUIRED, whether the file has it.
 fn plan_file(
     ctx: &IngestCtx,
     file: SourceFile,
-    dataset: &MappedDataset,
+    dataset: &Option<MappedDataset>,
+    line: &Option<LineDataset>,
+    class_from: Option<&AttrPath>,
     paths: &[&str],
 ) -> Result<(PlannedFile, Vec<bool>)> {
-    let open = OpenFile::open(file, dataset.class_from.as_ref())?;
+    let open = OpenFile::open(file, class_from)?;
     let row_groups = (0..open.row_groups().len())
         .filter(|&rg| ctx.opts.bbox.is_none_or(|b| open.overlaps(rg, &b)))
         .collect();
     let (mask, mut found) = open.mask(paths.iter().copied());
-    let mut attrs = found.split_off(REQUIRED.len());
-    attrs.truncate(dataset.attrs.len());
+    let attrs = found.split_off(REQUIRED.len());
     Ok((
         PlannedFile {
             open,
             dataset: dataset.clone(),
+            line: line.clone(),
             row_groups,
             mask,
         },

@@ -134,6 +134,15 @@ fn layer(layer: &Layer) -> Result<(), String> {
                 return Err(format!("class[{i}].{name} is not allowed in a line layer"));
             }
         }
+        if let Some(i) = layer
+            .attributes
+            .iter()
+            .position(|a| !a.min_zoom_by_area.is_empty())
+        {
+            return Err(format!(
+                "attribute[{i}].min_zoom_by_area is not allowed in a line layer"
+            ));
+        }
     }
     Ok(())
 }

@@ -3,16 +3,16 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 2;
+pub(crate) const VERSION: u32 = 3;
 
-// counts: shard [features, parts, pieces, cells, vertices, interiors]; keep file [parts, pieces, blocks, 0..].
+// counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Header {
     pub magic: [u8; 8],
     pub version: u32,
     pub sections: u32,
-    pub counts: [u64; 6],
+    pub counts: [u64; 8],
 }
 
 // offset and len in bytes from the start of the file; offset is 8-byte aligned.
@@ -40,6 +40,8 @@ pub(crate) mod tag {
     pub const CLASSES: u32 = 12;
     pub const CLASS_BYTES: u32 = 13;
     pub const BLOCK_BBOX: u32 = 14;
+    pub const FIRST_RANGE: u32 = 15;
+    pub const RANGES: u32 = 16;
     pub const PART_KEEP: u32 = 1;
     pub const PIECE_KEEP: u32 = 2;
     pub const BLOCK_KEEP: u32 = 3;
@@ -53,6 +55,11 @@ pub(crate) mod tag {
     // The tag of section `part` of attribute `attr`.
     pub const fn attr(attr: u32, part: u32) -> u32 {
         0x100 + attr * 8 + part
+    }
+
+    // The tag of section `part` of tuple field `field`; above every attribute tag.
+    pub const fn tuple(field: u32, part: u32) -> u32 {
+        0x10_0000 + field * 8 + part
     }
 }
 
@@ -131,6 +138,14 @@ impl PieceRow {
     pub const WHOLE: u8 = 1;
     // Every piece of the feature is in this cell, in adjacent rows.
     pub const LOCAL: u8 = 2;
+}
+
+// A stretch of a stroke from stroke vertex `start` (stored numbering) to the next range's start, with tuple row `tuple`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+pub struct RangeRow {
+    pub start: u32,
+    pub tuple: u32,
 }
 
 // One row per cell and one closing row: where the cell's pieces, vertices, class runs and block rows start.

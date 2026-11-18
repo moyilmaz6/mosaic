@@ -1,0 +1,1003 @@
+// Line datasets: line records of every row group, held, joined into strokes per z8 join cell, tuples interned per join
+// cell, each stroke simplified once and cut into z13 pieces, written as shards of whole join cells in Hilbert order.
+
+use std::ops::Range;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+use kiln_core::report::Run;
+use kiln_core::{
+    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s, unproject,
+};
+use kiln_settings::AttrKind;
+use kiln_store::{PartRole, RangeRow, StoreBuilder};
+use rayon::prelude::*;
+
+use crate::chunk::{
+    AttrColumn, Chunk, ClassDict, FeatDesc, LineChunk, PartDesc, RangedRec, Tuples,
+};
+use crate::map::{self, Shaper};
+use crate::plan::LineDataset;
+use crate::shared::Shard;
+use crate::tuple::{self, Interner, Table};
+use crate::write::{self, Classes};
+use crate::{Clock, IngestCtx, IngestError, Result};
+
+const EARTH_RADIUS_M: f64 = 6_371_008.8;
+const NONE: u32 = u32::MAX;
+// Lines per prepared block, strokes per output chunk, ends per pairing or walking slice and tuple partitions per
+// join cell: fixed, so the store does not depend on the thread count.
+const PREP: usize = 1024;
+const BATCH: usize = 1024;
+const SLICE: usize = 8192;
+const PARTS: usize = 16;
+
+// Peak bytes a line dataset in flight holds per estimated raw vertex (map::vertices_in); Paris lines alone: about 133, process included.
+pub(crate) const BYTES_PER_VERTEX: u64 = 136;
+
+// A line record after dedupe, in (join cell, id, source part) order: its index is the line's number.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct LineKey {
+    join: u32,
+    id_hi: u64,
+    id_lo: u64,
+    part: u32,
+    chunk: u32,
+    index: u32,
+}
+
+// An inserted range boundary: after source vertex `after`.
+#[derive(Clone, Copy)]
+struct Ins {
+    after: u32,
+    p: Pos,
+}
+
+// A line prepared for strokes; ins_end and range_end close its entries in the block.
+#[derive(Clone, Copy, Default)]
+struct Prep {
+    ins_end: u32,
+    range_end: u32,
+    // Vertices with the boundaries inserted.
+    n: u32,
+    class: u16,
+    // From each end's vertex to its neighbour: end 0 is the first vertex, end 1 the last.
+    away: [[i32; 2]; 2],
+}
+
+// PREP consecutive lines prepared: inserted boundaries, and per range its start (line numbering) and its tuple in `table`.
+#[derive(Default)]
+struct PrepBlock {
+    lines: Vec<Prep>,
+    ins: Vec<Ins>,
+    starts: Vec<u32>,
+    tuples: Vec<u32>,
+    table: Table,
+}
+
+impl PrepBlock {
+    fn ins(&self, j: usize) -> &[Ins] {
+        let start = if j == 0 { 0 } else { self.lines[j - 1].ins_end };
+        &self.ins[start as usize..self.lines[j].ins_end as usize]
+    }
+
+    fn ranges(&self, j: usize) -> Range<usize> {
+        let start = if j == 0 {
+            0
+        } else {
+            self.lines[j - 1].range_end
+        };
+        start as usize..self.lines[j].range_end as usize
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Extent {
+    from: u32,
+    to: u32,
+    rec: u32,
+    attr: u16,
+    whole: bool,
+}
+
+#[derive(Default)]
+struct PrepScratch {
+    fractions: Vec<f64>,
+    lengths: Vec<f64>,
+    at: Vec<u32>,
+    extents: Vec<Extent>,
+    starts: Vec<u32>,
+    items: Vec<[u32; 2]>,
+    tuple: Vec<u8>,
+}
+
+// The tuples of one join cell: every tuple of the blocks its lines are in, interned by bytes in PARTS partitions by
+// hash, and the cell id of each block tuple. Equal bytes have equal ids.
+struct CellTuples {
+    first_block: usize,
+    // Per block from `first_block`: where its tuples start in `ids`.
+    base: Vec<u32>,
+    ids: Vec<u32>,
+    // Ids of partition p start at starts[p].
+    starts: Vec<u32>,
+    parts: Vec<Table>,
+}
+
+impl CellTuples {
+    #[inline]
+    fn id(&self, block: usize, k: u32) -> u32 {
+        self.ids[(self.base[block - self.first_block] + k) as usize]
+    }
+
+    fn len(&self) -> usize {
+        self.starts[PARTS] as usize
+    }
+
+    fn get(&self, id: u32) -> &[u8] {
+        let p = self.starts.partition_point(|&s| s <= id) - 1;
+        self.parts[p].get((id - self.starts[p]) as usize)
+    }
+}
+
+// The strokes of one join cell: chains as (line << 1 | forward) with bounds per stroke.
+#[derive(Default)]
+struct Walked {
+    entries: Vec<u32>,
+    bounds: Vec<u32>,
+}
+
+impl Walked {
+    fn new() -> Walked {
+        Walked {
+            entries: Vec::new(),
+            bounds: vec![0],
+        }
+    }
+
+    fn strokes(&self) -> usize {
+        self.bounds.len() - 1
+    }
+
+    fn append(&mut self, other: &Walked) {
+        let at = self.entries.len() as u32;
+        self.entries.extend_from_slice(&other.entries);
+        self.bounds.extend(other.bounds[1..].iter().map(|b| at + b));
+    }
+}
+
+struct Ctx<'a> {
+    chunks: &'a [LineChunk],
+    keys: &'a [LineKey],
+    blocks: &'a [PrepBlock],
+}
+
+impl Ctx<'_> {
+    #[inline]
+    fn xy(&self, l: usize) -> &[Pos] {
+        let k = &self.keys[l];
+        self.chunks[k.chunk as usize].xy(k.index as usize)
+    }
+
+    #[inline]
+    fn prep(&self, l: usize) -> (&PrepBlock, usize) {
+        (&self.blocks[l / PREP], l % PREP)
+    }
+
+    #[inline]
+    fn end(&self, e: u32) -> Pos {
+        let xy = self.xy((e / 2) as usize);
+        if e.is_multiple_of(2) {
+            xy[0]
+        } else {
+            xy[xy.len() - 1]
+        }
+    }
+}
+
+// Joins, simplifies and writes one line dataset from its mapped row groups, in row group order.
+pub(crate) fn run(
+    ctx: &IngestCtx,
+    ds: &LineDataset,
+    chunks: Vec<LineChunk>,
+    builder: &StoreBuilder,
+    clock: &Clock,
+    report: &Run,
+) -> Result<Vec<(String, Shard)>> {
+    let limits = &ctx.settings.limits;
+    if limits.stroke_join_level > 8 {
+        return Err(IngestError::Source(
+            "stroke_join_level above 8 does not fit the 16-bit join cell of an end key".into(),
+        ));
+    }
+    let fields = ds.fields();
+    let ranged: Vec<AttrKind> = ds.ranged.iter().map(|a| a.kind).collect();
+    let mut counts = Counts::default();
+    chunks.iter().for_each(|c| counts += &c.counts);
+    let vertices_in = counts[Counter::LineVerticesIn];
+    let cpu_ns = AtomicU64::new(0);
+    // CPU of one piece of work with no parallel work inside it.
+    let timed = |cpu: f64| {
+        let s = thread_cpu_s() - cpu;
+        clock.cpu(s);
+        cpu_ns.fetch_add((s * 1e9) as u64, Ordering::Relaxed);
+    };
+
+    let classes = Classes::of(chunks.iter().map(|c| &c.classes))?;
+    let mut dict = ClassDict::default();
+    for key in classes.keys() {
+        dict.code(key);
+    }
+
+    // Every record, sorted once by (join cell, id, source part); copies of one (id, source part) are dropped.
+    let mut keys: Vec<LineKey> = chunks
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(c, lc)| {
+            (0u32..).zip(&lc.lines).map(move |(i, l)| LineKey {
+                join: l.join,
+                id_hi: l.id[1],
+                id_lo: l.id[0],
+                part: l.source_part,
+                chunk: c as u32,
+                index: i,
+            })
+        })
+        .collect();
+    keys.par_sort_unstable();
+    let before = keys.len();
+    keys.dedup_by_key(|k| (k.join, k.id_hi, k.id_lo, k.part));
+    counts[Counter::LinesDuplicates] = (before - keys.len()) as u64;
+    let cells: Vec<Range<usize>> = {
+        let mut cells = Vec::new();
+        let mut start = 0;
+        for (i, w) in keys.windows(2).enumerate() {
+            if w[0].join != w[1].join {
+                cells.push(start..i + 1);
+                start = i + 1;
+            }
+        }
+        if !keys.is_empty() {
+            cells.push(start..keys.len());
+        }
+        cells
+    };
+
+    // Lines prepared in blocks, each block's tuples interned once; each line's two end keys (join, class, x, y, end),
+    // one sort for every cell.
+    let mut ends = vec![0u128; 2 * keys.len()];
+    let blocks: Vec<PrepBlock> = keys
+        .par_chunks(PREP)
+        .zip(ends.par_chunks_mut(2 * PREP))
+        .enumerate()
+        .map_init(PrepScratch::default, |s, (b, (keys, ends))| {
+            let cpu = thread_cpu_s();
+            let mut block = PrepBlock::default();
+            let mut table = Interner::default();
+            for (j, (k, e)) in keys.iter().zip(ends.chunks_mut(2)).enumerate() {
+                let lc = &chunks[k.chunk as usize];
+                let class = classes.code(k.chunk as usize, lc.lines[k.index as usize].class);
+                prepare(lc, k.index as usize, &ranged, class, s, &mut block, &mut table);
+                let xy = lc.xy(k.index as usize);
+                let l = (b * PREP + j) as u32;
+                for (end, p) in [xy[0], xy[xy.len() - 1]].into_iter().enumerate() {
+                    e[end] = u128::from(k.join) << 112
+                        | u128::from(class) << 96
+                        | u128::from(p[0]) << 64
+                        | u128::from(p[1]) << 32
+                        | u128::from(2 * l + end as u32);
+                }
+            }
+            block.table = table.into_table();
+            timed(cpu);
+            block
+        })
+        .collect();
+    counts[Counter::LineBoundaries] = blocks.iter().map(|b| b.ins.len() as u64).sum();
+    ends.par_sort_unstable();
+
+    // Per cell, its ends paired and its strokes walked, side by side with its tuples interned.
+    let cos_limit = limits.stroke_max_deflection_deg.to_radians().cos();
+    let c = Ctx {
+        chunks: &chunks,
+        keys: &keys,
+        blocks: &blocks,
+    };
+    let per_cell: Vec<(Walked, CellTuples)> = cells
+        .par_iter()
+        .map(|cell| {
+            rayon::join(
+                || {
+                    let ends = &ends[2 * cell.start..2 * cell.end];
+                    let partner = pair_ends(&c, ends, cell.start as u32, cos_limit, &timed);
+                    walk(&c, cell.start as u32, &partner, &timed)
+                },
+                || {
+                    let blocks = cell.start / PREP..(cell.end - 1) / PREP + 1;
+                    cell_tuples(&c.blocks[blocks.clone()], blocks.start, &timed)
+                },
+            )
+        })
+        .collect();
+    drop(ends);
+
+    // Strokes in batches of BATCH per cell, each an output chunk; the cell's ranges are then numbered in order.
+    let units: Vec<(usize, Range<usize>)> = per_cell
+        .iter()
+        .enumerate()
+        .flat_map(|(cell, (w, _))| {
+            let strokes = w.strokes();
+            (0..strokes)
+                .step_by(BATCH)
+                .map(move |s| (cell, s..(s + BATCH).min(strokes)))
+        })
+        .collect();
+    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
+    let mut out: Vec<Chunk> = units
+        .par_iter()
+        .map_init(Assembly::default, |a, (cell, strokes)| {
+            let cpu = thread_cpu_s();
+            let (w, ct) = &per_cell[*cell];
+            let mut chunk = Chunk::new(&[], strokes.len(), 0);
+            chunk.classes = dict.clone();
+            for st in strokes.clone() {
+                let chain = &w.entries[w.bounds[st] as usize..w.bounds[st + 1] as usize];
+                a.stroke(&c, ct, chain, limits, store, &mut chunk);
+            }
+            chunk.counts[Counter::ChunkBytes] = chunk.bytes();
+            timed(cpu);
+            chunk
+        })
+        .collect();
+    drop(blocks);
+    drop(chunks);
+
+    let per_cell_chunks: Vec<usize> = per_cell
+        .iter()
+        .map(|(w, _)| w.strokes().div_ceil(BATCH))
+        .collect();
+    let mut cell_chunks: Vec<(&mut [Chunk], &CellTuples)> = Vec::with_capacity(cells.len());
+    let mut rest = &mut out[..];
+    for (&n, (_, ct)) in per_cell_chunks.iter().zip(&per_cell) {
+        let (head, tail) = rest.split_at_mut(n);
+        cell_chunks.push((head, ct));
+        rest = tail;
+    }
+    let distinct: u64 = cell_chunks
+        .into_par_iter()
+        .map(|(cell, ct)| number(cell, ct, &fields, &timed))
+        .sum();
+    counts[Counter::TuplesDistinct] = distinct;
+    drop(per_cell);
+
+    // Shards of whole cells in Hilbert order, cut once their chunks reach `shard_bytes`.
+    let mut shards: Vec<(String, Range<usize>)> = Vec::new();
+    let (mut first, mut bytes, mut at) = (0usize, 0u64, 0usize);
+    for (k, &n) in per_cell_chunks.iter().enumerate() {
+        bytes += out[at..at + n].iter().map(Chunk::bytes).sum::<u64>();
+        at += n;
+        if bytes >= ctx.settings.store.shard_bytes || k + 1 == cells.len() {
+            let start = shards.last().map_or(0, |s| s.1.end);
+            shards.push((format!("{:05}", keys[cells[first].start].join), start..at));
+            (first, bytes) = (k + 1, 0);
+        }
+    }
+    drop(keys);
+    let chunks = out;
+    let verify = ctx.opts.verify;
+    clock.write_start.get_or_init(std::time::Instant::now);
+    let mut written = shards
+        .par_iter()
+        .map(|(name, range)| {
+            let chunks = &chunks[range.clone()];
+            let w = write::write_shard(builder, ds.ds.id, &[], &fields, name, chunks, verify)?;
+            let mut c = w.counts;
+            chunks.iter().for_each(|chunk| c += &chunk.counts);
+            Ok((name.clone(), (c, w.entry, w.check)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let cpu = cpu_ns.load(Ordering::Relaxed) as f64 * 1e-9;
+    report.add_note(format!(
+        "{}: {vertices_in} line vertices; strokes {cpu:.3} CPU s, {:.0} ns per line vertex",
+        ds.ds.id,
+        cpu * 1e9 / vertices_in.max(1) as f64
+    ));
+    match written.first_mut() {
+        Some((_, (c, _, _))) => *c += &counts,
+        None => written.push((String::new(), (counts, None, 0))),
+    }
+    Ok(written)
+}
+
+// Every tuple of the cell's blocks interned by bytes; partition p takes the tuples whose hash starts with p, in
+// block order, so ids do not depend on the thread count.
+fn cell_tuples(blocks: &[PrepBlock], first_block: usize, timed: &(impl Fn(f64) + Sync)) -> CellTuples {
+    let mut base = Vec::with_capacity(blocks.len());
+    let mut n = 0u32;
+    for b in blocks {
+        base.push(n);
+        n += b.table.len() as u32;
+    }
+    let shift = 64 - PARTS.trailing_zeros();
+    let parts: Vec<(Table, Vec<[u32; 2]>)> = (0..PARTS)
+        .into_par_iter()
+        .map(|p| {
+            let cpu = thread_cpu_s();
+            let mut table = Interner::default();
+            let mut placed = Vec::new();
+            for (block, &at) in blocks.iter().zip(&base) {
+                let t = &block.table;
+                for k in 0..t.len() {
+                    let h = t.hash(k);
+                    if (h >> shift) as usize == p {
+                        placed.push([at + k as u32, table.intern_hashed(t.get(k), h)]);
+                    }
+                }
+            }
+            timed(cpu);
+            (table.into_table(), placed)
+        })
+        .collect();
+    let mut starts = Vec::with_capacity(PARTS + 1);
+    let mut total = 0u32;
+    for (t, _) in &parts {
+        starts.push(total);
+        total += t.len() as u32;
+    }
+    starts.push(total);
+    let mut ids = vec![0u32; n as usize];
+    for ((_, placed), &start) in parts.iter().zip(&starts) {
+        for &[at, id] in placed {
+            ids[at as usize] = start + id;
+        }
+    }
+    CellTuples {
+        first_block,
+        base,
+        ids,
+        starts,
+        parts: parts.into_iter().map(|(t, _)| t).collect(),
+    }
+}
+
+// The cell's ranges get tuple rows in order of first use; the cell's first chunk holds the tuple table.
+fn number(
+    cell: &mut [Chunk],
+    ct: &CellTuples,
+    fields: &[AttrKind],
+    timed: &(impl Fn(f64) + Sync),
+) -> u64 {
+    let cpu = thread_cpu_s();
+    let mut row = vec![NONE; ct.len()];
+    let mut order: Vec<u32> = Vec::new();
+    for chunk in cell.iter_mut() {
+        for r in &mut chunk.ranges {
+            let k = &mut row[r.tuple as usize];
+            if *k == NONE {
+                *k = order.len() as u32;
+                order.push(r.tuple);
+            }
+            r.tuple = *k;
+        }
+    }
+    let mut columns: Vec<AttrColumn> = fields.iter().map(|&k| AttrColumn::new(k, 0)).collect();
+    for (i, &id) in order.iter().enumerate() {
+        let mut b = ct.get(id);
+        for (col, &kind) in columns.iter_mut().zip(fields) {
+            tuple::push_field(col, kind, i, &mut b);
+        }
+    }
+    let len = order.len() as u32;
+    if let Some(first) = cell.first_mut() {
+        first.tuples = Some(Tuples { columns, len });
+        first.counts[Counter::ChunkBytes] = first.bytes();
+    }
+    timed(cpu);
+    u64::from(len)
+}
+
+// A range value's extent as fractions of the line, when it has a finite `between`.
+fn span(r: &RangedRec) -> Option<[f64; 2]> {
+    let [a, b] = r.between;
+    (r.whole == 0 && a.is_finite() && b.is_finite())
+        .then(|| [a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)])
+}
+
+// One line: its range boundaries inserted, its ranges (equal neighbours coalesced) with their tuples interned in the
+// block's table, its ends.
+fn prepare(
+    lc: &LineChunk,
+    i: usize,
+    ranged: &[AttrKind],
+    class: u16,
+    s: &mut PrepScratch,
+    out: &mut PrepBlock,
+    table: &mut Interner,
+) {
+    let rec = &lc.lines[i];
+    let xy = lc.xy(i);
+    let values = lc.ranged(rec.row);
+    s.fractions.clear();
+    for f in values.iter().filter_map(span).flatten() {
+        if f > 0.0 && f < 1.0 {
+            s.fractions.push(f);
+        }
+    }
+    if s.fractions.len() > 1 {
+        s.fractions.sort_unstable_by(f64::total_cmp);
+        s.fractions.dedup();
+    }
+    let ins_start = out.ins.len();
+    let n = insert_boundaries(xy, s, &mut out.ins);
+    let last = n as u32 - 1;
+    let PrepScratch {
+        fractions,
+        at,
+        extents,
+        starts,
+        items,
+        tuple: bytes,
+        ..
+    } = s;
+    let position = |f: f64| match f {
+        f if f <= 0.0 => 0,
+        f if f >= 1.0 => last,
+        f => at[fractions.partition_point(|g| *g < f)],
+    };
+    extents.clear();
+    for (k, r) in (0u32..).zip(values) {
+        let [a, b] = span(r).unwrap_or([0.0, 1.0]);
+        extents.push(Extent {
+            from: position(a),
+            to: position(b),
+            rec: k,
+            attr: r.attr,
+            whole: a <= 0.0 && b >= 1.0,
+        });
+    }
+    starts.clear();
+    starts.push(0);
+    starts.extend(
+        extents
+            .iter()
+            .flat_map(|e| [e.from, e.to])
+            .filter(|&p| p < last),
+    );
+    starts.sort_unstable();
+    starts.dedup();
+    let head = lc.head(rec.row);
+    let first_range = out.starts.len();
+    for (k, &from) in starts.iter().enumerate() {
+        let to = starts.get(k + 1).copied().unwrap_or(last);
+        bytes.clear();
+        bytes.extend_from_slice(head);
+        for (a, &kind) in (0u16..).zip(ranged) {
+            let mut covering = extents
+                .iter()
+                .filter(|e| e.attr == a && e.from <= from && to <= e.to);
+            let value = |e: &Extent| lc.value(&values[e.rec as usize]);
+            if kind == AttrKind::Flags {
+                // The flags in effect on the stretch, whole-line and part-of-line alike.
+                items.clear();
+                for e in covering {
+                    let r = &values[e.rec as usize];
+                    let mut b = value(e);
+                    for _ in 0..tuple::take_u32(&mut b) {
+                        let item = tuple::take_str(&mut b);
+                        let off = r.value as usize + (lc.value(r).len() - b.len() - item.len());
+                        items.push([off as u32, item.len() as u32]);
+                    }
+                }
+                let item = |[o, n]: [u32; 2]| &lc.values[o as usize..(o + n) as usize];
+                items.sort_unstable_by(|x, y| item(*x).cmp(item(*y)));
+                items.dedup_by(|x, y| item(*x) == item(*y));
+                if items.is_empty() {
+                    bytes.push(0);
+                } else {
+                    bytes.push(1);
+                    bytes.extend_from_slice(&(items.len() as u32).to_le_bytes());
+                    for &it in items.iter() {
+                        tuple::put_str(bytes, item(it));
+                    }
+                }
+            } else {
+                let first = covering.next();
+                let chosen = first
+                    .filter(|e| !e.whole)
+                    .or_else(|| covering.find(|e| !e.whole))
+                    .or(first);
+                match chosen {
+                    Some(e) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(value(e));
+                    }
+                    None => bytes.push(0),
+                }
+            }
+        }
+        let id = table.intern(bytes);
+        if out.tuples.len() == first_range || out.tuples.last() != Some(&id) {
+            out.starts.push(from);
+            out.tuples.push(id);
+        }
+    }
+    let ins = &out.ins[ins_start..];
+    let m = xy.len();
+    let first = match ins.first() {
+        Some(p) if p.after == 0 => p.p,
+        _ => xy[1],
+    };
+    let second = match ins.last() {
+        Some(p) if p.after as usize == m - 2 => p.p,
+        _ => xy[m - 2],
+    };
+    let away = |a: Pos, b: Pos| [b[0] as i32 - a[0] as i32, b[1] as i32 - a[1] as i32];
+    out.lines.push(Prep {
+        ins_end: out.ins.len() as u32,
+        range_end: out.starts.len() as u32,
+        n: n as u32,
+        class,
+        away: [away(xy[0], first), away(xy[m - 1], second)],
+    });
+}
+
+#[inline]
+fn world(p: Pos) -> WorldXY {
+    WorldXY::from(p)
+}
+
+fn delta(a: WorldXY, b: WorldXY) -> (f64, f64) {
+    (b.x as f64 - a.x as f64, f64::from(b.y) - f64::from(a.y))
+}
+
+// A vertex at each fraction (cos-latitude-scaled length, on the grid) into `ins`, and in `s.at` the vertex position
+// of each fraction; a boundary on an existing vertex or on an earlier boundary uses it. Returns the vertex count.
+fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usize {
+    s.at.clear();
+    if s.fractions.is_empty() {
+        return xy.len();
+    }
+    s.lengths.clear();
+    s.lengths.extend(xy.windows(2).map(|w| {
+        let (a, b) = (world(w[0]), world(w[1]));
+        let (dx, dy) = delta(a, b);
+        let mid = WorldXY {
+            x: a.x,
+            y: ((u64::from(a.y) + u64::from(b.y)) / 2) as u32,
+        };
+        dx.hypot(dy) * unproject(mid).1.to_radians().cos()
+    }));
+    let total: f64 = s.lengths.iter().sum();
+    let mut next = 0;
+    let (mut from, mut len) = (0.0, 0u32);
+    for (i, &seg) in s.lengths.iter().enumerate() {
+        let (a, b) = (xy[i], xy[i + 1]);
+        len += 1;
+        let mut last = a;
+        let to = from + seg;
+        let last_segment = i + 2 == xy.len();
+        while let Some(&f) = s.fractions.get(next) {
+            let t = f * total;
+            if t > to && !last_segment {
+                break;
+            }
+            next += 1;
+            let r = ((t - from) / seg).clamp(0.0, 1.0);
+            let (wa, (dx, dy)) = (world(a), delta(world(a), world(b)));
+            let g = grid_point(wa.x as f64 + r * dx, f64::from(wa.y) + r * dy);
+            let p = [(g.x >> GRID_SHIFT) as u32, g.y >> GRID_SHIFT];
+            if p == b {
+                s.at.push(len);
+            } else {
+                if p != last {
+                    ins.push(Ins { after: i as u32, p });
+                    len += 1;
+                    last = p;
+                }
+                s.at.push(len - 1);
+            }
+        }
+        from = to;
+    }
+    len as usize + 1
+}
+
+// For each end of the cell's lines (2 per line, numbered from the cell's first line) its partner end, or NONE.
+// Ends of one class at one point pair: two join; more pair greedily by straightest continuation under the limit, ties by id.
+fn pair_ends(
+    c: &Ctx,
+    ends: &[u128],
+    first: u32,
+    cos_limit: f64,
+    timed: &(impl Fn(f64) + Sync),
+) -> Vec<u32> {
+    let node = |k: u128| k >> 32;
+    let local = |k: u128| (k as u32) - 2 * first;
+    // Slices of about SLICE ends, cut between groups.
+    let mut cuts = vec![0];
+    while let Some(&at) = cuts.last().filter(|&&at| at < ends.len()) {
+        let mut e = (at + SLICE).min(ends.len());
+        while e < ends.len() && node(ends[e - 1]) == node(ends[e]) {
+            e += 1;
+        }
+        cuts.push(e);
+    }
+    let partner: Vec<AtomicU32> = (0..ends.len()).map(|_| AtomicU32::new(NONE)).collect();
+    let set = |a: u32, b: u32| {
+        partner[a as usize].store(b, Ordering::Relaxed);
+        partner[b as usize].store(a, Ordering::Relaxed);
+    };
+    cuts.par_windows(2).for_each_init(Vec::new, |pairs, w| {
+        let cpu = thread_cpu_s();
+        for group in ends[w[0]..w[1]].chunk_by(|&a, &b| node(a) == node(b)) {
+            if let [a, b] = *group {
+                set(local(a), local(b));
+                continue;
+            }
+            pairs.clear();
+            for (i, &a) in group.iter().enumerate() {
+                for (j, &b) in group.iter().enumerate().skip(i + 1) {
+                    let cos = straightness(c, a as u32, b as u32);
+                    if cos > cos_limit {
+                        pairs.push((cos, i, j));
+                    }
+                }
+            }
+            pairs.sort_by(|x: &(f64, usize, usize), y| {
+                y.0.total_cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2)))
+            });
+            let free = |e: u32| partner[e as usize].load(Ordering::Relaxed) == NONE;
+            for &(_, i, j) in pairs.iter() {
+                let (a, b) = (local(group[i]), local(group[j]));
+                if free(a) && free(b) {
+                    set(a, b);
+                }
+            }
+        }
+        timed(cpu);
+    });
+    partner.into_iter().map(AtomicU32::into_inner).collect()
+}
+
+// Cosine of the deflection when arriving along end `a` and leaving along end `b`: 1 is straight on.
+fn straightness(c: &Ctx, a: u32, b: u32) -> f64 {
+    let away = |e: u32| {
+        let (block, j) = c.prep((e / 2) as usize);
+        block.lines[j].away[(e % 2) as usize].map(i64::from)
+    };
+    let ([ax, ay], [bx, by]) = (away(a), away(b));
+    let dot = -(ax * bx + ay * by) as f64;
+    let norms = ((ax * ax + ay * ay) as f64).sqrt() * ((bx * bx + by * by) as f64).sqrt();
+    dot / norms
+}
+
+// Open strokes run from the smaller end; a closed stroke starts at its smallest-id line, forward. In the order a
+// walk over the ends in turn finds them: open strokes by their first free end, then closed ones by their first line.
+fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> Walked {
+    let lines = partner.len() / 2;
+    let line = |l: u32| first + l;
+    // Appends the entries of the chain entered at local end `entry`; returns the end it leaves by.
+    let follow = |entry: u32, out: &mut Vec<u32>| {
+        let start = entry / 2;
+        let mut e = entry;
+        loop {
+            let l = e / 2;
+            out.push(line(l) << 1 | u32::from(e.is_multiple_of(2)));
+            let next = partner[(e ^ 1) as usize];
+            if next == NONE || next / 2 == start {
+                return e ^ 1;
+            }
+            e = next;
+        }
+    };
+    let terminal = |e: u32| {
+        let k = &c.keys[(first + e / 2) as usize];
+        (c.end(2 * first + e), k.id_hi, k.id_lo, k.part, e % 2)
+    };
+    // An open chain is walked from both of its free ends and kept from the smaller.
+    let open: Vec<Walked> = (0..partner.len().div_ceil(SLICE))
+        .into_par_iter()
+        .map(|s| {
+            let cpu = thread_cpu_s();
+            let mut w = Walked::new();
+            for e in (s * SLICE) as u32..((s + 1) * SLICE).min(partner.len()) as u32 {
+                if partner[e as usize] != NONE {
+                    continue;
+                }
+                let at = w.entries.len();
+                let exit = follow(e, &mut w.entries);
+                if exit < e {
+                    w.entries.truncate(at);
+                    continue;
+                }
+                if terminal(exit) < terminal(e) {
+                    w.entries[at..].reverse();
+                    w.entries[at..].iter_mut().for_each(|x| *x ^= 1);
+                }
+                w.bounds.push(w.entries.len() as u32);
+            }
+            timed(cpu);
+            w
+        })
+        .collect();
+    let cpu = thread_cpu_s();
+    let mut w = Walked::new();
+    w.entries.reserve(lines);
+    for o in &open {
+        w.append(o);
+    }
+    let mut seen = vec![false; lines];
+    for &x in &w.entries {
+        seen[((x >> 1) - first) as usize] = true;
+    }
+    for l in 0..lines {
+        if !seen[l] {
+            let at = w.entries.len();
+            follow(2 * l as u32, &mut w.entries);
+            for &x in &w.entries[at..] {
+                seen[((x >> 1) - first) as usize] = true;
+            }
+            w.bounds.push(w.entries.len() as u32);
+        }
+    }
+    timed(cpu);
+    w
+}
+
+// One worker's stroke buffers, reused across strokes.
+#[derive(Default)]
+struct Assembly {
+    xy: Vec<Pos>,
+    // (start in stroke numbering, cell tuple id).
+    ranges: Vec<(u32, u32)>,
+    starts: Vec<u32>,
+    shaper: Shaper,
+}
+
+impl Assembly {
+    // One stroke copied once into stroke order, its ranges coalesced, simplified and cut into `chunk`.
+    fn stroke(
+        &mut self,
+        c: &Ctx,
+        ct: &CellTuples,
+        chain: &[u32],
+        limits: &kiln_settings::Limits,
+        store: KeepZoom,
+        chunk: &mut Chunk,
+    ) {
+        self.xy.clear();
+        self.ranges.clear();
+        let push = |ranges: &mut Vec<(u32, u32)>, start: usize, b: usize, k: usize| {
+            let tuple = ct.id(b, c.blocks[b].tuples[k]);
+            if ranges.last().is_none_or(|r| r.1 != tuple) {
+                ranges.push((start as u32, tuple));
+            }
+        };
+        for &entry in chain {
+            let (l, forward) = ((entry >> 1) as usize, entry & 1 == 1);
+            let (block, j) = c.prep(l);
+            let b = l / PREP;
+            let xy = c.xy(l);
+            let ins = block.ins(j);
+            let offset = self.xy.len().saturating_sub(1);
+            let skip = !self.xy.is_empty();
+            let last = block.lines[j].n as usize - 1;
+            let at = self.xy.len();
+            emit(&mut self.xy, xy, ins, skip && forward, skip && !forward);
+            let ranges = block.ranges(j);
+            if forward {
+                for k in ranges {
+                    push(&mut self.ranges, offset + block.starts[k] as usize, b, k);
+                }
+            } else {
+                self.xy[at..].reverse();
+                let mut end = last;
+                for k in ranges.rev() {
+                    push(&mut self.ranges, offset + last - end, b, k);
+                    end = block.starts[k] as usize;
+                }
+            }
+        }
+        let key = chain
+            .iter()
+            .map(|e| {
+                let k = &c.keys[(e >> 1) as usize];
+                (k.id_hi, k.id_lo, k.part)
+            })
+            .min()
+            .expect("a chain has a line");
+        let (block, j) = c.prep((chain[0] >> 1) as usize);
+        let class = block.lines[j].class;
+        let xy = &self.xy;
+        let length_m = length_m(xy);
+        let size: f64 = xy
+            .windows(2)
+            .map(|w| {
+                let (dx, dy) = delta(world(w[0]), world(w[1]));
+                dx.hypot(dy)
+            })
+            .sum();
+        self.starts.clear();
+        self.starts.extend(self.ranges.iter().map(|r| r.0));
+        let local = chunk.features.len() as u32;
+        let first_piece = chunk.pieces.len();
+        let part = chunk.parts.len() as u32;
+        let range = chunk.ranges.len() as u32;
+        self.shaper.line(
+            chunk,
+            xy,
+            &mut self.starts,
+            limits.finest_tolerance_px,
+            store,
+            [local, 0, u32::from(class)],
+        );
+        map::finish_pieces(chunk, first_piece);
+        let pieces = (chunk.pieces.len() - first_piece) as u64;
+        chunk.ranges.extend(
+            self.starts
+                .iter()
+                .zip(&self.ranges)
+                .map(|(&start, &(_, tuple))| RangeRow { start, tuple }),
+        );
+        chunk.parts.push(PartDesc {
+            size,
+            polygon: 0,
+            keep: KeepZoom::from_length(size, limits.size_floor_px),
+            role: PartRole::Line as u8,
+            _0: 0,
+        });
+        chunk.features.push(FeatDesc {
+            id: [key.1, key.0],
+            tiebreak: map::tiebreak(xy[0]),
+            fact: length_m,
+            local,
+            part,
+            parts: 1,
+            range,
+            ranges: self.ranges.len() as u32,
+            source_part: key.2,
+            class,
+            _0: [0; 3],
+        });
+        let counts = &mut chunk.counts;
+        counts[Counter::Strokes] += 1;
+        counts[Counter::Ranges] += self.ranges.len() as u64;
+        counts[Counter::LineVerticesStored] += self.shaper.stored() as u64;
+        counts[Counter::LinePieces] += pieces;
+        counts[Counter::FeaturesMapped] += 1;
+        counts[Counter::PartsMapped] += 1;
+    }
+}
+
+// A line's vertices with its boundaries inserted, in source direction, less the first or last.
+fn emit(out: &mut Vec<Pos>, xy: &[Pos], ins: &[Ins], drop_first: bool, drop_last: bool) {
+    let mut k = 0;
+    let n = xy.len();
+    for (i, &v) in xy.iter().enumerate() {
+        if !(i == 0 && drop_first || i + 1 == n && drop_last) {
+            out.push(v);
+        }
+        while let Some(p) = ins.get(k).filter(|p| p.after as usize == i) {
+            out.push(p.p);
+            k += 1;
+        }
+    }
+}
+
+// Geodesic length on the sphere, by haversine; each vertex unprojected once.
+fn length_m(xy: &[Pos]) -> f64 {
+    let at = |p: Pos| {
+        let (lon, lat) = unproject(world(p));
+        let lat = lat.to_radians();
+        (lon, lat, lat.cos())
+    };
+    let mut prev = at(xy[0]);
+    xy[1..]
+        .iter()
+        .map(|&p| {
+            let ((lon1, p1, c1), (lon2, p2, c2)) = (prev, at(p));
+            prev = (lon2, p2, c2);
+            let h = ((p2 - p1) / 2.0).sin().powi(2)
+                + c1 * c2 * ((lon2 - lon1).to_radians() / 2.0).sin().powi(2);
+            2.0 * EARTH_RADIUS_M * h.sqrt().min(1.0).asin()
+        })
+        .sum()
+}

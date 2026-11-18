@@ -5,12 +5,12 @@ use kiln_core::{BASE_LEVEL, DatasetId, KeepZoom, Node, Pos};
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
-    RANK_ROWS, SHARD_MAGIC, Section, VERSION, tag,
+    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, tag,
 };
 use crate::manifest::{self, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
 
-// Element counts of a shard's sections; `features` excludes the closing row.
+// Element counts of a shard's sections; `features` excludes the closing row. Ranges and tuples (line datasets) are optional sections.
 #[derive(Clone, Debug, Default)]
 pub struct ShardSizes {
     pub features: usize,
@@ -23,7 +23,10 @@ pub struct ShardSizes {
     pub interiors: usize,
     pub classes: usize,
     pub class_bytes: usize,
+    pub ranges: usize,
+    pub tuples: usize,
     pub attrs: Vec<AttrSize>,
+    pub tuple_attrs: Vec<AttrSize>,
 }
 
 // values: non-null rows. A column with no value has no section. List items of a map are its keys and values.
@@ -65,7 +68,9 @@ impl AttrSize {
 pub struct ShardBuf {
     words: Vec<u64>,
     sections: Vec<Section>,
+    ranges: bool,
     attrs: Vec<AttrSize>,
+    tuple_attrs: Vec<AttrSize>,
 }
 
 pub struct ShardMut<'a> {
@@ -85,7 +90,11 @@ pub struct ShardMut<'a> {
     pub interiors: &'a mut [InteriorRow],
     pub classes: &'a mut [ClassEntry],
     pub class_bytes: &'a mut [u8],
+    // features + 1 rows, or none without ranges.
+    pub first_range: &'a mut [u32],
+    pub ranges: &'a mut [RangeRow],
     pub attrs: Vec<AttrMut<'a>>,
+    pub tuple_attrs: Vec<AttrMut<'a>>,
 }
 
 // valid: one bit per row; rank: non-null rows before each block of `RANK_ROWS` rows.
@@ -128,7 +137,7 @@ impl Layout {
         (at / 8) as usize
     }
 
-    fn into_file(mut self, magic: [u8; 8], counts: [u64; 6]) -> (Vec<u64>, Vec<Section>) {
+    fn into_file(mut self, magic: [u8; 8], counts: [u64; 8]) -> (Vec<u64>, Vec<Section>) {
         let mut words = vec![0u64; self.place()];
         let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
         let (head, rest) = bytes.split_at_mut(size_of::<Header>());
@@ -161,10 +170,64 @@ impl<'a> Cutter<'a> {
         self.at = s.offset + s.len;
         bytemuck::cast_slice_mut(out)
     }
+
+    fn attrs(&mut self, sizes: &[AttrSize]) -> Vec<AttrMut<'a>> {
+        sizes
+            .iter()
+            .map(|size| {
+                if size.values() == 0 {
+                    return AttrMut::Null;
+                }
+                let sparse = SparseMut {
+                    valid: self.take(),
+                    rank: self.take(),
+                };
+                match size {
+                    AttrSize::Bool { .. } => AttrMut::Bool(sparse, self.take()),
+                    AttrSize::Int { .. } => AttrMut::Int(sparse, self.take()),
+                    AttrSize::Float { .. } => AttrMut::Float(sparse, self.take()),
+                    AttrSize::Str { .. } => AttrMut::Str(sparse, self.take(), self.take()),
+                    AttrSize::List { .. } => {
+                        AttrMut::List(sparse, self.take(), self.take(), self.take())
+                    }
+                }
+            })
+            .collect()
+    }
 }
 
 fn sparse_words(rows: usize) -> (usize, usize) {
     (rows.div_ceil(64), rows.div_ceil(RANK_ROWS as usize))
+}
+
+// The sections of sparse columns over `rows` rows, tagged by `tag(column, part)`.
+fn push_attrs(l: &mut Layout, rows: usize, sizes: &[AttrSize], tag: fn(u32, u32) -> u32) {
+    let (words, ranks) = sparse_words(rows);
+    for (a, size) in (0u32..).zip(sizes) {
+        if size.values() == 0 {
+            continue;
+        }
+        l.push::<u64>(tag(a, tag::VALID), words);
+        l.push::<u32>(tag(a, tag::RANK), ranks);
+        match *size {
+            AttrSize::Bool { values } => l.push::<u64>(tag(a, tag::VALUES), values.div_ceil(64)),
+            AttrSize::Int { values } => l.push::<i64>(tag(a, tag::VALUES), values),
+            AttrSize::Float { values } => l.push::<f64>(tag(a, tag::VALUES), values),
+            AttrSize::Str { values, bytes } => {
+                l.push::<u32>(tag(a, tag::VALUES), values + 1);
+                l.push::<u8>(tag(a, tag::BYTES), bytes);
+            }
+            AttrSize::List {
+                values,
+                items,
+                bytes,
+            } => {
+                l.push::<u32>(tag(a, tag::VALUES), values + 1);
+                l.push::<u32>(tag(a, tag::ITEMS), items + 1);
+                l.push::<u8>(tag(a, tag::BYTES), bytes);
+            }
+        }
+    }
 }
 
 impl ShardBuf {
@@ -186,34 +249,13 @@ impl ShardBuf {
         l.push::<InteriorRow>(tag::INTERIORS, sizes.interiors);
         l.push::<ClassEntry>(tag::CLASSES, sizes.classes);
         l.push::<u8>(tag::CLASS_BYTES, sizes.class_bytes);
-        let (words, ranks) = sparse_words(sizes.features);
-        for (a, size) in (0u32..).zip(&sizes.attrs) {
-            if size.values() == 0 {
-                continue;
-            }
-            l.push::<u64>(tag::attr(a, tag::VALID), words);
-            l.push::<u32>(tag::attr(a, tag::RANK), ranks);
-            match *size {
-                AttrSize::Bool { values } => {
-                    l.push::<u64>(tag::attr(a, tag::VALUES), values.div_ceil(64))
-                }
-                AttrSize::Int { values } => l.push::<i64>(tag::attr(a, tag::VALUES), values),
-                AttrSize::Float { values } => l.push::<f64>(tag::attr(a, tag::VALUES), values),
-                AttrSize::Str { values, bytes } => {
-                    l.push::<u32>(tag::attr(a, tag::VALUES), values + 1);
-                    l.push::<u8>(tag::attr(a, tag::BYTES), bytes);
-                }
-                AttrSize::List {
-                    values,
-                    items,
-                    bytes,
-                } => {
-                    l.push::<u32>(tag::attr(a, tag::VALUES), values + 1);
-                    l.push::<u32>(tag::attr(a, tag::ITEMS), items + 1);
-                    l.push::<u8>(tag::attr(a, tag::BYTES), bytes);
-                }
-            }
+        let ranges = sizes.ranges > 0;
+        if ranges {
+            l.push::<u32>(tag::FIRST_RANGE, sizes.features + 1);
+            l.push::<RangeRow>(tag::RANGES, sizes.ranges);
         }
+        push_attrs(&mut l, sizes.features, &sizes.attrs, tag::attr);
+        push_attrs(&mut l, sizes.tuples, &sizes.tuple_attrs, tag::tuple);
         let counts = [
             sizes.features,
             sizes.parts,
@@ -221,13 +263,17 @@ impl ShardBuf {
             sizes.cells,
             sizes.vertices,
             sizes.interiors,
+            sizes.ranges,
+            sizes.tuples,
         ]
         .map(|n| n as u64);
         let (words, sections) = l.into_file(SHARD_MAGIC, counts);
         ShardBuf {
             words,
             sections,
+            ranges,
             attrs: sizes.attrs.clone(),
+            tuple_attrs: sizes.tuple_attrs.clone(),
         }
     }
 
@@ -252,25 +298,17 @@ impl ShardBuf {
             interiors: c.take(),
             classes: c.take(),
             class_bytes: c.take(),
-            attrs: Vec::with_capacity(self.attrs.len()),
+            first_range: &mut [],
+            ranges: &mut [],
+            attrs: Vec::new(),
+            tuple_attrs: Vec::new(),
         };
-        for size in &self.attrs {
-            if size.values() == 0 {
-                s.attrs.push(AttrMut::Null);
-                continue;
-            }
-            let sparse = SparseMut {
-                valid: c.take(),
-                rank: c.take(),
-            };
-            s.attrs.push(match size {
-                AttrSize::Bool { .. } => AttrMut::Bool(sparse, c.take()),
-                AttrSize::Int { .. } => AttrMut::Int(sparse, c.take()),
-                AttrSize::Float { .. } => AttrMut::Float(sparse, c.take()),
-                AttrSize::Str { .. } => AttrMut::Str(sparse, c.take(), c.take()),
-                AttrSize::List { .. } => AttrMut::List(sparse, c.take(), c.take(), c.take()),
-            });
+        if self.ranges {
+            s.first_range = c.take();
+            s.ranges = c.take();
         }
+        s.attrs = c.attrs(&self.attrs);
+        s.tuple_attrs = c.attrs(&self.tuple_attrs);
         s
     }
 
@@ -312,7 +350,7 @@ impl KeepBuf {
         l.push::<KeepZoom>(tag::PART_KEEP, parts);
         l.push::<KeepZoom>(tag::PIECE_KEEP, pieces);
         l.push::<KeepZoom>(tag::BLOCK_KEEP, blocks);
-        let counts = [parts as u64, pieces as u64, blocks as u64, 0, 0, 0];
+        let counts = [parts as u64, pieces as u64, blocks as u64, 0, 0, 0, 0, 0];
         let (words, sections) = l.into_file(KEEP_MAGIC, counts);
         KeepBuf { words, sections }
     }
@@ -352,7 +390,7 @@ impl StoreBuilder {
         })
     }
 
-    // Hashes both files from memory and writes each with one call.
+    // Hashes both files from memory while writing them.
     pub fn write_shard(
         &self,
         ds: DatasetId,
@@ -364,14 +402,29 @@ impl StoreBuilder {
             let h = blake3::Hasher::new().update_rayon(bytes).finalize();
             u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
         };
-        let (base, keep_hash) = (hash(shard.bytes()), hash(keep.bytes()));
-        for (path, bytes) in [
-            (manifest::shard_path(&self.dir, ds, name), shard.bytes()),
-            (manifest::keep_path(&self.dir, ds, name), keep.bytes()),
-        ] {
-            std::fs::write(&path, bytes).map_err(io_err(&path))?;
-        }
-        let [features, parts, pieces, cells, vertices, interiors] = shard.header().counts;
+        let ((base, keep_hash), written) = rayon::join(
+            || (hash(shard.bytes()), hash(keep.bytes())),
+            || {
+                for (path, bytes) in [
+                    (manifest::shard_path(&self.dir, ds, name), shard.bytes()),
+                    (manifest::keep_path(&self.dir, ds, name), keep.bytes()),
+                ] {
+                    std::fs::write(&path, bytes).map_err(io_err(&path))?;
+                }
+                Ok(())
+            },
+        );
+        written?;
+        let [
+            features,
+            parts,
+            pieces,
+            cells,
+            vertices,
+            interiors,
+            ranges,
+            tuples,
+        ] = shard.header().counts;
         let keys = shard.cell_keys();
         let mut cell_box = [u32::MAX, u32::MAX, 0, 0];
         for &h in keys {
@@ -391,6 +444,8 @@ impl StoreBuilder {
             cells,
             vertices,
             interiors,
+            ranges,
+            tuples,
             bytes: shard.bytes().len() as u64,
             keep_bytes: keep.bytes().len() as u64,
             hilbert: [

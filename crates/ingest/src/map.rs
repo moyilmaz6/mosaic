@@ -6,6 +6,7 @@ use arrow_array::types::Int32Type;
 use arrow_array::{
     Array, ArrayRef, BinaryViewArray, DictionaryArray, RecordBatch, StringArray, StringViewArray,
 };
+use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom, Node, Pos, WorldXY,
     thread_cpu_s, unproject,
@@ -13,14 +14,16 @@ use kiln_core::{
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
 };
-use kiln_settings::Limits;
+use kiln_settings::{AttrKind, Limits};
 use kiln_store::PartRole;
 use rayon::prelude::*;
 
-use crate::chunk::{Chunk, FeatDesc, InteriorDesc, PartDesc, PieceDesc};
-use crate::plan::PlannedFile;
+use crate::chunk::{
+    AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
+};
+use crate::plan::{LineDataset, PlannedFile};
 use crate::wkb::Wkb;
-use crate::{Clock, IngestCtx, IngestError, Result, attrs};
+use crate::{Clock, IngestCtx, IngestError, Result, attrs, tuple};
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 // Metres per world unit at the equator.
@@ -40,9 +43,9 @@ pub(crate) fn map_row_groups(
     rgs.par_iter()
         .map_init(Scratch::default, |s, &rg| {
             let cpu = thread_cpu_s();
-            let chunk = map_row_group(ctx, file, rg, s, false);
+            let mapped = map_row_group(ctx, file, rg, s, false);
             clock.mapped(thread_cpu_s() - cpu);
-            chunk.map(|(chunk, _)| chunk)
+            mapped.map(|m| m.chunk)
         })
         .collect()
 }
@@ -56,15 +59,21 @@ pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
         .map_or(0, |c| c.uncompressed_size().max(0) as u64 / 16)
 }
 
-// One row group mapped up to simplification: features, parts and attributes in the chunk, rings in `Raw`.
-pub(crate) fn map_raw(
+// One row group read once: the main dataset's chunk (rings left in `raw` when asked), and its line records when the file has a line dataset.
+pub(crate) struct Mapped {
+    pub chunk: Chunk,
+    pub raw: Raw,
+    pub lines: Option<LineChunk>,
+}
+
+pub(crate) fn map_held(
     ctx: &IngestCtx,
     file: &PlannedFile,
     rg: usize,
     s: &mut Scratch,
-) -> Result<(Chunk, Raw)> {
-    let (chunk, raw) = map_row_group(ctx, file, rg, s, true)?;
-    Ok((chunk, raw.unwrap_or_default()))
+    raw: bool,
+) -> Result<Mapped> {
+    map_row_group(ctx, file, rg, s, raw)
 }
 
 #[derive(Default)]
@@ -73,8 +82,20 @@ pub(crate) struct Scratch {
     rings: Vec<Ring>,
     polygons: Vec<Polygon>,
     rows: Vec<u32>,
+    line_rows: Vec<u32>,
     classes: Vec<u16>,
+    line_classes: Vec<u16>,
+    value: Vec<u8>,
     shape: Shaper,
+}
+
+// A row group's line records being mapped: columns of `attributes` and of whole-value range attributes, by line row.
+struct LineState<'a> {
+    ds: &'a LineDataset,
+    chunk: LineChunk,
+    attrs: Vec<AttrColumn>,
+    whole: Vec<Option<AttrColumn>>,
+    rows: u32,
 }
 
 // Cleaned, oriented rings of a chunk's parts in part order, each closed by repeating its first vertex.
@@ -108,6 +129,7 @@ pub(crate) struct Shaper {
     cut: CutScratch,
     interior: InteriorScratch,
     anchors: Vec<u32>,
+    numbers: Vec<u32>,
 }
 
 impl Shaper {
@@ -125,13 +147,55 @@ impl Shaper {
         anchors: &[u32],
         tolerance_px: f64,
         store: KeepZoom,
-        [local, part, class]: [u32; 3],
+        at: [u32; 3],
         interiors: bool,
+    ) {
+        self.part(chunk, xy, anchors, &[], true, tolerance_px, store, at);
+        if interiors {
+            self.polygon_xy.extend_from_slice(&self.xy);
+            self.polygon_ends.push(self.polygon_xy.len() as u32);
+        }
+    }
+
+    // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
+    // its vertices numbered as stored; `starts` (ascending) become stored numbers.
+    pub fn line(
+        &mut self,
+        chunk: &mut Chunk,
+        xy: &[Pos],
+        starts: &mut [u32],
+        tolerance_px: f64,
+        store: KeepZoom,
+        at: [u32; 3],
+    ) {
+        self.part(chunk, xy, &[], starts, false, tolerance_px, store, at);
+        for s in starts {
+            *s = self.index.partition_point(|&i| i < *s) as u32;
+        }
+    }
+
+    // Vertices present at `store` after the last `line`.
+    pub fn stored(&self) -> usize {
+        self.xy.len()
+    }
+
+    // A ring's vertices keep their part-vertex numbers; a stroke's are numbered as stored.
+    #[expect(clippy::too_many_arguments)]
+    fn part(
+        &mut self,
+        chunk: &mut Chunk,
+        xy: &[Pos],
+        anchors: &[u32],
+        always: &[u32],
+        closed: bool,
+        tolerance_px: f64,
+        store: KeepZoom,
+        [local, part, class]: [u32; 3],
     ) {
         self.keep.clear();
         dp_keep(
             xy,
-            true,
+            closed,
             anchors,
             tolerance_px,
             store,
@@ -141,8 +205,11 @@ impl Shaper {
         self.xy.clear();
         self.index.clear();
         self.stored_keep.clear();
+        let mut always = always.iter().peekable();
         for ((i, &p), &k) in (0u32..).zip(xy).zip(&self.keep) {
-            if k.present(store) {
+            while always.next_if(|&&a| a < i).is_some() {}
+            let forced = always.peek() == Some(&&i);
+            if k.present(store) || forced {
                 self.xy.push(p);
                 self.index.push(i);
                 self.stored_keep.push(k);
@@ -151,12 +218,20 @@ impl Shaper {
         let counts = &mut chunk.counts;
         counts[Counter::VerticesStored] += self.xy.len() as u64;
         counts[Counter::VerticesNeverKept] += (xy.len() - self.xy.len()) as u64;
+        let index = if closed {
+            &self.index[..]
+        } else {
+            let n = self.xy.len();
+            let from = self.numbers.len() as u32;
+            self.numbers.extend(from..n.max(from as usize) as u32);
+            &self.numbers[..n]
+        };
         cut(
             Part {
                 xy: &self.xy,
-                index: &self.index,
+                index,
                 keep: &self.stored_keep,
-                closed: true,
+                closed,
             },
             BASE_LEVEL,
             &mut self.cut,
@@ -189,10 +264,6 @@ impl Shaper {
                 bbox: piece_bbox(piece.cell, &chunk.xy[start..end]),
             });
         }
-        if interiors {
-            self.polygon_xy.extend_from_slice(&self.xy);
-            self.polygon_ends.push(self.polygon_xy.len() as u32);
-        }
     }
 
     fn interiors(&mut self, chunk: &mut Chunk, local: u32, outer_part: u32) {
@@ -216,7 +287,7 @@ impl Shaper {
 }
 
 // A feature's pieces from `first_piece` on: the LOCAL flag and their counts.
-fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
+pub(crate) fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
     let pieces = &mut chunk.pieces[first_piece..];
     if pieces.iter().all(|p| p.cell == pieces[0].cell) {
         pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
@@ -325,21 +396,38 @@ fn map_row_group(
     rg: usize,
     s: &mut Scratch,
     raw: bool,
-) -> Result<(Chunk, Option<Raw>)> {
+) -> Result<Mapped> {
     let meta = &file.open.row_groups()[rg];
+    let rows = meta.num_rows() as usize;
     let vertices = vertices_in(file, rg) as usize;
     let mut m = Mapper {
         ctx,
         file,
         chunk: Chunk::new(
-            &file.dataset,
-            meta.num_rows() as usize,
+            file.dataset.as_ref().map_or(&[], |d| &d.attrs),
+            rows,
             if raw { 0 } else { vertices },
         ),
         store: KeepZoom::threshold(ctx.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
             ..Raw::default()
+        }),
+        line: file.line.as_ref().map(|ds| LineState {
+            ds,
+            chunk: LineChunk::default(),
+            attrs: ds
+                .ds
+                .attrs
+                .iter()
+                .map(|a| AttrColumn::new(a.kind, rows))
+                .collect(),
+            whole: ds
+                .ranged
+                .iter()
+                .map(|a| (!ruled(a.kind)).then(|| AttrColumn::new(a.kind, rows)))
+                .collect(),
+            rows: 0,
         }),
         s,
     };
@@ -350,9 +438,70 @@ fn map_row_group(
         m.batch(&batch, local)?;
         local += batch.num_rows() as u32;
     }
+    let lines = m.line.map(|l| l.finish(&mut m.s.value));
     let mut chunk = m.chunk;
     chunk.counts[Counter::ChunkBytes] = chunk.bytes();
-    Ok((chunk, m.raw))
+    Ok(Mapped {
+        chunk,
+        raw: m.raw.unwrap_or_default(),
+        lines,
+    })
+}
+
+fn ruled(kind: AttrKind) -> bool {
+    matches!(
+        kind,
+        AttrKind::Flags | AttrKind::RulesInt | AttrKind::RulesString
+    )
+}
+
+impl LineState<'_> {
+    // Tuple heads and ranged values per line row.
+    fn finish(mut self, scratch: &mut Vec<u8>) -> LineChunk {
+        let rows = self.rows as usize;
+        let c = &mut self.chunk;
+        let kinds: Vec<AttrKind> = self.ds.ds.attrs.iter().map(|a| a.kind).collect();
+        tuple::encode_rows(&kinds, &self.attrs, rows, &mut c.head, &mut c.head_ends);
+        for ((attr, col), path) in (0u16..).zip(&self.whole).zip(&self.ds.ranged) {
+            let Some(col) = col else {
+                continue;
+            };
+            let (ranged, values) = (&mut c.ranged, &mut c.values);
+            tuple::each_value(col, path.kind, rows, scratch, |row, v| {
+                ranged.push(RangedRec {
+                    between: [0.0, 1.0],
+                    value: values.len() as u32,
+                    len: v.len() as u32,
+                    row: row as u32,
+                    attr,
+                    whole: 1,
+                });
+                values.extend_from_slice(v);
+            });
+        }
+        let mut ends = vec![0u32; rows];
+        for r in &c.ranged {
+            ends[r.row as usize] += 1;
+        }
+        let mut at = 0;
+        for e in &mut ends {
+            (*e, at) = (at, at + *e);
+        }
+        let mut grouped = vec![RangedRec::zeroed(); c.ranged.len()];
+        for r in &c.ranged {
+            let e = &mut ends[r.row as usize];
+            grouped[*e as usize] = *r;
+            *e += 1;
+        }
+        c.ranged = grouped;
+        c.ranged_ends = ends;
+        c.counts[Counter::ChunkBytes] = (size_of_val(c.lines.as_slice())
+            + size_of_val(c.xy.as_slice())
+            + c.head.len()
+            + size_of_val(c.ranged.as_slice())
+            + c.values.len()) as u64;
+        self.chunk
+    }
 }
 
 struct Mapper<'a> {
@@ -361,6 +510,7 @@ struct Mapper<'a> {
     chunk: Chunk,
     store: KeepZoom,
     raw: Option<Raw>,
+    line: Option<LineState<'a>>,
     s: &'a mut Scratch,
 }
 
@@ -382,26 +532,53 @@ impl Mapper<'_> {
         let geometry = column("geometry")?
             .as_binary_view_opt()
             .ok_or_else(|| bad("geometry"))?;
-        let class = match &self.file.dataset.class_from {
-            Some(p) => batch
-                .column_by_name(&p.root)
-                .and_then(|c| attrs::descend(c, &p.tail))
-                .map(|(leaf, _)| leaf),
-            None => batch.column_by_name("class"),
+        let classes_of = |class_from: &Option<attrs::AttrPath>, table: &mut Vec<u16>| {
+            let class = match class_from {
+                Some(p) => batch
+                    .column_by_name(&p.root)
+                    .and_then(|c| attrs::descend(c, &p.tail))
+                    .map(|(leaf, _)| leaf),
+                None => batch.column_by_name("class"),
+            };
+            Classes::new(batch.column_by_name("subtype"), class, table)
+                .ok_or_else(|| bad("subtype or class"))
         };
-        let classes = Classes::new(batch.column_by_name("subtype"), class, &mut self.s.classes)
-            .ok_or_else(|| bad("subtype or class"))?;
+        let file = self.file;
+        let main = file.dataset.as_ref();
+        let classes = main
+            .map(|d| classes_of(&d.class_from, &mut self.s.classes))
+            .transpose()?;
+        let line_classes = file
+            .line
+            .as_ref()
+            .map(|l| classes_of(&l.ds.class_from, &mut self.s.line_classes))
+            .transpose()?;
+        let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
         let first = self.chunk.features.len();
+        let first_line = self.line.as_ref().map_or(0, |l| l.rows as usize);
         self.s.rows.clear();
+        self.s.line_rows.clear();
         for row in 0..batch.num_rows() {
             let drop = match self.feature(row, ids, geometry) {
-                Ok(id) => {
+                Ok((id, GeomKind::Line)) => {
+                    let (Some(classes), Some(line)) = (&line_classes, self.line.as_mut()) else {
+                        unreachable!("lines are routed only to a line dataset")
+                    };
                     let class = classes
+                        .code(row, &mut self.s.line_classes, &mut line.chunk.classes)
+                        .ok_or_else(too_many)?;
+                    let join = self.ctx.settings.limits.stroke_join_level;
+                    line.feature(&self.s.wkb, id, class, join);
+                    self.s.line_rows.push(row as u32);
+                    None
+                }
+                Ok((id, kind)) => {
+                    let class = classes
+                        .as_ref()
+                        .expect("rows are routed to a main dataset only when there is one")
                         .code(row, &mut self.s.classes, &mut self.chunk.classes)
-                        .ok_or_else(|| {
-                            IngestError::Source("more than 65535 classes in a row group".into())
-                        })?;
-                    match self.file.dataset.id.kind {
+                        .ok_or_else(too_many)?;
+                    match kind {
                         GeomKind::Point => self.point_feature(local + row as u32, id, class),
                         _ => self.polygon_feature(local + row as u32, id, class),
                     }
@@ -415,18 +592,43 @@ impl Mapper<'_> {
                 self.chunk.counts[reason] += 1;
             }
         }
-        for (path, col) in self.file.dataset.attrs.iter().zip(&mut self.chunk.attrs) {
+        for (path, col) in main
+            .iter()
+            .flat_map(|d| &d.attrs)
+            .zip(&mut self.chunk.attrs)
+        {
             attrs::gather(batch, path, &self.s.rows, first, col);
+        }
+        if let Some(line) = self.line.as_mut() {
+            let rows = &self.s.line_rows;
+            for (path, col) in line.ds.ds.attrs.iter().zip(&mut line.attrs) {
+                attrs::gather(batch, path, rows, first_line, col);
+            }
+            for ((attr, path), whole) in (0u16..).zip(&line.ds.ranged).zip(&mut line.whole) {
+                match whole {
+                    Some(col) => attrs::gather(batch, path, rows, first_line, col),
+                    None => attrs::gather_rules(
+                        batch,
+                        path,
+                        rows,
+                        first_line,
+                        attr,
+                        &mut line.chunk.ranged,
+                        &mut line.chunk.values,
+                    ),
+                }
+            }
         }
         Ok(())
     }
 
+    // The feature's id and the kind it is routed by: the main dataset's kind, or a line for the line dataset.
     fn feature(
         &mut self,
         row: usize,
         ids: &StringViewArray,
         geometry: &BinaryViewArray,
-    ) -> Result<GersId, Counter> {
+    ) -> Result<(GersId, GeomKind), Counter> {
         let id = ids
             .is_valid(row)
             .then(|| GersId::parse(ids.value(row).as_bytes()))
@@ -436,10 +638,12 @@ impl Mapper<'_> {
             .is_valid(row)
             .then(|| geometry.value(row))
             .ok_or(Counter::DroppedBadGeometry)?;
-        let want = self.file.dataset.id.kind;
+        let main = self.file.dataset.as_ref().map(|d| d.id.kind);
         match Wkb::kind(wkb) {
             None => return Err(Counter::DroppedBadGeometry),
-            Some(kind) if kind != want => return Err(Counter::DroppedOtherKind),
+            Some(kind) if Some(kind) != main && (kind != GeomKind::Line || self.line.is_none()) => {
+                return Err(Counter::DroppedOtherKind);
+            }
             Some(_) => {}
         }
         let kind = self.s.wkb.decode(wkb).ok_or(Counter::DroppedBadGeometry)?;
@@ -453,12 +657,16 @@ impl Mapper<'_> {
         }
         let kept = match kind {
             GeomKind::Point => !self.s.wkb.xy.is_empty(),
-            _ => self.clean(),
+            GeomKind::Line => {
+                let w = &self.s.wkb;
+                (0..w.rings.len()).any(|k| w.part(k).len() >= 2)
+            }
+            GeomKind::Polygon => self.clean(),
         };
         if !kept {
             return Err(Counter::DroppedDegenerate);
         }
-        Ok(id)
+        Ok((id, kind))
     }
 
     // Rings cleaned in place and grouped by polygon (a polygon without its outer ring is dropped); false when none is left.
@@ -581,8 +789,9 @@ impl Mapper<'_> {
             parts,
             range: 0,
             ranges: 0,
+            source_part: 0,
             class,
-            flags: 0,
+            _0: [0; 3],
         });
     }
 
@@ -639,9 +848,37 @@ impl Mapper<'_> {
             parts,
             range: 0,
             ranges: 0,
+            source_part: 0,
             class,
-            flags: 0,
+            _0: [0; 3],
         });
+    }
+}
+
+impl LineState<'_> {
+    // One record per source part of at least 2 vertices, all sharing the row.
+    fn feature(&mut self, wkb: &Wkb, id: GersId, class: u16, join_level: u8) {
+        let c = &mut self.chunk;
+        for k in 0..wkb.rings.len() {
+            let xy = wkb.part(k);
+            if xy.len() < 2 {
+                continue;
+            }
+            c.lines.push(LineRec {
+                id: [id.0 as u64, (id.0 >> 64) as u64],
+                start: c.xy.len() as u32,
+                source_part: k as u32,
+                row: self.rows,
+                join: Node::at(join_level, xy[0].into()).hilbert() as u32,
+                class,
+                _0: [0; 3],
+            });
+            c.xy.extend_from_slice(xy);
+            c.counts[Counter::LinesRead] += 1;
+            c.counts[Counter::LineVerticesIn] += xy.len() as u64;
+        }
+        c.counts[Counter::VerticesRead] += wkb.coords;
+        self.rows += 1;
     }
 }
 
@@ -729,7 +966,7 @@ fn ring_area_m2(xy: &[Pos]) -> f64 {
 }
 
 // 62-bit Hilbert index of a position, the east edge read as the west edge.
-fn tiebreak(p: Pos) -> u64 {
+pub(crate) fn tiebreak(p: Pos) -> u64 {
     let p = WorldXY::from(p).wrapped();
     Node {
         z: 31,

@@ -1,10 +1,10 @@
 use kiln_core::{Bbox, GeomKind, Pos, project_pos};
 
-// One decoded WKB geometry: polygon rings projected to the grid without consecutive repeats, points projected one each; lines only checked.
+// One decoded WKB geometry projected to the grid: rings and lines without consecutive repeats, points one each.
 #[derive(Debug)]
 pub(crate) struct Wkb {
     pub xy: Vec<Pos>,
-    // The end of each ring in `xy`, and of each polygon in `rings`.
+    // The end of each ring or line in `xy`, and of each polygon in `rings`.
     pub rings: Vec<u32>,
     pub polygons: Vec<u32>,
     pub coords: u64,
@@ -53,6 +53,13 @@ impl Wkb {
         base_kind((code & 0x0fff_ffff) % 1000)
     }
 
+    // Ring or line k.
+    #[inline]
+    pub fn part(&self, k: usize) -> &[Pos] {
+        let start = if k == 0 { 0 } else { self.rings[k - 1] };
+        &self.xy[start as usize..self.rings[k] as usize]
+    }
+
     pub fn intersects(&self, bbox: &Bbox) -> bool {
         self.lon[0] <= bbox.max_lon
             && self.lon[1] >= bbox.min_lon
@@ -88,16 +95,18 @@ impl Wkb {
         }
         self.kind = Some(kind);
         match base {
-            1 => self.coords(input, little, dims, 1, true),
+            1 => self.coords(input, little, dims, 1),
             2 => {
                 let n = read_u32(input, little)? as usize;
-                self.coords(input, little, dims, n, false)
+                self.coords(input, little, dims, n)?;
+                self.rings.push(self.xy.len() as u32);
+                Some(())
             }
             3 => {
                 let rings = read_u32(input, little)?;
                 for _ in 0..rings {
                     let n = read_u32(input, little)? as usize;
-                    self.coords(input, little, dims, n, true)?;
+                    self.coords(input, little, dims, n)?;
                     self.rings.push(self.xy.len() as u32);
                 }
                 self.polygons.push(self.rings.len() as u32);
@@ -110,32 +119,20 @@ impl Wkb {
         }
     }
 
-    fn coords(
-        &mut self,
-        input: &mut &[u8],
-        little: bool,
-        dims: usize,
-        n: usize,
-        project: bool,
-    ) -> Option<()> {
+    fn coords(&mut self, input: &mut &[u8], little: bool, dims: usize, n: usize) -> Option<()> {
         let size = n.checked_mul(dims * 8)?;
         let block = input.split_off(..size)?;
         self.coords += n as u64;
         match dims {
-            2 => self.points::<16>(block, little, project),
-            3 => self.points::<24>(block, little, project),
-            4 => self.points::<32>(block, little, project),
-            5 => self.points::<40>(block, little, project),
-            _ => self.points::<48>(block, little, project),
+            2 => self.points::<16>(block, little),
+            3 => self.points::<24>(block, little),
+            4 => self.points::<32>(block, little),
+            5 => self.points::<40>(block, little),
+            _ => self.points::<48>(block, little),
         }
     }
 
-    fn points<const STRIDE: usize>(
-        &mut self,
-        block: &[u8],
-        little: bool,
-        project: bool,
-    ) -> Option<()> {
+    fn points<const STRIDE: usize>(&mut self, block: &[u8], little: bool) -> Option<()> {
         let ring = self.xy.len();
         let (points, _) = block.as_chunks::<STRIDE>();
         for point in points {
@@ -153,11 +150,9 @@ impl Wkb {
             }
             self.lon = [self.lon[0].min(x), self.lon[1].max(x)];
             self.lat = [self.lat[0].min(y), self.lat[1].max(y)];
-            if project {
-                let p = project_pos(x, y);
-                if self.xy.len() == ring || self.xy.last() != Some(&p) {
-                    self.xy.push(p);
-                }
+            let p = project_pos(x, y);
+            if self.xy.len() == ring || self.xy.last() != Some(&p) {
+                self.xy.push(p);
             }
         }
         Some(())

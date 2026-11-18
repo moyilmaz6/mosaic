@@ -7,7 +7,7 @@ use crate::rule::{Rule, SortKey};
 use crate::unit::OutFeat;
 
 // Layer order: the layer's sort_by ("$class_order" or an output attribute, nulls last), then
-// tiebreak, then id, then where the feature is stored.
+// tiebreak, then id, then where the feature is stored, then the unit's own order (a stroke's spans).
 pub(crate) fn layer_order(
     rule: &Rule<'_>,
     feats: &[OutFeat],
@@ -29,6 +29,7 @@ pub(crate) fn layer_order(
             .then(fa.tiebreak.cmp(&fb.tiebreak))
             .then(fa.id.cmp(&fb.id))
             .then((fa.src, fa.shard, fa.row).cmp(&(fb.src, fb.shard, fb.row)))
+            .then(a.cmp(&b))
     });
 }
 

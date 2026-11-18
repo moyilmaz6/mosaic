@@ -3,30 +3,42 @@ use kiln_store::Value;
 
 use crate::rule::ShardRule;
 
-// A `fn:` attribute of the profile, compiled once per layer to the store path it reads.
+// A `fn:` attribute of the profile, compiled once per layer to the store paths it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Func {
     CleanName,
     Capital,
     PlaceRank,
+    Structure,
 }
 
-// The function of a `fn:<name>` built so far.
-pub(crate) fn function(name: &str) -> Option<(Func, &'static str, OutType)> {
+// Path indexes of a function's store paths; a one-path function repeats its path.
+pub(crate) type Paths = [usize; 2];
+
+// The function of a `fn:<name>` built so far: its store paths, its output type, and whether line
+// layers (whose rows are range tuples) may use it.
+pub(crate) fn function(name: &str) -> Option<(Func, &'static [&'static str], OutType, bool)> {
     Some(match name {
-        "clean_name" => (Func::CleanName, NAME, OutType::Str),
-        "capital" => (Func::Capital, CAPITAL_OF, OutType::I64),
-        "place_rank" => (Func::PlaceRank, PROMINENCE, OutType::I64),
+        "clean_name" => (Func::CleanName, &[NAME], OutType::Str, true),
+        "capital" => (Func::Capital, &[CAPITAL_OF], OutType::I64, false),
+        "place_rank" => (Func::PlaceRank, &[PROMINENCE], OutType::I64, false),
+        "structure" => (
+            Func::Structure,
+            &[ROAD_FLAGS, RAIL_FLAGS],
+            OutType::Str,
+            true,
+        ),
         _ => return None,
     })
 }
 
-// Functions only line layers use; their forms come with line layers.
-pub(crate) const NOT_BUILT: [&str; 2] = ["structure", "script_ok"];
+pub(crate) const NOT_BUILT: [&str; 1] = ["script_ok"];
 
 const NAME: &str = "names.primary";
 const CAPITAL_OF: &str = "capital_of_divisions.division_id";
 const PROMINENCE: &str = "cartography.prominence";
+const ROAD_FLAGS: &str = "road_flags";
+const RAIL_FLAGS: &str = "rail_flags";
 
 // The per class code input of `place_rank`: 0 country, 1 region, 2 anything else.
 pub(crate) fn subtype_rank(subtype: Option<&[u8]>) -> u8 {
@@ -40,12 +52,13 @@ pub(crate) fn subtype_rank(subtype: Option<&[u8]>) -> u8 {
 impl Func {
     // Whether the function has a value for this row.
     #[inline]
-    pub fn present(self, shard: &ShardRule<'_>, path: usize, row: u32) -> bool {
-        let v = shard.columns[path].get(row);
+    pub fn present(self, shard: &ShardRule<'_>, paths: Paths, row: u32) -> bool {
+        let v = shard.columns[paths[0]].get(row);
         match self {
             Func::CleanName => matches!(v, Some(Value::Str(raw)) if has_name(raw)),
             Func::Capital => matches!(v, Some(Value::List(l)) if l.len() > 0),
             Func::PlaceRank => true,
+            Func::Structure => structure(shard, paths, row).is_some(),
         }
     }
 
@@ -54,11 +67,11 @@ impl Func {
     pub fn word(
         self,
         shard: &ShardRule<'_>,
-        path: usize,
+        paths: Paths,
         row: u32,
         arena: &mut Vec<u8>,
     ) -> Option<u64> {
-        let v = shard.columns[path].get(row);
+        let v = shard.columns[paths[0]].get(row);
         match self {
             Func::CleanName => match v {
                 Some(Value::Str(raw)) => clean_name(raw, arena).then_some(0),
@@ -69,7 +82,27 @@ impl Func {
                 let class = shard.view.feature(row).class;
                 Some(place_rank(shard.subtype_rank[usize::from(class)], v) as u64)
             }
+            Func::Structure => {
+                arena.extend_from_slice(structure(shard, paths, row)?);
+                Some(0)
+            }
         }
+    }
+}
+
+// "bridge" or "tunnel" from the road or rail flags in effect on the stretch.
+fn structure(shard: &ShardRule<'_>, paths: Paths, row: u32) -> Option<&'static [u8]> {
+    let has = |flag: &[u8]| {
+        paths.iter().any(|&p| {
+            matches!(shard.columns[p].get(row), Some(Value::List(l)) if l.clone().any(|f| f == flag))
+        })
+    };
+    if has(b"is_bridge") {
+        Some(b"bridge")
+    } else if has(b"is_tunnel") {
+        Some(b"tunnel")
+    } else {
+        None
     }
 }
 

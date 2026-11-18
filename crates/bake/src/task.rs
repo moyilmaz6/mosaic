@@ -5,10 +5,10 @@ use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::TaskOut;
 
 use crate::plan::{Task, contains, overlaps};
-use crate::points;
 use crate::rule::{Rule, Rules};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
+use crate::{line, points};
 
 const WORLD: i64 = 1 << 32;
 
@@ -106,10 +106,10 @@ impl Walk<'_, '_> {
             let layer = &self.rules.layers[usize::from(rule.layer)];
             let before = res.out.bytes.len();
             let c = &mut res.counts;
-            let unit = if rule.kind == GeomKind::Point {
-                points::unit
-            } else {
-                unit
+            let unit = match rule.kind {
+                GeomKind::Point => points::unit,
+                GeomKind::Line => line::unit,
+                GeomKind::Polygon => unit,
             };
             match unit(rule, layer, tile, self.window, s, c, &mut res.out.bytes) {
                 Unit::Empty => c[Counter::UnitsEmpty] += 1,

@@ -57,7 +57,7 @@ pub(crate) fn unit(
     if s.feats.is_empty() {
         return Unit::Empty;
     }
-    s.cols.fill(rule, &s.feats);
+    s.cols.fill(rule, &s.feats, false);
     let t2 = Instant::now();
     counts[Counter::NsAttributes] += (t2 - t1).as_nanos() as u64;
     layer_order(rule, &s.feats, &s.cols, &mut s.order);

@@ -11,6 +11,7 @@ use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
 use crate::attrs::Columns;
 use crate::chain::{PieceRef, join_part};
+use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::rule::{LayerOut, Rule, ShardRule};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
@@ -69,6 +70,7 @@ pub(crate) struct UnitScratch {
     // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
     pub(crate) points: Vec<GridXY>,
     pub(crate) cell_count: Vec<u32>,
+    pub(crate) line: LineScratch,
 }
 
 // A selected feature: where it is stored and the class rule it takes.
@@ -117,7 +119,7 @@ pub(crate) fn read_region(rule: &Rule<'_>, tile: Node) -> WorldRect {
 }
 
 // Tile + buffer in unwrapped world units, half-open: the square the unit clips to.
-fn clip_rect(rule: &Rule<'_>, tile: Node) -> WorldRect {
+pub(crate) fn clip_rect(rule: &Rule<'_>, tile: Node) -> WorldRect {
     grow(tile.rect(), rule.buffer)
 }
 
@@ -167,9 +169,7 @@ impl Probe {
 
     // Cell (x, y) against `square` in the grid steps of `frame`.
     pub(crate) fn at(frame: Frame, square: GridRect, x: i64, y: u32) -> Probe {
-        let copy = x.div_euclid(CELLS);
-        let ox = (copy << (32 - GRID_SHIFT)) - (frame.x >> GRID_SHIFT);
-        let oy = -(frame.y >> GRID_SHIFT);
+        let (ox, oy) = cell_offset(frame, x);
         let gx = (x.rem_euclid(CELLS) << CELL_STEPS) + ox;
         let gy = (i64::from(y) << CELL_STEPS) + oy;
         let half = 1i64 << (CELL_STEPS - 1);
@@ -199,6 +199,14 @@ impl Probe {
                 max_y: (gy + size) as i32,
             },
         }
+    }
+
+    // For lines: a stretch along a min edge of the square is inside it (`clip_lines`), so a box touching a min edge
+    // meets it.
+    pub(crate) fn with_min_edges(mut self) -> Probe {
+        self.meet[0] = self.meet[0].saturating_sub(1);
+        self.meet[2] = self.meet[2].saturating_sub(1);
+        self
     }
 
     // The piece box shares area with the open square, or may.
@@ -248,7 +256,7 @@ impl Probe {
         ])
     }
 
-    fn piece<'s>(&self, cell: &CellView<'s>, k: usize) -> PieceRef<'s> {
+    pub(crate) fn piece<'s>(&self, cell: &CellView<'s>, k: usize) -> PieceRef<'s> {
         let v = cell.vertices(k);
         let p = &cell.pieces[k];
         PieceRef {
@@ -256,10 +264,21 @@ impl Probe {
             keep: &cell.keep[v],
             left: usize::from(p.left),
             right: usize::from(p.right),
+            offset: p.offset,
             ox: self.ox,
             oy: self.oy,
         }
     }
+}
+
+// Added to a stored position of a cell in unwrapped column x, it is in the grid steps of `frame`.
+#[inline]
+pub(crate) fn cell_offset(frame: Frame, x: i64) -> (i64, i64) {
+    let copy = x.div_euclid(CELLS);
+    (
+        (copy << (32 - GRID_SHIFT)) - (frame.x >> GRID_SHIFT),
+        -(frame.y >> GRID_SHIFT),
+    )
 }
 
 // One layer of one tile: scan the window cells, settle each feature on the common or the general
@@ -316,7 +335,7 @@ pub(crate) fn unit(
     if s.feats.is_empty() {
         return Unit::Empty;
     }
-    s.cols.fill(rule, &s.feats);
+    s.cols.fill(rule, &s.feats, false);
     let t3 = Instant::now();
     counts[Counter::NsAttributes] += (t3 - t2).as_nanos() as u64;
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
@@ -555,7 +574,15 @@ fn local_feature(
     let view = &shard.view;
     for k in g.clone() {
         if cell.piece_keep[k].present(at.part_t) {
-            join_part(1, |_| probe.piece(cell, k), true, at.vertex_t, links, kept);
+            join_part(
+                1,
+                |_| probe.piece(cell, k),
+                true,
+                at.vertex_t,
+                links,
+                kept,
+                None,
+            );
             continue;
         }
         // A hole too small to show lies inside its polygon.
@@ -579,7 +606,15 @@ fn local_feature(
         }
         for k in g.clone() {
             if cell.piece_keep[k].present(at.part_t) {
-                join_part(1, |_| probe.piece(cell, k), true, KeepZoom::MAX, links, st);
+                join_part(
+                    1,
+                    |_| probe.piece(cell, k),
+                    true,
+                    KeepZoom::MAX,
+                    links,
+                    st,
+                    None,
+                );
             }
         }
         Some(at.complete)
@@ -1078,6 +1113,7 @@ fn general(
                     at.vertex_t,
                     links,
                     kept,
+                    None,
                 );
             }
         }
@@ -1098,6 +1134,7 @@ fn general(
                         KeepZoom::MAX,
                         links,
                         st,
+                        None,
                     );
                 }
             }

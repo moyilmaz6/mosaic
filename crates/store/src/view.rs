@@ -11,7 +11,7 @@ use memmap2::Mmap;
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
-    RANK_ROWS, SHARD_MAGIC, Section, VERSION, tag,
+    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, tag,
 };
 use crate::manifest::{self, DatasetManifest, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
@@ -87,7 +87,7 @@ fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
 }
 
 fn elem(kind: AttrKind, part: u32) -> u64 {
-    match (part, kind) {
+    match (part, kind.stored()) {
         (tag::VALID, _) => 8,
         (tag::RANK | tag::ITEMS, _) => 4,
         (tag::BYTES, _) => 1,
@@ -153,6 +153,8 @@ fn open_shard(
         e.cells,
         e.vertices,
         e.interiors,
+        e.ranges,
+        e.tuples,
     ];
     if header.counts != counts {
         return Err(m.bad("counts differ from the manifest"));
@@ -168,18 +170,26 @@ fn open_shard(
     m.require(tag::KEEP, size(e.vertices, 2))?;
     m.require(tag::INTERIOR_KEYS, size(e.interiors, 8))?;
     m.require(tag::INTERIORS, size(e.interiors, size_of::<InteriorRow>()))?;
+    let ranged = m.sections.iter().any(|s| s.tag == tag::FIRST_RANGE);
+    if ranged || e.ranges > 0 {
+        m.require(tag::FIRST_RANGE, size(e.features + 1, 4))?;
+        m.require(tag::RANGES, size(e.ranges, size_of::<RangeRow>()))?;
+    }
     for s in &m.sections {
+        let field = |base: u32| {
+            let a = (s.tag - base) / 8;
+            d.attributes
+                .get(a as usize)
+                .map(|spec| elem(spec.kind, s.tag % 8))
+                .ok_or_else(|| m.bad(format!("section {:#x}: no such attribute", s.tag)))
+        };
         let len = match s.tag {
             tag::RUNS => size_of::<ClassRun>() as u64,
             tag::CLASSES => size_of::<ClassEntry>() as u64,
-            t if t >= tag::attr(0, 0) => {
-                let a = (t - tag::attr(0, 0)) / 8;
-                let spec = d
-                    .attributes
-                    .get(a as usize)
-                    .ok_or_else(|| m.bad(format!("section {t:#x}: no such attribute")))?;
-                elem(spec.kind, t % 8)
-            }
+            tag::FIRST_RANGE => 4,
+            tag::RANGES => size_of::<RangeRow>() as u64,
+            t if t >= tag::tuple(0, 0) => field(tag::tuple(0, 0))?,
+            t if t >= tag::attr(0, 0) => field(tag::attr(0, 0))?,
             _ => 1,
         };
         if s.len % len != 0 {
@@ -262,6 +272,8 @@ pub struct ShardView<'a> {
     interiors: &'a [InteriorRow],
     classes: &'a [ClassEntry],
     class_bytes: &'a [u8],
+    first_range: &'a [u32],
+    ranges: &'a [RangeRow],
     base: &'a [u8],
     sections: &'a [Section],
 }
@@ -321,6 +333,8 @@ impl<'a> ShardView<'a> {
             interiors: section(b, s, tag::INTERIORS),
             classes: section(b, s, tag::CLASSES),
             class_bytes: section(b, s, tag::CLASS_BYTES),
+            first_range: section(b, s, tag::FIRST_RANGE),
+            ranges: section(b, s, tag::RANGES),
             base: b,
             sections: s,
         }
@@ -405,35 +419,58 @@ impl<'a> ShardView<'a> {
         })
     }
 
+    // A feature attribute by feature row.
     pub fn column(&self, attr: Attr) -> Column<'a> {
-        fn get<'a, T: Pod>(v: &ShardView<'a>, attr: Attr, part: u32) -> &'a [T] {
-            section(v.base, v.sections, tag::attr(attr.index, part))
+        self.sparse_column(attr, tag::attr)
+    }
+
+    // A line dataset's tuple field by tuple row (`RangeRow::tuple`); the same handles as `column`.
+    pub fn tuple_column(&self, attr: Attr) -> Column<'a> {
+        self.sparse_column(attr, tag::tuple)
+    }
+
+    pub fn tuple_count(&self) -> usize {
+        self.entry.tuples as usize
+    }
+
+    // A stroke's ranges in vertex order; empty outside line datasets.
+    #[inline]
+    pub fn ranges(&self, row: u32) -> &'a [RangeRow] {
+        let r = row as usize;
+        match self.first_range.get(r..r + 2) {
+            Some(&[a, b]) => &self.ranges[a as usize..b as usize],
+            _ => &[],
         }
-        let valid = get(self, attr, tag::VALID);
+    }
+
+    fn sparse_column(&self, attr: Attr, tag_of: fn(u32, u32) -> u32) -> Column<'a> {
+        fn part<'a, T: Pod>(v: &ShardView<'a>, tag: u32) -> &'a [T] {
+            section(v.base, v.sections, tag)
+        }
+        let at = |p: u32| tag_of(attr.index, p);
+        let valid = part(self, at(tag::VALID));
         if valid.is_empty() {
             return Column::Null;
         }
         let sparse = Sparse {
             valid,
-            rank: get(self, attr, tag::RANK),
+            rank: part(self, at(tag::RANK)),
         };
-        let strs = |part| Strs {
-            offsets: get(self, attr, part),
-            bytes: get(self, attr, tag::BYTES),
+        let strs = |p| Strs {
+            offsets: part(self, at(p)),
+            bytes: part(self, at(tag::BYTES)),
         };
         let lists = || Lists {
-            lists: get(self, attr, tag::VALUES),
+            lists: part(self, at(tag::VALUES)),
             items: strs(tag::ITEMS),
         };
-        match attr.kind {
-            AttrKind::Bool => Column::Bool(sparse, get(self, attr, tag::VALUES)),
-            AttrKind::Int => Column::Int(sparse, get(self, attr, tag::VALUES)),
-            AttrKind::Float => Column::Float(sparse, get(self, attr, tag::VALUES)),
+        match attr.kind.stored() {
+            AttrKind::Bool => Column::Bool(sparse, part(self, at(tag::VALUES))),
+            AttrKind::Int => Column::Int(sparse, part(self, at(tag::VALUES))),
+            AttrKind::Float => Column::Float(sparse, part(self, at(tag::VALUES))),
             AttrKind::String => Column::Str(sparse, strs(tag::VALUES)),
             AttrKind::StringMap => Column::Map(sparse, lists()),
-            AttrKind::StringList | AttrKind::Flags | AttrKind::RulesInt | AttrKind::RulesString => {
-                Column::List(sparse, lists())
-            }
+            _ => Column::List(sparse, lists()),
         }
     }
 }

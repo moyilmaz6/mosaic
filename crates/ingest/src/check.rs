@@ -5,8 +5,7 @@ use kiln_settings::AttrKind;
 use kiln_store::{ShardView, Store, Value};
 use rayon::prelude::*;
 
-use crate::chunk::{AttrValues, Chunk};
-use crate::plan::MappedDataset;
+use crate::chunk::{AttrColumn, AttrValues, Chunk};
 use crate::write::class_keys;
 
 const K0: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -122,13 +121,127 @@ fn attr(id: [u64; 2], a: usize) -> Mix {
     m
 }
 
+fn tuple_field(a: usize) -> Mix {
+    let mut m = Mix::new(7, [0; 2]);
+    m.add(a as u64);
+    m
+}
+
+fn range(id: [u64; 2], k: u64, start: u32, tuple: u128) -> u128 {
+    Mix::new(6, id)
+        .add(k)
+        .add(u64::from(start))
+        .add(tuple as u64)
+        .add((tuple >> 64) as u64)
+        .finish()
+}
+
+// `f(row, hash)` for every non-null row of a chunk column, the hash begun by `mix(row)`.
+fn each_hashed(
+    kind: AttrKind,
+    col: &AttrColumn,
+    rows: usize,
+    mut mix: impl FnMut(usize) -> Mix,
+    mut f: impl FnMut(usize, u128),
+) {
+    let (mut k, mut item, mut byte) = (0usize, 0usize, 0usize);
+    for i in 0..rows {
+        if col.valid.get(i >> 6).is_none_or(|w| w >> (i & 63) & 1 == 0) {
+            continue;
+        }
+        let mut m = mix(i);
+        match &col.values {
+            AttrValues::Bool(b) => m.add(1).add(b[k >> 6] >> (k & 63) & 1),
+            AttrValues::Int(v) => m.add(2).add(v[k] as u64),
+            AttrValues::Float(v) => m.add(3).add(v[k].to_bits()),
+            AttrValues::Str { lens, bytes } => {
+                let len = lens[k] as usize;
+                m.add(4).bytes(&bytes[byte..byte + len]);
+                byte += len;
+                &mut m
+            }
+            AttrValues::List {
+                counts,
+                lens,
+                bytes,
+            } => {
+                let map = kind == AttrKind::StringMap;
+                let n = counts[k] as usize * if map { 2 } else { 1 };
+                m.add(if map { 6 } else { 5 }).add(n as u64);
+                for &len in &lens[item..item + n] {
+                    m.bytes(&bytes[byte..byte + len as usize]);
+                    byte += len as usize;
+                }
+                item += n;
+                &mut m
+            }
+        };
+        k += 1;
+        f(i, m.finish());
+    }
+}
+
+fn value_hash(mut m: Mix, v: Value, map: bool) -> u128 {
+    match v {
+        Value::Bool(b) => m.add(1).add(u64::from(b)),
+        Value::Int(v) => m.add(2).add(v as u64),
+        Value::Float(v) => m.add(3).add(v.to_bits()),
+        Value::Str(b) => m.add(4).bytes(b),
+        Value::List(items) | Value::Map(items) => {
+            m.add(if map { 6 } else { 5 }).add(items.len() as u64);
+            for b in items {
+                m.bytes(b);
+            }
+            &mut m
+        }
+    };
+    m.finish()
+}
+
 fn sum(items: impl Iterator<Item = u128>) -> u128 {
     items.fold(0, u128::wrapping_add)
 }
 
 // The kept features of a shard's chunks, as the store should return them.
-pub(crate) fn chunks(ds: &MappedDataset, chunks: &[Chunk], row_of: &[u32], base: &[u32]) -> u128 {
+pub(crate) fn chunks(
+    attrs: &[AttrKind],
+    tuples: &[AttrKind],
+    chunks: &[Chunk],
+    row_of: &[u32],
+    base: &[u32],
+) -> u128 {
     let kept = |ci: usize, i: usize| row_of[base[ci] as usize + i] != u32::MAX;
+    // Per chunk, the hashes of the tuple table in force, by local tuple id.
+    let tables: Vec<Vec<u128>> = chunks
+        .par_iter()
+        .map(|c| {
+            let Some(t) = &c.tuples else {
+                return Vec::new();
+            };
+            let mut h = vec![0u128; t.len as usize];
+            for (a, (col, &kind)) in t.columns.iter().zip(tuples).enumerate() {
+                each_hashed(
+                    kind,
+                    col,
+                    h.len(),
+                    |_| tuple_field(a),
+                    |row, v| {
+                        h[row] = h[row].wrapping_add(v);
+                    },
+                );
+            }
+            h
+        })
+        .collect();
+    let mut owner = 0;
+    let owners: Vec<usize> = (0..chunks.len())
+        .map(|c| {
+            if chunks[c].tuples.is_some() {
+                owner = c;
+            }
+            owner
+        })
+        .collect();
     chunks
         .par_iter()
         .enumerate()
@@ -150,6 +263,11 @@ pub(crate) fn chunks(ds: &MappedDataset, chunks: &[Chunk], row_of: &[u32], base:
                 ));
                 for (k, p) in (0u64..).zip(parts) {
                     add(part(f.id, k, p.size, p.polygon, p.role, p.keep));
+                }
+                let table = &tables[owners[ci]];
+                let ranges = &c.ranges[f.range as usize..(f.range + f.ranges) as usize];
+                for (k, r) in (0u64..).zip(ranges) {
+                    add(range(f.id, k, r.start, table[r.tuple as usize]));
                 }
             }
             let mut at = 0;
@@ -190,44 +308,19 @@ pub(crate) fn chunks(ds: &MappedDataset, chunks: &[Chunk], row_of: &[u32], base:
                     add(interior(c.features[at].id, d.key, d.part));
                 }
             }
-            for (a, col) in c.attrs.iter().enumerate() {
-                let (mut k, mut item, mut byte) = (0usize, 0usize, 0usize);
-                for (i, f) in c.features.iter().enumerate() {
-                    if col.valid[i >> 6] >> (i & 63) & 1 == 0 {
-                        continue;
-                    }
-                    let mut m = attr(f.id, a);
-                    match &col.values {
-                        AttrValues::Bool(b) => m.add(1).add(b[k >> 6] >> (k & 63) & 1),
-                        AttrValues::Int(v) => m.add(2).add(v[k] as u64),
-                        AttrValues::Float(v) => m.add(3).add(v[k].to_bits()),
-                        AttrValues::Str { lens, bytes } => {
-                            let len = lens[k] as usize;
-                            m.add(4).bytes(&bytes[byte..byte + len]);
-                            byte += len;
-                            &mut m
+            for (a, (col, &kind)) in c.attrs.iter().zip(attrs).enumerate() {
+                let rows = c.features.len();
+                each_hashed(
+                    kind,
+                    col,
+                    rows,
+                    |i| attr(c.features[i].id, a),
+                    |i, v| {
+                        if kept(ci, i) {
+                            add(v);
                         }
-                        AttrValues::List {
-                            counts,
-                            lens,
-                            bytes,
-                        } => {
-                            let map = ds.attrs[a].kind == AttrKind::StringMap;
-                            let n = counts[k] as usize * if map { 2 } else { 1 };
-                            m.add(if map { 6 } else { 5 }).add(n as u64);
-                            for &len in &lens[item..item + n] {
-                                m.bytes(&bytes[byte..byte + len as usize]);
-                                byte += len as usize;
-                            }
-                            item += n;
-                            &mut m
-                        }
-                    };
-                    k += 1;
-                    if kept(ci, i) {
-                        add(m.finish());
-                    }
-                }
+                    },
+                );
             }
             total
         })
@@ -256,6 +349,20 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
         .map(|c| class(s.class(c)))
         .collect();
     let columns: Vec<_> = attrs.iter().map(|&a| s.column(a)).collect();
+    let tuple_columns: Vec<_> = attrs.iter().map(|&a| s.tuple_column(a)).collect();
+    let tuples: Vec<u128> = (0..s.tuple_count() as u32)
+        .into_par_iter()
+        .map(|t| {
+            let mut h = 0u128;
+            for (a, col) in tuple_columns.iter().enumerate() {
+                if let Some(v) = col.get(t) {
+                    let map = matches!(col, kiln_store::Column::Map(..));
+                    h = h.wrapping_add(value_hash(tuple_field(a), v, map));
+                }
+            }
+            h
+        })
+        .collect();
     let rows = s.features();
     let features = (0..rows.len() as u32)
         .into_par_iter()
@@ -272,26 +379,15 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
             for ((k, p), &keep) in (0u64..).zip(parts).zip(s.part_keep(r)) {
                 total = total.wrapping_add(part(f.id, k, p.size, p.polygon, p.role, keep));
             }
+            for (k, g) in (0u64..).zip(s.ranges(r)) {
+                total = total.wrapping_add(range(f.id, k, g.start, tuples[g.tuple as usize]));
+            }
             for (a, col) in columns.iter().enumerate() {
                 let Some(v) = col.get(r) else {
                     continue;
                 };
-                let mut m = attr(f.id, a);
-                match v {
-                    Value::Bool(b) => m.add(1).add(u64::from(b)),
-                    Value::Int(v) => m.add(2).add(v as u64),
-                    Value::Float(v) => m.add(3).add(v.to_bits()),
-                    Value::Str(b) => m.add(4).bytes(b),
-                    Value::List(items) | Value::Map(items) => {
-                        let map = matches!(col, kiln_store::Column::Map(..));
-                        m.add(if map { 6 } else { 5 }).add(items.len() as u64);
-                        for b in items {
-                            m.bytes(b);
-                        }
-                        &mut m
-                    }
-                };
-                total = total.wrapping_add(m.finish());
+                let map = matches!(col, kiln_store::Column::Map(..));
+                total = total.wrapping_add(value_hash(attr(f.id, a), v, map));
             }
             total
         })

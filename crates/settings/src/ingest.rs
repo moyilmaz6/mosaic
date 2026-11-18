@@ -129,3 +129,16 @@ pub enum AttrKind {
     RulesInt,
     RulesString,
 }
+
+impl AttrKind {
+    // The kind a value is stored as: a rule resolves to its value on a stretch, flags to a list.
+    #[inline]
+    pub fn stored(self) -> AttrKind {
+        match self {
+            AttrKind::RulesInt => AttrKind::Int,
+            AttrKind::RulesString => AttrKind::String,
+            AttrKind::Flags => AttrKind::StringList,
+            k => k,
+        }
+    }
+}

@@ -23,6 +23,15 @@ pub enum Geometry<'a> {
     Polygons(Polygons<'a>),
     // One vertex per feature.
     Points(&'a [GridXY]),
+    Lines(Lines<'a>),
+}
+
+// feature -> lines -> xy.
+#[derive(Clone, Copy, Debug)]
+pub struct Lines<'a> {
+    pub features: &'a [Range<u32>],
+    pub lines: &'a [Range<u32>],
+    pub xy: &'a [GridXY],
 }
 
 // feature -> polygons -> rings (first outer, unclosed and wound) -> xy.

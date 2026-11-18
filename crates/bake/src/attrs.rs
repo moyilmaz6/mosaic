@@ -24,11 +24,15 @@ pub(crate) struct Columns {
     dict_at: Vec<Range<u32>>,
     dict: Vec<Range<u32>>,
     sort: Vec<u32>,
+    // The rows `expand` reads from.
+    spare_present: Vec<u64>,
+    spare_values: Vec<u64>,
 }
 
 impl Columns {
-    // Fills every column for the unit's features.
-    pub fn fill(&mut self, rule: &Rule<'_>, feats: &[OutFeat]) {
+    // Fills every column for the unit's features; with `tuples`, `row` is a range tuple row and a
+    // feature has no area.
+    pub fn fill(&mut self, rule: &Rule<'_>, feats: &[OutFeat], tuples: bool) {
         let n = feats.len();
         let words = n.div_ceil(64);
         let count = rule.attrs.len();
@@ -50,6 +54,11 @@ impl Columns {
             }
             for (fi, f) in feats.iter().enumerate() {
                 let src = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
+                let area = if tuples {
+                    0.0
+                } else {
+                    src.view.feature(f.row).fact
+                };
                 let value = match a.source {
                     AttrSource::Class => {
                         let code = rule.classes[usize::from(f.class)].out;
@@ -57,13 +66,13 @@ impl Columns {
                         continue;
                     }
                     AttrSource::Path(p) => {
-                        if !rule.attr_active(a, src.view.feature(f.row).fact) {
+                        if !rule.attr_active(a, area) {
                             continue;
                         }
                         src.columns[p].get(f.row)
                     }
                     AttrSource::Fn(func, p) => {
-                        if !rule.attr_active(a, src.view.feature(f.row).fact) {
+                        if !rule.attr_active(a, area) {
                             continue;
                         }
                         let start = self.arena.len() as u32;
@@ -98,6 +107,36 @@ impl Columns {
         }
     }
 
+    // Line units: the rows filled for range tuples become one row per output feature, `rows[i]`
+    // being feature i's; "class" comes from the feature. Dictionaries stay as they are.
+    pub fn expand(&mut self, rule: &Rule<'_>, feats: &[OutFeat], rows: &[u32]) {
+        let (old_n, old_words) = (self.n, self.words);
+        std::mem::swap(&mut self.present, &mut self.spare_present);
+        std::mem::swap(&mut self.values, &mut self.spare_values);
+        let n = feats.len();
+        self.n = n;
+        self.words = n.div_ceil(64);
+        self.present.clear();
+        self.present.resize(self.count * self.words, 0);
+        self.values.clear();
+        self.values.resize(self.count * n, 0);
+        for (ai, a) in rule.attrs.iter().enumerate() {
+            let class = a.source == AttrSource::Class;
+            for (fi, (f, &r)) in feats.iter().zip(rows).enumerate() {
+                let word = if class {
+                    Some(u64::from(rule.classes[usize::from(f.class)].out))
+                } else {
+                    let r = r as usize;
+                    let on = self.spare_present[ai * old_words + r / 64] >> (r % 64) & 1 != 0;
+                    on.then(|| self.spare_values[ai * old_n + r])
+                };
+                if let Some(word) = word {
+                    self.set(ai, fi, word);
+                }
+            }
+        }
+    }
+
     #[inline]
     fn set(&mut self, a: usize, f: usize, word: u64) {
         self.present[a * self.words + f / 64] |= 1 << (f % 64);
@@ -109,6 +148,12 @@ impl Columns {
         let f = f as usize;
         let on = self.present[a * self.words + f / 64] >> (f % 64) & 1 != 0;
         on.then(|| self.values[a * self.n + f])
+    }
+
+    // Two features' rows are equal in every attribute.
+    #[inline]
+    pub fn same_row(&self, a: u32, b: u32) -> bool {
+        (0..self.count).all(|i| self.get(i, a) == self.get(i, b))
     }
 
     // Two features' rows of value words, attribute by attribute, a null first.

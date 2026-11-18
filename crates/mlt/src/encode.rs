@@ -1,6 +1,6 @@
 use kiln_core::GridXY;
 
-use crate::{AttrView, Geometry, LayerView, OutType, Polygons};
+use crate::{AttrView, Geometry, LayerView, Lines, OutType, Polygons};
 
 const LAYER_TAG: u8 = 0x01;
 
@@ -27,7 +27,9 @@ const RLE_VARINT: u8 = 0x62;
 const BYTE_RLE: u8 = 0x60;
 
 const POINT: u32 = 0;
+const LINE_STRING: u32 = 1;
 const POLYGON: u32 = 2;
+const MULTI_LINE_STRING: u32 = 4;
 const MULTI_POLYGON: u32 = 5;
 
 const UNSET: u32 = u32::MAX;
@@ -78,6 +80,7 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
     match v.geometry {
         Geometry::Polygons(p) => polygon_geometry(v.order, &p, body, buf, ints),
         Geometry::Points(xy) => point_geometry(v.order, xy, body, buf, ints),
+        Geometry::Lines(l) => line_geometry(v.order, &l, body, buf, ints),
     }
     for a in v.attrs.iter().filter(|a| shown(a)) {
         let [codes, ..] = ints;
@@ -177,6 +180,62 @@ fn polygon_geometry(
                     (px, py) = (q.x, q.y);
                     count += 1;
                 }
+            }
+        }
+    }
+    stream(out, VERTEX, COMPONENTWISE_DELTA, 2 * count, None, buf);
+}
+
+// Types, line counts of multi-lines, vertex counts per line (the parts stream), then the vertices.
+fn line_geometry(
+    order: &[u32],
+    g: &Lines<'_>,
+    out: &mut Vec<u8>,
+    buf: &mut Vec<u8>,
+    ints: &mut [Vec<u32>; 4],
+) {
+    let [types, geometries, parts, _] = ints;
+    for s in [&mut *types, &mut *geometries, &mut *parts] {
+        s.clear();
+    }
+    let Lines {
+        features,
+        lines,
+        xy,
+    } = *g;
+    for &f in order {
+        let lines_of = features[f as usize].clone();
+        let n = lines_of.len() as u32;
+        types.push(if n == 1 {
+            LINE_STRING
+        } else {
+            MULTI_LINE_STRING
+        });
+        if n != 1 {
+            geometries.push(n);
+        }
+        parts.extend(lines_of.map(|l| lines[l as usize].len() as u32));
+    }
+    let lengths = [(GEOMETRIES, &*geometries), (PARTS, &*parts)];
+    let present = lengths.iter().filter(|(_, v)| !v.is_empty()).count();
+    varint(out, 2 + present as u64);
+    int_stream(out, buf, DATA, types, true);
+    for (kind, values) in lengths {
+        if !values.is_empty() {
+            int_stream(out, buf, kind, values, true);
+        }
+    }
+
+    buf.clear();
+    let (mut px, mut py, mut count) = (0i32, 0i32, 0usize);
+    for &f in order {
+        for l in features[f as usize].clone() {
+            let l = lines[l as usize].clone();
+            for q in &xy[l.start as usize..l.end as usize] {
+                varint(buf, u64::from(zigzag32(q.x.wrapping_sub(px))));
+                varint(buf, u64::from(zigzag32(q.y.wrapping_sub(py))));
+                (px, py) = (q.x, q.y);
+                count += 1;
             }
         }
     }

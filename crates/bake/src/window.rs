@@ -167,7 +167,7 @@ impl<'s> Window<'s> {
                     ..region
                 };
                 let mut cells = Vec::new();
-                hilbert_ranges(Node::root(), &local, BASE_LEVEL, &mut cells);
+                hilbert_ranges(&local, BASE_LEVEL, &mut cells);
                 let mut levels: Vec<Vec<Range<u64>>> = (0..BASE_LEVEL)
                     .map(|level| coarsen(&cells, 2 * u32::from(BASE_LEVEL - level)))
                     .collect();
@@ -294,7 +294,20 @@ impl<'s> DatasetWindow<'s> {
 }
 
 // Hilbert ranges at `level` of the nodes sharing area with `r`, ascending and merged.
-pub(crate) fn hilbert_ranges(n: Node, r: &WorldRect, level: u8, out: &mut Vec<Range<u64>>) {
+fn hilbert_ranges(r: &WorldRect, level: u8, out: &mut Vec<Range<u64>>) {
+    descend(Node::root(), 0, [false; 2], r, level, out);
+}
+
+// Node `n` at curve index `h`, with the curve's orientation there: whether `Node::hilbert` has swapped x and y and
+// flipped both on the way down; children are visited in curve order.
+fn descend(
+    n: Node,
+    h: u64,
+    [swap, flip]: [bool; 2],
+    r: &WorldRect,
+    level: u8,
+    out: &mut Vec<Range<u64>>,
+) {
     let nr = n.rect();
     if !(nr.min_x < r.max_x && r.min_x < nr.max_x && nr.min_y < r.max_y && r.min_y < nr.max_y) {
         return;
@@ -302,13 +315,21 @@ pub(crate) fn hilbert_ranges(n: Node, r: &WorldRect, level: u8, out: &mut Vec<Ra
     let within =
         r.min_x <= nr.min_x && nr.max_x <= r.max_x && r.min_y <= nr.min_y && nr.max_y <= r.max_y;
     if n.z < level && !within {
-        for child in n.children() {
-            hilbert_ranges(child, r, level, out);
+        for (d, (rx, ry)) in (0u64..).zip([(false, false), (false, true), (true, true), (true, false)]) {
+            let (bx, by) = (rx ^ flip, ry ^ flip);
+            let (bx, by) = if swap { (by, bx) } else { (bx, by) };
+            let child = Node {
+                z: n.z + 1,
+                x: 2 * n.x + u32::from(bx),
+                y: 2 * n.y + u32::from(by),
+            };
+            let turn = [swap ^ !ry, flip ^ (!ry && rx)];
+            descend(child, 4 * h + d, turn, r, level, out);
         }
         return;
     }
     let shift = 2 * u32::from(level - n.z);
-    let h = n.hilbert() << shift..(n.hilbert() + 1) << shift;
+    let h = h << shift..(h + 1) << shift;
     match out.last_mut() {
         Some(last) if last.end == h.start => last.end = h.end,
         _ => out.push(h),

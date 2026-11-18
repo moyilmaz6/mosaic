@@ -6,8 +6,8 @@ use kiln_store::{ShardEntry, StoreBuilder};
 use rayon::prelude::*;
 
 use crate::chunk::Chunk;
-use crate::map::{self, Raw, Scratch, Shaper};
-use crate::plan::{IngestPlan, PlannedShard};
+use crate::map::{self, Raw, Shaper};
+use crate::plan::MappedDataset;
 use crate::{Clock, IngestCtx, IngestError, Result, write};
 
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
@@ -72,54 +72,37 @@ struct ShapeScratch {
     tokens: Vec<u64>,
 }
 
-// Maps a whole shared dataset, finds the junctions of every ring across all of it, then simplifies each shared border once and writes the shards.
+// A whole shared dataset mapped (`map::map_held` with rings left raw, in shard order): finds the junctions of every ring
+// across all of it, then simplifies each shared border once and writes the shards, each named with its row-group range.
 pub(crate) fn run<'p>(
     ctx: &IngestCtx,
-    plan: &'p IngestPlan,
-    shards: &[&'p PlannedShard],
+    ds: &MappedDataset,
+    shards: &[(&'p str, Range<usize>)],
+    mapped: Vec<(Chunk, Raw)>,
     builder: &StoreBuilder,
     clock: &Clock,
     report: &Run,
 ) -> Result<Vec<(&'p str, Shard)>> {
-    let Some(first) = shards.first() else {
-        return Ok(Vec::new());
-    };
-    let ds = &plan.files[first.file].dataset;
     let verify = ctx.opts.verify;
-    let mut jobs = Vec::new();
-    let mut bounds: Vec<Range<usize>> = Vec::with_capacity(shards.len());
-    for shard in shards {
-        let file = &plan.files[shard.file];
-        let start = jobs.len();
-        jobs.extend(
-            file.row_groups[shard.row_groups.clone()]
-                .iter()
-                .map(|&rg| (file, rg)),
-        );
-        bounds.push(start..jobs.len());
-    }
+    let kinds: Vec<_> = ds.attrs.iter().map(|a| a.kind).collect();
     let threads = rayon::current_num_threads();
     let bits = (threads.next_power_of_two().trailing_zeros() + 4).clamp(4, 12);
 
-    let mut raws: Vec<RawChunk> = jobs
-        .par_iter()
-        .map_init(
-            || (Scratch::default(), Vec::new()),
-            |(s, scratch), &(file, rg)| {
-                let cpu = thread_cpu_s();
-                let (chunk, raw) = map::map_raw(ctx, file, rg, s)?;
-                let (order, ends) = segments(&raw, bits, scratch);
-                clock.mapped(thread_cpu_s() - cpu);
-                Ok(RawChunk {
-                    chunk,
-                    raw,
-                    order,
-                    ends,
-                    keep: Vec::new(),
-                })
-            },
-        )
-        .collect::<Result<_>>()?;
+    let mut raws: Vec<RawChunk> = mapped
+        .into_par_iter()
+        .map_init(Vec::new, |scratch, (chunk, raw)| {
+            let cpu = thread_cpu_s();
+            let (order, ends) = segments(&raw, bits, scratch);
+            clock.cpu(thread_cpu_s() - cpu);
+            RawChunk {
+                chunk,
+                raw,
+                order,
+                ends,
+                keep: Vec::new(),
+            }
+        })
+        .collect();
 
     let buckets: Vec<Vec<Mark>> = (0..1usize << bits)
         .into_par_iter()
@@ -214,15 +197,14 @@ pub(crate) fn run<'p>(
 
     let chunks: Vec<Chunk> = raws.into_iter().map(|r| r.chunk).collect();
     clock.write_start.get_or_init(std::time::Instant::now);
-    let mut out = bounds
+    let mut out = shards
         .par_iter()
-        .zip(shards)
-        .map(|(range, shard)| {
+        .map(|(name, range)| {
             let chunks = &chunks[range.clone()];
-            let w = write::write_shard(builder, ds, &shard.name, chunks, verify)?;
+            let w = write::write_shard(builder, ds.id, &kinds, &[], name, chunks, verify)?;
             let mut c = w.counts;
             chunks.iter().for_each(|chunk| c += &chunk.counts);
-            Ok((shard.name.as_str(), (c, w.entry, w.check)))
+            Ok((*name, (c, w.entry, w.check)))
         })
         .collect::<Result<Vec<_>>>()?;
     if let Some((_, (c, _, _))) = out.first_mut() {

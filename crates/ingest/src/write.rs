@@ -1,14 +1,13 @@
-use kiln_core::{Counter, Counts, KeepZoom, Pos};
+use kiln_core::{Counter, Counts, DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;
 use kiln_store::{
     AttrMut, AttrSize, BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, KeepBuf,
-    PartRow, PieceRow, RANK_ROWS, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut,
+    PartRow, PieceRow, RANK_ROWS, RangeRow, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut,
     StoreBuilder, section,
 };
 use rayon::prelude::*;
 
-use crate::chunk::{AttrValues, Chunk, ClassDict, PieceDesc};
-use crate::plan::MappedDataset;
+use crate::chunk::{AttrColumn, AttrValues, Chunk, ClassDict, PieceDesc};
 use crate::{IngestError, Result, check};
 
 // Rows or pieces per parallel gather block.
@@ -22,10 +21,28 @@ pub(crate) struct Written {
     pub check: u128,
 }
 
+// The tuple row of every chunk's first local tuple: chunks with a tuple table start one, the rest share the one before.
+pub(crate) fn tuple_bases(chunks: &[Chunk]) -> (Vec<u32>, usize) {
+    let (mut base, mut total) = (0u32, 0u32);
+    let bases = chunks
+        .iter()
+        .map(|c| {
+            if let Some(t) = &c.tuples {
+                (base, total) = (total, total + t.len);
+            }
+            base
+        })
+        .collect();
+    (bases, total as usize)
+}
+
 // Sorts one shard's chunks once on small keys, gathers every section straight into the file buffer, then hashes and writes it.
+// attrs: the feature attribute kinds; tuples: the tuple field kinds (line datasets).
 pub(crate) fn write_shard(
     builder: &StoreBuilder,
-    ds: &MappedDataset,
+    ds: DatasetId,
+    attrs: &[AttrKind],
+    tuples: &[AttrKind],
     name: &str,
     chunks: &[Chunk],
     verify: bool,
@@ -33,9 +50,10 @@ pub(crate) fn write_shard(
     let mut counts = Counts::default();
     let classes = Classes::new(chunks)?;
     let features = FeatureOrder::new(chunks);
+    let (tuple_base, tuple_rows) = tuple_bases(chunks);
     counts[Counter::DroppedDuplicateId] = features.dropped.len() as u64;
     let check = if verify {
-        check::chunks(ds, chunks, &features.row_of, &features.base)
+        check::chunks(attrs, tuples, chunks, &features.row_of, &features.base)
     } else {
         0
     };
@@ -49,10 +67,26 @@ pub(crate) fn write_shard(
     }
     let (pieces, interiors, vertices) = piece_order(chunks, &features, &classes);
     let (cells, runs, blocks) = cell_counts(&pieces);
-    let src = SrcCols::new(ds, chunks);
-    let attrs = (0..ds.attrs.len())
+    let src = SrcCols::new(attrs, chunks.iter().map(|c| &c.attrs[..]));
+    let owners: Vec<(usize, &[AttrColumn])> = (0..)
+        .zip(chunks)
+        .filter_map(|(c, chunk)| chunk.tuples.as_ref().map(|t| (c, &t.columns[..])))
+        .collect();
+    let tuple_src = SrcCols::new(tuples, owners.iter().map(|(_, cols)| *cols));
+    let tuple_order: Vec<[u32; 2]> = (0u32..)
+        .zip(&owners)
+        .flat_map(|(o, &(c, _))| {
+            let len = chunks[c].tuples.as_ref().map_or(0, |t| t.len);
+            (0..len).map(move |i| [o, i])
+        })
+        .collect();
+    let attr_sizes = (0..attrs.len())
         .map(|a| src.size(a, &features.dropped))
         .collect::<Result<Vec<_>>>()?;
+    let tuple_attrs = (0..tuples.len())
+        .map(|a| tuple_src.size(a, &[]))
+        .collect::<Result<Vec<_>>>()?;
+    let ranges = features.first_range[n] as usize;
     let sizes = ShardSizes {
         features: n,
         parts: features.first_part[n] as usize,
@@ -64,7 +98,10 @@ pub(crate) fn write_shard(
         interiors: interiors.len(),
         classes: classes.entries.len(),
         class_bytes: classes.bytes.len(),
-        attrs,
+        ranges,
+        tuples: if ranges > 0 { tuple_rows } else { 0 },
+        attrs: attr_sizes,
+        tuple_attrs: if ranges > 0 { tuple_attrs } else { Vec::new() },
     };
     let mut shard = ShardBuf::new(&sizes);
     let mut keep = KeepBuf::new(sizes.parts, sizes.pieces, sizes.blocks);
@@ -84,12 +121,23 @@ pub(crate) fn write_shard(
         interiors: interior_rows,
         classes: class_entries,
         class_bytes,
+        first_range,
+        ranges: range_rows,
         attrs: attr_out,
+        tuple_attrs: tuple_out,
     } = shard.slices();
     rayon::scope(|s| {
         let (chunks, features, classes, src, pieces) = (chunks, &features, &classes, &src, &pieces);
+        let (tuple_base, tuple_src, tuple_order) = (&tuple_base, &tuple_src, &tuple_order);
         s.spawn(move |_| {
-            gather_features(chunks, features, classes, feature_rows, parts, part_keep)
+            let out = FeatureOut {
+                rows: feature_rows,
+                parts,
+                keep: part_keep,
+                first_range,
+                ranges: range_rows,
+            };
+            gather_features(chunks, features, classes, tuple_base, out)
         });
         s.spawn(move |_| {
             let mut out = PieceOut {
@@ -122,11 +170,21 @@ pub(crate) fn write_shard(
                 .enumerate()
                 .for_each(|(a, out)| src.gather(a, &features.order, out));
         });
+        s.spawn(move |_| {
+            tuple_out
+                .into_par_iter()
+                .enumerate()
+                .for_each(|(a, out)| tuple_src.gather(a, tuple_order, out));
+        });
     });
-    let entry = builder.write_shard(ds.id, name, &shard, &keep)?;
+    let entry = builder.write_shard(ds, name, &shard, &keep)?;
     let bytes = |tags: &[u32]| shard.section_bytes(|t| tags.contains(&t));
     let by_kind = [
         (Counter::BytesFeatures, bytes(&[section::FEATURES])),
+        (
+            Counter::BytesRanges,
+            bytes(&[section::FIRST_RANGE, section::RANGES]),
+        ),
         (Counter::BytesParts, bytes(&[section::PARTS])),
         (
             Counter::BytesPieces,
@@ -135,7 +193,11 @@ pub(crate) fn write_shard(
         (Counter::BytesVertices, bytes(&[section::XY, section::KEEP])),
         (
             Counter::BytesAttributes,
-            shard.section_bytes(|t| t >= section::attr(0, 0)),
+            shard.section_bytes(|t| (section::attr(0, 0)..section::tuple(0, 0)).contains(&t)),
+        ),
+        (
+            Counter::BytesTuples,
+            shard.section_bytes(|t| t >= section::tuple(0, 0)),
         ),
         (
             Counter::BytesCells,
@@ -160,6 +222,8 @@ pub(crate) fn write_shard(
     counts[Counter::CellsWritten] = entry.cells;
     counts[Counter::VerticesWritten] = entry.vertices;
     counts[Counter::InteriorsWritten] = entry.interiors;
+    counts[Counter::RangesWritten] = entry.ranges;
+    counts[Counter::TuplesWritten] = entry.tuples;
     Ok(Written {
         entry: Some(entry),
         counts,
@@ -201,11 +265,15 @@ pub(crate) fn class_keys(d: &ClassDict) -> impl Iterator<Item = [Option<&[u8]>; 
 
 impl Classes {
     fn new(chunks: &[Chunk]) -> Result<Classes> {
-        let mut base = Vec::with_capacity(chunks.len());
+        Classes::of(chunks.iter().map(|c| &c.classes))
+    }
+
+    pub fn of<'a>(dicts: impl Iterator<Item = &'a ClassDict>) -> Result<Classes> {
+        let mut base = Vec::new();
         let mut keys = Vec::new();
-        for c in chunks {
+        for d in dicts {
             base.push(keys.len() as u32);
-            keys.extend(class_keys(&c.classes));
+            keys.extend(class_keys(d));
         }
         let mut sorted: Vec<u32> = (0..keys.len() as u32).collect();
         sorted.sort_unstable_by_key(|&k| keys[k as usize]);
@@ -243,6 +311,16 @@ impl Classes {
     pub fn code(&self, chunk: usize, local: u16) -> u16 {
         self.map[self.base[chunk] as usize + usize::from(local)]
     }
+
+    // The keys in code order.
+    pub fn keys(&self) -> impl Iterator<Item = [Option<&[u8]>; 2]> {
+        self.entries.iter().map(|e| {
+            [e.subtype, e.class].map(|[start, len]| {
+                (len != ClassEntry::NONE)
+                    .then(|| &self.bytes[start as usize..(start + len) as usize])
+            })
+        })
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -250,19 +328,21 @@ struct FeatKey {
     tiebreak: u64,
     id_hi: u64,
     id_lo: u64,
+    part: u32,
     // chunk << 32 | index: source order.
     src: u64,
 }
 
-// Features in (tiebreak, id) order; of rows equal in both the first in source order stays.
+// Features in (tiebreak, id, source_part) order; of rows equal in all three the first in source order stays.
 struct FeatureOrder {
     // [chunk, index] per row.
     order: Vec<[u32; 2]>,
     // Row by `base[chunk] + index`, DROPPED for a copy.
     row_of: Vec<u32>,
     base: Vec<u32>,
-    // n + 1 entries.
+    // n + 1 entries each.
     first_part: Vec<u32>,
+    first_range: Vec<u32>,
     dropped: Vec<[u32; 2]>,
 }
 
@@ -285,6 +365,7 @@ impl FeatureOrder {
                         tiebreak: f.tiebreak,
                         id_hi: f.id[1],
                         id_lo: f.id[0],
+                        part: f.source_part,
                         src: (ci as u64) << 32 | i,
                     };
                 }
@@ -293,12 +374,13 @@ impl FeatureOrder {
         let mut order = Vec::with_capacity(keys.len());
         let mut row_of = vec![DROPPED; keys.len()];
         let mut first_part = Vec::with_capacity(keys.len() + 1);
+        let mut first_range = Vec::with_capacity(keys.len() + 1);
         let mut dropped = Vec::new();
-        let mut parts = 0u32;
+        let (mut parts, mut ranges) = (0u32, 0u32);
         let mut last = None;
         for k in &keys {
             let src = [(k.src >> 32) as u32, k.src as u32];
-            let same = Some((k.tiebreak, k.id_hi, k.id_lo));
+            let same = Some((k.tiebreak, k.id_hi, k.id_lo, k.part));
             if last == same {
                 dropped.push(src);
                 continue;
@@ -307,14 +389,19 @@ impl FeatureOrder {
             row_of[(base[src[0] as usize] + src[1]) as usize] = order.len() as u32;
             order.push(src);
             first_part.push(parts);
-            parts += chunks[src[0] as usize].features[src[1] as usize].parts;
+            first_range.push(ranges);
+            let f = &chunks[src[0] as usize].features[src[1] as usize];
+            parts += f.parts;
+            ranges += f.ranges;
         }
         first_part.push(parts);
+        first_range.push(ranges);
         FeatureOrder {
             order,
             row_of,
             base,
             first_part,
+            first_range,
             dropped,
         }
     }
@@ -418,15 +505,31 @@ fn cell_counts(pieces: &[PieceKey]) -> (usize, usize, usize) {
     (cells, runs, blocks)
 }
 
+struct FeatureOut<'a> {
+    rows: &'a mut [FeatureRow],
+    parts: &'a mut [PartRow],
+    keep: &'a mut [KeepZoom],
+    // Empty without ranges.
+    first_range: &'a mut [u32],
+    ranges: &'a mut [RangeRow],
+}
+
 fn gather_features(
     chunks: &[Chunk],
     f: &FeatureOrder,
     classes: &Classes,
-    rows: &mut [FeatureRow],
-    parts: &mut [PartRow],
-    keep: &mut [KeepZoom],
+    tuple_base: &[u32],
+    out: FeatureOut,
 ) {
+    let FeatureOut {
+        rows,
+        parts,
+        keep,
+        first_range,
+        ranges,
+    } = out;
     let n = f.order.len();
+    first_range.copy_from_slice(&f.first_range[..first_range.len()]);
     let (rows, closing) = rows.split_at_mut(n);
     closing[0] = FeatureRow {
         id: [0; 2],
@@ -440,16 +543,24 @@ fn gather_features(
     let part_lens = starts
         .windows(2)
         .map(|w| (f.first_part[w[1]] - f.first_part[w[0]]) as usize);
+    let any = !ranges.is_empty();
+    let range_lens = starts.windows(2).map(|w| {
+        let at = |r: usize| f.first_range[r] as usize;
+        if any { at(w[1]) - at(w[0]) } else { 0 }
+    });
     let row_blocks = rows.par_chunks_mut(GATHER);
     let part_blocks = split_mut(parts, part_lens.clone());
     let keep_blocks = split_mut(keep, part_lens);
+    let range_blocks = split_mut(ranges, range_lens);
     row_blocks
         .zip(part_blocks)
         .zip(keep_blocks)
+        .zip(range_blocks)
         .zip(f.order.par_chunks(GATHER))
         .zip(f.first_part.par_chunks(GATHER))
-        .for_each(|((((rows, parts), keep), order), first_part)| {
+        .for_each(|(((((rows, parts), keep), ranges), order), first_part)| {
             let mut out = parts.iter_mut().zip(keep);
+            let mut range_out = ranges.iter_mut();
             for ((row, &[c, i]), &first) in rows.iter_mut().zip(order).zip(first_part) {
                 let chunk = &chunks[c as usize];
                 let d = &chunk.features[i as usize];
@@ -470,6 +581,15 @@ fn gather_features(
                         _0: [0; 3],
                     };
                     *k = p.keep;
+                }
+                if range_out.len() > 0 {
+                    let base = tuple_base[c as usize];
+                    for r in &chunk.ranges[d.range as usize..(d.range + d.ranges) as usize] {
+                        *range_out.next().expect("ranges sized by first_range") = RangeRow {
+                            start: r.start,
+                            tuple: base + r.tuple,
+                        };
+                    }
                 }
             }
         });
@@ -649,13 +769,15 @@ struct SrcCols<'a> {
 }
 
 impl<'a> SrcCols<'a> {
-    fn new(ds: &MappedDataset, chunks: &'a [Chunk]) -> SrcCols<'a> {
-        let m = chunks.len();
-        let cols = (0..ds.attrs.len() * m)
+    // Columns of the given kinds, one set per source in order.
+    fn new(kinds: &[AttrKind], sources: impl Iterator<Item = &'a [AttrColumn]>) -> SrcCols<'a> {
+        let sources: Vec<&[AttrColumn]> = sources.collect();
+        let m = sources.len();
+        let cols = (0..kinds.len() * m)
             .into_par_iter()
             .map(|j| {
                 let (a, c) = (j / m, j % m);
-                let col = &chunks[c].attrs[a];
+                let col = &sources[c][a];
                 let rank = prefix(col.valid.iter().map(|w| w.count_ones()));
                 let values = match &col.values {
                     AttrValues::Bool(b) => SrcValues::Bool(b),
@@ -669,7 +791,7 @@ impl<'a> SrcCols<'a> {
                         lens,
                         bytes,
                     } => {
-                        let per = if ds.attrs[a].kind == AttrKind::StringMap {
+                        let per = if kinds[a] == AttrKind::StringMap {
                             2
                         } else {
                             1
@@ -690,7 +812,7 @@ impl<'a> SrcCols<'a> {
             .collect();
         SrcCols {
             cols,
-            kinds: ds.attrs.iter().map(|a| a.kind).collect(),
+            kinds: kinds.iter().map(|k| k.stored()).collect(),
             chunks: m,
         }
     }
