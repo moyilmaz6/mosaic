@@ -282,3 +282,65 @@ impl<R: Record + Ord> Iterator for Merged<R> {
         Some(Ok(rec))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::{GersId, WorldXY};
+
+    use super::*;
+    use crate::records::SegmentRec;
+
+    fn scratch(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("kiln-test-{name}-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn sorted(records: &[SegmentRec], budget: u64, dir: &Path, name: &str) -> Vec<u8> {
+        let mut sorter = Sorter::new(dir, budget);
+        for &rec in records {
+            sorter.push(rec).expect("push");
+        }
+        let out = dir.join(name);
+        assert_eq!(sorter.finish(&out).expect("finish"), records.len() as u64);
+        fs::read(&out).expect("sorted run")
+    }
+
+    // Determinism must not depend on the memory setting.
+    #[test]
+    fn spilling_does_not_change_the_sorted_output() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            state >> 33
+        };
+        let records: Vec<SegmentRec> = (0..60_000)
+            .map(|i| {
+                let point = |n: &mut dyn FnMut() -> u64| WorldXY {
+                    x: (n() % 64) * 16,
+                    y: ((n() % 64) * 16) as u32,
+                };
+                SegmentRec {
+                    ds: (next() % 3) as u8,
+                    a: point(&mut next),
+                    b: point(&mut next),
+                    id: GersId(u128::from(next() % 500)),
+                    feature: i,
+                    part: 0,
+                    index: (next() % 8) as u32,
+                }
+            })
+            .collect();
+        let dir = scratch("sorter");
+        let spilled = sorted(&records, 0, &dir, "spilled.run");
+        let whole = sorted(&records, 1 << 40, &dir, "whole.run");
+        fs::remove_dir_all(&dir).expect("cleanup");
+        assert!(spilled == whole, "outputs differ");
+    }
+}

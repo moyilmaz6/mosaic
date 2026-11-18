@@ -169,3 +169,95 @@ pub(crate) fn walk(a: WorldXY, b: WorldXY, z: u8, cells: &mut Vec<(u32, u32)>) {
         cells.push((cx as u32, cy as u32));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: u64 = 1 << 29;
+
+    fn part(points: &[(u64, u64)]) -> Vec<WorldXY> {
+        points
+            .iter()
+            .map(|&(x, y)| WorldXY {
+                x: x * W,
+                y: (y * W) as u32,
+            })
+            .collect()
+    }
+
+    fn check(points: &[(u64, u64)], keeps: &[i16], closed: bool) {
+        let xy = part(points);
+        let keep: Vec<KeepZoom> = keeps.iter().map(|&k| KeepZoom(k)).collect();
+        let index: Vec<u32> = (0..xy.len() as u32).collect();
+        let geom = PartGeom {
+            xy: &xy,
+            index: &index,
+            closed,
+        };
+        let grid = 2;
+        let mut out = PieceSink::default();
+        cut(&geom, &keep, grid, &mut out);
+
+        let mut seen = vec![0u32; xy.len()];
+        for piece in &out.pieces {
+            let (start, end) = (piece.xy.start as usize, piece.xy.end as usize);
+            let (left, right) = (usize::from(piece.left), usize::from(piece.right));
+            for v in start + left..end - right {
+                seen[out.index[v] as usize] += 1;
+                assert_eq!(Node::at(grid, out.xy[v]), piece.node);
+            }
+            let outward = |ks: &[KeepZoom]| ks.windows(2).all(|w| w[0] < w[1]);
+            assert!(outward(&out.keep[start..start + left]), "left staircase");
+            let mut right_keeps = out.keep[end - right..end].to_vec();
+            right_keeps.reverse();
+            assert!(outward(&right_keeps), "right staircase");
+        }
+        assert!(seen.iter().all(|&n| n == 1), "inside counts {seen:?}");
+        assert!(
+            out.pieces
+                .iter()
+                .any(|p| p.xy.len() == usize::from(p.left) + usize::from(p.right)),
+            "a segment skips a cell"
+        );
+    }
+
+    // Tiles are rebuilt from pieces and must be exact.
+    #[test]
+    fn every_vertex_is_in_one_piece_and_staircases_fall_outward() {
+        let ring = [(1, 1), (5, 1), (6, 3), (6, 6), (2, 6), (1, 4)];
+        check(&ring, &[0, 160, 80, 240, 48, 112], true);
+        let line = [(1, 1), (7, 1), (7, 7), (1, 7), (1, 3), (5, 3)];
+        check(&line, &[0, 96, 32, 160, 16, 64], false);
+    }
+
+    // The 180° rule: an error here loops or wraps shapes across the world.
+    #[test]
+    fn a_segment_ending_on_the_east_edge_ends_in_the_last_column() {
+        for z in [0u8, 13, 30] {
+            let width = 1u64 << (32 - u32::from(z));
+            let span = (width * 3 / 2).clamp(32, 1 << 31) & !15;
+            let a = WorldXY {
+                x: (1 << 32) - span,
+                y: 1 << 30,
+            };
+            let b = WorldXY {
+                x: 1 << 32,
+                y: (1 << 30) + (span / 2) as u32,
+            };
+            let mut cells = Vec::new();
+            walk(a, b, z, &mut cells);
+            let last = (1u32 << z) - 1;
+            let (first, end) = (Node::at(z, a), Node::at(z, b));
+            assert_eq!(cells.first(), Some(&(first.x, first.y)), "level {z}");
+            assert_eq!(cells.last(), Some(&(last, end.y)), "level {z}");
+            assert!(cells.iter().all(|&(x, _)| x <= last), "level {z}");
+            assert!(
+                cells
+                    .windows(2)
+                    .all(|w| w[0].0.abs_diff(w[1].0) <= 1 && w[0].1.abs_diff(w[1].1) <= 1),
+                "level {z}"
+            );
+        }
+    }
+}

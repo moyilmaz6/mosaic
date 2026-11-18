@@ -829,3 +829,66 @@ impl Grid {
         &self.items[self.start[cell] as usize..self.start[cell + 1] as usize]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Polygon<'a> = &'a [&'a [(i32, i32)]];
+
+    // One group of one feature holding these polygons (first ring outer, wound as `is_valid` wants).
+    fn united(polygons: &[Polygon]) -> (Rings, Counters) {
+        let mut rings = Rings::default();
+        let start = rings.polygons.len() as u32;
+        for polygon in polygons {
+            let first = rings.rings.len() as u32;
+            for ring in *polygon {
+                let x0 = rings.xy.len() as u32;
+                rings.xy.extend(ring.iter().map(|&(x, y)| GridXY { x, y }));
+                rings.rings.push(x0..rings.xy.len() as u32);
+            }
+            rings.polygons.push(first..rings.rings.len() as u32);
+        }
+        rings.features.push(start..rings.polygons.len() as u32);
+        let groups = RingGroups {
+            rings,
+            groups: std::iter::once(0..1).collect(),
+        };
+        let (mut out, mut counters) = (Rings::default(), Counters::new());
+        union(&groups, &mut out, &mut counters);
+        (out, counters)
+    }
+
+    const A: &[(i32, i32)] = &[(0, 0), (10, 0), (10, 10), (0, 10)];
+
+    // Twin cancellation and touch handling.
+    #[test]
+    fn squares_sharing_an_edge_merge_and_squares_sharing_a_corner_do_not() {
+        let beside: &[(i32, i32)] = &[(10, 0), (20, 0), (20, 10), (10, 10)];
+        let (out, counters) = united(&[&[A], &[beside]]);
+        assert!(counters.is_empty());
+        assert_eq!((out.polygons.len(), out.rings.len()), (1, 1));
+        let mut ring = out.xy.clone();
+        ring.sort();
+        let corners = [(0, 0), (0, 10), (20, 0), (20, 10)].map(|(x, y)| GridXY { x, y });
+        assert_eq!(ring, corners);
+
+        let diagonal: &[(i32, i32)] = &[(10, 10), (20, 10), (20, 20), (10, 20)];
+        let (out, counters) = united(&[&[A], &[diagonal]]);
+        assert!(counters.is_empty());
+        assert_eq!(out.polygons.len(), 2);
+        assert!(out.rings.iter().all(|r| r.len() == 4));
+    }
+
+    // Hole binding at a touch.
+    #[test]
+    fn a_hole_touching_its_shell_at_one_point_is_kept() {
+        let shell: &[(i32, i32)] = &[(0, 0), (30, 0), (30, 30), (0, 30)];
+        let hole: &[(i32, i32)] = &[(0, 15), (10, 20), (10, 10)];
+        let (out, counters) = united(&[&[shell, hole]]);
+        assert!(counters.is_empty());
+        assert!(is_valid(&out));
+        assert_eq!((out.polygons.len(), out.rings.len()), (1, 2));
+        assert_eq!(out.rings[1].len(), 3);
+    }
+}

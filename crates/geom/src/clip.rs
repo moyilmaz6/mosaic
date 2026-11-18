@@ -662,3 +662,63 @@ fn first_entry(xy: &[GridXY], sq: &Square) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: i32, y: i32) -> GridXY {
+        GridXY { x, y }
+    }
+
+    fn filled(input: &PiecesInRegion, rect: GridRect) -> bool {
+        let mut out = Rings::default();
+        clip_close(input, rect, &mut out);
+        match out.polygons.len() {
+            0 => false,
+            1 => {
+                assert_eq!(out.rings.len(), 1);
+                assert_eq!(out.xy.len(), 4, "the square itself");
+                true
+            }
+            n => panic!("{n} polygons"),
+        }
+    }
+
+    // This rule failed twice on real data.
+    #[test]
+    fn a_square_nothing_crosses_follows_the_stored_winding() {
+        let outer = [at(0, 0), at(100, 0), at(100, 100), at(0, 100)];
+        let hole = [at(30, 30), at(30, 70), at(70, 70), at(70, 30)];
+        let chains = vec![
+            Chain {
+                xy: 0..4,
+                closed: true,
+            },
+            Chain {
+                xy: 4..8,
+                closed: true,
+            },
+        ];
+        let input = PiecesInRegion {
+            xy: [outer, hole].concat(),
+            chains: chains.clone(),
+            stored: chains,
+            complete: GridRect {
+                min_x: -50,
+                min_y: -50,
+                max_x: 150,
+                max_y: 150,
+            },
+            held: false,
+        };
+        let square = |lo, hi| GridRect {
+            min_x: lo,
+            min_y: lo,
+            max_x: hi,
+            max_y: hi,
+        };
+        assert!(filled(&input, square(5, 15)), "inside the polygon");
+        assert!(!filled(&input, square(40, 50)), "inside its hole");
+    }
+}

@@ -180,4 +180,15 @@ mod tests {
                 .all(|k| k.parent() == Some(node) && k.ancestor(5) == node)
         );
     }
+
+    // The 180° rule: longitude +180 sits at x = 2^32 and must land in the last column at every level.
+    #[test]
+    fn east_edge_falls_in_the_last_column() {
+        let east = crate::project(180.0, 0.0);
+        assert_eq!(east.x, 1 << 32);
+        for z in [0u8, 13, 30] {
+            let node = Node::at(z, east);
+            assert_eq!(node.x, (1u32 << z) - 1, "level {z}");
+        }
+    }
 }

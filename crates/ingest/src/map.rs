@@ -857,3 +857,52 @@ impl WholeSink {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Facts;
+
+    fn ring(id: u128, xy: &[(u64, u32)]) -> WholeFeature {
+        WholeFeature {
+            ds: DatasetId {
+                ty: OvertureType::Water,
+                kind: GeomKind::Polygon,
+            },
+            id: GersId(id),
+            source_part: 0,
+            class: ClassKey {
+                subtype: None,
+                class: None,
+            },
+            attrs: Vec::new(),
+            ranges: Vec::new(),
+            facts: Facts {
+                area_m2: 0.0,
+                length_m: 0.0,
+                tiebreak: 0,
+            },
+            parts: vec![WholePart {
+                role: PartRole::Outer,
+                polygon: 0,
+                xy: xy.iter().map(|&(x, y)| WorldXY { x, y }).collect(),
+                keep: None,
+                vertex_keep: Vec::new(),
+            }],
+        }
+    }
+
+    // Shared borders across the 180° line must still be found.
+    #[test]
+    fn an_east_edge_segment_equals_its_west_edge_twin() {
+        const EAST: u64 = 1 << 32;
+        let east = ring(1, &[(EAST - 160, 1600), (EAST, 1600), (EAST, 3200)]);
+        let west = ring(2, &[(0, 3200), (0, 1600), (160, 3200)]);
+        let segments = |wf| WholeSink::split(vec![wf], |_| Some(0), true).segments;
+        let (east, west) = (segments(east), segments(west));
+        let (e, w) = (east[1], west[0]);
+        assert_eq!((e.a.x, e.b.x), (0, 0));
+        assert_eq!((e.ds, e.a, e.b), (w.ds, w.a, w.b));
+        assert_ne!(e.id, w.id);
+    }
+}

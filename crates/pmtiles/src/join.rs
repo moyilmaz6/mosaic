@@ -501,3 +501,111 @@ fn write_keys(
     }
     w.flush().map_err(io_err(dest))
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::report::Run;
+    use kiln_core::{Bbox, Node};
+
+    use super::*;
+    use crate::{ItemWriter, UnitBytes, VectorLayer};
+
+    const KEYS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];
+
+    fn layer(id: &str) -> VectorLayer {
+        VectorLayer {
+            id: id.to_owned(),
+            min_zoom: 1,
+            max_zoom: 2,
+            fields: Vec::new(),
+        }
+    }
+
+    fn unit(layer: u16, key: Option<[u8; 16]>, bytes: &[u8]) -> UnitBytes<'_> {
+        UnitBytes { layer, key, bytes }
+    }
+
+    fn write_items(work: &Path) -> Vec<ItemId> {
+        let item = |z, x, y| ItemId {
+            node: Node { z, x, y },
+            start_zoom: 1,
+            end_zoom: 2,
+        };
+        let (a, b, c) = (item(1, 0, 0), item(1, 1, 1), item(1, 0, 1));
+        let fill = [unit(0, None, b"fill")];
+
+        let mut w = ItemWriter::create(work, a, 1).expect("create");
+        w.push(a.node, &[unit(0, Some(KEYS[0]), b"aaaa")])
+            .expect("push");
+        w.finish().expect("finish");
+        let mut w = ItemWriter::create(work, a, 2).expect("create");
+        for child in [a.node.children()[0], a.node.children()[2]] {
+            w.push(child, &[unit(0, Some(KEYS[1]), b"child")])
+                .expect("push");
+        }
+        w.finish().expect("finish");
+
+        let mut w = ItemWriter::create(work, b, 1).expect("create");
+        let both = [
+            unit(0, Some(KEYS[0]), b"bb"),
+            unit(1, Some(KEYS[2]), b"bbb"),
+        ];
+        w.push(b.node, &both).expect("push");
+        w.finish().expect("finish");
+        let mut w = ItemWriter::create(work, b, 2).expect("create");
+        w.push_run(b.node, 2, &fill).expect("push");
+        w.finish().expect("finish");
+
+        let mut w = ItemWriter::create(work, c, 1).expect("create");
+        w.push(c.node, &fill).expect("push");
+        w.finish().expect("finish");
+        let mut w = ItemWriter::create(work, c, 2).expect("create");
+        w.push(c.node.children()[1], &[unit(1, Some(KEYS[2]), b"cc")])
+            .expect("push");
+        w.finish().expect("finish");
+        vec![a, b, c]
+    }
+
+    // The archive must not depend on scheduling.
+    #[test]
+    fn the_item_order_does_not_change_the_archive_or_key_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("kiln-test-join-{}-{nanos}", std::process::id()));
+        let work = dir.join("work");
+        let items = write_items(&work);
+        let meta = ArchiveMeta {
+            name: "test".to_owned(),
+            attribution: String::new(),
+            layers: vec![layer("a"), layer("b")],
+            min_zoom: 1,
+            max_zoom: 2,
+            bounds: Bbox {
+                min_lon: -180.0,
+                min_lat: -85.0,
+                max_lon: 180.0,
+                max_lat: 85.0,
+            },
+            extra: serde_json::Map::new(),
+            engine_build: [4; 32],
+            profile_hash: [5; 32],
+            store_root: 6,
+        };
+        let join_in = |order: [usize; 3], name: &str| {
+            let out = dir.join(name);
+            let items: Vec<ItemId> = order.iter().map(|&i| items[i]).collect();
+            join(&work, &items, &meta, &out, &mut Run::new("test", [0; 32])).expect("join");
+            (
+                fs::read(&out).expect("archive"),
+                fs::read(keys_path(&out)).expect("keys"),
+            )
+        };
+        let first = join_in([0, 1, 2], "first.pmtiles");
+        let second = join_in([2, 0, 1], "second.pmtiles");
+        fs::remove_dir_all(&dir).expect("cleanup");
+        assert!(first.0 == second.0, "archives differ");
+        assert!(first.1 == second.1, "key files differ");
+    }
+}

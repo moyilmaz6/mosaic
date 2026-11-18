@@ -245,3 +245,45 @@ impl Store {
         levels
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every cache key depends on the buffered feed hashing the same bytes as the hasher.
+    #[test]
+    fn the_buffered_feed_matches_direct_hasher_updates() {
+        let sizes = [
+            0,
+            1,
+            7,
+            100,
+            FLUSH - 1,
+            3,
+            FLUSH,
+            2 * FLUSH + 5,
+            9,
+            70_000,
+            1,
+        ];
+        let mut state = 7u32;
+        let inputs: Vec<Vec<u8>> = sizes
+            .iter()
+            .map(|&n| {
+                (0..n)
+                    .map(|_| {
+                        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        (state >> 24) as u8
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut feed = Feed::new();
+        let mut direct = Hasher::new();
+        for input in &inputs {
+            feed.update(input);
+            direct.update(input);
+        }
+        assert_eq!(feed.finish(), truncate(&direct));
+    }
+}

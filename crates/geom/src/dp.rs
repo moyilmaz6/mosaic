@@ -126,3 +126,42 @@ fn farthest(xy: &[WorldXY], seq: &[usize]) -> Option<(usize, f64)> {
         (pos, d)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Neighbours must keep identical points on a shared border, or tiles crack.
+    #[test]
+    fn a_stretch_and_its_reverse_keep_the_same_points() {
+        const U: u64 = 1 << 20;
+        // Mirror-image bumps give equal distances, so the tie rule decides.
+        let shape = [
+            (0, 0),
+            (40, 50),
+            (80, 0),
+            (120, 20),
+            (160, 0),
+            (200, 50),
+            (240, 0),
+        ];
+        let forward: Vec<WorldXY> = shape
+            .iter()
+            .map(|&(x, y)| WorldXY {
+                x: x * U,
+                y: (y * U) as u32,
+            })
+            .collect();
+        let reverse: Vec<WorldXY> = forward.iter().rev().copied().collect();
+        let n = forward.len();
+        for anchors in [&[][..], &[3][..], &[2, 4][..]] {
+            let back: Vec<u32> = anchors.iter().rev().map(|&a| (n - 1) as u32 - a).collect();
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            dp_keep(&forward, false, anchors, 0.1, &mut a);
+            dp_keep(&reverse, false, &back, 0.1, &mut b);
+            b.reverse();
+            assert_eq!(a, b, "anchors {anchors:?}");
+            assert!(a.iter().any(|&k| k != a[1]), "keep zooms are not all equal");
+        }
+    }
+}
