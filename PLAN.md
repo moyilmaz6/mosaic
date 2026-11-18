@@ -20,6 +20,8 @@ ITEM OUTPUTS per zoom      kiln_pmtiles::ItemWriter (data, entries, keys, fills)
 ARCHIVE  out.pmtiles + out.pmtiles.keys      (is the cache of the next bake)
 ```
 
+The target data flow that replaces this path is section 10; it is a proposal until the owner approves it.
+
 ### Workspace
 
 ```
@@ -687,3 +689,492 @@ The contracts above fix what each stage produces. These rules fix what it may co
 - **Batches, not items.** No allocation, file call or hash call per feature in a hot loop.
 - **Cached means free.** A cached unit costs a key lookup and a copy, with no store read.
 - **Cheap arithmetic first.** Plain integers on the common path; exact wide arithmetic only where a result is in doubt.
+
+---
+
+## 10. Data flow (target design)
+
+The target of the serial rewrite of the data path. Sections 2-9 describe the engine as built; it stays the reference until the owner approves this section, and 10.9 lists what this section then replaces. Geometry rules, tile semantics, the grid and the profile do not change. Numbers are tagged **[M]** measured, **[D]** derived (arithmetic shown), **[G]** guess.
+
+Three ideas carry the design:
+
+1. **One byte form per boundary, the same in memory and on disk.** Flat little-endian arrays behind a small header: a *chunk* inside ingest, a *column* in the store. Writing is a copy and reading is a cast (`bytemuck`). Nothing is encoded or decoded between our own stages.
+2. **Order is made once per table, on small keys.** The payload stays where it is while its keys are sorted; it is then copied once, in order, to its final file position, by all cores at once.
+3. **The bake does not copy store data to look at it.** A unit scans borrowed piece rows (bounding box and keep) and touches the vertices of only the pieces that reach its square. Cache decisions are taken per archive and per (layer, zoom), from a few hashes in a key file that is only a header.
+
+### 10.1 The flow at a glance
+
+```
+Parquet row groups
+  │ map       parallel per row group; an Arrow batch (8,192 rows) is read through typed column refs: no row objects
+  ▼
+CHUNKS in the spool (memory first, one file per thread past the budget)     handle = (unit u32, local u32)
+  ├ feature   FeatDesc 56 B · PartDesc 16 B · attribute columns             bucket of the first vertex
+  ├ piece     PieceDesc 40 B · xy 8 B · keep 2 B (· index 4 B, lines)       bucket of the piece's z13 cell
+  ├ interior  InteriorDesc 16 B                                             bucket of the node
+  ├ raw       shared polygons before DP: parts, xy, attribute columns       bucket of the first vertex
+  ├ seg       SegRec 24 B                                                   bucket of the smaller end
+  └ line      LineDesc 40 B · xy · attribute columns · ranged values        z8 join cell
+  │ shared    per bucket: sort SegRec -> MarkRec 32 B -> DP between junctions, cut -> feature + piece chunks
+  │ strokes   per join cell: pair, walk, intern tuples, DP, cut           -> feature + piece + tuple chunks
+  ▼
+feature · piece · interior · tuple chunks
+  │ write     per bucket group: sort keys (the one sort of each table), gather in order, pwrite at final offsets
+  ▼
+STORE base/      FeatureRow 40 B · PartRow 16 B · PieceRow 24 B + bbox 8 B · xy 8 B · keep 2 B · sparse attributes
+  │ derive    part.keep, piece.keep, levels 0..P in files of their own; file roots; manifest
+  ▼
+STORE derived/
+  │ bake      run key and rule keys against the old key header: reuse per archive, per (layer, zoom)
+  │           task = (zoom, node): window of borrowed CellViews -> unit: scan bbox + keep -> hit pieces
+  │           -> filter + rebase + clip + snap into one unit buffer (tile i32) -> MLT varints in the task buffer
+  ▼
+TASK OUTPUT      Entry 32 B per tile or run · new bytes (memory; spool past the budget)
+  │ join      layout over entries (serial, no tile bytes) -> parallel pwrite: old archive -> new, new bytes -> new
+  ▼
+out.pmtiles + out.pmtiles.keys   (keys = header only: run key, one rule key per layer and zoom)
+```
+
+### 10.2 Boundary table
+
+| # | Boundary | Producer | Form | Order | Lifetime | Consumer |
+|---|---|---|---|---|---|---|
+| 1 | Parquet -> batch | `parquet` reader, one row group per worker | Arrow `RecordBatch`; our code holds typed array refs, resolved once per batch | file order | one batch | map |
+| 2 | batch -> chunks | map | chunk bytes (10.3.2), 8-byte aligned; memory = disk | none: append order is free, handles are source ordinals | until the last consumer below; the log is deleted then | shared, strokes, write |
+| 3 | seg chunks -> mark chunks | shared (junctions) | `MarkRec` 32 B | none | deleted after shape | shared (shape) |
+| 4 | raw + mark chunks -> feature, piece chunks | shared (shape) | as 2 | none | as 2 | write |
+| 5 | line chunks -> feature, piece, tuple chunks | strokes | as 2 | none | line log deleted after strokes | write |
+| 6 | chunks -> store base | write | columns (10.3.6); gather block = column bytes | features by (tiebreak, id, source_part); pieces by (cell, class, row, part, offset): **the one sort of each** | permanent, written once | derive, bake, cut |
+| 7 | base -> derived | derive | columns in `derived/` | level tables in the same orders | replaced as a unit by a derive re-run | bake, cut |
+| 8 | store -> unit | `kiln_store` views | borrowed slices of the mmapped columns: nothing copied | stored order | the bake | unit |
+| 9 | unit -> frame | unit, `kiln_mlt` | unit buffer (tile `[i32; 2]`, u64 attribute columns) -> frame bytes appended to the task buffer | layer order (sort_by, tiebreak, id) on an index array | one unit | task |
+| 10 | old archive -> task | `kiln_pmtiles` cursor | borrowed tile blobs and directory entries | TileID | the bake | task |
+| 11 | tasks -> archive, keys | join | `Entry` 32 B + new bytes | plan order = TileID order; no sort | new bytes freed after the copy | the next bake |
+
+### 10.3 Stages
+
+**Memory and cores, for every stage.** All cores: each stage is one `rayon` parallel set whose workers return small metadata; no thread takes other workers' data in order. Memory: mapped files and spool files are not counted (page cache); counted memory is worker scratch plus the structures named per stage, held under `--memory-mb` by a byte semaphore that a task passes before it starts.
+
+**Determinism.** Every output position is a function of sorted keys (ingest) or of plan order (bake). Nothing depends on arrival order, thread count, bucket size, wave size or whether the spool spilled. Float formulas are today's, unchanged.
+
+#### 10.3.0 Shared pieces (kiln_core)
+
+```rust
+pub type Pos = [u32; 2];            // world position in grid steps: x in 0..=2^28 (east edge), y in 0..2^28. 8 B.
+                                    // The one position type from projection to the store; kernels compute in
+                                    // world units (steps << 4) inside, so every numeric result is today's.
+pub struct Counts(pub [u64; N]);    // indexed by `enum Counter`; added per block; names of 2.2 in the report
+pub struct Spool;                   // append-only work log: Spool::append(&self, kind, key: u32, bytes) -> ChunkRef
+pub struct ChunkRef { pub log: u16, pub offset: u64, pub len: u32, pub key: u32 }   // key = bucket or join cell
+impl Spool { pub fn get(&self, r: ChunkRef) -> &[u8]; pub fn drop_kind(&self, kind); }
+```
+
+- **Spool.** Chunks stay in memory until the stage's spool share of the budget is used; further appends go to one file per thread and are read back through one mmap per file. Either way a consumer gets `&[u8]`. One append per chunk: at most one write before the store. A kind is deleted after its last consumer; the work directory is removed when ingest ends. The bake uses the same type for new tile bytes.
+- **Buckets.** A bucket is a z10 cell (`bucket_level = 10`, a resource setting): for a feature the top 20 bits of its tiebreak, for a piece its z13 cell `>> 6`, for an interior node its first z13 descendant `>> 6`. Stroke building uses the z8 join cell. Buckets only group work; consecutive buckets are merged into groups of about 256 MB of chunks. They never show in the store.
+- **Handle.** A feature's handle is (unit, local): unit = ordinal of its row group in the plan (strokes: units after the last row group, one per join cell in Hilbert order), local = its ordinal inside the unit. It is fixed by the source, not by scheduling.
+
+#### 10.3.1 plan
+
+Lists files, reads footers, picks row groups by bbox statistics, checks listed attribute paths against the schema. It no longer decodes `subtype` and `class`: map carries a class dictionary per chunk and the global sorted dictionary is the union, built after map. Budget: footers only.
+
+#### 10.3.2 map
+
+One worker per row group, largest first. Per batch:
+
+1. Resolve once: `id`, `geometry`, `subtype`, `class` and each listed attribute path to a typed Arrow array (struct fields walked once). Dictionary-coded class columns map dictionary key -> chunk-local class code once per batch.
+2. Geometry loop over rows, with no heap allocation: id from hex bytes to `u128`; WKB into the worker's lon/lat scratch; `project` (formula unchanged) into a `Pos` arena; remove repeats, orient, unclose; facts (planar size in `i64` with a wide fallback, geodesic area by today's formula).
+   - plain polygon or point: `dp_keep`, part keep, `cut` -> the piece builder of each piece's bucket; feature -> the feature builder of its home bucket. A part whose vertices share one z13 cell is one piece with no staircase work; `interior_nodes` runs only when the bbox holds a whole cell (exact test).
+   - shared polygon: parts and xy -> raw builder; one `SegRec` per segment -> seg builder.
+   - line: one `LineDesc` per part of at least 2 vertices -> line builder of its join cell.
+   Each builder gets the row index in its selection vector.
+3. Attributes, per builder and per column: gather the selected rows from the Arrow array into the builder's column. Strings are copied as bytes once; nothing becomes a `String`.
+
+A builder is appended to the spool at 4 MiB or at the end of the unit. The worker returns its `ChunkRef`s, counts and class dictionary.
+
+```rust
+struct ChunkHead { kind: u8, dataset: u8, unit: u32, key: u32, counts: [u32; 6], sections: [u32; 12] }   // 80 B
+struct FeatDesc  { id: [u64; 2], tiebreak: u64, fact: f64, local: u32, part: u32, parts: u32,
+                   range: u32, ranges: u32, class: u16, flags: u16 }                                     // 56 B
+                   // fact: area_m2 (polygon), length_m (line), 0 (point). class: chunk-local code.
+struct PartDesc  { size: f64, polygon: u32, keep: i16, role: u8, _0: u8 }                                // 16 B
+struct RangeDesc { start: u32, tuple: u32 }                    // tuple: id local to the join cell        //  8 B
+struct PieceDesc { cell: u32, local: u32, part: u32, offset: u32, vertex: u32, count: u32,
+                   left: u16, right: u16, class: u16, flags: u16, bbox: [i16; 4] }                       // 40 B
+struct InteriorDesc { key: u64, local: u32, part: u32 }        // key = first z13 hilbert << 8 | level   // 16 B
+struct SegRec    { a: Pos, b: Pos, ring: u32, index: u32 }     // ends wrapped, a < b; ring -> chunk table // 24 B
+struct MarkRec   { handle: u64, part: u32, index: u32, token: u128 }                                     // 32 B
+struct LineDesc  { id: [u64; 2], source_part: u32, vertex: u32, count: u32, ranged: u32, ranged_n: u32,
+                   class: u16, _0: u16 }                                                                 // 40 B
+// vertex arenas: xy [Pos], keep [i16], index [u32] (lines). Attribute column in a chunk: valid bits + packed
+// non-null values (i64 | f64 | bits | u32 lengths + bytes; lists: u32 item counts + lengths + bytes).
+```
+
+- Memory: a worker reserves 3 x its row group's compressed bytes; builders are at most 4 MiB each.
+- Budget: **350 ns CPU per input vertex** for plain polygons [D: Parquet + zstd + Arrow about 100 G; WKB, project (2 transcendentals), snap 55 G; geodesic area (5 transcendentals) 70 G; DP 30 G; clean, orient, cut, bbox 15; attribute gather 25; chunk copy 5; slack 50]. Spool bytes at most 1.1 x the store's.
+
+#### 10.3.3 shared (polygon datasets of `shared_stretches`)
+
+- **Junctions**, parallel per bucket group: concatenate the group's `SegRec`s (ring made group-wide), sort by (a, b). In a run of equal segments with more than one feature, each occurrence gets a partner token: the other feature's id when there is one partner (exact, no hash), blake3 of the sorted partner ids when there are more. Emit `MarkRec` to the home bucket of its ring (the ring table holds handle, part and home bucket).
+- **Shape**, parallel per bucket group: sort the group's marks by (handle, part, index); a junction is a vertex whose two segments differ in token. Per raw feature: `dp_keep` with the junctions as anchors, part keep, `cut`, interiors -> feature and piece chunks, exactly as map's plain path from that point.
+- One stated exception to "one write": when the spool spills, a shared polygon's vertices are spooled twice (raw, then pieces), because every partner must be known before DP. Bound: the shared datasets only (Turkey about 57 M of the polygon vertices [M, research 29]).
+- Memory: one group's SegRecs (24 B each) or raw chunks. Budget: **+260 ns CPU per shared vertex** [D from M: 0.43 s x 10 cores / 17.8 M segments = 240 ns upper bound, + 18 ns stretch DP, research 29 §5].
+
+#### 10.3.4 strokes (line datasets)
+
+Parallel over join cells; a cell is a pure function of its line chunks. Lines are read in place from the chunks. Steps as 4.3 G (dedupe by (id, source_part), boundaries, pairing, walk, DP, cut). Changes of form only:
+
+- A tuple is interned when its range is made: a table per join cell from the tuple's canonical value bytes to a cell-local id. Ranges carry ids; equal neighbours are equal ids. Each distinct tuple's values are written once, to the cell's tuple chunk (attribute columns as above). No hash call per range and no global tuple sort; a tuple row is `first_tuple[join cell] + local id` (decision 7).
+- Stroke geometry is copied once, into stroke order, in the worker's arena; output is feature chunks (with `RangeDesc`s) and piece chunks (with `index`).
+- Budget: **400 ns CPU per line vertex** [G; today about 900 D: 2.9 CPU s / 3.19 M Paris segment vertices].
+
+Shared and strokes are independent and run side by side.
+
+#### 10.3.5 write (chunks -> store base)
+
+Per dataset, over bucket groups, four parallel sweeps with a serial prefix sum (a few numbers per group) between them:
+
+1. **Feature order.** Sort the group's keys `(tiebreak, id, source_part, handle)`; rows equal in the first three are copies, the smallest handle stays (`dropped.duplicate_id`). Result: an order of (chunk, i), 8 B per feature, and exact counts per column.
+2. **Feature write.** Prefix sums give each group its first row and its offset in every column. Each worker fills `rows[unit][local] = row` (`AtomicU32`, 4 B per feature, the only structure that grows with the input), gathers `FeatureRow`, `PartRow`, `RangeRow` (tuple id + the cell's first tuple) and each attribute column in order into a block, and writes the block with `write_all_at`. An attribute column moves by scatter: valid bits to their sorted positions, a popcount for the packed offsets, then values or bytes.
+3. **Piece order.** Per piece: row = `rows[handle]` (a dropped copy drops its pieces), class = global code. Sort keys `(cell, class, row, part, offset)`, 24 B with the position.
+4. **Piece write.** Prefix sums give offsets. Gather `PieceRow`, `bbox`, `xy`, `keep`, `index`, cell keys and rows, class runs; `write_all_at`. Interior rows the same way (key, row, part).
+
+No ask or answer record exists; geometry is read once from its chunk and written once to its column. Tuple chunks are written by join cell in the same way.
+
+- Memory: orders (8 B per feature or piece) for the groups in flight, 4 MiB blocks per column per worker, the rows table. If the orders of all groups exceed their share, the sweeps run in waves of groups.
+- Budget: **300 ns CPU per feature + 30 ns per stored vertex** [G: key sort about 100 ns per row, about 20 attribute columns x 10 ns, piece sort about 100 ns per piece, 10 B per vertex at copy speed].
+
+#### 10.3.6 Store layout and views (private to kiln_store)
+
+```
+<store>/manifest.toml                 format, release, extent, limits, per dataset: code, classes, attributes, counts,
+                                      root of every file group (below)
+  base/<dataset>/                     written once by `write`; never moved, copied or rehashed by derive
+    feature.rows   FeatureRow { id: [u64; 2], tiebreak: u64, fact: f64, first_part: u32, class: u16, _0: u16 }  40 B
+                   (one closing row; part count = next first_part - first_part)
+    feature.first_range  u32 per feature + 1                                  line datasets
+    part.rows      PartRow { size: f64, polygon: u32, role: u8, _0: [u8; 3] }                                16 B
+    range.rows     RangeRow { start: u32, tuple: u32 }                                                        8 B
+    attr/<path>.{valid, rank, val | off + bytes | list + off + bytes}        sparse: values for non-null rows only;
+    tuple/<field>. same files, one row per tuple                              rank = u32 non-null count per 512 rows
+    cell.key       u64 hilbert at z13, sorted                                 one row per non-empty cell
+    cell.rows      CellRow { piece: u64, vertex: u64, run: u32, _0: u32 }    24 B; one closing row
+    class.runs     ClassRun { class: u16, _0: u16, end: u32 }                 end = piece count of the cell so far
+    piece.rows     PieceRow { feature: u32, part: u32, offset: u32, vertex: u32, left: u16, right: u16,
+                              flags: u8, _0: [u8; 3] }                        24 B; vertex = start within the cell
+    piece.bbox     [i16; 4]                                                   8 B
+    vertex.xy      Pos    vertex.keep  i16    vertex.index  u32 (lines)       10 B a vertex, 14 B for lines
+    interior.key   u64 = first z13 hilbert << 8 | level, sorted               interior.rows { feature: u32, part: u32 }
+  derived/                            written by derive into derived.tmp, renamed as a unit
+    <dataset>/part.keep  i16 per part       <dataset>/piece.keep  i16 per base piece
+    level/<L>/<dataset>/  cell.key, cell.rows, class.runs, piece.rows, piece.bbox, piece.keep,
+                          vertex.xy, vertex.keep, vertex.index, interior.key, interior.rows
+```
+
+- `flags`: bit 0 `whole` (the piece is its whole part: no staircase), bit 1 `local` (every piece of the feature is in this cell, in adjacent rows).
+- `bbox`: min x, min y, max x, max y of every vertex of the piece, staircases included, in units of cell size / 16384 from the cell centre, rounded outward and saturated (a saturated side reads as unbounded).
+- `piece.keep`: the larger of the part's keep and its outer ring's keep, so presence is one compare beside the bbox.
+- Orders as 2.5: features by (tiebreak, id); pieces in a cell by (class, feature row, part, offset). Vertex layout, pins, part-vertex index, point layout and "not stored" are as 2.5.
+- **Bytes.** Vertex 10 B (line 14 B) against 10 and 14 today. A feature of one part and one piece: 40 + 18 + 34 = 92 B plus its non-null attribute values [D], against about 100 B plus 8 B for every null attribute slot today. Cell-local 4 B coordinates stay a later private change (section 6).
+- **Roots, not cell hashes.** After its files are closed, each file is hashed once from its bytes (blake3 over the blake3 of each 16 MiB block, blocks in parallel). The manifest keeps per dataset `base_root`, `keep_root` and `level_root[L]`; the store root is the hash of all of them. No hash call per feature, cell or tuple exists. A derive re-run rehashes `derived/` only. Budget: **0.7 ns per store byte**, one pass [G: 1.5 GB/s per core].
+
+```rust
+impl Store { pub fn open(dir) -> Result<Store>; pub fn manifest(&self) -> &Manifest;
+             pub fn dataset(&self, ds: DatasetId) -> Option<DatasetView<'_>>; }    // resolved once per rule
+impl<'a> DatasetView<'a> {
+    pub fn cells(&self, read_level: u8, h: Range<u64>) -> impl Iterator<Item = CellView<'a>>;  // 2 binary searches
+    pub fn pieces_in(&self, read_level: u8, h: Range<u64>) -> u64;                 // planner: from cell rows only
+    pub fn interiors(&self, read_level: u8, node: Node) -> &'a [InteriorRow];
+    pub fn feature(&self, row: u32) -> &'a FeatureRow;   pub fn parts(&self, row: u32) -> &'a [PartRow];
+    pub fn part_keep(&self, row: u32) -> &'a [i16];      pub fn ranges(&self, row: u32) -> &'a [RangeRow];
+    pub fn column(&self, path: &str) -> Option<Column<'a>>;        // called at rule build only
+    pub fn tuple_column(&self, field: &str) -> Option<Column<'a>>;
+}
+pub struct CellView<'a> { pub hilbert: u64, pub level: u8, pub runs: &'a [ClassRun], pub pieces: &'a [PieceRow],
+    pub bbox: &'a [[i16; 4]], pub piece_keep: &'a [i16],
+    pub xy: &'a [Pos], pub keep: &'a [i16], pub index: &'a [u32] }                  // the cell's vertices
+pub enum Column<'a> { Bool(..), Int(..), Float(..), Str(..), List(..), Map(..) }    // get(row) -> Option<value>;
+                                                                                    // strings are &'a [u8]
+pub struct StoreBuilder;   // create(dir, base); reserve(ds, counts) -> offsets; write_features(&self, ds, at, &FeatureBlock);
+                           // write_cells(&self, ds, at, &CellBlock); finish() -> roots. `&self`: disjoint ranges, any thread.
+pub struct DerivedBuilder; // same calls for derived/: keeps, levels
+```
+
+The views are the working form. A later storage change (cell-local coordinates) changes what `CellView.xy` yields, inside this crate.
+
+#### 10.3.7 derive
+
+- `part.keep`: one parallel map over `part.rows` (`from_area` / `from_length` of `size`); points by thinning, parallel over subtrees, top-K lists merged upward (rule as 4.3 H).
+- `piece.keep`: one parallel pass over base pieces.
+- Levels 0..P: parallel over level-P cells. A worker gates pieces by class earliest zoom and `piece.keep` before it touches a vertex, filters kept vertices straight from the base views into strands, sorts strands once by (row, part, offset) and writes the level-P cells as blocks. Each coarser level merges its four children's sorted strands and filters again. Blocks go to `derived/level/<L>/` through `DerivedBuilder` (count, prefix sum, `write_all_at`): no level work file. A dataset whose every class starts above P is skipped whole.
+- Memory: the strands of the level-P cells in flight. Budget: **30 ns CPU per base piece + 200 ns per level vertex** [G].
+- `kiln ingest --from-pass derive` runs this stage alone on an existing store.
+
+#### 10.3.8 bake: keys, plan, reuse
+
+```
+<archive>.keys = magic "KILNKEY2" · bind [u8; 16] (archive length + head hash) · run_key [u8; 16]
+                 · zooms (min, max) · bbox · layers: name, one rule_key [u8; 16] per zoom (zero = no rule)
+rule_key(layer, z) = blake3-128( ENGINE (major.minor of the workspace version),
+                                 the effective rule at z without the layer's position,
+                                 per dataset: base_root, and keep_root (z > P) or level_root[z] (z <= P) )
+run_key           = blake3-128( every rule_key in layer order, zooms, bbox, name, attribution, [metadata] )
+```
+
+`ENGINE` is the major.minor of the workspace version in `Cargo.toml`, bumped by hand when tiles come out different: a patch bump keeps every key, a minor or major bump makes every key stale. `--cold` ignores the old archive. No source hash and no build id enter a key.
+
+Where a cache decision is taken:
+
+| Level | Test | Cost when it holds |
+|---|---|---|
+| Archive | `run_key` equal, key file bound to the archive | read two small files, exit; the store is not opened |
+| Zoom | layer names in order and every `rule_key` of the zoom equal | the zoom's directory entries and one byte range are copied |
+| (layer, zoom) | that `rule_key` equal, tile inside the old zooms and bbox | the layer's frame is taken from the old tile; an old tile without that frame is the cached empty; a fill is reused as bytes. No store read |
+| Unit | none: no key row per unit exists | - |
+| Subtree, store changed | not built (decision 6): a dataset whose root changed re-bakes its layers | - |
+
+- **Tasks.** `plan` descends the quadtree per zoom and stops at a node whose estimated work (pieces in node + margin, from `pieces_in`) is under a fixed bound, or that is quiet (no piece of the zoom's datasets in node + margin): a task is (zoom, node), its tiles one TileID range. All tasks of all zooms are one parallel set. A task of few heavy tiles (low zooms) runs its (tile, layer) units as nested parallel work.
+- **Window.** A task first resolves, per dataset it needs, the cells of its node + margin at the read level into a table indexed by cell (x, y), per world copy, and the interior cells of its ancestors. Units index the table; no unit walks the quadtree or searches the index.
+- **Per tile.** Layers in profile order: reuse the old frame (`kiln_mlt::frames` splits a tile blob by its length prefixes) or compute the unit. If every frame is the old one, the entry points at the old blob. A quiet node is computed once and written as a run. The old archive is read through one forward cursor per task.
+- Memory: unit scratch per thread; new bytes in memory up to the budget, then the spool.
+
+#### 10.3.9 bake: the unit
+
+`unit(rule, tile, window, scratch) -> Empty | Fill | Data`, pure; geometry and attribute columns are left in `scratch.out`. Rules are built once with every store path resolved to a `Column`, every class set to a bitset over class codes, every match value typed, and each layer's class outputs as a dictionary.
+
+1. **Scan.** For each window cell under the read region and each class run in the rule's bitset: `piece_keep <= part_t` and bbox meets the clip square. Two short arrays per piece, about 10 B, sequential. Hits are indices.
+2. **Common path** (`local` feature of `whole` rings, bbox inside the square: most buildings): one fused loop per ring over `xy` and `keep`: keep filter, rebase to the tile, snap by shift (`(2·w·extent + size) >> (shift + 1)` in `i64`, equal to today's 128-bit division), drop repeats and spikes, rotate to the smallest vertex. Output goes straight into the unit buffer. Validity is today's predicate, run without a sort and in `i64` for small polygons.
+3. **General path.** Hit pieces of one part are joined as today (consecutive pieces whose connecting kept segment is equal) into a chain scratch in frame coordinates, then `clip_close` / `clip_lines`, snap, into the unit buffer. Integer side tests come before the exact chord.
+4. **Chains are defined as today, over the pieces of the part in the unit's read cells**, because a line layer emits one feature per (chain, span): when two hit pieces of a part are not neighbours among the hits, the unit looks up the pieces between them in the read cells (binary search in the class run) before it decides the chain. Rare; it keeps tile bytes equal.
+5. **Slow path** (no kept chain crosses the square): 4.3 D's rule on every piece and interior record of that feature in the read cells, gathered then and only then.
+6. **Attributes** after geometry, for surviving features only. Per output attribute one scratch column of u64 (number bits, or a code) with null bits. A string is a code into the unit's dictionary; a distinct string is copied once per unit into the dictionary arena. Line layers: clip first, find ranges by binary search on range starts, project each (rule, tuple) once per unit; equal neighbours are equal code rows.
+7. **Order** on an index array by (sort_by keys, tiebreak, id). Merge layers group by code rows and call `union` (in `i64`, scratch reused).
+8. **Encode.** `kiln_mlt::encode_layer(&LayerView, &mut EncodeScratch, out)` reads the unit buffer through `order` and writes varints into the task buffer; the frame body is written first and appended after its length. The dictionary is re-coded in first-use order, as today.
+
+```rust
+pub struct LayerView<'a> { pub name: &'a str, pub extent: u32, pub kind: GeomKind, pub order: &'a [u32],
+    pub feat_end: &'a [u32], pub poly_end: &'a [u32], pub ring_end: &'a [u32], pub xy: &'a [[i32; 2]],
+    pub attrs: &'a [AttrView<'a>] }
+pub struct AttrView<'a> { pub name: &'a str, pub ty: OutType, pub nulls: &'a [u64], pub values: &'a [u64],
+    pub dict: &'a [(u32, u32)], pub bytes: &'a [u8] }
+```
+
+Forms between store columns and frame bytes: one (the unit buffer) on the common path, two (chain scratch, unit buffer) on the general path; nine today.
+
+- Budget: **0.6 µs CPU per output feature** for polygons inside their square [D: 8 vertices x 17 ns kernel M = 0.14; validity 0.1 G; attributes, order, framing 0.2 G; slack]; **3 µs** for line and merged-polygon features [G]; **1.5 ns per piece row scanned** [G]; 1 µs per tile [G].
+- Why not read each cell once per task and route features to tiles: the scan costs 1.5 ns x 52 visits = 80 ns per building at z14-15 [D], against 2 x 0.6 µs of real work; a routed form would be a second copy of the pieces, and line chains are defined by the unit's own read cells (4).
+
+#### 10.3.10 join (kiln_pmtiles)
+
+```rust
+pub struct Entry { tile_id: u64, offset: u64, len: u32, run: u32, src: u32, fill: u32 }   // 32 B
+                   // src: 0 = old archive, 1 = this task's new bytes; fill: 1 + index of the task's fill hash, or 0
+pub struct TaskOut { pub entries: Vec<Entry>, pub fills: Vec<[u8; 16]>, pub new: NewBytes }   // NewBytes: Vec or ChunkRef
+pub fn join(tasks: &[TaskOut], old: Option<&Archive>, meta: &ArchiveMeta, keys: &KeyHead, out: &Path) -> Result<()>;
+```
+
+1. Layout, serial, entries only: concatenate tasks in plan order, merge neighbouring runs of one fill, place each distinct fill once, assign offsets, merge neighbouring copies from one source into range copies.
+2. Directories from the entries; header, root, metadata, leaves written.
+3. Tile data: range copies in jobs of about 64 MiB, parallel, `write_all_at`. A reused byte goes old archive -> new archive once; a new byte goes memory -> archive once (twice only past the budget).
+4. Key file written once; both files renamed into place.
+
+A fill is hashed once per distinct fill per task (a following equal fill is found by comparing bytes). Budget: **at least 1 GB/s wall** for the copy [G].
+
+### 10.4 The two journeys
+
+Counts are logical record operations before the store, as in `journey.md`; p pieces, i interiors, n source segments, r ranges, t distinct tuples (t <= r).
+
+| | Building, today | Building, target | Stroke, today | Stroke, target |
+|---|---|---|---|---|
+| Formula, encodes | 2 + 7(p+i) | 1 + (p+i) | 2n + 2 + 7p + 4r | n + 1 + p + t |
+| One-piece case (stroke: n = 2, r = 2) | | | | |
+| Encodes (a chunk row built once counts as one) | 9 | 2 | 21 | 6 |
+| Decodes | 6 | 0 (cast) | 12 | 0 |
+| Work writes | 5 | 0 in memory, at most 2 spilled | 11 | 0, at most 6 spilled |
+| Work reads | 6 | 2 | 12 | 6 |
+| Sort participations | 4 | 2 (feature keys, piece keys) | 10 | 4 (2 lines in their cell, feature, piece; tuples none) |
+| Hash calls for it alone | 0 | 0 | 2 tuple hashes | 0 |
+
+| After the work files | Today | Target |
+|---|---|---|
+| Base geometry | written by merge, copied again by derive | written once |
+| Hashing | canonical values, twice per referencing cell; a stroke's whole range table per cell | its file bytes once, in bulk |
+| Derive, building | part keep revisited, base copied and rehashed | 2 B part keep, 2 B piece keep |
+| Derive, motorway on 5 levels | 5 level records encoded, written, read, decoded, then converted | 5 level blocks written once |
+| Cold bake, per unit that reads its cell | whole cell copied, rebased, sorted; two assemblies; nine buffers | 10 B of piece row scanned; vertices read only when the bbox meets the square; one buffer |
+| Tile bytes | item write, item read, archive write | archive write |
+| Re-bake, nothing changed | read set, key, lookup, copy, item write, read, archive write per unit | none: `run_key` equal |
+| Re-bake, another layer edited | the same per unit | its frame copied inside its tile, or the tile range copied whole |
+
+### 10.5 Budgets and implied totals
+
+| Stage | CPU | Disk | Basis |
+|---|---|---|---|
+| map | 350 ns per input vertex (plain polygons) | spool <= 1.1 x store | D, parts G |
+| shared | + 260 ns per shared vertex | 24 B a segment, transient | D from M |
+| strokes | 400 ns per line vertex | - | G |
+| write | 300 ns per feature + 30 ns per stored vertex | 10 B a vertex (lines 14), 92 B a simple feature + attribute values | G, D |
+| derive | 30 ns per base piece + 200 ns per level vertex | 4 B a piece + levels | G |
+| roots | 0.7 ns per store byte | - | G |
+| **ingest, all stages** | **<= 600 ns per stored vertex** (3,000 today M) | work files 0 at the end; peak <= 1.3 x store D | D: 350 x 1.32 input per stored vertex + 30 + 300/6.3 + roots 20 + derive 10 = about 570 |
+| unit | 0.6 µs per simple polygon feature; 3 µs per line or merged feature | - | D, G |
+| join | one copy per byte, >= 1 GB/s wall | key file a few KB | G |
+
+Stored vertices: Paris 17 M [M]; Turkey 190-290 M [D: 572 CPU s / 3,000 ns, and 28.6 M buildings x 6.3 + roads + 57 M shared; not measured]. Wall = CPU / 6-8 effective cores plus I/O [G].
+
+| Run | Today | Target |
+|---|---|---|
+| Paris ingest | about 51 CPU s [D: 17 M x 3,000 ns] | 10 CPU s, 1.5-3 s wall [D: 17 M x 0.6 µs] |
+| Paris cold bake | 6.4 s wall, 34 CPU s [M] | 4-7 CPU s, 0.6-1.2 s wall [D: 3.46 M features x about 1.2 µs + low-zoom units] |
+| Paris re-bake, nothing changed | not measured | under 0.05 s |
+| Paris re-bake, one layer's rule edited | not measured (every unit is revisited) | 0.2-0.6 s [D] |
+| Turkey ingest | 203 s wall, 572 CPU s, peak 8.8 GB, 21 GB left behind [M] | 115-175 CPU s, 20-35 s wall, nothing left behind [D: 190-290 M x 0.6 µs] |
+| Turkey cold bake | 87 s wall, 624 CPU s [M] | 70-90 CPU s, 9-15 s wall [D: 57 M x 0.6 + 7 M x 3 + scan 28.6 M x 52 x 1.5 ns + 1.92 M tiles x 1 µs + low zooms and merge 10-30] |
+| Turkey re-bake, nothing changed | 38 s wall, 239 CPU s [M] | under 0.1 s |
+| Turkey re-bake, one layer's rule edited | about 38 s or more | roads 3-6 s, buildings 5-8 s [D: the layer's units + 1.9 M tile walks + one 1.6 GB copy] |
+| Turkey ingest + cold bake | 290 s wall, 1,196 CPU s; Planetiler 238 s, 1,416 CPU s [M] | 30-50 s wall, 185-265 CPU s [D] |
+
+### 10.6 Thin slice, build order, house rules
+
+**Reference, once, by the main session.** Tag the current commit `reference`; build it in a worktree beside the repository; bake its Paris archive for each stage profile below (and Turkey for the last). The rewrite replaces modules in place; later stages read the old logic in the worktree. `kiln-check same --tiles A B` (added by S1) compares tile ids and tile bytes with runs expanded, and metadata except `engine_build` and `store_root`; it ignores key files. Stage files live in `dev/stages/`: the default ingest settings and profile with what is not yet built removed. Before S5 the new engine ingests with `low_levels = 0`; tiles do not depend on P.
+
+**The check of every stage, run once:** build, clippy and fmt clean; `kiln-check same --tiles` on Paris against the reference for the stage profile; the stage's budget read from the run report. A failure is fixed in one pass.
+
+**S1, the thin slice: buildings, Parquet to archive, Paris.**
+
+- Includes: release profile; `Pos`, `Counts`, `Spool`; plan without the class scan; map's plain polygon path with every attribute `building.polygon` lists; feature, piece and interior chunks; the four write sweeps; base layout, sparse attributes, views, roots, manifest; derive's `part.keep` and `piece.keep`; rules with column handles; tasks and window; the polygon unit with all three paths and repair; codes and dictionary; `LayerView` encode; `Entry`, join, key header, the archive-level `run_key` exit; `same --tiles`.
+- Leaves out: points, lines, shared polygons, merge layers, levels, thinning, label grid, frame reuse, spill past the budget, remote source, `cut`, `watch`. It removes the old data-path modules from the build and reduces `kiln-check` to `same` (decision 8).
+- Why this slice: it runs every risky form once: handles and the rows table, sorted gather into parallel positional writes, sparse columns, borrowed views with the bbox scan, the fused common path against `clip_close`, the view encoder, the one-copy join.
+- Budgets it must meet on Paris buildings (11.0 M stored vertices [M, research 28]): ingest <= 600 ns CPU per stored vertex (<= 6.6 CPU s); no work file left; bake <= 1 µs CPU per output feature; a second bake exits on `run_key`.
+
+**Serial order after the slice.** Each stage builds on the real output of the one before.
+
+| Stage | Owns | Replaces (old, in the worktree) | Reuses unchanged | Budget | Check profile |
+|---|---|---|---|---|---|
+| S1 slice | `core/{pos,counts,spool}.rs`; `ingest/{lib,plan,source,chunk,map,write,derive}.rs`; `store/**`; `geom/{dp,cut,interior,clip,snap,valid}.rs` (forms and fast paths); `bake/{rule,plan,task,unit,polygon,attrs,order}.rs`; `mlt/**`; `pmtiles/**`; `check/same.rs`; `Cargo.toml` profile | `ingest/{map,runs,records,merge}`, `store/{reader,writer,hash,attrs,columns}`, `bake/{read,assemble,select,features,unit,item,run,cache,plan}`, `mlt/encode`, `pmtiles/{item,join,keys}` | `core` nodes, projection, KeepZoom; `settings`; the geometry rules of 4.3 C, D; PMTiles directory and header code; `source::Handle` | above | buildings |
+| S2 points | point path in `ingest/map.rs`; thinning in `ingest/derive.rs`; `bake/points.rs` | point parts of `map`, `derive::thin`, `bake/points` | label grid rule, `point_rank` | map 0.4 µs per point [G]; unit 1 µs per output point [G] | + place and division point layers |
+| S3 shared polygons, merge | `ingest/shared.rs`; `geom/union.rs` (`i64`, scratch); `bake/merge.rs` | `ingest/{shared,shape}`, `bake/merge` | junction rule (research 29), union algorithm, merge rule 2.6 | + 260 ns per shared vertex; 3 µs per merged feature | + earth, water, landcover, landuse |
+| S4 lines | `ingest/strokes.rs`; `bake/{line,spans}.rs`; `bake/functions.rs` | `ingest/strokes`, `bake/spans` | pairing, walk, boundary insertion, span projection (4.3 G) | 400 ns per line vertex; 3 µs per line feature | + roads, transit, waterways, borders: the full default profile |
+| S5 levels | levels in `ingest/derive.rs`; `DerivedBuilder` levels | `derive::{levels,write}`, `StoreWriter::levels` | the level rule (4.3 H) | 200 ns per level vertex | full profile with `low_levels = 8` |
+| S6 reuse | `bake/reuse.rs`, `bake/watch.rs`; `mlt::frames`; old-archive cursor and range copies in `pmtiles`; the engine version in keys | `bake/cache`, the build id in keys | - | Paris: unchanged < 0.05 s; one layer edited < 0.6 s | after one rule edit, the warm archive equals a `--cold` one (`same`) |
+| S7 scale | spool spill in bake; `ingest/remote.rs`; `store/cut.rs`; Turkey | `store/cut` | range reads, cut margin rule | 10.5 Turkey rows | Turkey against its reference; one more run at `--threads 1` and a small `--memory-mb`: stores and archives equal (`same`) |
+
+After S7, one more stage (S8) ports `kiln-check decode` and `exact` to the new forms. Resume of a killed bake and re-baking only a changed area are later add-ons, not planned stages.
+
+**Hot-path house rules (in every build brief).**
+
+1. In a loop over features, pieces, vertices, tiles or units: no allocation (`Vec::new`, `to_vec`, `String`, `format!`, `collect`, clone of a container). Buffers live in the worker's scratch and are cleared.
+2. In such a loop: no lookup by name or through a map. Resolve to an index or a handle before the loop.
+3. No hash call, file call or lock per item. Hash and write whole blocks.
+4. `i64` or `i32` first; `i128` only behind a magnitude test that shows it is needed.
+5. Do not change a float formula or the order of its operations (projection, areas, keep-zooms, span projection). Tile bytes depend on them.
+6. A fast path returns exactly what the general path returns.
+7. Parallel work writes to positions computed beforehand. Nothing depends on arrival order; there is no ordered sink thread.
+8. Counters are `Counts` fields, added once per block.
+9. Workspace: `[profile.release] lto = "fat"`, `codegen-units = 1`, `panic = "abort"`; small hot functions used across crates are `#[inline]`.
+
+### 10.7 Fault map
+
+J = `journey.md`, F = `ingest-front.md`, B = `ingest-back-store.md`, K = `bake.md`, P = patterns of `read-through.md`.
+
+| Fault | Removed by, or "stays" |
+|---|---|
+| J1, B2 row ids through a second geometry file and two sorts | handles and the rows table; a piece is sorted once, after its row is known (10.3.5) |
+| J2 a cache hit costs a rebuilt read set | `run_key` and `rule_key` in the key header; no per-unit key (10.3.8) |
+| J3, K1, K11 whole cells expanded and sorted per unit | borrowed `CellView`, class runs, `piece.keep`, bbox scan; vertices read on a hit only. Stays: 10 B of piece row scanned per reading unit |
+| J4, B1 facts rehashed per cell, base hashed twice | file roots: each stored byte hashed once; derive rehashes `derived/` only (10.3.6) |
+| J5, B4 derive replays levels and rewrites the base | `derived/` is separate files; level blocks written once at final offsets (10.3.7) |
+| J6, B6 tuples through a feature re-read and an external join | interned per join cell when the range is made (10.3.4) |
+| J7, B3, F1 records encoded to be counted, encoded again, runs rewritten | a chunk is its arena bytes: its size is its length; one spool append; consumers cast |
+| J8, K10 tile bytes staged then copied; key rows three times | `Entry.src` points at the old archive; one copy; the key file is a header |
+| J9, K7 nine buffers; stored chain built for every polygon | store -> unit buffer -> varints; stored geometry gathered on the slow path only |
+| J10, B10 work files outlive ingest | each spool kind deleted after its last consumer; work dir removed at the end |
+| F2 windows of row groups and a serial drain | workers append to the spool themselves and return metadata |
+| F3 row object graphs | typed column refs per batch, arenas, selection-vector gather |
+| F4 staircase machinery for every part | one-cell test first; scratch in the worker |
+| F5 interiors rediscover the cut's cells | exact bbox pre-test; touched cells handed over in the cut's scratch |
+| F6 53-byte segment records, serial pass | `SegRec` 24 B; parallel per bucket; token = partner id |
+| F7 stroke geometry and tuples copied repeatedly | lines read in place; tuple ids; one copy into stroke order |
+| F8 DP refines what is never stored | cut-off at the storage threshold, exact (S1, `dp.rs`) |
+| B5 one writer, a put per value | block gather and `write_all_at` per bucket group, all cores |
+| B7 pyramid sorts and serialises at each level | strands sorted once at level P; parents merge four sorted children; blocks written directly |
+| B8 rejected geometry materialised in derive | class and `piece.keep` gate before any vertex |
+| B9 cut reads twice and rehashes | spans copied by column with refs remapped; file roots (S7) |
+| K2 no decision above the unit | archive, zoom and (layer, zoom) levels (10.3.8) |
+| K3 empty and fill never cached | a valid old tile without the frame is the cached empty; fills reused as bytes |
+| K4, P12 read set from the root per unit; repeated index scans | task window; cells by arithmetic; planner counts from cell rows |
+| K5 line attributes before clipping, linear range walk | clip first; binary search on range starts; (rule, tuple) projected once per unit |
+| K6, P1, P4 attributes by name into owned values; string clones | `Column` handles at rule build; u64 code columns; one dictionary arena per unit |
+| K8, P7 wide arithmetic on every vertex | snap by shift in `i64`; side tests before the chord; small-ring validity without a sort; `i64` union |
+| K9 parallel across tiles only | every task of every zoom in one parallel set; heavy tiles split by layer |
+| K12, P2, P9 heap traffic per unit; counter maps | thread scratch; `Counts`; frame body then prefix |
+| P3 owned decode and repeated encoding | chunks and columns are cast, never decoded |
+| P5 repeated hashing | roots once; keys per (layer, zoom); one hash per distinct fill per task |
+| P6 single-threaded sinks | positional writes at computed offsets; only the entry layout is serial |
+| P8 extra writes and files never deleted | one append; lifetimes. Stays: shared polygons are spooled twice when the spool spills (10.3.3) |
+| P10 `WorldXY` 16 B | `Pos` 8 B from projection to the store |
+| P11 wide, dense attribute storage | sparse columns; the width itself is decision 1 |
+
+### 10.8 Owner decisions
+
+**Decided by the owner (2026-11-17); the questions below are kept as the record.**
+
+| # | Decision |
+|---|---|
+| 1 | Attribute lists stay wide by default. |
+| 2 | Stroke `length_m` is kept. |
+| 3 | `--from-pass` keeps only `derive`. |
+| 4 | Resume of a killed bake is dropped for now; a later add-on for planet runs. |
+| 5 | Cache staleness: the engine's major.minor version, bumped by hand. Patch keeps the cache; minor or major invalidates it. No source hash. |
+| 6 | A store change re-bakes whole datasets. Re-baking only the changed area is a later add-on. |
+| 7 | Range tuples are stored once per z8 join cell. |
+| 8 | During the rewrite only `same --tiles` against the reference; `decode` and `exact` are ported in S8. |
+| 9 | Today's geodesic area formula is kept. |
+
+1. **Default attribute lists: wide (today) or lean (the paths the default profile reads, wide by opt-in)?** Wide costs decode and gather for about 19 building and 21 place attributes and their stored values: roughly +20-40% ingest CPU and +30-50% store bytes [G]; S1's report gives the bytes per column. Lean also drops `version` and `names.common` from line tuples, which today split strokes into more ranges.
+2. **Stroke `length_m`: keep or drop?** No bake rule reads it. Keeping costs about 40 ns per line vertex [G] and 8 B per stroke (it shares the `fact` field, so the bytes are free).
+3. **`--from-pass`: keep only `derive`?** The earlier values need work files that outlive ingest, which the cost rule forbids. Keeping them costs a retained spool the size of the store and a persisted chunk directory; re-running the whole ingest is 20-35 s on Turkey.
+4. **Resume of a killed bake: drop?** Keeping it costs durable task outputs and a journal, one more stage. Without it a killed Turkey bake starts again: 9-15 s.
+5. **What makes cached tiles stale after a code edit: explicit `LOGIC` numbers, or a hash of the sources?** Numbers: no edit turns the cache cold unless it raises one; a forgotten raise serves old tiles until `--cold`. Source hash of the tile-shaping crates (core, geom, store, mlt, bake): safe, but every edit there turns every bake cold, as today.
+6. **Re-bake after the store changes (new release, bbox change): whole datasets, or only the changed area?** Whole datasets needs nothing more: file roots, and a derive re-run already re-bakes only the layers whose keeps or levels changed. Changed area needs what exists today in another form: a value hash per cell, a digest per feature (about 150 ns each at ingest [G], 16 B), the tree, a tree snapshot in the key file and a diff in the planner: one more stage. Cold Turkey is 9-15 s either way.
+7. **Range tuples stored once per z8 join cell instead of once per dataset?** Per cell needs no global sort and no table. Per dataset costs one sort of about 24 B per distinct tuple and one lookup table, and saves the tuples that repeat across cells (not measured).
+8. **`kiln-check exact`, `union`, `decode`: port after the rewrite, or keep only `same` against the frozen reference?** They link against forms that go away. The reference covers the rewrite; it cannot judge a later change of tile rules. Porting is one stage, and `exact` needs a whole-feature reader on the new source code.
+9. **Geodesic area by a shorter formula (`tanh` for the half-angle tangent)?** Saves about 30 of the 70 ns per polygon vertex [G], but the float differs in its last bits, so a feature exactly on an area threshold could change zoom. Not in the design; today's formula is kept.
+
+### 10.9 Replaced contract statements
+
+On approval, section 10 replaces these; everything else in sections 1-9 stands.
+
+- **1 Overview**: the pass list `plan → map → shared → shape → strokes → merge → derive` (now plan, map, shared, strokes, write, derive); the `ITEM OUTPUTS` step (task outputs); "Build id ... The binary passes it to `Run::new`" as an input of cache keys (it stays in the metadata). Crates table: `memmap2` and `bytemuck` are also used by `core` and `ingest`.
+- **2.1**: `WorldXY` as the working position type of ingest (`Pos`); `report::Counters` (`Counts`); "a stage's own peak is measured by running it alone (`--from-pass`)".
+- **2.2**: stages `ingest.shape`, `ingest.merge` (now `ingest.write`), `bake.items` (`bake.tasks`), `bake.check`; `units.cached` now counts reused frames.
+- **2.3**: `--from-pass` values other than `derive` (decision 3); `kiln-check same` gains `--tiles`; `exact`, `union`, `decode` per decision 8.
+- **2.5**: the layout block; "All levels share one set of tables"; "A cell is (read level, level, hilbert, dataset)" as a row of one index (now piece cells per dataset and read level, and an interior table); "Derive replaces read levels 0..P" by rewriting tables (now `derived/`); "tuple rows are stored once per dataset" (decision 7); the "Content hash" bullet and `tree/`; manifest key `merkle_root` (now `root` and per-dataset roots); the Reader paragraph and `CellRange`, `Store::read`, `Store::cells`, `Batch`, `CellInfo`, `Piece`, `Interior`, `FeatureView`, `TupleView`; the Writer paragraph and `StoreWriter`.
+- **2.6**: "functions ... are part of the build id" (the engine version covers them).
+- **2.7**: `ItemId`, `plan`, `bake_item`, `Unit`, `compute_unit`, `inspect_unit`, `UnitInspect`, `unit_key`; geometry signatures on `WorldXY` and `PiecesInRegion` (now `Pos`, views and scratch); `LayerColumns`, `AttrColumn`, `AttrValues`, `encode_layer(&LayerColumns, ..)`; `ItemWriter`, `join(work, items, ..)`, `Archive::unit`, `Archive::units`; the blocks "Item outputs", "Key file" and "Unit key".
+- **2.8**: all of it.
+- **3**: packages built in parallel against a skeleton (now serial stages, 10.6).
+- **4.3**: B, F (`runs`, `merge`, `records`, the work directory text), H ("one Hilbert-ordered pass ... through `StoreWriter::levels`", "`finish` writes hashes, tree and root"), I (`read`, `select`, `assemble`), K, L. The geometry and line rules in C, D, E, G and H stand.
+- **5**: C3's key-file comparison ("equal keys when the builds are equal"); C1, C2, C4 per decision 8.
+- **6**: the feature table, piece table and string offset items are done by 10.3.6; the cell-local and packed forms stay later ideas.
+
+### 10.10 Unsure, and what the slice settles
+
+| Unsure | Settled by |
+|---|---|
+| Parquet + zstd + Arrow share of map (100 ns per vertex is a guess, and outside our code) | S1 report |
+| The scan at 1.5 ns per piece row, and its total at z14-15 | S1 report |
+| The common path gives `clip_close`'s bytes for every ring inside its square; hit pieces alone give its bytes when a chain crosses | S1 tiles |
+| Bytes per feature, and what the wide attribute lists cost | S1 report (decision 1) |
+| Rows table at planet size: 4 B x about 4 G features = 16 GB in memory | S7; a file-backed table if needed |
+| Chains over read cells reproduced from hits plus the look-up (10.3.9, 4) | S4 tiles |
+| Turkey's stored vertex count and the Turkey totals built on it | S7 |
+| blake3 and parallel positional write rates on this machine | S1, S7 reports |
+| One thread per row group: a file with few huge row groups limits map | S7 report |
+| Run boundaries of fills may differ from the reference while tiles are equal | `same --tiles` compares per tile id |
+
+Checked against the code, where a review was wrong or incomplete:
+
+- `bake.md` 1 says routing features to tiles from one read per item gives the same bytes. It does for polygons. For lines it does not: a line layer emits one feature per (chain, span) and a chain is a run of linked pieces among the cells the unit read (`unit.rs:317`, `assemble.rs:130`), so the read cells are part of the tile's definition. The design keeps that definition.
+- `ingest-back-store.md` 1 and `read-through.md` (hash.rs:205) propose one digest per feature. That is one hash call per feature; with keys per (layer, zoom) no cell hash is needed at all, so none is taken.
+- `journey.md` 2 and `bake.md` 2 propose provenance and a node-hash table in the key file. With no per-unit rows, frames are found by splitting the old tile, and the key file is a header.
+- `read-through.md` (merge.rs:334) proposes a binary search of a sorted key list per piece: 28 B of identity on every piece. Handles need 8 B and one table read.
