@@ -1,4 +1,4 @@
-use crate::world::WorldRect;
+use crate::world::{WorldRect, WorldXY};
 
 pub const BASE_LEVEL: u8 = 13;
 
@@ -12,6 +12,16 @@ pub struct Node {
 impl Node {
     pub fn root() -> Node {
         Node { z: 0, x: 0, y: 0 }
+    }
+
+    // The node of level z that holds p: half-open, except that the east edge belongs to the last column.
+    pub fn at(z: u8, p: WorldXY) -> Node {
+        let shift = 32 - u32::from(z);
+        Node {
+            z,
+            x: (p.x >> shift).min((1 << z) - 1) as u32,
+            y: (u64::from(p.y) >> shift) as u32,
+        }
     }
 
     // Index along the Hilbert curve at zoom z (= PMTiles order).

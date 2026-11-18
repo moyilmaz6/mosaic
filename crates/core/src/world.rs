@@ -3,11 +3,22 @@ use std::f64::consts::PI;
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;
 
-// 2^32 units across the world, y down; every stored position is a grid point.
+// 2^32 units across the world, y down; every stored position is a grid point. x runs 0..=2^32:
+// lon -180 is 0 and lon +180 is 2^32, the east edge, which belongs to the last column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorldXY {
-    pub x: u32,
+    pub x: u64,
     pub y: u32,
+}
+
+impl WorldXY {
+    // The east edge read as the west edge: one key for both sides of the 180° line.
+    pub fn wrapped(self) -> WorldXY {
+        WorldXY {
+            x: self.x % (1 << 32),
+            y: self.y,
+        }
+    }
 }
 
 // Unwrapped world units: x may lie outside 0..2^32 (another world copy).
@@ -30,20 +41,20 @@ pub fn project(lon: f64, lat: f64) -> WorldXY {
     grid_point(x, y)
 }
 
-// The one rounding to the grid: nearest grid point per axis, ties to even; x wraps, y clamped to 0..=2^32 - 16.
+// The one rounding to the grid: nearest grid point per axis, ties to even; x clamped to 0..=2^32, y to 0..=2^32 - 16.
 pub fn grid_point(x: f64, y: f64) -> WorldXY {
+    const STEPS: i64 = 1 << (32 - GRID_SHIFT);
     let step = f64::from(1u32 << GRID_SHIFT);
     let steps = |v: f64| (v / step).round_ties_even() as i64;
-    let y_steps = steps(y).clamp(0, (1 << (32 - GRID_SHIFT)) - 1);
     WorldXY {
-        x: wrap_x(steps(x) << GRID_SHIFT),
-        y: (y_steps << GRID_SHIFT) as u32,
+        x: (steps(x).clamp(0, STEPS) << GRID_SHIFT) as u64,
+        y: (steps(y).clamp(0, STEPS - 1) << GRID_SHIFT) as u32,
     }
 }
 
 pub fn unproject(p: WorldXY) -> (f64, f64) {
     const WORLD: f64 = 4_294_967_296.0;
-    let lon = f64::from(p.x) / WORLD * 360.0 - 180.0;
+    let lon = p.x as f64 / WORLD * 360.0 - 180.0;
     let lat = (PI * (1.0 - 2.0 * f64::from(p.y) / WORLD)).sinh().atan();
     (lon, lat.to_degrees())
 }
@@ -51,10 +62,6 @@ pub fn unproject(p: WorldXY) -> (f64, f64) {
 // World units per pixel of a 256 px tile at zoom z.
 pub fn world_per_px(z: u8) -> f64 {
     2f64.powi(24 - i32::from(z))
-}
-
-pub fn wrap_x(x: i64) -> u32 {
-    x as u32
 }
 
 // Grid steps from a frame origin; never wrapped.
@@ -91,15 +98,15 @@ impl Frame {
     // (p - origin) >> GRID_SHIFT, no wrap.
     pub fn to_grid(&self, p: WorldXY) -> GridXY {
         GridXY {
-            x: ((i64::from(p.x) - self.x) >> GRID_SHIFT) as i32,
+            x: ((p.x as i64 - self.x) >> GRID_SHIFT) as i32,
             y: ((i64::from(p.y) - self.y) >> GRID_SHIFT) as i32,
         }
     }
 
-    // Wraps x into the world.
+    // The inverse of `to_grid` in this frame, no wrap: read a position back with the frame it was read with.
     pub fn to_world(&self, p: GridXY) -> WorldXY {
         WorldXY {
-            x: wrap_x(self.x + (i64::from(p.x) << GRID_SHIFT)),
+            x: (self.x + (i64::from(p.x) << GRID_SHIFT)) as u64,
             y: (self.y + (i64::from(p.y) << GRID_SHIFT)) as u32,
         }
     }
@@ -126,11 +133,11 @@ mod tests {
             x: (1 << 32) - 1600,
             y: 4800,
         };
-        for x in [0u32, 16, 1600, 1 << 31, u32::MAX - 15] {
+        for x in [0u64, 16, 1600, 1 << 31, (1 << 32) - 16, 1 << 32] {
             let p = WorldXY { x, y: 4800 + 320 };
             for k in [0, 1, -1] {
-                let g = frame.world_copy(k).to_grid(p);
-                assert_eq!(frame.to_world(g), p, "x {x} copy {k}");
+                let at = frame.world_copy(k);
+                assert_eq!(at.to_world(at.to_grid(p)), p, "x {x} copy {k}");
             }
         }
         let g = frame.world_copy(1).to_grid(WorldXY { x: 16, y: 4800 });
@@ -143,8 +150,9 @@ mod tests {
             let p = project(lon, lat);
             let (lo, la) = unproject(p);
             assert_eq!(project(lo, la), p);
-            assert_eq!((p.x | p.y) & 15, 0);
+            assert_eq!((p.x & 15, p.y & 15), (0, 0));
         }
-        assert_eq!(project(180.0, 0.0).x, 0);
+        assert_eq!(project(-180.0, 0.0).x, 0);
+        assert_eq!(project(180.0, 0.0).x, 1 << 32);
     }
 }

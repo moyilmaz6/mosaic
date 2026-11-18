@@ -196,10 +196,7 @@ impl Line {
             (self.last(), self.last() - 1)
         };
         let (a, b) = (self.xy[at], self.xy[next]);
-        (
-            i64::from(b.x) - i64::from(a.x),
-            i64::from(b.y) - i64::from(a.y),
-        )
+        (b.x as i64 - a.x as i64, i64::from(b.y) - i64::from(a.y))
     }
 }
 
@@ -239,7 +236,7 @@ fn insert_boundaries(xy: &[WorldXY], fractions: &[f64]) -> (Vec<WorldXY>, Vec<u3
             next.next();
             let s = ((t - from) / len).clamp(0.0, 1.0);
             let (dx, dy) = delta(a, b);
-            let p = grid_point(f64::from(a.x) + s * dx, f64::from(a.y) + s * dy);
+            let p = grid_point(a.x as f64 + s * dx, f64::from(a.y) + s * dy);
             if p == b {
                 at.push(out.len() as u32);
             } else {
@@ -256,10 +253,7 @@ fn insert_boundaries(xy: &[WorldXY], fractions: &[f64]) -> (Vec<WorldXY>, Vec<u3
 }
 
 fn delta(a: WorldXY, b: WorldXY) -> (f64, f64) {
-    (
-        f64::from(b.x) - f64::from(a.x),
-        f64::from(b.y) - f64::from(a.y),
-    )
+    (b.x as f64 - a.x as f64, f64::from(b.y) - f64::from(a.y))
 }
 
 // Tuple values of the line between vertices `from` and `to`: `attributes`, then `range_attributes`.

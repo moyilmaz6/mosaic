@@ -86,15 +86,19 @@ impl Node {
     pub fn children(self) -> [Node; 4];              // in Hilbert order
     pub fn ancestor(self, z: u8) -> Node;
     pub fn rect(self) -> WorldRect;                  // half-open
+    pub fn at(z: u8, p: WorldXY) -> Node;            // the node of level z holding p: half-open, the east edge in the last column
 }
-pub struct WorldXY { pub x: u32, pub y: u32 }       // 2^32 units across the world, y down; every stored position is a grid point
+pub struct WorldXY { pub x: u64, pub y: u32 }       // 2^32 units across the world, y down; every stored position is a grid point;
+                                                     // x in 0..=2^32 (lon -180 → 0, lon +180 → 2^32), y in 0..2^32
+impl WorldXY {
+    pub fn wrapped(self) -> WorldXY;                 // x mod 2^32: the east edge read as the west edge (twin keys, tiebreak)
+}
 pub struct WorldRect { pub min_x: i64, pub min_y: i64, pub max_x: i64, pub max_y: i64 } // unwrapped: x may leave 0..2^32
 pub fn project(lon: f64, lat: f64) -> WorldXY;      // Web Mercator, latitude clamped, then grid_point
-pub fn grid_point(x: f64, y: f64) -> WorldXY;       // nearest grid point per axis, ties to even; x wraps (lon +180 → 0),
-                                                     // y <= 2^32 - 16. The only rounding to the grid (project, G's range boundaries).
+pub fn grid_point(x: f64, y: f64) -> WorldXY;       // nearest grid point per axis, ties to even; x clamped to 0..=2^32,
+                                                     // y to 0..=2^32 - 16. The only rounding to the grid (project, G's range boundaries).
 pub fn unproject(p: WorldXY) -> (f64, f64);
 pub fn world_per_px(z: u8) -> f64;                   // 256 px tiles
-pub fn wrap_x(x: i64) -> u32;                        // x is circular; y never wraps
 
 // working form: what every crate outside kiln_store computes on
 pub struct Frame { pub x: i64, pub y: i64 }          // origin in unwrapped world units, a grid point
@@ -103,7 +107,7 @@ pub struct GridRect { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y:
 impl Frame {
     pub fn world_copy(self, k: i64) -> Frame;        // reads world copy k: a stored x lands at x + k·2^32
     pub fn to_grid(&self, p: WorldXY) -> GridXY;     // (p - origin) >> GRID_SHIFT, no wrap
-    pub fn to_world(&self, p: GridXY) -> WorldXY;    // wraps x
+    pub fn to_world(&self, p: GridXY) -> WorldXY;    // the inverse of to_grid in the same frame, no wrap
     pub fn rect(&self, r: WorldRect) -> GridRect;    // rounds outward: a superset, exact for grid-aligned edges
 }
 
@@ -142,11 +146,13 @@ Peak RSS is the process high-water mark at stage end (`getrusage`); a stage's ow
 Zooms are at most 30 everywhere (CLI, `limits.max_zoom`, profile), inside the finite KeepZoom range.
 
 **Edges.** Every rectangle is half-open, `min <= p < max` per axis: nodes and cells (`Node::rect`), tiles, the clip square and the read region. Every tile edge at z <= 28 is a grid line; `Frame::rect` rounds other edges outward.
-- A point belongs to the one rectangle that holds it; a segment to every cell it has a point in (C's cut, `interior_nodes`, I's read).
+- A point belongs to the one rectangle that holds it (`Node::at` for nodes and cells); a segment to every cell it has a point in (C's cut, `interior_nodes`, derive, I's read).
 - A unit reads every cell that shares area with its read region.
 - Lines are clipped to the half-open square: a stretch lying along a min edge is in, along a max edge out; the output is the closure.
 - Polygons are clipped as regions (polygon ∩ square, closed along the square), so an edge lying on the square's boundary adds nothing and D ignores it.
 - Points are kept when the square holds them.
+
+**The 180° line.** The east edge of the world is its own position: longitude +180 maps to x = 2^32, one step past the last grid position of the last column, and that line belongs to the last column at every level (`Node::at`); longitude -180 maps to 0. Nothing wraps a stored position and no side is ever inferred from neighbours. The two edges are the same line only through world copies: a unit whose read region crosses the line reads the cells beyond it at the neighbouring copy (2.5), so the east edge of the last column lands on x = 0 of copy +1 and the two sides meet in the frame. Where only the equality of positions matters across the line (the segment records that find twins and junctions, 2.8, and the tiebreak, 2.5), positions are read `wrapped()`. Lines whose ends meet only across the line are not joined (4.3 G).
 
 **The grid is part of the contract** because it shapes the tiles. Every position is rounded to the grid once, by `grid_point()`: in `project()` before cleaning, orientation, facts, simplification and the cut, and for each range boundary G inserts (4.3 G); nothing later moves a stored vertex. Measured effect on Paris (research 28 §2.2): 0.002-0.09% of vertices become duplicates, a handful of rings collapse, and polygons with a self-intersection or touch rise from 23 to 124 of 1.83 M (the bake's repair handles them).
 
@@ -246,7 +252,7 @@ Default datasets: `building.polygon`, `water.polygon`, `water.line`, `land.polyg
               attr/<path>.valid.bits  attr/<path>.{i64|f64|bool.bits|str.off.u64+str.bytes|...}   # points, polygons
     part/     keep.i16  role.u8  polygon.u32  size.f64                 # role: 0 outer, 1 inner, 2 line, 3 point
     piece/    feature.u64  part.u32  class.u16  offset.u32  left.u16  right.u16  vertex_start.u64
-    vertex/   x.u32  y.u32  keep.i16                                   # x, y in grid steps (world >> 4)
+    vertex/   x.u32  y.u32  keep.i16                                   # x, y in grid steps (world >> 4); x in 0..=2^28
               index.u32                                                # line datasets only: stroke-vertex index
     range/    start.u32  tuple.u32                                     # start = stroke-vertex index
     tuple/    attr/<field>...                                          # line datasets: distinct range tuples, same scheme as feature/attr
@@ -265,12 +271,12 @@ Default datasets: `building.polygon`, `water.polygon`, `water.line`, `land.polyg
 - **Point layout.** A point is a piece with one vertex. Its presence is `part.keep`.
 - **Interior records** are maximal nodes, in the cell of their node.
 - **Not stored:** bbox, ring-closing vertices, vertices never kept at `max_zoom` (except range boundaries and junctions), connectors.
-- `tiebreak` = `Node { z: 31, x: p.x >> 1, y: p.y >> 1 }.hilbert()` of p = the first vertex of the first part as stored (for a stroke, its first vertex in stroke direction): 62 bits. One function computes it (`map::tiebreak`); G uses it.
+- `tiebreak` = `Node { z: 31, x: p.x >> 1, y: p.y >> 1 }.hilbert()` of p = `wrapped()` of the first vertex of the first part as stored (for a stroke, its first vertex in stroke direction): 62 bits. One function computes it (`map::tiebreak`); G uses it.
 - **Content hash** of a cell = blake3 over the values a unit reads from that cell: pieces, world-grid positions and keep-zooms (and line indices), interior records, and the referenced feature, part, range and tuple rows with class values as strings, not codes (part `size` excluded). Truncated to 128 bits. It is computed from values, never from file bytes, so a new storage form keeps every hash, the Merkle root and the unit keys.
 
 `manifest.toml` keys: `format`, `engine_build`, `release`, `extent` (bbox or `"planet"`), `base_level`, `low_levels`, `merkle_root`, `cut_of` (parent root, for cuts), `[limits]` (copy of the ingest limits), `[[source]]` (`path`, `bytes`, `etag`), `[dataset."<id>"]` (`index` = the u8 code, `features`, `classes` = list of `[subtype, class]` sorted, `attributes`, `range_attributes`, `absent`).
 
-**Reader.** A unit asks for a cell range once and gets everything in one working form, in a reusable buffer. The read is one rebase pass per vertex (vertex minus frame origin, no wrap), which research 28 §3.3 measured at 0.9-1.8 ns a vertex for plain columns and 1.0-2.2 ns for the cell-local form, so the working form costs what an in-place read costs and a later storage form changes only this pass. **World copies:** the frame picks the copy. A read region crossing x = 0 or 2^32 is read once per world copy it covers, each with `frame.world_copy(k)`, so a buffered z0 tile gets the east-edge cells at k = -1, the world at 0 and the west-edge cells at +1.
+**Reader.** A unit asks for a cell range once and gets everything in one working form, in a reusable buffer. The read is one rebase pass per vertex (vertex minus frame origin, no wrap), which research 28 §3.3 measured at 0.9-1.8 ns a vertex for plain columns and 1.0-2.2 ns for the cell-local form, so the working form costs what an in-place read costs and a later storage form changes only this pass. **World copies:** the frame picks the copy. A read region crossing x = 0 or 2^32 is read once per world copy it covers, each with `frame.world_copy(k)`, so a buffered z0 tile gets the east-edge cells at k = -1, the world at 0 and the west-edge cells at +1. A position on the east edge (x = 2^32, stored in the last column) read at copy k lands at (k + 1)·2^32, where the west edge of copy k + 1 lands: like any position on a tile edge, a point there belongs to the first-column tile whose min edge it lies on, and a line along it is in that square, not in the last-column square whose max edge it is.
 
 ```rust
 pub struct CellRange { pub read_level: u8, pub level: u8, pub h: std::ops::Range<u64>, pub ds: DatasetId }
@@ -469,11 +475,11 @@ impl Archive {
 - `runs::Sorter<R>`: the one external sort engine, for every record type below; spills to `--work-dir` within `--memory-mb`.
 - `WholeFeature` (public): one source feature after map: dataset, id, `source_part`, class key, attribute values, facts, parts as `Vec<WorldXY>` (snapped, cleaned, oriented, unclosed). For a line dataset, one whole stroke: (id, source_part) = the smallest (id, source_part) of its lines, one line part, no attribute values, `ranges: Vec<WholeRange { start, values }>` (values parallel to the tuple fields). `source_part` is 0 for points and polygons.
 - **Feature identity in ingest records** is (tiebreak, id, source_part): `FeatureRec`, `PieceRec`, `InteriorRec` and merge's asks carry `source_part` after `id` in their sort keys, so two strokes that share an id (parts of one multi-part line) stay apart. Merge drops a row as `dropped.duplicate_id` only when all three are equal; strokes never are.
-- `SegmentRec { a: WorldXY, b: WorldXY, ds: u8, feature: u64, id: GersId, part: u32, index: u32 }`: `a < b`; `feature` is the row in the whole-feature run.
+- `SegmentRec { a: WorldXY, b: WorldXY, ds: u8, feature: u64, id: GersId, part: u32, index: u32 }`: the segment's ends `wrapped()`, so a segment on the east edge and its twin on the west edge are equal (2.1); `a < b`; `feature` is the row in the whole-feature run.
 - `JunctionMark { ds: u8, feature: u64, part: u32, index: u32 }`, sorted by (ds, feature, part, index).
 - `PieceRec`: sort key (dataset, level, hilbert, class, tiebreak, id, source_part, part, offset), the piece, its world-grid vertices, keep-zooms and, for lines, stroke-vertex indices.
 - `LineRec`: a source line, or one part of a multi-part source line, for strokes, keyed by (dataset, z8 join cell of its first vertex, id, source_part): class code, attribute values, range values with `between`, vertices. Map writes one record per part of at least 2 distinct vertices; `source_part` is the part's index in the source geometry (0 for a LineString). Every part takes the row's attributes and ranged values, `between` measured on that part.
-- **Record byte forms** are F's (`records.rs`, `Record`): little-endian fixed widths, u32 lengths and counts, tagged attribute values; private to `runs` and `records`.
+- **Record byte forms** are F's (`records.rs`, `Record`): little-endian fixed widths, positions as u32 grid steps, u32 lengths and counts, tagged attribute values; private to `runs` and `records`.
 - **Range tuples** are deduplicated by external sort in merge: each range of a kept feature asks with its values' 128-bit hash and its sequence number; equal hashes share one tuple, written in (dataset, hash) order; the answers are sorted back by sequence and read in step with the feature rows.
 - `strokes::cell_strokes(ds, lines, classes, settings, out: &mut Vec<WholeFeature>)`: the whole strokes of one join cell, with ranges, vertex keeps and part keep. Package G writes it; `strokes::run` cuts its output, and `source::whole_features` (F) calls it for line datasets.
 - Each pass module exposes `pub(crate) fn run(ctx: &IngestCtx, run: &mut Run) -> Result<()>`.
@@ -559,7 +565,7 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 - polygon ring rule (no junctions): anchors at the ring's smallest (x, y) vertex and the vertex farthest from it, both pins;
 - pins (junctions, line ends, ring anchors) keep `KeepZoom::MIN` (2.5);
 - stretch rule: Douglas-Peucker per stretch between consecutive junctions, run in a canonical direction with ties broken by coordinate, so a stretch and its reverse give the same keep-zooms;
-- the cut adds no vertex and moves none (input is on the grid); it copies each vertex's part-vertex index into `PieceSink.index`;
+- the cut adds no vertex and moves none (input is on the grid); it copies each vertex's part-vertex index into `PieceSink.index`; cells are `Node::at`'s, so the east edge is in the last column and no segment steps past it;
 - a segment that crosses a cell with neither end inside gives a piece with no inside vertex: left staircase ending at the segment's start, right staircase starting at its end, `offset` = the end's index (2.5).
 
 **D - Tile geometry.** `clip_close` (crossing points from the segment's end points in canonical order, so twins clip identically), `clip_lines`, tile `snap`, `is_valid`; edges as 2.1.
@@ -575,7 +581,7 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 - `source`: local hive reader, row groups by bbox stats, column projection, WKB decode, `whole_features(...)`: a public iterator of projected whole features with facts and keep-zooms from the same rules as the store (it runs the shared sort over the extract; for line datasets it yields whole strokes from `strokes::cell_strokes`). Also used by `kiln-check exact`.
 - `plan`. A bbox ingest treats the extract as its whole world and promises no match with the planet at the extract's edges; a cut of the planet store (N) is the form that matches the planet.
 - `map`: decode, project (snaps), remove consecutive duplicates, drop rings with under 3 distinct vertices and lines with under 2 (`dropped.degenerate` when nothing is left), orient (exterior clockwise in y-down), unclose, facts on the snapped geometry. A multi-part line is split into one `LineRec` per part (2.8); nothing is dropped for being multi-part. Points and polygons of datasets not in `shared_stretches`: `dp_keep` (ring rule), part keep, `cut` at z13 with staircases, `interior_nodes` → piece runs. Shared datasets: `WholeFeature` to a temporary run, and one `SegmentRec` per segment. Line datasets → `LineRec` runs (strokes).
-- `shared`: sort `SegmentRec` by (ds, a, b); equal segments of different ids are partners (same dataset, any class). A junction is a vertex where a ring's partner set changes between its two segments. Emit `JunctionMark`s sorted by (ds, feature).
+- `shared`: sort `SegmentRec` by (ds, a, b), ends wrapped (2.8); equal segments of different ids are partners (same dataset, any class). A junction is a vertex where a ring's partner set changes between its two segments. Emit `JunctionMark`s sorted by (ds, feature).
 - `shape`: per whole feature, read its marks; `dp_keep` with the junctions as anchors; part keep; cut; interior → piece runs. Holds one feature at a time.
 - `runs`, `merge`: one sort engine; merge dedupes by (tiebreak, id, source_part), deduplicates range tuples by sort (2.8) and writes cells and rows through `StoreWriter`. Every merge step is a sort or a merge of sorted runs within the budget. Run files are read in batches decoded in parallel and yielded in order; merge's piece split, interior split and tuple sort are independent and run side by side, sharing the budget; rows and cells are then written in order.
 - `records`: the record types of 2.8 and their byte forms.
@@ -585,13 +591,13 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 - Interim: point `part.keep` = 0 until H.
 
 **G - Lines.** Lines are simplified once per stroke.
-- `strokes`: dedupe (records equal in (id, source_part) are copies; keep one); insert `between` boundaries as vertices: the point at that fraction of the cos-latitude-scaled length, interpolated linearly in world coordinates along its segment, then `grid_point`; a boundary that lands on an existing vertex inserts none and uses that vertex; boundaries landing on one point coalesce (the empty range between them is dropped, the later value starts there); pair ends of one ClassKey at equal coordinates (two ends: join; more: straightest pair under the deflection limit, ties by id); walk strokes ((id, source_part) = the smallest of its lines, 2.8; tiebreak by 2.5's one function on the stroke's first vertex; direction from the smaller end coordinate; a closed stroke starts at its smallest-id segment); a stroke keeps only dataset and class: every attribute becomes a tuple field (2.4), so segments with different names give different ranges; coalesce equal tuples into ranges, a stretch's flags being those in effect on it (2.4); number the stroke's vertices (2.5); part `size` = stroke length; DP per stroke, cut, stroke runs merged by F's merge. Ends a few centimetres apart in the source may now pair after the snap.
+- `strokes`: dedupe (records equal in (id, source_part) are copies; keep one); insert `between` boundaries as vertices: the point at that fraction of the cos-latitude-scaled length, interpolated linearly in world coordinates along its segment, then `grid_point`; a boundary that lands on an existing vertex inserts none and uses that vertex; boundaries landing on one point coalesce (the empty range between them is dropped, the later value starts there); pair ends of one ClassKey at equal coordinates, unwrapped, so ends on the two sides of the 180° line never pair (two ends: join; more: straightest pair under the deflection limit, ties by id); walk strokes ((id, source_part) = the smallest of its lines, 2.8; tiebreak by 2.5's one function on the stroke's first vertex; direction from the smaller end coordinate; a closed stroke starts at its smallest-id segment); a stroke keeps only dataset and class: every attribute becomes a tuple field (2.4), so segments with different names give different ranges; coalesce equal tuples into ranges, a stretch's flags being those in effect on it (2.4); number the stroke's vertices (2.5); part `size` = stroke length; DP per stroke, cut, stroke runs merged by F's merge. Ends a few centimetres apart in the source may now pair after the snap.
 - `spans`: locate range starts among the part's vertices by `StrokePart.index`; read tuples through `FeatureView::tuple`; project tuples to the attributes active at z and join equal neighbours. A boundary vertex that is not kept is projected onto the kept segment, and both spans share that point. `spans` keeps every span; the unit drops what collapses at the tile snap (`snap_lines`: repeated points removed, lines under 2 points dropped).
 
 **H - Derive.** One Hilbert-ordered pass over the base, reading through `Store` and writing through `StoreWriter::levels`:
 - every part keep: rings and strokes from `size` and `size_floor_px` (2.5), through `StoreWriter::part_keep`;
 - point `part.keep` by per-(dataset, subtype) top-K per `point_grid_px` cell; rank from `point_rank`, then id, capped at T; top-K of a node = top-K of its children's lists;
-- read levels 0..P, each the base filtered by keep ≤ `KeepZoom::threshold(L, 1.0)` and `earliest_zoom` ≤ L, re-cut at the level grid, vertices keeping their part-vertex indices; staircases are the base staircases filtered by the same threshold; range boundary vertices and junctions are always kept;
+- read levels 0..P, each the base filtered by keep ≤ `KeepZoom::threshold(L, 1.0)` and `earliest_zoom` ≤ L, re-cut at the level grid (cells and the thinning cells by `Node::at`; positions read back with `Frame::to_world` of the frame they were read with), vertices keeping their part-vertex indices; staircases are the base staircases filtered by the same threshold; range boundary vertices and junctions are always kept;
 - **the level rule** (one rule for derive and the unit): read level L is the base cut at L's grid, then filtered. A level piece keeps the offset of its first base run; a run left with no inside vertex stays a piece, so several pieces may stand for one kept segment; a ring wholly in a cell has left = right = 0 and starts at its smallest-offset run. The unit joins pieces by (offset, inside) and treats consecutive pieces giving the same kept segment as one;
 - interior records per level; `finish` writes hashes, tree and root.
 
@@ -604,7 +610,7 @@ Closing (4.3) is a phase of its own right after I6; I7 does not wait for it.
 
 **L - Bake run.** `item`: one item's quadtree descent; a node with no pieces of the layer's classes in node + margin is emitted as one run per zoom and not descended. Per zoom the descent lists the item's runs in Hilbert order; their units are computed in parallel (rayon, in fixed-size batches that bound the bytes held) and pushed to the `ItemWriter` in that order, so a small extract in one item uses every core as a planet with many items does, through one mechanism. A unit whose read set holds no cell is empty without being computed; its key is hashed from a per-rule prefix (build id and rule hash) computed once per zoom. `plan`: as report 26 §2.3; working set estimated from index counts in node + margin against `memory_mb / threads`. `run`: the item list saved once per run-hash and reused on resume (2.7), rayon over items, resume (done items skipped by `.entries`), `bake.join` over that list, the full report with per-layer sizes. `cache`: `unit_key`, lookup in the previous `Archive` by (tile_id, layer), byte copy on an equal key, the key file written by the join. `watch`: re-bake on a profile change with the archive just written as the cache.
 
-**M - Checks.** `same`, `exact`, `union`, `decode` as section 5, archives read only through `kiln_pmtiles::Archive`. `exact` takes the ingest settings (`--settings`) and its own scratch work directory `<store>/.check-exact`, removed at the end; it selects whole features with `LayerZoomRule::selects` on their store rows and applies `part_threshold`, `vertex_threshold` and `clip_rect` itself.
+**M - Checks.** `same`, `exact`, `union`, `decode` as section 5, archives read only through `kiln_pmtiles::Archive`. `exact` takes the ingest settings (`--settings`) and its own scratch work directory `<store>/.check-exact`, removed at the end; it selects whole features with `LayerZoomRule::selects` on their store rows and applies `part_threshold`, `vertex_threshold` and `clip_rect` itself, per world copy whose positions, east edge included, meet the clip square.
 
 **N - Planet.** HTTP range source in `kiln_ingest::remote` (ureq; footer by two range reads; no raw Parquet kept): One file-handle type, `source::Handle` (a local `File` or an `HttpFile` whose length comes from the listing), implements parquet's `ChunkReader` and `Length`, so a release URL ingests through the same path as a local directory; `kiln release latest` from the Overture STAC catalog; `kiln_store::cut` (cells in the kept box at every read level, their ancestors' interior records, referenced rows; same codes). **Cut margin:** the kept box is the bbox grown by two tiles of zoom min(z0, 12), z0 the coarsest zoom with a tile wholly inside the bbox, x wrapping at the world's edge; with the profile caps of 2.6 a unit reads at most one tile beyond its tile, and a tile past z13 reads whole z13 cells, so every tile inside the bbox bakes equal to the full store's. Remote store access is not part of this build.
 
@@ -664,6 +670,6 @@ Plain world-grid coordinates (8 B a vertex, about 9 B with the keep byte) are in
 | Residual cracks at junctions with free edges, and near-miss borders | I4, I6 (visual); later step 4.4 |
 | Country polygons may not cover all land | I8 (coverage) |
 | Grade separation at stroke joins; ends that pair only after the snap | I5 (with section 7), I8 |
-| The 180° line | I2 (world copies in read regions), I8 (data) |
+| The 180° line (east edge its own position, 2.1) | I2 (world copies in read regions; Paris `earth` from country areas reaching the line), I8 (data) |
 | Small same-class polygons vanish at low zoom (accepted behaviour) | I4, I6 (visual) |
 | MLT corners (Present stream, RLE counts, zigzag) | I3 (C4) |
