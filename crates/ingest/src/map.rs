@@ -13,6 +13,7 @@ use kiln_core::{
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
 };
+use kiln_settings::Limits;
 use kiln_store::PartRole;
 use rayon::prelude::*;
 
@@ -39,18 +40,63 @@ pub(crate) fn map_row_groups(
     rgs.par_iter()
         .map_init(Scratch::default, |s, &rg| {
             let cpu = thread_cpu_s();
-            let chunk = map_row_group(ctx, file, rg, s);
+            let chunk = map_row_group(ctx, file, rg, s, false);
             clock.mapped(thread_cpu_s() - cpu);
-            chunk
+            chunk.map(|(chunk, _)| chunk)
         })
         .collect()
 }
 
+// Vertices of a row group, estimated from its uncompressed WKB bytes at 16 per coordinate.
+pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
+    file.open.row_groups()[rg]
+        .columns()
+        .iter()
+        .find(|c| c.column_path().parts() == ["geometry"])
+        .map_or(0, |c| c.uncompressed_size().max(0) as u64 / 16)
+}
+
+// One row group mapped up to simplification: features, parts and attributes in the chunk, rings in `Raw`.
+pub(crate) fn map_raw(
+    ctx: &IngestCtx,
+    file: &PlannedFile,
+    rg: usize,
+    s: &mut Scratch,
+) -> Result<(Chunk, Raw)> {
+    let (chunk, raw) = map_row_group(ctx, file, rg, s, true)?;
+    Ok((chunk, raw.unwrap_or_default()))
+}
+
 #[derive(Default)]
-struct Scratch {
+pub(crate) struct Scratch {
     wkb: Wkb,
     rings: Vec<Ring>,
     polygons: Vec<Polygon>,
+    rows: Vec<u32>,
+    classes: Vec<u16>,
+    shape: Shaper,
+}
+
+// Cleaned, oriented rings of a chunk's parts in part order, each closed by repeating its first vertex.
+#[derive(Debug, Default)]
+pub(crate) struct Raw {
+    pub xy: Vec<Pos>,
+    pub ends: Vec<u32>,
+    // Per part: an outer ring whose polygon holds a whole z13 cell.
+    pub holds: Vec<bool>,
+}
+
+impl Raw {
+    #[inline]
+    pub fn span(&self, part: u32) -> std::ops::Range<usize> {
+        let p = part as usize;
+        let start = if p == 0 { 0 } else { self.ends[p - 1] as usize };
+        start..self.ends[p] as usize
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Shaper {
     keep: Vec<KeepZoom>,
     xy: Vec<Pos>,
     index: Vec<u32>,
@@ -61,8 +107,202 @@ struct Scratch {
     dp: DpScratch,
     cut: CutScratch,
     interior: InteriorScratch,
-    rows: Vec<u32>,
-    classes: Vec<u16>,
+    anchors: Vec<u32>,
+}
+
+impl Shaper {
+    fn polygon_start(&mut self) {
+        self.polygon_xy.clear();
+        self.polygon_ends.clear();
+    }
+
+    // One ring: keep-zooms with its anchors, the vertices present at `store`, cut into z13 pieces; at = [local, part, class].
+    #[expect(clippy::too_many_arguments)]
+    fn ring(
+        &mut self,
+        chunk: &mut Chunk,
+        xy: &[Pos],
+        anchors: &[u32],
+        tolerance_px: f64,
+        store: KeepZoom,
+        [local, part, class]: [u32; 3],
+        interiors: bool,
+    ) {
+        self.keep.clear();
+        dp_keep(
+            xy,
+            true,
+            anchors,
+            tolerance_px,
+            store,
+            &mut self.dp,
+            &mut self.keep,
+        );
+        self.xy.clear();
+        self.index.clear();
+        self.stored_keep.clear();
+        for ((i, &p), &k) in (0u32..).zip(xy).zip(&self.keep) {
+            if k.present(store) {
+                self.xy.push(p);
+                self.index.push(i);
+                self.stored_keep.push(k);
+            }
+        }
+        let counts = &mut chunk.counts;
+        counts[Counter::VerticesStored] += self.xy.len() as u64;
+        counts[Counter::VerticesNeverKept] += (xy.len() - self.xy.len()) as u64;
+        cut(
+            Part {
+                xy: &self.xy,
+                index: &self.index,
+                keep: &self.stored_keep,
+                closed: true,
+            },
+            BASE_LEVEL,
+            &mut self.cut,
+            &mut chunk.xy,
+            &mut chunk.keep,
+        );
+        let pieces = &self.cut.pieces;
+        if pieces.len() > 1 {
+            counts[Counter::PiecesCut] += pieces.len() as u64;
+        }
+        let flags = if pieces.len() == 1 {
+            PieceDesc::WHOLE
+        } else {
+            0
+        };
+        for piece in pieces {
+            counts[Counter::StaircaseEntries] += u64::from(piece.left + piece.right);
+            let (start, end) = (piece.start as usize, piece.end as usize);
+            chunk.pieces.push(PieceDesc {
+                cell: cell_node(piece.cell).hilbert() as u32,
+                local,
+                part,
+                offset: piece.offset,
+                vertex: piece.start,
+                count: piece.end - piece.start,
+                left: piece.left,
+                right: piece.right,
+                class: class as u16,
+                flags,
+                bbox: piece_bbox(piece.cell, &chunk.xy[start..end]),
+            });
+        }
+        if interiors {
+            self.polygon_xy.extend_from_slice(&self.xy);
+            self.polygon_ends.push(self.polygon_xy.len() as u32);
+        }
+    }
+
+    fn interiors(&mut self, chunk: &mut Chunk, local: u32, outer_part: u32) {
+        self.nodes.clear();
+        interior_nodes(
+            &self.polygon_xy,
+            &self.polygon_ends,
+            BASE_LEVEL,
+            &mut self.interior,
+            &mut self.nodes,
+        );
+        chunk.counts[Counter::InteriorNodes] += self.nodes.len() as u64;
+        chunk
+            .interiors
+            .extend(self.nodes.iter().map(|n| InteriorDesc {
+                key: (n.hilbert() << (2 * (BASE_LEVEL - n.z)) << 8) | u64::from(n.z),
+                local,
+                part: outer_part,
+            }));
+    }
+}
+
+// A feature's pieces from `first_piece` on: the LOCAL flag and their counts.
+fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
+    let pieces = &mut chunk.pieces[first_piece..];
+    if pieces.iter().all(|p| p.cell == pieces[0].cell) {
+        pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
+    }
+    let counts = &mut chunk.counts;
+    counts[Counter::PiecesMapped] += pieces.len() as u64;
+    counts[Counter::VerticesMapped] += pieces.iter().map(|p| u64::from(p.count)).sum::<u64>();
+}
+
+// Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change, then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
+pub(crate) fn shape_raw(
+    limits: &Limits,
+    chunk: &mut Chunk,
+    raw: &Raw,
+    tokens: &[u64],
+    s: &mut Shaper,
+    mut keep: Option<&mut Vec<KeepZoom>>,
+) {
+    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
+    let mut anchors = std::mem::take(&mut s.anchors);
+    chunk.xy.reserve(raw.xy.len());
+    chunk.keep.reserve(raw.xy.len());
+    let (mut junctions, mut bare, mut vertices) = (0, 0, 0);
+    for f in 0..chunk.features.len() {
+        let FeatDesc {
+            local,
+            part: first,
+            parts,
+            class,
+            ..
+        } = chunk.features[f];
+        let first_piece = chunk.pieces.len();
+        let mut open: Option<u32> = None;
+        for p in first..first + parts {
+            let PartDesc { polygon, .. } = chunk.parts[p as usize];
+            let part = p - first;
+            if polygon == part {
+                if let Some(outer) = open.take() {
+                    s.interiors(chunk, local, outer);
+                }
+                s.polygon_start();
+            }
+            let interiors = raw.holds[(first + polygon) as usize];
+            let span = raw.span(p);
+            let n = span.len() - 1;
+            let xy = &raw.xy[span.start..span.start + n];
+            let t = &tokens[span.start..span.start + n];
+            anchors.clear();
+            let mut prev = t[n - 1];
+            for (i, &cur) in (0u32..).zip(t) {
+                if cur != prev {
+                    anchors.push(i);
+                }
+                prev = cur;
+            }
+            junctions += anchors.len() as u64;
+            bare += u64::from(anchors.is_empty());
+            vertices += n as u64;
+            s.ring(
+                chunk,
+                xy,
+                &anchors,
+                limits.finest_tolerance_px,
+                store,
+                [local, part, u32::from(class)],
+                interiors,
+            );
+            if let Some(keep) = keep.as_deref_mut() {
+                keep.extend_from_slice(&s.keep);
+                keep.push(s.keep[0]);
+            }
+            if interiors && polygon == part {
+                open = Some(part);
+            }
+        }
+        if let Some(outer) = open {
+            s.interiors(chunk, local, outer);
+        }
+        finish_pieces(chunk, first_piece);
+    }
+    s.anchors = anchors;
+    let counts = &mut chunk.counts;
+    counts[Counter::SharedJunctions] += junctions;
+    counts[Counter::SharedRingsNoJunction] += bare;
+    counts[Counter::SharedVertices] += vertices;
+    chunk.counts[Counter::ChunkBytes] = chunk.bytes();
 }
 
 struct Ring {
@@ -79,22 +319,28 @@ struct Polygon {
     hi: Pos,
 }
 
-fn map_row_group(ctx: &IngestCtx, file: &PlannedFile, rg: usize, s: &mut Scratch) -> Result<Chunk> {
+fn map_row_group(
+    ctx: &IngestCtx,
+    file: &PlannedFile,
+    rg: usize,
+    s: &mut Scratch,
+    raw: bool,
+) -> Result<(Chunk, Option<Raw>)> {
     let meta = &file.open.row_groups()[rg];
-    let geometry_bytes = meta
-        .columns()
-        .iter()
-        .find(|c| c.column_path().parts() == ["geometry"])
-        .map_or(0, |c| c.uncompressed_size());
+    let vertices = vertices_in(file, rg) as usize;
     let mut m = Mapper {
         ctx,
         file,
         chunk: Chunk::new(
             &file.dataset,
             meta.num_rows() as usize,
-            geometry_bytes as usize / 16,
+            if raw { 0 } else { vertices },
         ),
         store: KeepZoom::threshold(ctx.settings.limits.max_zoom, 1.0),
+        raw: raw.then(|| Raw {
+            xy: Vec::with_capacity(vertices),
+            ..Raw::default()
+        }),
         s,
     };
     let mut local = 0;
@@ -106,7 +352,7 @@ fn map_row_group(ctx: &IngestCtx, file: &PlannedFile, rg: usize, s: &mut Scratch
     }
     let mut chunk = m.chunk;
     chunk.counts[Counter::ChunkBytes] = chunk.bytes();
-    Ok(chunk)
+    Ok((chunk, m.raw))
 }
 
 struct Mapper<'a> {
@@ -114,6 +360,7 @@ struct Mapper<'a> {
     file: &'a PlannedFile,
     chunk: Chunk,
     store: KeepZoom,
+    raw: Option<Raw>,
     s: &'a mut Scratch,
 }
 
@@ -262,85 +509,43 @@ impl Mapper<'_> {
     fn polygon_feature(&mut self, local: u32, id: GersId, class: u16) {
         let limits = &self.ctx.settings.limits;
         let store = self.store;
-        let Mapper { chunk, s, .. } = self;
+        let Mapper { chunk, s, raw, .. } = self;
+        let Scratch {
+            wkb,
+            rings: all,
+            polygons,
+            shape,
+            ..
+        } = &mut **s;
         let first_part = chunk.parts.len() as u32;
         let first_piece = chunk.pieces.len();
-        let tiebreak = tiebreak(s.wkb.xy[s.rings[0].start as usize]);
+        let tiebreak = tiebreak(wkb.xy[all[0].start as usize]);
         let mut area = 0.0;
-        for polygon in &s.polygons {
-            let rings = &s.rings[polygon.rings.clone()];
-            area += polygon_area(&s.wkb.xy, rings, polygon);
+        for polygon in polygons.iter() {
+            let rings = &all[polygon.rings.clone()];
+            area += polygon_area(&wkb.xy, rings, polygon);
             let interiors = holds_cell(polygon.lo, polygon.hi, BASE_LEVEL);
-            s.polygon_xy.clear();
-            s.polygon_ends.clear();
+            shape.polygon_start();
             let outer_part = chunk.parts.len() as u32 - first_part;
             for ring in rings {
                 let part = chunk.parts.len() as u32 - first_part;
-                let xy = &s.wkb.xy[ring.start as usize..ring.end as usize];
-                s.keep.clear();
-                dp_keep(
-                    xy,
-                    true,
-                    &[],
-                    limits.finest_tolerance_px,
-                    store,
-                    &mut s.dp,
-                    &mut s.keep,
-                );
-                s.xy.clear();
-                s.index.clear();
-                s.stored_keep.clear();
-                for ((i, &p), &k) in (0u32..).zip(xy).zip(&s.keep) {
-                    if k.present(store) {
-                        s.xy.push(p);
-                        s.index.push(i);
-                        s.stored_keep.push(k);
+                let xy = &wkb.xy[ring.start as usize..ring.end as usize];
+                match raw {
+                    Some(raw) => {
+                        raw.xy.extend_from_slice(xy);
+                        raw.xy.push(xy[0]);
+                        raw.ends.push(raw.xy.len() as u32);
+                        raw.holds.push(interiors && ring.outer);
                     }
-                }
-                let counts = &mut chunk.counts;
-                counts[Counter::VerticesStored] += s.xy.len() as u64;
-                counts[Counter::VerticesNeverKept] += (xy.len() - s.xy.len()) as u64;
-                cut(
-                    Part {
-                        xy: &s.xy,
-                        index: &s.index,
-                        keep: &s.stored_keep,
-                        closed: true,
-                    },
-                    BASE_LEVEL,
-                    &mut s.cut,
-                    &mut chunk.xy,
-                    &mut chunk.keep,
-                );
-                let pieces = &s.cut.pieces;
-                if pieces.len() > 1 {
-                    counts[Counter::PiecesCut] += pieces.len() as u64;
-                }
-                let flags = if pieces.len() == 1 {
-                    PieceDesc::WHOLE
-                } else {
-                    0
-                };
-                for piece in pieces {
-                    counts[Counter::StaircaseEntries] += u64::from(piece.left + piece.right);
-                    let (start, end) = (piece.start as usize, piece.end as usize);
-                    chunk.pieces.push(PieceDesc {
-                        cell: cell_node(piece.cell).hilbert() as u32,
-                        local,
-                        part,
-                        offset: piece.offset,
-                        vertex: piece.start,
-                        count: piece.end - piece.start,
-                        left: piece.left,
-                        right: piece.right,
-                        class,
-                        flags,
-                        bbox: piece_bbox(piece.cell, &chunk.xy[start..end]),
-                    });
-                }
-                if interiors {
-                    s.polygon_xy.extend_from_slice(&s.xy);
-                    s.polygon_ends.push(s.polygon_xy.len() as u32);
+                    None => shape.ring(
+                        chunk,
+                        xy,
+                        &[],
+                        limits.finest_tolerance_px,
+                        store,
+                        [local, part, u32::from(class)],
+                        interiors,
+                    ),
                 }
                 chunk.parts.push(PartDesc {
                     size: ring.size,
@@ -354,35 +559,19 @@ impl Mapper<'_> {
                     _0: 0,
                 });
             }
-            if interiors {
-                s.nodes.clear();
-                interior_nodes(
-                    &s.polygon_xy,
-                    &s.polygon_ends,
-                    BASE_LEVEL,
-                    &mut s.interior,
-                    &mut s.nodes,
-                );
-                chunk.counts[Counter::InteriorNodes] += s.nodes.len() as u64;
-                chunk.interiors.extend(s.nodes.iter().map(|n| InteriorDesc {
-                    key: (n.hilbert() << (2 * (BASE_LEVEL - n.z)) << 8) | u64::from(n.z),
-                    local,
-                    part: outer_part,
-                }));
+            if interiors && raw.is_none() {
+                shape.interiors(chunk, local, outer_part);
             }
         }
-        let pieces = &mut chunk.pieces[first_piece..];
-        if pieces.iter().all(|p| p.cell == pieces[0].cell) {
-            pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
+        if raw.is_none() {
+            finish_pieces(chunk, first_piece);
         }
         let parts = chunk.parts.len() as u32 - first_part;
         let counts = &mut chunk.counts;
         counts[Counter::FeaturesMapped] += 1;
         counts[Counter::PartsMapped] += u64::from(parts);
-        counts[Counter::PolygonsMapped] += s.polygons.len() as u64;
-        counts[Counter::PiecesMapped] += pieces.len() as u64;
-        counts[Counter::VerticesMapped] += pieces.iter().map(|p| u64::from(p.count)).sum::<u64>();
-        counts[Counter::VerticesRead] += s.wkb.coords;
+        counts[Counter::PolygonsMapped] += polygons.len() as u64;
+        counts[Counter::VerticesRead] += wkb.coords;
         chunk.features.push(FeatDesc {
             id: [id.0 as u64, (id.0 >> 64) as u64],
             tiebreak,

@@ -6,6 +6,7 @@ mod chunk;
 mod map;
 mod plan;
 mod remote;
+mod shared;
 mod source;
 mod wkb;
 mod write;
@@ -18,7 +19,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use kiln_core::report::{Run, StageReport};
-use kiln_core::{BASE_LEVEL, Bbox, Counts, DatasetId, Resources, usage};
+use kiln_core::{BASE_LEVEL, Bbox, Counts, DatasetId, GeomKind, Resources, usage};
 use kiln_settings::{IngestSettings, SettingsError};
 use kiln_store::{DatasetManifest, Extent, Manifest, SourceFile, Store, StoreBuilder, StoreError};
 use rayon::prelude::*;
@@ -186,39 +187,95 @@ fn write_store(
         write_start: OnceLock::new(),
     };
     let cpu_start = usage().0;
+    let limits = &ctx.settings.limits;
+    let shared_of = |shard: &plan::PlannedShard| {
+        let id = plan.files[shard.file].dataset.id;
+        (id.kind == GeomKind::Polygon && limits.shared_stretches.contains(&id)).then_some(id)
+    };
+    let mut shared = BTreeMap::<DatasetId, Vec<&plan::PlannedShard>>::new();
+    let mut plain = Vec::new();
+    for shard in &plan.shards {
+        match shared_of(shard) {
+            Some(id) => shared.entry(id).or_default().push(shard),
+            None => plain.push(shard),
+        }
+    }
+    // A shared dataset is held whole between map and shape.
+    let held: Vec<u64> = shared
+        .values()
+        .map(|shards| {
+            shards
+                .iter()
+                .flat_map(|s| {
+                    let file = &plan.files[s.file];
+                    file.row_groups[s.row_groups.clone()]
+                        .iter()
+                        .map(move |&rg| map::vertices_in(file, rg))
+                })
+                .sum::<u64>()
+                * shared::BYTES_PER_VERTEX
+        })
+        .collect();
+    let memory = ctx.opts.resources.memory_mb() << 20;
+    let largest = held.iter().copied().max().unwrap_or(0);
+    // Shared datasets in flight at once: as many of the largest as fit in half the budget, at least one.
+    let shared_lanes = (memory / 2)
+        .checked_div(largest)
+        .unwrap_or(u64::MAX)
+        .clamp(1, held.len().max(1) as u64) as usize;
     // A shard in flight holds its chunks, its file buffer and its keys: about 4 x its compressed bytes.
     let per_shard = 4 * ctx.settings.store.shard_bytes;
-    let lanes = (ctx.opts.resources.memory_mb() << 20)
+    let lanes = memory
+        .saturating_sub(shared_lanes as u64 * largest)
         .checked_div(per_shard)
         .unwrap_or(1)
         .clamp(1, ctx.opts.resources.threads() as u64)
-        .min(plan.shards.len().max(1) as u64) as usize;
+        .min(plain.len().max(1) as u64) as usize;
+    let shared: Vec<_> = shared.into_values().collect();
+    let next_shared = AtomicUsize::new(0);
     let next = AtomicUsize::new(0);
-    let lanes: Vec<Vec<_>> = (0..lanes)
-        .into_par_iter()
-        .map(|_| {
-            let mut out = Vec::new();
-            while let Some(shard) = plan.shards.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let file = &plan.files[shard.file];
-                let rgs = &file.row_groups[shard.row_groups.clone()];
-                let chunks = map::map_row_groups(ctx, file, rgs, &clock)?;
-                clock.write_start.get_or_init(Instant::now);
-                let mut counts = Counts::default();
-                chunks.iter().for_each(|c| counts += &c.counts);
-                let w = write::write_shard(
-                    builder,
-                    &file.dataset,
-                    &shard.name,
-                    &chunks,
-                    ctx.opts.verify,
-                )?;
-                counts += &w.counts;
-                out.push((shard.name.as_str(), (counts, w.entry, w.check)));
-            }
-            Ok(out)
-        })
-        .collect::<Result<_>>()?;
-    let mut done: Vec<_> = lanes.into_iter().flatten().collect();
+    let (lanes, shared) = rayon::join(
+        || {
+            (0..lanes)
+                .into_par_iter()
+                .map(|_| {
+                    let mut out = Vec::new();
+                    while let Some(shard) = plain.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let file = &plan.files[shard.file];
+                        let rgs = &file.row_groups[shard.row_groups.clone()];
+                        let chunks = map::map_row_groups(ctx, file, rgs, &clock)?;
+                        clock.write_start.get_or_init(Instant::now);
+                        let mut counts = Counts::default();
+                        chunks.iter().for_each(|c| counts += &c.counts);
+                        let w = write::write_shard(
+                            builder,
+                            &file.dataset,
+                            &shard.name,
+                            &chunks,
+                            ctx.opts.verify,
+                        )?;
+                        counts += &w.counts;
+                        out.push((shard.name.as_str(), (counts, w.entry, w.check)));
+                    }
+                    Ok(out)
+                })
+                .collect::<Result<Vec<_>>>()
+        },
+        || {
+            (0..shared_lanes)
+                .into_par_iter()
+                .map(|_| {
+                    let mut out = Vec::new();
+                    while let Some(shards) = shared.get(next_shared.fetch_add(1, Ordering::Relaxed))
+                    {
+                        out.extend(shared::run(ctx, plan, shards, builder, &clock, run)?);
+                    }
+                    Ok(out)
+                })
+                .collect::<Result<Vec<_>>>()
+        },
+    );
+    let mut done: Vec<_> = lanes?.into_iter().chain(shared?).flatten().collect();
     done.sort_unstable_by_key(|(name, _)| *name);
     let wall = clock.start.elapsed().as_secs_f64();
     let (cpu, peak) = usage();
@@ -252,9 +309,13 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
-    pub fn mapped(&self, cpu_s: f64) {
+    pub fn cpu(&self, cpu_s: f64) {
         self.map_cpu_ns
             .fetch_add((cpu_s * 1e9) as u64, Ordering::Relaxed);
+    }
+
+    pub fn mapped(&self, cpu_s: f64) {
+        self.cpu(cpu_s);
         if self.left.fetch_sub(1, Ordering::AcqRel) == 1 {
             let _ = self
                 .map_end
