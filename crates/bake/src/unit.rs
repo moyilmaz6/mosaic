@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_geom::{
-    Chains, ClipScratch, RingGroups, Rings, TileGrid, ValidScratch, clip_close, feature_valid,
-    reduce_ring, snap, union,
+    Chains, ClipScratch, RingGroups, Rings, TileGrid, UnionScratch, ValidScratch, clip_close,
+    feature_valid, reduce_ring, snap, union,
 };
 use kiln_mlt::{EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
@@ -52,6 +52,17 @@ pub(crate) struct UnitScratch {
     valid: ValidScratch,
     groups: RingGroups,
     unioned: Rings,
+    union: UnionScratch,
+    // Merge: each feature's place in layer order, features by attribute row, the groups settled
+    // after the union and the members they keep as they are, member boxes, and what is shown.
+    rank: Vec<u32>,
+    by_row: Vec<u32>,
+    pending: Vec<Pending>,
+    alone: Vec<u32>,
+    boxes: Vec<[i32; 4]>,
+    sweep: Vec<u32>,
+    touched: Vec<bool>,
+    shown: Vec<bool>,
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
     pub(crate) enc: EncodeScratch,
@@ -309,9 +320,19 @@ pub(crate) fn unit(
     let t3 = Instant::now();
     counts[Counter::NsAttributes] += (t3 - t2).as_nanos() as u64;
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
-    let t4 = Instant::now();
+    let mut t4 = Instant::now();
     counts[Counter::NsOrder] += (t4 - t3).as_nanos() as u64;
-    let fill = is_fill(&s.out, &at);
+    let corners = square_corners(&at);
+    if rule.merge {
+        merge(&corners, s, counts);
+        let t = Instant::now();
+        counts[Counter::NsMerge] += (t - t4).as_nanos() as u64;
+        t4 = t;
+        if s.order.is_empty() {
+            return Unit::Empty;
+        }
+    }
+    let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
     let attrs = s.cols.views(rule, layer);
     let view = LayerView {
         name: &layer.name,
@@ -326,8 +347,8 @@ pub(crate) fn unit(
         attrs: &attrs,
     };
     encode_layer(&view, &mut s.enc, bytes);
-    counts[Counter::FeaturesOut] += s.feats.len() as u64;
-    counts[Counter::VerticesOut] += s.out.xy.len() as u64;
+    counts[Counter::FeaturesOut] += s.order.len() as u64;
+    counts[Counter::VerticesOut] += vertices(&s.out, &s.order);
     counts[Counter::NsEncode] += t4.elapsed().as_nanos() as u64;
     if fill { Unit::Fill } else { Unit::Data }
 }
@@ -455,7 +476,8 @@ pub(crate) fn scan_blocks(
 
 // The interior records of the unit's read region (PLAN 4.3 D); only the general path reads them.
 fn gather_interiors(si: usize, dw: &DatasetWindow<'_>, at: &At, out: &mut Vec<Gathered>) {
-    for (ii, w) in dw.interiors.iter().enumerate() {
+    let b = CellBox::of(at.region);
+    for (ii, w) in dw.interiors_in_rows(b.y0, b.y1) {
         let n = w.node.rect();
         let shift = w.copy * WORLD;
         let r = &at.region;
@@ -714,9 +736,10 @@ fn finish(
         counts[Counter::DroppedEmptyAfterClip] += 1;
         return;
     }
-    if !feature_valid(out, f, &mut s.valid) {
+    // A merge layer's features are checked, and repaired, in their groups.
+    if !rule.merge && !feature_valid(out, f, &mut s.valid) {
         counts[Counter::FeaturesRepaired] += 1;
-        repair(out, f, &mut s.groups, &mut s.unioned, counts);
+        repair(out, f, &mut s.groups, &mut s.union, &mut s.unioned, counts);
         if out.features.len() == f {
             return;
         }
@@ -744,48 +767,205 @@ fn repair(
     out: &mut Rings,
     f: usize,
     groups: &mut RingGroups,
+    us: &mut UnionScratch,
     unioned: &mut Rings,
     counts: &mut Counts,
 ) {
+    let t = Instant::now();
     groups.clear();
-    let g = &mut groups.rings;
+    let polygons = copy_feature(out, f, &mut groups.rings);
+    groups.rings.features.push(polygons);
+    groups.groups.push(0..1);
+    union(groups, us, unioned, counts);
+    counts[Counter::UnionCalls] += 1;
+    counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
     let p0 = out.features[f].start as usize;
     let r0 = out.polygons[p0].start as usize;
     let x0 = out.rings[r0].start as usize;
-    g.xy.extend_from_slice(&out.xy[x0..]);
-    g.rings.extend(
-        out.rings[r0..]
-            .iter()
-            .map(|r| r.start - x0 as u32..r.end - x0 as u32),
-    );
-    g.polygons.extend(
-        out.polygons[p0..]
-            .iter()
-            .map(|p| p.start - r0 as u32..p.end - r0 as u32),
-    );
-    g.features.push(0..g.polygons.len() as u32);
-    groups.groups.push(0..1);
-    union(groups, unioned, counts);
     out.features.truncate(f);
     out.polygons.truncate(p0);
     out.rings.truncate(r0);
     out.xy.truncate(x0);
-    let Some(src) = unioned.features.first().filter(|r| !r.is_empty()) else {
-        return;
-    };
-    let first_polygon = out.polygons.len() as u32;
-    for p in src.clone() {
-        let first_ring = out.rings.len() as u32;
-        for r in unioned.polygons[p as usize].clone() {
-            let xy = &unioned.rings[r as usize];
-            let start = out.xy.len() as u32;
-            out.xy
-                .extend_from_slice(&unioned.xy[xy.start as usize..xy.end as usize]);
-            out.rings.push(start..out.xy.len() as u32);
-        }
-        out.polygons.push(first_ring..out.rings.len() as u32);
+    if !unioned.features[0].is_empty() {
+        let polygons = copy_feature(unioned, 0, out);
+        out.features.push(polygons);
     }
-    out.features.push(first_polygon..out.polygons.len() as u32);
+    counts[Counter::NsUnion] += t.elapsed().as_nanos() as u64;
+}
+
+// Appends feature `f`'s polygons, rings and vertices to `dst`; returns its new polygon range.
+fn copy_feature(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
+    let p0 = dst.polygons.len() as u32;
+    for p in src.features[f].clone() {
+        let r0 = dst.rings.len() as u32;
+        for r in src.polygons[p as usize].clone() {
+            let xy = &src.rings[r as usize];
+            let x0 = dst.xy.len() as u32;
+            dst.xy
+                .extend_from_slice(&src.xy[xy.start as usize..xy.end as usize]);
+            dst.rings.push(x0..dst.xy.len() as u32);
+        }
+        dst.polygons.push(r0..dst.rings.len() as u32);
+    }
+    p0..dst.polygons.len() as u32
+}
+
+// A merge group whose geometry is settled after the unit's union: its union result, if it has
+// one, then the polygons of the members that touch no other member.
+struct Pending {
+    first: u32,
+    union: Option<u32>,
+    alone: Range<u32>,
+}
+
+// Groups the unit's features by equal attribute rows, nulls included, and leaves one feature per
+// group in `order`: its first member in layer order, with the group's union as its geometry. A
+// valid member whose box meets no other member's box passes through, and a group holding a fill
+// is the square, both without a union.
+fn merge(corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
+    let UnitScratch {
+        out,
+        cols,
+        order,
+        rank,
+        by_row,
+        pending,
+        alone,
+        boxes,
+        sweep,
+        touched,
+        shown,
+        groups,
+        unioned,
+        union: us,
+        valid,
+        ..
+    } = s;
+    let n = out.features.len();
+    rank.clear();
+    rank.resize(n, 0);
+    for (i, &f) in (0u32..).zip(order.iter()) {
+        rank[f as usize] = i;
+    }
+    by_row.clear();
+    by_row.extend_from_slice(order);
+    by_row.sort_unstable_by(|&a, &b| {
+        cols.cmp_rows(a, b)
+            .then(rank[a as usize].cmp(&rank[b as usize]))
+    });
+    shown.clear();
+    shown.resize(n, false);
+    groups.clear();
+    pending.clear();
+    alone.clear();
+    let (mut count, mut passed, mut fills, mut repaired) = (0, 0, 0, 0);
+    for group in by_row.chunk_by(|&a, &b| cols.cmp_rows(a, b).is_eq()) {
+        let first = group[0];
+        shown[first as usize] = true;
+        count += 1;
+        if let Some(&fill) = group.iter().find(|&&f| is_square(out, f as usize, corners)) {
+            out.features[first as usize] = out.features[fill as usize].clone();
+            fills += 1;
+            continue;
+        }
+        boxes.clear();
+        boxes.extend(group.iter().map(|&f| bounds(out, f as usize)));
+        touching(boxes, sweep, touched);
+        let (a0, u0) = (alone.len() as u32, groups.rings.features.len() as u32);
+        for (&f, &t) in group.iter().zip(touched.iter()) {
+            if !t && feature_valid(out, f as usize, valid) {
+                alone.push(f);
+            } else {
+                let polygons = copy_feature(out, f as usize, &mut groups.rings);
+                groups.rings.features.push(polygons);
+            }
+        }
+        let a1 = alone.len() as u32;
+        if group.len() == 1 {
+            if a1 > a0 {
+                alone.truncate(a0 as usize);
+                passed += 1;
+                continue;
+            }
+            repaired += 1;
+        }
+        let u1 = groups.rings.features.len() as u32;
+        let union = (u1 > u0).then(|| {
+            groups.groups.push(u0..u1);
+            groups.groups.len() as u32 - 1
+        });
+        pending.push(Pending {
+            first,
+            union,
+            alone: a0..a1,
+        });
+    }
+    if !groups.groups.is_empty() {
+        let t = Instant::now();
+        union(groups, us, unioned, counts);
+        counts[Counter::NsUnion] += t.elapsed().as_nanos() as u64;
+        counts[Counter::UnionCalls] += groups.groups.len() as u64;
+        counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
+    }
+    for p in pending.iter() {
+        let p0 = out.polygons.len() as u32;
+        if let Some(g) = p.union {
+            copy_feature(unioned, g as usize, out);
+        }
+        for &m in &alone[p.alone.start as usize..p.alone.end as usize] {
+            for q in out.features[m as usize].clone() {
+                let rings = out.polygons[q as usize].clone();
+                out.polygons.push(rings);
+            }
+        }
+        let p1 = out.polygons.len() as u32;
+        if p1 == p0 {
+            shown[p.first as usize] = false;
+        } else {
+            out.features[p.first as usize] = p0..p1;
+        }
+    }
+    order.retain(|&f| shown[f as usize]);
+    counts[Counter::MergeFeaturesIn] += n as u64;
+    counts[Counter::MergeGroups] += count;
+    counts[Counter::MergePassThrough] += passed + alone.len() as u64;
+    counts[Counter::MergeFills] += fills;
+    counts[Counter::FeaturesRepaired] += repaired;
+    counts[Counter::MergeFeaturesOut] += order.len() as u64;
+}
+
+// The box of feature `f`'s outer rings: [min x, min y, max x, max y].
+fn bounds(out: &Rings, f: usize) -> [i32; 4] {
+    let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+    for p in out.features[f].clone() {
+        let r = &out.rings[out.polygons[p as usize].start as usize];
+        for q in &out.xy[r.start as usize..r.end as usize] {
+            b = [b[0].min(q.x), b[1].min(q.y), b[2].max(q.x), b[3].max(q.y)];
+        }
+    }
+    b
+}
+
+// Marks every box whose closed area meets another's: a sweep over the boxes by min x.
+fn touching(boxes: &[[i32; 4]], sweep: &mut Vec<u32>, touched: &mut Vec<bool>) {
+    touched.clear();
+    touched.resize(boxes.len(), false);
+    sweep.clear();
+    sweep.extend(0..boxes.len() as u32);
+    sweep.sort_unstable_by_key(|&i| boxes[i as usize][0]);
+    for (k, &i) in sweep.iter().enumerate() {
+        let a = boxes[i as usize];
+        for &j in &sweep[k + 1..] {
+            let b = boxes[j as usize];
+            if b[0] > a[2] {
+                break;
+            }
+            if b[1] <= a[3] && a[1] <= b[3] {
+                touched[i as usize] = true;
+                touched[j as usize] = true;
+            }
+        }
+    }
 }
 
 // The features the scan handed on, grouped and settled as 4.3 D says, over every piece and interior
@@ -1005,23 +1185,8 @@ impl Extent {
     }
 }
 
-// One polygon feature whose only ring is the clip square.
-fn is_fill(out: &Rings, at: &At) -> bool {
-    let [f] = &out.features[..] else {
-        return false;
-    };
-    if f.len() != 1 {
-        return false;
-    }
-    let rings = &out.polygons[f.start as usize];
-    if rings.len() != 1 {
-        return false;
-    }
-    let r = &out.rings[rings.start as usize];
-    let ring = &out.xy[r.start as usize..r.end as usize];
-    let Ok(ring) = <[GridXY; 4]>::try_from(ring) else {
-        return false;
-    };
+// The clip square in tile units, sorted: the corners of a fill's one ring.
+fn square_corners(at: &At) -> [GridXY; 4] {
     let s = at.square;
     let mut corners = [
         (s.min_x, s.min_y),
@@ -1031,7 +1196,32 @@ fn is_fill(out: &Rings, at: &At) -> bool {
     ]
     .map(|(x, y)| at.grid.point(GridXY { x, y }));
     corners.sort_unstable();
-    let mut ring = ring;
+    corners
+}
+
+// Feature `f` is one polygon whose only ring is the clip square.
+fn is_square(out: &Rings, f: usize, corners: &[GridXY; 4]) -> bool {
+    let p = &out.features[f];
+    if p.len() != 1 {
+        return false;
+    }
+    let rings = &out.polygons[p.start as usize];
+    if rings.len() != 1 {
+        return false;
+    }
+    let r = &out.rings[rings.start as usize];
+    let Ok(mut ring) = <[GridXY; 4]>::try_from(&out.xy[r.start as usize..r.end as usize]) else {
+        return false;
+    };
     ring.sort_unstable();
-    ring == corners
+    ring == *corners
+}
+
+fn vertices(out: &Rings, order: &[u32]) -> u64 {
+    order
+        .iter()
+        .flat_map(|&f| out.features[f as usize].clone())
+        .flat_map(|p| out.polygons[p as usize].clone())
+        .map(|r| out.rings[r as usize].len() as u64)
+        .sum()
 }

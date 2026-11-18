@@ -25,6 +25,7 @@ pub use rule::LimitError;
 use crate::plan::{bake_bound, plan, zoom_range};
 use crate::rule::Rules;
 use crate::task::{TaskResult, run_task};
+use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakeOptions {
@@ -69,19 +70,19 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
-    let tasks = {
-        let _stage = run.stage("bake.plan");
-        plan(&rules, zooms, bound)
-    };
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(opts.resources.threads())
         .build()?;
+    let (tasks, interiors) = {
+        let _stage = run.stage("bake.plan");
+        pool.install(|| rayon::join(|| plan(&rules, zooms, bound), || Interiors::new(&rules)))
+    };
     let results: Vec<TaskResult> = {
         let _stage = run.stage("bake.tasks");
         pool.install(|| {
             tasks
                 .par_iter()
-                .map(|&t| run_task(&rules, t, bound))
+                .map(|&t| run_task(&rules, &interiors, t, bound))
                 .collect()
         })
     };

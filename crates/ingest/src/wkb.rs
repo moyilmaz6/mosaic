@@ -41,6 +41,18 @@ impl Wkb {
         if wkb.is_empty() { self.kind } else { None }
     }
 
+    // The kind a WKB geometry claims in its header, read without decoding it.
+    pub fn kind(wkb: &[u8]) -> Option<GeomKind> {
+        let (&order, rest) = wkb.split_first()?;
+        let code = *rest.first_chunk::<4>()?;
+        let code = match order {
+            0 => u32::from_be_bytes(code),
+            1 => u32::from_le_bytes(code),
+            _ => return None,
+        };
+        base_kind((code & 0x0fff_ffff) % 1000)
+    }
+
     pub fn intersects(&self, bbox: &Bbox) -> bool {
         self.lon[0] <= bbox.max_lon
             && self.lon[1] >= bbox.min_lon
@@ -70,12 +82,7 @@ impl Wkb {
         if expect.is_some_and(|e| e != base) {
             return None;
         }
-        let kind = match base {
-            1 | 4 => GeomKind::Point,
-            2 | 5 => GeomKind::Line,
-            3 | 6 => GeomKind::Polygon,
-            _ => return None,
-        };
+        let kind = base_kind(base)?;
         if self.kind.is_some_and(|k| k != kind) {
             return None;
         }
@@ -154,6 +161,15 @@ impl Wkb {
             }
         }
         Some(())
+    }
+}
+
+fn base_kind(base: u32) -> Option<GeomKind> {
+    match base {
+        1 | 4 => Some(GeomKind::Point),
+        2 | 5 => Some(GeomKind::Line),
+        3 | 6 => Some(GeomKind::Polygon),
+        _ => None,
     }
 }
 

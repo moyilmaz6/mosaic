@@ -8,7 +8,7 @@ use crate::plan::{Task, contains, overlaps};
 use crate::points;
 use crate::rule::{Rule, Rules};
 use crate::unit::{Unit, UnitScratch, grow, unit};
-use crate::window::{CellBox, Window};
+use crate::window::{CellBox, Interiors, Window};
 
 const WORLD: i64 = 1 << 32;
 
@@ -27,11 +27,16 @@ thread_local! {
 
 // The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
 // node with no piece in it and its margin is one run computed from its first tile.
-pub(crate) fn run_task(rules: &Rules<'_>, task: Task, bound: Option<WorldRect>) -> TaskResult {
+pub(crate) fn run_task(
+    rules: &Rules<'_>,
+    interiors: &Interiors,
+    task: Task,
+    bound: Option<WorldRect>,
+) -> TaskResult {
     let t0 = Instant::now();
     let zr = rules.at(task.zoom);
     let reach = zr.iter().map(|r| r.buffer + r.margin).max().unwrap_or(0);
-    let window = Window::new(zr, reach_of(task.node, reach));
+    let window = Window::new(zr, reach_of(task.node, reach), interiors);
     let mut res = TaskResult {
         zoom: task.zoom,
         out: TaskOut::default(),

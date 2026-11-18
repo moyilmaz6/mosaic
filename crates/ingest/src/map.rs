@@ -185,14 +185,17 @@ impl Mapper<'_> {
             .then(|| GersId::parse(ids.value(row).as_bytes()))
             .flatten()
             .ok_or(Counter::DroppedBadId)?;
-        let kind = geometry
+        let wkb = geometry
             .is_valid(row)
-            .then(|| self.s.wkb.decode(geometry.value(row)))
-            .flatten()
+            .then(|| geometry.value(row))
             .ok_or(Counter::DroppedBadGeometry)?;
-        if kind != self.file.dataset.id.kind {
-            return Err(Counter::DroppedDatasetDisabled);
+        let want = self.file.dataset.id.kind;
+        match Wkb::kind(wkb) {
+            None => return Err(Counter::DroppedBadGeometry),
+            Some(kind) if kind != want => return Err(Counter::DroppedOtherKind),
+            Some(_) => {}
         }
+        let kind = self.s.wkb.decode(wkb).ok_or(Counter::DroppedBadGeometry)?;
         if self
             .ctx
             .opts

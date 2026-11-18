@@ -60,20 +60,17 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .copied()
             .filter(|ds| ds.ty == ty)
             .collect();
-        let built = |ds: &DatasetId| match ds.kind {
-            GeomKind::Point => true,
-            GeomKind::Polygon => !ctx.settings.limits.shared_stretches.contains(ds),
-            GeomKind::Line => false,
-        };
-        if !datasets.iter().all(built) {
+        // A file feeds one dataset: its first point or polygon dataset; map takes only rows of that kind.
+        let mut built = datasets.iter().filter(|ds| ds.kind != GeomKind::Line);
+        let Some(&id) = built.next() else {
             for ds in &datasets {
                 run.add_note(format!("{ds}: not built yet"));
             }
             continue;
-        }
-        let [id] = datasets[..] else {
-            unreachable!("a type has one point or polygon dataset")
         };
+        for ds in datasets.iter().filter(|&&ds| ds != id) {
+            run.add_note(format!("{ds}: not built yet"));
+        }
         let settings = &ctx.settings.datasets[&id];
         let specs = &settings.attributes;
         let class_from = settings.class_from.as_deref();

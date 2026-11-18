@@ -3,16 +3,21 @@ use std::ops::Range;
 
 use kiln_core::{Counter, Counts, GridXY};
 
-use crate::{RingGroups, Rings, is_valid};
+use crate::valid::{SMALL, Wide, area2};
+use crate::{RingGroups, Rings, ValidScratch, feature_valid};
 
 const MAX_ROUNDS: usize = 64;
 const NONE: u32 = u32::MAX;
 const UNSET: i32 = i32::MIN;
 
+// One thread's buffers for `union`; nothing in them outlives a call but capacity.
+#[derive(Default)]
+pub struct UnionScratch(Work);
+
 // One output feature per group, in group order; a result still invalid is dropped and counted.
-pub fn union(groups: &RingGroups, out: &mut Rings, counts: &mut Counts) {
+pub fn union(groups: &RingGroups, s: &mut UnionScratch, out: &mut Rings, counts: &mut Counts) {
     out.clear();
-    let mut work = Work::default();
+    let work = &mut s.0;
     for group in &groups.groups {
         work.one.clear();
         let built = work.group(&groups.rings, group.clone());
@@ -21,7 +26,7 @@ pub fn union(groups: &RingGroups, out: &mut Rings, counts: &mut Counts) {
             counts[Counter::DroppedInvalidAfterUnion] += 1;
         } else if work.one.polygons.is_empty() {
             counts[Counter::DroppedDegenerate] += 1;
-        } else if !is_valid(&work.one) {
+        } else if !feature_valid(&work.one, 0, &mut work.valid) {
             counts[Counter::DroppedInvalidAfterUnion] += 1;
         } else {
             append(&work.one, out);
@@ -60,11 +65,14 @@ struct Loop {
 struct Work {
     segs: Vec<Seg>,
     next: Vec<Seg>,
+    frags: Vec<Seg>,
     splits: Vec<(u32, GridXY)>,
+    moved: Vec<bool>,
     grid: Grid,
     hot: Vec<GridXY>,
     hot_grid: Grid,
     pts: Vec<GridXY>,
+    half: Vec<(GridXY, u32)>,
     ends: Vec<[u32; 2]>,
     adj: Vec<u32>,
     adj_start: Vec<u32>,
@@ -86,26 +94,38 @@ struct Work {
     loops: Vec<Loop>,
     xy: Vec<GridXY>,
     one: Rings,
+    valid: ValidScratch,
 }
 
 impl Work {
     fn group(&mut self, rings: &Rings, group: Range<u32>) -> bool {
-        self.gather(rings, group);
-        cancel(&mut self.segs);
-        if !self.node() {
-            return false;
+        if self.gather(rings, group) {
+            self.solve::<i64>()
+        } else {
+            self.solve::<i128>()
         }
-        self.graph();
-        self.windings() && self.trace() && self.assemble()
     }
 
-    fn gather(&mut self, rings: &Rings, group: Range<u32>) {
+    fn solve<T: Wide>(&mut self) -> bool {
+        self.segs.sort_unstable_by_key(|s| (s.p, s.q));
+        cancel(&mut self.segs);
+        if !self.node::<T>() {
+            return false;
+        }
+        self.graph::<T>();
+        self.windings::<T>() && self.trace::<T>() && self.assemble::<T>()
+    }
+
+    // The group's segments; true when every coordinate keeps the predicates in i64.
+    fn gather(&mut self, rings: &Rings, group: Range<u32>) -> bool {
         self.segs.clear();
+        let mut small = true;
         for f in group {
             for p in rings.features[f as usize].clone() {
                 for r in rings.polygons[p as usize].clone() {
                     let ring = &rings.xy[span(&rings.rings[r as usize])];
                     for (i, &a) in ring.iter().enumerate() {
+                        small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
                         let b = ring[(i + 1) % ring.len()];
                         if a != b {
                             self.segs.push(seg(a, b, 1));
@@ -114,9 +134,10 @@ impl Work {
                 }
             }
         }
+        small
     }
 
-    fn node(&mut self) -> bool {
+    fn node<T: Wide>(&mut self) -> bool {
         for round in 0..MAX_ROUNDS {
             if self.segs.is_empty() {
                 return true;
@@ -124,6 +145,11 @@ impl Work {
             let segs = &self.segs;
             self.grid.build(segs.len(), |i| bounds(&segs[i]));
             self.splits.clear();
+            let mut rounded = false;
+            if round == 0 {
+                self.moved.clear();
+                self.moved.resize(segs.len(), false);
+            }
             for cell in 0..self.grid.cells() {
                 let items = self.grid.items(cell);
                 for (k, &i) in items.iter().enumerate() {
@@ -136,112 +162,159 @@ impl Work {
                         if sa.x > tb.x || ta.x > sb.x || sa.y > tb.y || ta.y > sb.y {
                             continue;
                         }
-                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell {
-                            split_pair(s, t, i, j, &mut self.splits);
+                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell
+                            && split_pair::<T>(s, t, i, j, &mut self.splits)
+                        {
+                            rounded = true;
+                            if round == 0 {
+                                self.moved[i as usize] = true;
+                                self.moved[j as usize] = true;
+                            }
                         }
                     }
                 }
             }
-            if round == 0 {
-                self.snap();
+            // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
+            let exact = round == 0 && !rounded;
+            if round == 0 && rounded {
+                self.snap::<T>();
             }
-            if !self.resplit() {
+            if !self.resplit::<T>() {
                 return true;
             }
+            self.segs.sort_by_key(|s| (s.p, s.q));
             cancel(&mut self.segs);
+            if exact {
+                let segs = &self.segs;
+                self.grid.build(segs.len(), |i| bounds(&segs[i]));
+                return true;
+            }
         }
         false
     }
 
-    fn snap(&mut self) {
+    // Hot pixels: every split point, and for a segment with a rounded split every vertex near it.
+    // Segments that keep their place are only snapped to the split points.
+    fn snap<T: Wide>(&mut self) {
         let Work {
             segs,
             splits,
+            moved,
+            grid,
             hot,
             hot_grid,
             ..
         } = self;
         hot.clear();
         hot.extend(splits.iter().map(|s| s.1));
-        hot.extend(segs.iter().flat_map(|s| [s.p, s.q]));
         hot.sort_unstable();
         hot.dedup();
-        hot_grid.build(hot.len(), |i| (hot[i], hot[i]));
+        hot_grid.build_on(grid, hot.len(), |i| (hot[i], hot[i]));
         splits.clear();
         for (i, s) in segs.iter().enumerate() {
-            for c in hot_grid.cover(bounds(s)) {
+            let mut test = |h: GridXY| {
+                if h != s.p && h != s.q && passes::<T>(s, h) {
+                    splits.push((i as u32, h));
+                }
+            };
+            for c in grid.cover(bounds(s)) {
                 for &k in hot_grid.items(c) {
-                    let h = hot[k as usize];
-                    if h != s.p && h != s.q && passes(s, h) {
-                        splits.push((i as u32, h));
+                    test(hot[k as usize]);
+                }
+                if moved[i] {
+                    for &e in grid.items(c) {
+                        let t = &segs[e as usize];
+                        test(t.p);
+                        test(t.q);
                     }
                 }
             }
         }
     }
 
-    fn resplit(&mut self) -> bool {
+    fn resplit<T: Wide>(&mut self) -> bool {
         let segs = &self.segs;
         self.splits.sort_unstable_by(|a, b| {
             let s = &segs[a.0 as usize];
             a.0.cmp(&b.0)
-                .then_with(|| along(s, a.1).cmp(&along(s, b.1)))
+                .then_with(|| along::<T>(s, a.1).cmp(&along::<T>(s, b.1)))
                 .then(a.1.cmp(&b.1))
         });
+        // Uncut segments keep their sorted order; the pieces of cut ones follow, sorted.
         self.next.clear();
-        let mut changed = false;
+        self.frags.clear();
         let mut k = 0;
         for (i, s) in segs.iter().enumerate() {
+            let at = self.frags.len();
             let mut a = s.p;
-            let mut cut = false;
             while let Some(&(_, r)) = self.splits.get(k).filter(|x| x.0 as usize == i) {
                 k += 1;
                 if r != a && r != s.q {
-                    self.next.push(seg(a, r, s.w));
+                    self.frags.push(seg(a, r, s.w));
                     a = r;
-                    cut = true;
                 }
             }
-            self.next.push(Seg {
-                dirty: cut,
-                ..seg(a, s.q, s.w)
-            });
-            changed |= cut;
+            if self.frags.len() > at {
+                self.frags.push(seg(a, s.q, s.w));
+            } else {
+                self.next.push(Seg { dirty: false, ..*s });
+            }
         }
+        let changed = !self.frags.is_empty();
+        self.frags.sort_unstable_by_key(|s| (s.p, s.q));
+        self.next.extend_from_slice(&self.frags);
         std::mem::swap(&mut self.segs, &mut self.next);
         changed
     }
 
-    fn graph(&mut self) {
-        self.pts.clear();
-        self.pts.extend(self.segs.iter().flat_map(|s| [s.p, s.q]));
-        self.pts.sort_unstable();
-        self.pts.dedup();
-        let pts = &self.pts;
-        let id = |p: GridXY| pts.binary_search(&p).unwrap_or_default() as u32;
-        self.ends.clear();
-        self.ends
-            .extend(self.segs.iter().map(|s| [id(s.p), id(s.q)]));
-        let ends = &self.ends;
-        self.adj.clear();
-        self.adj.extend(0..2 * ends.len() as u32);
-        self.adj.sort_unstable_by(|&a, &b| {
-            from(ends, a)
-                .cmp(&from(ends, b))
-                .then_with(|| angle(dir(pts, ends, a), dir(pts, ends, b)))
-        });
-        self.adj_start.clear();
-        self.adj_start.resize(pts.len() + 1, 0);
-        for &h in &self.adj {
-            self.adj_start[from(ends, h) as usize + 1] += 1;
+    // Vertices in point order, and each one's half-edges by angle; half-edge 2e leaves segment e's p.
+    fn graph<T: Wide>(&mut self) {
+        let Work {
+            segs,
+            half,
+            pts,
+            ends,
+            adj,
+            adj_start,
+            slot,
+            ..
+        } = self;
+        half.clear();
+        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.p, 2 * e)));
+        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.q, 2 * e + 1)));
+        half.sort();
+        pts.clear();
+        adj.clear();
+        adj_start.clear();
+        ends.clear();
+        ends.resize(segs.len(), [0; 2]);
+        for &(p, h) in half.iter() {
+            if pts.last() != Some(&p) {
+                adj_start.push(adj.len() as u32);
+                pts.push(p);
+            }
+            ends[h as usize / 2][h as usize % 2] = pts.len() as u32 - 1;
+            adj.push(h);
         }
-        for v in 1..self.adj_start.len() {
-            self.adj_start[v] += self.adj_start[v - 1];
+        adj_start.push(adj.len() as u32);
+        let dir = |h: u32| {
+            let s = &segs[h as usize / 2];
+            if h.is_multiple_of(2) {
+                sub::<T>(s.q, s.p)
+            } else {
+                sub::<T>(s.p, s.q)
+            }
+        };
+        for w in adj_start.windows(2) {
+            let run = &mut adj[w[0] as usize..w[1] as usize];
+            if run.len() > 1 {
+                run.sort_unstable_by(|&a, &b| angle::<T>(dir(a), dir(b)));
+            }
         }
-        self.slot.clear();
-        self.slot.resize(self.adj.len(), 0);
-        for (k, &h) in self.adj.iter().enumerate() {
-            self.slot[h as usize] = k as u32;
+        slot.clear();
+        slot.resize(adj.len(), 0);
+        for (k, &h) in (0u32..).zip(adj.iter()) {
+            slot[h as usize] = k;
         }
     }
 
@@ -250,7 +323,7 @@ impl Work {
         if h.is_multiple_of(2) { w } else { -w }
     }
 
-    fn windings(&mut self) -> bool {
+    fn windings<T: Wide>(&mut self) -> bool {
         let nv = self.pts.len();
         self.left.clear();
         self.left.resize(self.segs.len(), UNSET);
@@ -264,7 +337,7 @@ impl Work {
                 continue;
             }
             self.seen[v] = true;
-            self.first[v] = self.west(v);
+            self.first[v] = self.west::<T>(v);
             self.queue.push(v as u32);
             while let Some(u) = self.queue.pop() {
                 let u = u as usize;
@@ -294,13 +367,13 @@ impl Work {
         true
     }
 
-    fn west(&self, v: usize) -> i32 {
+    fn west<T: Wide>(&self, v: usize) -> i32 {
         let mut w = 0;
-        self.below(self.pts[v], |e| w += self.segs[e].w);
+        self.below::<T>(self.pts[v], |e| w += self.segs[e].w);
         w
     }
 
-    fn below(&self, p: GridXY, mut f: impl FnMut(usize)) {
+    fn below<T: Wide>(&self, p: GridXY, mut f: impl FnMut(usize)) {
         let g = &self.grid;
         if self.segs.is_empty() || p.x <= g.lo.x {
             return;
@@ -312,7 +385,7 @@ impl Work {
                 if s.p.x < p.x
                     && p.x <= s.q.x
                     && g.axis(s.p.y.min(s.q.y), g.lo.y) == row
-                    && (orient(s.p, s.q, p) > 0 || (s.q == p && s.p.y < p.y))
+                    && (orient::<T>(s.p, s.q, p) > T::default() || (s.q == p && s.p.y < p.y))
                 {
                     f(e as usize);
                 }
@@ -333,7 +406,7 @@ impl Work {
         r
     }
 
-    fn trace(&mut self) -> bool {
+    fn trace<T: Wide>(&mut self) -> bool {
         let ne = self.segs.len();
         self.fill.clear();
         self.fill.extend((0..ne).map(|e| {
@@ -383,7 +456,7 @@ impl Work {
                 }
                 h = n;
             }
-            self.split_walk(walks);
+            self.split_walk::<T>(walks);
             walks += 1;
         }
         self.walk_shell.clear();
@@ -405,7 +478,7 @@ impl Work {
         }
     }
 
-    fn split_walk(&mut self, walk: u32) {
+    fn split_walk<T: Wide>(&mut self, walk: u32) {
         let Work {
             path,
             stack,
@@ -418,7 +491,7 @@ impl Work {
             ..
         } = self;
         let mut close = |vs: &[[u32; 2]], at: &mut [u32]| {
-            if emit(pts, deg, vs, walk, xy, loops) {
+            if emit::<T>(pts, deg, vs, walk, xy, loops) {
                 for &[_, e] in vs {
                     edge_loop[e as usize] = loops.len() as u32 - 1;
                 }
@@ -440,7 +513,7 @@ impl Work {
         close(stack, at);
     }
 
-    fn assemble(&mut self) -> bool {
+    fn assemble<T: Wide>(&mut self) -> bool {
         for (i, l) in self.loops.iter().enumerate() {
             if l.area > 0 {
                 let s = &mut self.walk_shell[l.walk as usize];
@@ -457,7 +530,7 @@ impl Work {
             let shell = if own < NONE - 1 {
                 Some(own)
             } else {
-                self.holder(i)
+                self.holder::<T>(i)
             };
             let Some(shell) = shell else {
                 return false;
@@ -494,14 +567,14 @@ impl Work {
         true
     }
 
-    fn holder(&mut self, hole: usize) -> Option<u32> {
+    fn holder<T: Wide>(&mut self, hole: usize) -> Option<u32> {
         let v = *self.xy[span(&self.loops[hole].xy)].iter().min()?;
         if self.pts.binary_search(&v).is_ok_and(|id| self.deg[id] != 2) {
-            return self.search(hole);
+            return self.search::<T>(hole);
         }
         let mut hits = std::mem::take(&mut self.hits);
         hits.clear();
-        self.below(v, |e| hits.push(self.edge_loop[e]));
+        self.below::<T>(v, |e| hits.push(self.edge_loop[e]));
         hits.retain(|&l| l != NONE);
         hits.sort_unstable();
         let loops = &self.loops;
@@ -514,7 +587,7 @@ impl Work {
         shell
     }
 
-    fn search(&self, hole: usize) -> Option<u32> {
+    fn search<T: Wide>(&self, hole: usize) -> Option<u32> {
         let hole = &self.loops[hole];
         let inner = &self.xy[span(&hole.xy)];
         self.loops
@@ -526,14 +599,14 @@ impl Work {
                     && s.lo.y <= hole.lo.y
                     && s.hi.x >= hole.hi.x
                     && s.hi.y >= hole.hi.y
-                    && contains(&self.xy[span(&s.xy)], inner)
+                    && contains::<T>(&self.xy[span(&s.xy)], inner)
             })
             .min_by_key(|(i, s)| (s.area, *i))
             .map(|(i, _)| i as u32)
     }
 }
 
-fn emit(
+fn emit<T: Wide>(
     pts: &[GridXY],
     deg: &[u8],
     vs: &[[u32; 2]],
@@ -546,7 +619,7 @@ fn emit(
     let at = |i: usize| pts[vs[i % n][0] as usize];
     for i in 0..n {
         let (a, b, c) = (at(i + n - 1), at(i), at(i + 1));
-        if deg[vs[i][0] as usize] > 2 || orient(a, b, c) != 0 {
+        if deg[vs[i][0] as usize] > 2 || orient::<T>(a, b, c) != T::default() {
             xy.push(b);
         }
     }
@@ -555,11 +628,7 @@ fn emit(
         xy.truncate(start);
         return false;
     }
-    let area = ring
-        .iter()
-        .zip(ring.iter().cycle().skip(1))
-        .map(|(a, b)| i128::from(a.x) * i128::from(b.y) - i128::from(b.x) * i128::from(a.y))
-        .sum();
+    let area = area2(ring);
     let lo = ring.iter().fold(ring[0], |m, p| GridXY {
         x: m.x.min(p.x),
         y: m.y.min(p.y),
@@ -578,19 +647,22 @@ fn emit(
     true
 }
 
-fn contains(shell: &[GridXY], ring: &[GridXY]) -> bool {
-    ring.iter().find_map(|&p| locate(shell, p)).unwrap_or(false)
+fn contains<T: Wide>(shell: &[GridXY], ring: &[GridXY]) -> bool {
+    ring.iter()
+        .find_map(|&p| locate::<T>(shell, p))
+        .unwrap_or(false)
 }
 
-fn locate(ring: &[GridXY], p: GridXY) -> Option<bool> {
+fn locate<T: Wide>(ring: &[GridXY], p: GridXY) -> Option<bool> {
+    let zero = T::default();
     let mut inside = false;
     for (i, &a) in ring.iter().enumerate() {
         let b = ring[(i + 1) % ring.len()];
-        let o = orient(a, b, p);
-        if o == 0 && a.min(b) <= p && p <= a.max(b) {
+        let o = orient::<T>(a, b, p);
+        if o == zero && a.min(b) <= p && p <= a.max(b) {
             return None;
         }
-        if (a.y > p.y) != (b.y > p.y) && (o > 0) == (b.y > a.y) {
+        if (a.y > p.y) != (b.y > p.y) && (o > zero) == (b.y > a.y) {
             inside = !inside;
         }
     }
@@ -632,8 +704,8 @@ fn bounds(s: &Seg) -> (GridXY, GridXY) {
     )
 }
 
+// Equal segments, sorted by (p, q), summed; zero weights dropped.
 fn cancel(segs: &mut Vec<Seg>) {
-    segs.sort_unstable_by_key(|s| (s.p, s.q));
     let mut n = 0;
     for i in 0..segs.len() {
         let s = segs[i];
@@ -649,11 +721,13 @@ fn cancel(segs: &mut Vec<Seg>) {
     segs.retain(|s| s.w != 0);
 }
 
-fn split_pair(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, GridXY)>) {
-    let (o1, o2) = (orient(s.p, s.q, t.p), orient(s.p, s.q, t.q));
-    let (o3, o4) = (orient(t.p, t.q, s.p), orient(t.p, t.q, s.q));
+// Pushes the points where `s` and `t` must split; true when a crossing point was rounded.
+fn split_pair<T: Wide>(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, GridXY)>) -> bool {
+    let zero = T::default();
+    let (o1, o2) = (orient::<T>(s.p, s.q, t.p), orient::<T>(s.p, s.q, t.q));
+    let (o3, o4) = (orient::<T>(t.p, t.q, s.p), orient::<T>(t.p, t.q, s.q));
     let within = |a: &Seg, x: GridXY| a.p < x && x < a.q;
-    if o1 == 0 && o2 == 0 {
+    if o1 == zero && o2 == zero {
         for (a, b, k) in [(s, t, i), (t, s, j)] {
             for x in [b.p, b.q] {
                 if within(a, x) {
@@ -661,7 +735,7 @@ fn split_pair(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, GridXY)>) {
                 }
             }
         }
-        return;
+        return false;
     }
     for (a, x, o, k) in [
         (s, t.p, o1, i),
@@ -669,19 +743,22 @@ fn split_pair(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, GridXY)>) {
         (t, s.p, o3, j),
         (t, s.q, o4, j),
     ] {
-        if o == 0 && within(a, x) {
+        if o == zero && within(a, x) {
             out.push((k, x));
         }
     }
-    if o1.signum() * o2.signum() < 0 && o3.signum() * o4.signum() < 0 {
-        let r = crossing(s, t);
-        out.push((i, r));
-        out.push((j, r));
+    let apart = |a: T, b: T| (a < zero && b > zero) || (a > zero && b < zero);
+    if !(apart(o1, o2) && apart(o3, o4)) {
+        return false;
     }
+    let (r, exact) = crossing(s, t);
+    out.push((i, r));
+    out.push((j, r));
+    !exact
 }
 
-fn crossing(s: &Seg, t: &Seg) -> GridXY {
-    let (d, e) = (sub(s.q, s.p), sub(t.q, t.p));
+fn crossing(s: &Seg, t: &Seg) -> (GridXY, bool) {
+    let (d, e) = (sub::<i128>(s.q, s.p), sub::<i128>(t.q, t.p));
     let (mut den, mut num) = (cross(d, e), cross(sub(t.p, s.p), e));
     if den < 0 {
         (den, num) = (-den, -num);
@@ -690,42 +767,41 @@ fn crossing(s: &Seg, t: &Seg) -> GridXY {
         let n = i128::from(o) * den + v * num;
         (2 * n + den).div_euclid(2 * den) as i32
     };
-    GridXY {
+    let r = GridXY {
         x: at(s.p.x, d.0),
         y: at(s.p.y, d.1),
-    }
+    };
+    (r, (d.0 * num) % den == 0 && (d.1 * num) % den == 0)
 }
 
-fn passes(s: &Seg, c: GridXY) -> bool {
-    let dbl = |p: GridXY| (2 * i128::from(p.x), 2 * i128::from(p.y));
+fn passes<T: Wide>(s: &Seg, c: GridXY) -> bool {
+    let (zero, one, two) = (T::default(), T::from(1), T::from(2));
+    let dbl = |p: GridXY| (two * T::from(p.x), two * T::from(p.y));
     let (p, q) = (dbl(s.p), dbl(s.q));
-    let (x0, y0) = (2 * i128::from(c.x) - 1, 2 * i128::from(c.y) - 1);
-    let (x1, y1) = (x0 + 2, y0 + 2);
+    let (x0, y0) = (two * T::from(c.x) - one, two * T::from(c.y) - one);
+    let (x1, y1) = (x0 + two, y0 + two);
     if p.0.max(q.0) < x0 || p.0.min(q.0) > x1 || p.1.max(q.1) < y0 || p.1.min(q.1) > y1 {
         return false;
     }
-    let side = |x: i128, y: i128| cross((q.0 - p.0, q.1 - p.1), (x - p.0, y - p.1)).signum();
+    let side = |x: T, y: T| cross((q.0 - p.0, q.1 - p.1), (x - p.0, y - p.1)).cmp(&zero);
     let o = [side(x0, y0), side(x1, y0), side(x1, y1), side(x0, y1)];
-    (o.contains(&1) && o.contains(&-1)) || o[0] == 0
+    (o.contains(&Ordering::Greater) && o.contains(&Ordering::Less)) || o[0].is_eq()
 }
 
-fn along(s: &Seg, r: GridXY) -> i128 {
-    let (d, v) = (sub(s.q, s.p), sub(r, s.p));
+fn along<T: Wide>(s: &Seg, r: GridXY) -> T {
+    let (d, v) = (sub::<T>(s.q, s.p), sub::<T>(r, s.p));
     d.0 * v.0 + d.1 * v.1
 }
 
-fn sub(a: GridXY, b: GridXY) -> (i128, i128) {
-    (
-        i128::from(a.x) - i128::from(b.x),
-        i128::from(a.y) - i128::from(b.y),
-    )
+fn sub<T: Wide>(a: GridXY, b: GridXY) -> (T, T) {
+    (T::from(a.x) - T::from(b.x), T::from(a.y) - T::from(b.y))
 }
 
-fn cross(a: (i128, i128), b: (i128, i128)) -> i128 {
+fn cross<T: Wide>(a: (T, T), b: (T, T)) -> T {
     a.0 * b.1 - a.1 * b.0
 }
 
-fn orient(a: GridXY, b: GridXY, c: GridXY) -> i128 {
+fn orient<T: Wide>(a: GridXY, b: GridXY, c: GridXY) -> T {
     cross(sub(b, a), sub(c, a))
 }
 
@@ -737,13 +813,10 @@ fn to(ends: &[[u32; 2]], h: u32) -> u32 {
     ends[h as usize / 2][1 - h as usize % 2]
 }
 
-fn dir(pts: &[GridXY], ends: &[[u32; 2]], h: u32) -> (i128, i128) {
-    sub(pts[to(ends, h) as usize], pts[from(ends, h) as usize])
-}
-
-fn angle(a: (i128, i128), b: (i128, i128)) -> Ordering {
-    let half = |d: (i128, i128)| d.0 < 0 || (d.0 == 0 && d.1 < 0);
-    half(a).cmp(&half(b)).then_with(|| 0.cmp(&cross(a, b)))
+fn angle<T: Wide>(a: (T, T), b: (T, T)) -> Ordering {
+    let zero = T::default();
+    let half = |d: (T, T)| d.0 < zero || (d.0 == zero && d.1 < zero);
+    half(a).cmp(&half(b)).then_with(|| zero.cmp(&cross(a, b)))
 }
 
 #[derive(Default)]
@@ -783,6 +856,16 @@ impl Grid {
         self.size = (side + k - 1) / k;
         self.nx = self.axis(hi.x, lo.x) + 1;
         let cells = self.nx * (self.axis(hi.y, lo.y) + 1);
+        self.place(cells, n, bounds);
+    }
+
+    // Items inside `like`'s area, placed in `like`'s cells.
+    fn build_on(&mut self, like: &Grid, n: usize, bounds: impl Fn(usize) -> (GridXY, GridXY)) {
+        (self.lo, self.size, self.nx) = (like.lo, like.size, like.nx);
+        self.place(like.cells(), n, bounds);
+    }
+
+    fn place(&mut self, cells: usize, n: usize, bounds: impl Fn(usize) -> (GridXY, GridXY)) {
         self.start.clear();
         self.start.resize(cells + 1, 0);
         for i in 0..n {
@@ -832,6 +915,7 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::is_valid;
 
     type Polygon<'a> = &'a [&'a [(i32, i32)]];
 
@@ -854,7 +938,7 @@ mod tests {
             groups: std::iter::once(0..1).collect(),
         };
         let (mut out, mut counts) = (Rings::default(), Counts::default());
-        union(&groups, &mut out, &mut counts);
+        union(&groups, &mut UnionScratch::default(), &mut out, &mut counts);
         (out, counts)
     }
 

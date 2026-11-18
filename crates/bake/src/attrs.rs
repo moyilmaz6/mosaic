@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::ops::Range;
 
 use kiln_mlt::{AttrView, OutType};
@@ -12,6 +13,7 @@ use crate::unit::OutFeat;
 #[derive(Default)]
 pub(crate) struct Columns {
     n: usize,
+    count: usize,
     words: usize,
     present: Vec<u64>,
     values: Vec<u64>,
@@ -31,6 +33,7 @@ impl Columns {
         let words = n.div_ceil(64);
         let count = rule.attrs.len();
         self.n = n;
+        self.count = count;
         self.words = words;
         self.present.clear();
         self.present.resize(count * words, 0);
@@ -106,6 +109,14 @@ impl Columns {
         let f = f as usize;
         let on = self.present[a * self.words + f / 64] >> (f % 64) & 1 != 0;
         on.then(|| self.values[a * self.n + f])
+    }
+
+    // Two features' rows of value words, attribute by attribute, a null first.
+    pub fn cmp_rows(&self, a: u32, b: u32) -> Ordering {
+        (0..self.count)
+            .map(|i| self.get(i, a).cmp(&self.get(i, b)))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
     }
 
     // Codes attribute `a`'s strings: features sorted by bytes, equal neighbours one entry.

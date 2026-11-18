@@ -45,7 +45,7 @@ enum Meet {
 // building n segment records, sorting them and sweeping.
 const PAIRS: usize = 48;
 // Coordinates below this magnitude keep every product of the predicate in i64.
-const SMALL: u32 = 1 << 29;
+pub(crate) const SMALL: u32 = 1 << 29;
 
 fn ring_xy(rings: &Rings, r: u32) -> &[GridXY] {
     let range = rings.rings[r as usize].clone();
@@ -171,7 +171,7 @@ fn crossing_free<T: Wide>(segs: &mut [Seg], active: &mut Vec<u32>) -> bool {
 }
 
 // The integer the predicate computes in: i64 for small coordinates, i128 otherwise.
-trait Wide:
+pub(crate) trait Wide:
     Copy + Ord + Default + From<i32> + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self>
 {
 }

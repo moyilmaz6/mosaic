@@ -39,6 +39,8 @@ pub(crate) struct Rule<'s> {
     pub margin: i64,
     pub part_t: KeepZoom,
     pub vertex_t: KeepZoom,
+    // Polygon features with equal output attributes are unioned.
+    pub merge: bool,
     pub sources: Vec<Source<'s>>,
     // Every [[layer.class]] in profile order; the index is the feature's class order.
     pub classes: Vec<ClassOut>,
@@ -389,16 +391,11 @@ impl<'a, 's> LayerShape<'a, 's> {
         Ok(shape)
     }
 
-    // Point and plain polygon layers are baked in this engine step.
+    // Point and polygon layers are baked in this engine step.
     fn supported(&self) -> Result<(), LimitError> {
-        let missing = match self.kind {
-            GeomKind::Line => Some("line layers"),
-            GeomKind::Polygon if self.layer.merge => Some("merged polygon layers"),
-            GeomKind::Point | GeomKind::Polygon => None,
-        };
-        match missing {
-            Some(what) => Err(self.profile_err(format!("{what} are not built yet"))),
-            None => Ok(()),
+        match self.kind {
+            GeomKind::Line => Err(self.profile_err("line layers are not built yet".to_owned())),
+            GeomKind::Point | GeomKind::Polygon => Ok(()),
         }
     }
 
@@ -594,6 +591,7 @@ impl<'a, 's> LayerShape<'a, 's> {
             margin,
             part_t,
             vertex_t,
+            merge: self.layer.merge && self.kind == GeomKind::Polygon,
             sources,
             classes,
             attrs: self.attrs.iter().map(OutAttr::copy).collect(),
