@@ -673,3 +673,17 @@ Plain world-grid coordinates (8 B a vertex, about 9 B with the keep byte) are in
 | The 180° line (east edge its own position, 2.1) | I2 (world copies in read regions; Paris `earth` from country areas reaching the line), I8 (data) |
 | Small same-class polygons vanish at low zoom (accepted behaviour) | I4, I6 (visual) |
 | MLT corners (Present stream, RLE counts, zigzag) | I3 (C4) |
+
+---
+
+## 9. Cost rules (what a stage may spend)
+
+The contracts above fix what each stage produces. These rules fix what it may cost. A change that breaks one is a design fault, not a tuning matter.
+
+- **One decode.** Each input byte is decoded once.
+- **One write.** Each record is written to disk at most once before the store. Work files are bounded by the size of the store and are gone when ingest ends.
+- **One sort.** A record is sorted at most once, and only where order is needed.
+- **All cores.** Every pass over the data is parallel; only the final join is sequential.
+- **Batches, not items.** No allocation, file call or hash call per feature in a hot loop.
+- **Cached means free.** A cached unit costs a key lookup and a copy, with no store read.
+- **Cheap arithmetic first.** Plain integers on the common path; exact wide arithmetic only where a result is in doubt.
