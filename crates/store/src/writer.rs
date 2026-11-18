@@ -9,6 +9,7 @@ use kiln_core::{
 };
 use kiln_settings::Limits;
 use memmap2::MmapMut;
+use rayon::prelude::*;
 
 use crate::attrs::AttrWriter;
 use crate::columns::{ColId, Sink, io_err, open_mut};
@@ -565,7 +566,10 @@ impl StoreWriter {
         let (hashes, tree) = {
             let keep_root = self.levels.as_ref().map(|_| self.root.as_path());
             let store = Store::load(&self.root, &self.dir, keep_root, self.manifest.clone())?;
-            let hashes: Vec<u128> = (0..store.index.len()).map(|i| store.cell_hash(i)).collect();
+            let hashes: Vec<u128> = (0..store.index.len())
+                .into_par_iter()
+                .map(|i| store.cell_hash(i))
+                .collect();
             let tree = store.build_tree(&hashes);
             (hashes, tree)
         };

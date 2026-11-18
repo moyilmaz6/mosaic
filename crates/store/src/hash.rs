@@ -4,21 +4,51 @@ use kiln_core::{BASE_LEVEL, ClassCode, DatasetId, GeomKind};
 use crate::reader::DsTables;
 use crate::{Store, Value};
 
-fn put_u64(h: &mut Hasher, v: u64) {
+const FLUSH: usize = 1 << 16;
+
+// Buffers small updates so blake3 sees long contiguous inputs; the hashed bytes are unchanged.
+struct Feed {
+    hasher: Hasher,
+    buf: Vec<u8>,
+}
+
+impl Feed {
+    fn new() -> Self {
+        Self {
+            hasher: Hasher::new(),
+            buf: Vec::with_capacity(2 * FLUSH),
+        }
+    }
+
+    fn update(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+        if self.buf.len() >= FLUSH {
+            self.hasher.update(&self.buf);
+            self.buf.clear();
+        }
+    }
+
+    fn finish(mut self) -> u128 {
+        self.hasher.update(&self.buf);
+        truncate(&self.hasher)
+    }
+}
+
+fn put_u64(h: &mut Feed, v: u64) {
     h.update(&v.to_le_bytes());
 }
 
-fn put_str(h: &mut Hasher, s: &str) {
+fn put_str(h: &mut Feed, s: &str) {
     put_u64(h, s.len() as u64);
     h.update(s.as_bytes());
 }
 
-fn put_opt_str(h: &mut Hasher, s: Option<&str>) {
+fn put_opt_str(h: &mut Feed, s: Option<&str>) {
     h.update(&[u8::from(s.is_some())]);
     put_str(h, s.unwrap_or(""));
 }
 
-fn put_value(h: &mut Hasher, v: Option<Value<'_>>) {
+fn put_value(h: &mut Feed, v: Option<Value<'_>>) {
     match v {
         None => {
             h.update(&[0]);
@@ -60,13 +90,13 @@ fn truncate(h: &Hasher) -> u128 {
 }
 
 impl Store {
-    fn hash_class(&self, h: &mut Hasher, ds: DatasetId, class: u16) {
+    fn hash_class(&self, h: &mut Feed, ds: DatasetId, class: u16) {
         let key = self.manifest().class_key(ds, ClassCode(class));
         put_opt_str(h, key.and_then(|k| k.subtype.as_deref()));
         put_opt_str(h, key.and_then(|k| k.class.as_deref()));
     }
 
-    fn hash_feature(&self, h: &mut Hasher, ds: DatasetId, t: &DsTables, feature: usize) {
+    fn hash_feature(&self, h: &mut Feed, ds: DatasetId, t: &DsTables, feature: usize) {
         let r = &t.rows;
         self.hash_class(h, ds, r.class.as_slice()[feature]);
         put_u64(h, r.tiebreak.as_slice()[feature]);
@@ -93,7 +123,7 @@ impl Store {
     // Hashes the referenced feature (once per run of equal references) and the referenced part row.
     fn hash_reference(
         &self,
-        h: &mut Hasher,
+        h: &mut Feed,
         ds: DatasetId,
         t: &DsTables,
         feature: u64,
@@ -118,7 +148,7 @@ impl Store {
         let ds = self.by_code[usize::from(ix.dataset.as_slice()[i])];
         let t = &self.ds[&ds];
         let c = &t.cells;
-        let mut h = Hasher::new();
+        let mut h = Feed::new();
         let mut last = None;
 
         let (p0, pn) = (
@@ -168,7 +198,7 @@ impl Store {
                 &mut last,
             );
         }
-        truncate(&h)
+        h.finish()
     }
 
     // Merkle hashes by level: (hilbert, hash) of every node holding a cell or a descendant's cell.
@@ -199,7 +229,7 @@ impl Store {
                 };
                 let mut h = Hasher::new();
                 h.update(&[z as u8]);
-                put_u64(&mut h, key);
+                h.update(&key.to_le_bytes());
                 while let Some(&(_, rl, ds, hash)) = cells.next_if(|c| c.0 == key) {
                     h.update(&[1, rl, ds]);
                     h.update(&hash.to_le_bytes());

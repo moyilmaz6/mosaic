@@ -1086,6 +1086,7 @@ dependencies = [
  "kiln_core",
  "kiln_settings",
  "memmap2",
+ "rayon",
  "serde",
  "thiserror",
  "toml",
