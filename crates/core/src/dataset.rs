@@ -159,17 +159,34 @@ impl From<DatasetId> for String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GersId(pub u128);
 
+impl GersId {
+    // 32 hex digits; dashes are ignored.
+    #[inline]
+    pub fn parse(s: &[u8]) -> Option<GersId> {
+        let (mut v, mut digits) = (0u128, 0u32);
+        for &b in s {
+            let d = match b {
+                b'0'..=b'9' => b - b'0',
+                b'a'..=b'f' => b - b'a' + 10,
+                b'A'..=b'F' => b - b'A' + 10,
+                b'-' => continue,
+                _ => return None,
+            };
+            digits += 1;
+            if digits > 32 {
+                return None;
+            }
+            v = v << 4 | u128::from(d);
+        }
+        (digits == 32).then_some(GersId(v))
+    }
+}
+
 impl FromStr for GersId {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<GersId, ParseError> {
-        let digits: String = s.chars().filter(|c| *c != '-').collect();
-        if digits.len() != 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(ParseError::GersId(s.to_owned()));
-        }
-        u128::from_str_radix(&digits, 16)
-            .map(GersId)
-            .map_err(|_| ParseError::GersId(s.to_owned()))
+        GersId::parse(s.as_bytes()).ok_or_else(|| ParseError::GersId(s.to_owned()))
     }
 }
 

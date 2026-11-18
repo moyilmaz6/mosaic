@@ -1,12 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand};
 use kiln_bake::BakeOptions;
 use kiln_core::report::Run;
 use kiln_core::{Bbox, Resources, ZoomRange};
-use kiln_ingest::{IngestOptions, Pass, Source};
+use kiln_ingest::{IngestOptions, Source};
 use kiln_store::CutOptions;
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
@@ -56,9 +55,6 @@ struct IngestArgs {
     /// Ingest settings TOML; the embedded default when omitted
     #[arg(long)]
     settings: Option<PathBuf>,
-    /// Start at this pass, reusing the work files of the earlier ones
-    #[arg(long, value_parser = pass_parser())]
-    from_pass: Option<Pass>,
     #[command(flatten)]
     resources: ResourceArgs,
 }
@@ -124,11 +120,6 @@ impl From<ResourceArgs> for Resources {
     }
 }
 
-fn pass_parser() -> impl TypedValueParser<Value = Pass> {
-    PossibleValuesParser::new(Pass::ALL.map(Pass::name))
-        .map(|s| s.parse::<Pass>().expect("a listed pass name parses"))
-}
-
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Ingest(a) => {
@@ -137,7 +128,6 @@ fn main() -> anyhow::Result<()> {
                 store: a.store,
                 bbox: a.bbox,
                 settings: a.settings,
-                from_pass: a.from_pass,
                 resources: a.resources.into(),
             };
             with_report(&opts.store, |run| Ok(kiln_ingest::run(&opts, run)?))

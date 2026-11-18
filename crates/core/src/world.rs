@@ -2,6 +2,10 @@ use std::f64::consts::PI;
 
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;
+pub const GRID_STEPS: u32 = 1 << (32 - GRID_SHIFT);
+
+// World position in grid steps: x in 0..=2^28 (the east edge), y in 0..2^28.
+pub type Pos = [u32; 2];
 
 // 2^32 units across the world, y down; every stored position is a grid point. x runs 0..=2^32:
 // lon -180 is 0 and lon +180 is 2^32, the east edge, which belongs to the last column.
@@ -9,6 +13,16 @@ pub const GRID_SHIFT: u32 = 4;
 pub struct WorldXY {
     pub x: u64,
     pub y: u32,
+}
+
+impl From<Pos> for WorldXY {
+    #[inline]
+    fn from([x, y]: Pos) -> WorldXY {
+        WorldXY {
+            x: u64::from(x) << GRID_SHIFT,
+            y: y << GRID_SHIFT,
+        }
+    }
 }
 
 impl WorldXY {
@@ -34,22 +48,32 @@ const MAX_LAT: f64 = 85.051_128_779_806_59;
 
 // Web Mercator, latitude clamped, then `grid_point`.
 pub fn project(lon: f64, lat: f64) -> WorldXY {
+    project_pos(lon, lat).into()
+}
+
+// `project` in grid steps.
+#[inline]
+pub fn project_pos(lon: f64, lat: f64) -> Pos {
     const WORLD: f64 = 4_294_967_296.0;
     let lat = lat.clamp(-MAX_LAT, MAX_LAT).to_radians();
     let x = (lon + 180.0) / 360.0 * WORLD;
     let y = (1.0 - lat.tan().asinh() / PI) / 2.0 * WORLD;
-    grid_point(x, y)
+    grid_steps(x, y)
 }
 
 // The one rounding to the grid: nearest grid point per axis, ties to even; x clamped to 0..=2^32, y to 0..=2^32 - 16.
 pub fn grid_point(x: f64, y: f64) -> WorldXY {
-    const STEPS: i64 = 1 << (32 - GRID_SHIFT);
+    grid_steps(x, y).into()
+}
+
+#[inline]
+fn grid_steps(x: f64, y: f64) -> Pos {
     let step = f64::from(1u32 << GRID_SHIFT);
     let steps = |v: f64| (v / step).round_ties_even() as i64;
-    WorldXY {
-        x: (steps(x).clamp(0, STEPS) << GRID_SHIFT) as u64,
-        y: (steps(y).clamp(0, STEPS - 1) << GRID_SHIFT) as u32,
-    }
+    [
+        steps(x).clamp(0, i64::from(GRID_STEPS)) as u32,
+        steps(y).clamp(0, i64::from(GRID_STEPS) - 1) as u32,
+    ]
 }
 
 pub fn unproject(p: WorldXY) -> (f64, f64) {

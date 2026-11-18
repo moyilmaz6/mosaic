@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["crates/check"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +26,8 @@ kiln_bake = { path = "crates/bake" }
 
 parquet = { version = "60.1.0", default-features = false, features = ["arrow", "zstd", "snap"] }
 arrow-array = "60.1.0"
+arrow-buffer = "60.1.0"
+arrow-schema = "60.1.0"
 memmap2 = "0.9.12"
 bytemuck = "1.25.2"
 rayon = "1.12.0"
@@ -41,3 +44,8 @@ ureq = "3.5.2"
 notify = "8.2.2"
 i_overlay = "9.2.0"
 mlt-core = "0.22.2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

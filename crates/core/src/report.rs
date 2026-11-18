@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::{Counter, Counts};
+
 // Returned by pure work, merged by the caller with `Run::add_counters`.
 pub type Counters = BTreeMap<&'static str, u64>;
 
@@ -20,6 +22,7 @@ struct State {
     counters: BTreeMap<String, u64>,
     disk: BTreeMap<String, u64>,
     layers: Vec<LayerReport>,
+    notes: Vec<String>,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -36,6 +39,7 @@ impl Run {
             counters: BTreeMap::new(),
             disk: BTreeMap::new(),
             layers: Vec::new(),
+            notes: Vec::new(),
         };
         Run {
             state: Arc::new(Mutex::new(state)),
@@ -63,6 +67,17 @@ impl Run {
         }
     }
 
+    pub fn add_counts(&self, counts: &Counts) {
+        let mut state = lock(&self.state);
+        for c in Counter::ALL.into_iter().filter(|&c| counts[c] > 0) {
+            *state.counters.entry(c.name().to_owned()).or_default() += counts[c];
+        }
+    }
+
+    pub fn add_note(&self, note: String) {
+        lock(&self.state).notes.push(note);
+    }
+
     pub fn add_disk(&self, path: &Path, bytes: u64) {
         lock(&self.state)
             .disk
@@ -83,6 +98,7 @@ impl Run {
             counters: state.counters.clone(),
             disk: state.disk.clone(),
             layers: state.layers.clone(),
+            notes: state.notes.clone(),
         };
         drop(state);
         std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
@@ -131,6 +147,8 @@ pub struct RunReport {
     pub counters: BTreeMap<String, u64>,
     pub disk: BTreeMap<String, u64>,
     pub layers: Vec<LayerReport>,
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

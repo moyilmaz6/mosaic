@@ -15,6 +15,7 @@ impl Node {
     }
 
     // The node of level z that holds p: half-open, except that the east edge belongs to the last column.
+    #[inline]
     pub fn at(z: u8, p: WorldXY) -> Node {
         let shift = 32 - u32::from(z);
         Node {

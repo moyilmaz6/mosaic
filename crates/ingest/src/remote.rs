@@ -68,16 +68,13 @@ pub(crate) fn list_files(
     for (extent, href) in boxes.iter().skip(own).zip(items) {
         let extent = parse_bbox(extent).ok_or_else(|| bad("bad file extent"))?;
         if bbox.is_none_or(|b| overlaps(&b, &extent)) {
-            wanted.push((extent, href));
+            wanted.push(href);
         }
     }
-    wanted
-        .par_iter()
-        .map(|&(extent, href)| item_file(ty, extent, href))
-        .collect()
+    wanted.par_iter().map(|&href| item_file(ty, href)).collect()
 }
 
-fn item_file(ty: OvertureType, extent: Bbox, href: &str) -> Result<SourceFile> {
+fn item_file(ty: OvertureType, href: &str) -> Result<SourceFile> {
     let bad = |what: &str| IngestError::Source(format!("{href}: {what}"));
     let item = json(href)?.ok_or_else(|| bad("not found"))?;
     let asset = item.pointer("/assets/aws").ok_or_else(|| bad("no asset"))?;
@@ -93,8 +90,6 @@ fn item_file(ty: OvertureType, extent: Bbox, href: &str) -> Result<SourceFile> {
         ty,
         location: Location::Remote(data.to_owned()),
         bytes,
-        etag: None,
-        bbox: Some(extent),
     })
 }
 

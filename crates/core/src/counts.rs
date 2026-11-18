@@ -1,0 +1,70 @@
+use std::ops::{AddAssign, Index, IndexMut};
+
+macro_rules! counters {
+    ($($variant:ident => $name:literal,)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Counter {
+            $($variant,)*
+        }
+
+        impl Counter {
+            pub const ALL: [Counter; [$($name),*].len()] = [$(Counter::$variant),*];
+
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Counter::$variant => $name,)*
+                }
+            }
+        }
+    };
+}
+
+counters! {
+    FeaturesRead => "features.read",
+    FeaturesMapped => "features.mapped",
+    PartsMapped => "parts.mapped",
+    PolygonsMapped => "polygons.mapped",
+    AreaExact => "area.exact",
+    PiecesMapped => "pieces.mapped",
+    PiecesCut => "pieces.cut",
+    StaircaseEntries => "staircase.entries",
+    InteriorNodes => "interior.nodes",
+    VerticesRead => "vertices.read",
+    VerticesStored => "vertices.stored",
+    VerticesNeverKept => "vertices.never_kept",
+    VerticesMapped => "vertices.mapped",
+    ChunkBytes => "chunk.bytes",
+    DroppedBadId => "dropped.bad_id",
+    DroppedBadGeometry => "dropped.bad_geometry",
+    DroppedDatasetDisabled => "dropped.dataset_disabled",
+    DroppedOutsideExtent => "dropped.outside_extent",
+    DroppedDegenerate => "dropped.degenerate",
+}
+
+// One u64 per `Counter`, added per block; `Run::add_counts` reports them by name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts(pub [u64; Counter::ALL.len()]);
+
+impl Index<Counter> for Counts {
+    type Output = u64;
+
+    #[inline]
+    fn index(&self, c: Counter) -> &u64 {
+        &self.0[c as usize]
+    }
+}
+
+impl IndexMut<Counter> for Counts {
+    #[inline]
+    fn index_mut(&mut self, c: Counter) -> &mut u64 {
+        &mut self.0[c as usize]
+    }
+}
+
+impl AddAssign<&Counts> for Counts {
+    fn add_assign(&mut self, other: &Counts) {
+        for (a, b) in self.0.iter_mut().zip(other.0) {
+            *a += b;
+        }
+    }
+}

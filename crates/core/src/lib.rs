@@ -1,3 +1,4 @@
+mod counts;
 mod dataset;
 mod extent;
 mod hash;
@@ -8,6 +9,7 @@ mod resources;
 mod rusage;
 mod world;
 
+pub use counts::{Counter, Counts};
 pub use dataset::{
     ClassCode, ClassKey, DatasetId, FeatureRef, GeomKind, GersId, OvertureType, ParseError,
 };
@@ -17,6 +19,6 @@ pub use keep::KeepZoom;
 pub use node::{BASE_LEVEL, ItemId, Node};
 pub use resources::Resources;
 pub use world::{
-    Frame, GRID_SHIFT, GridRect, GridXY, WorldRect, WorldXY, grid_point, project, unproject,
-    world_per_px,
+    Frame, GRID_SHIFT, GRID_STEPS, GridRect, GridXY, Pos, WorldRect, WorldXY, grid_point, project,
+    project_pos, unproject, world_per_px,
 };

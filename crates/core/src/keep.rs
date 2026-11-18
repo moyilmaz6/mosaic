@@ -1,5 +1,8 @@
 // Zoom in 1/16 steps, signed: a part can be present from below zoom 0.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, bytemuck::Pod, bytemuck::Zeroable,
+)]
+#[repr(transparent)]
 pub struct KeepZoom(pub i16);
 
 impl KeepZoom {
@@ -9,6 +12,7 @@ impl KeepZoom {
     pub const MAX: KeepZoom = KeepZoom(32 * 16 - 1);
 
     // Ceil to the 1/16 grid, clamped to MIN..=MAX.
+    #[inline]
     pub fn from_zoom(z: f64) -> KeepZoom {
         let steps = (z * 16.0)
             .ceil()
@@ -41,6 +45,7 @@ impl KeepZoom {
     }
 
     // The presence rule: present at threshold t when self <= t.
+    #[inline]
     pub fn present(self, t: KeepZoom) -> bool {
         self <= t
     }
