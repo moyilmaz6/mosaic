@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kiln tile debug viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@6.19.0/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/dist/pmtiles.js"></script>
+<style>
+  html, body, #map { margin: 0; height: 100%; font: 12px/1.35 system-ui, sans-serif; }
+  #ctl, #info { position: absolute; z-index: 2; background: rgba(255,255,255,.93); border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.4); padding: 8px 10px; }
+  #ctl { top: 8px; left: 8px; max-height: calc(100% - 32px); overflow: auto; }
+  #info { top: 8px; right: 8px; width: 300px; max-height: calc(100% - 32px); overflow: auto; display: none; }
+  #ctl label { display: block; white-space: nowrap; }
+  #ctl .sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border: 1px solid #0006; vertical-align: -1px; }
+  #ctl .row { margin-bottom: 6px; }
+  #zoom { font-weight: 600; font-size: 14px; }
+  #info h4 { margin: 6px 0 2px; }
+  #info table { border-collapse: collapse; width: 100%; }
+  #info td { border-top: 1px solid #ddd; padding: 1px 3px; vertical-align: top; word-break: break-word; }
+  #info td:first-child { color: #555; width: 35%; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="ctl">
+  <div class="row">
+    <label><input type="radio" name="a" value="paris"> Paris</label>
+    <label><input type="radio" name="a" value="turkey"> Turkey</label>
+  </div>
+  <div class="row">zoom <span id="zoom">-</span> &nbsp; <label style="display:inline"><input type="checkbox" id="tb"> tile boundaries</label></div>
+  <div id="layers"></div>
+</div>
+<div id="info"></div>
+<script type="module">
+import * as maplibregl from "https://cdn.jsdelivr.net/npm/maplibre-gl@6.19.0/dist/maplibre-gl.mjs";
+
+const protocol = new pmtiles.Protocol();
+maplibregl.addProtocol("pmtiles", protocol.tile);
+
+const ARCHIVES = {
+  paris:  { file: "tiles/paris.pmtiles",  center: [2.35, 48.86],  zoom: 11 },
+  turkey: { file: "tiles/turkey.pmtiles", center: [32.85, 39.93], zoom: 6 },
+};
+const arch = new URLSearchParams(location.search).get("a") === "turkey" ? "turkey" : "paris";
+for (const r of document.querySelectorAll('input[name=a]')) {
+  r.checked = r.value === arch;
+  r.onchange = () => { location.search = "?a=" + r.value; };
+}
+
+// [id, kind, colour, min data zoom, max data zoom]
+const LAYERS = [
+  ["earth",           "fill",   "#f2e8c9", 0, 7],
+  ["landcover",       "fill",   "#9fd39a", 7, 15],
+  ["landuse",         "fill",   "#c9b6e4", 8, 15],
+  ["water",           "fill",   "#6aaee8", 4, 15],
+  ["buildings",       "fill",   "#f0a35e", 14, 15],
+  ["borders",         "line",   "#d6249f", 0, 15],
+  ["waterways",       "line",   "#0b5fd6", 8, 15],
+  ["transit",         "line",   "#7a3cc2", 8, 15],
+  ["roads",           "line",   "#d62828", 4, 15],
+  ["place_labels",    "point",  "#111111", 2, 15],
+  ["civic_landmarks", "point",  "#0a8f3c", 12, 15],
+  ["transit_stations","point",  "#e6a700", 12, 15],
+];
+const LABELLED = new Set(["place_labels", "civic_landmarks", "transit_stations"]);
+const WIDTH = { borders: 1.5, waterways: 1.2, transit: 1.2, roads: 1.6 };
+const darker = (hex) => "#" + hex.slice(1).match(/../g).map(c => Math.round(parseInt(c, 16) * 0.55).toString(16).padStart(2, "0")).join("");
+
+const layers = [{ id: "bg", type: "background", paint: { "background-color": "#ffffff" } }];
+const ids = [];
+for (const [id, kind, color, lo, hi] of LAYERS) {
+  const range = { minzoom: lo, ...(hi < 15 ? { maxzoom: hi + 1 } : {}) };
+  const base = { source: "k", "source-layer": id, ...range };
+  if (kind === "fill") {
+    layers.push({ ...base, id, type: "fill", paint: { "fill-color": color, "fill-opacity": 0.65, "fill-antialias": false } });
+    layers.push({ ...base, id: id + ":outline", type: "line", paint: { "line-color": darker(color), "line-width": 0.6 } });
+  } else if (kind === "line") {
+    const w = WIDTH[id];
+    layers.push({ ...base, id, type: "line", layout: { "line-cap": "butt", "line-join": "round" },
+      paint: { "line-color": color, "line-width": ["interpolate", ["linear"], ["zoom"], 0, w * 0.5, 8, w, 14, w * 2, 18, w * 6] } });
+  } else {
+    layers.push({ ...base, id, type: "circle", paint: { "circle-color": color, "circle-radius": 3, "circle-stroke-color": "#fff", "circle-stroke-width": 1 } });
+    if (LABELLED.has(id)) {
+      layers.push({ ...base, id: id + ":label", type: "symbol",
+        layout: { "text-field": ["coalesce", ["get", "name"], ""], "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"], "text-size": 11, "text-offset": [0, 0.8], "text-anchor": "top", "text-optional": true },
+        paint: { "text-color": darker(color), "text-halo-color": "#fff", "text-halo-width": 1.2 } });
+    }
+  }
+  ids.push(id);
+}
+
+const a = ARCHIVES[arch];
+const map = new maplibregl.Map({
+  container: "map",
+  center: a.center,
+  zoom: a.zoom,
+  maxZoom: 18,
+  hash: false,
+  style: {
+    version: 8,
+    glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+    sources: { k: { type: "vector", url: "pmtiles://" + new URL(a.file, location.href).href, encoding: "mlt", minzoom: 0, maxzoom: 15 } },
+    layers,
+  },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "bottom-right");
+window.map = map;
+
+const zoomEl = document.getElementById("zoom");
+const showZoom = () => { zoomEl.textContent = map.getZoom().toFixed(2); };
+map.on("move", showZoom); showZoom();
+
+document.getElementById("tb").onchange = (e) => { map.showTileBoundaries = e.target.checked; };
+
+const box = document.getElementById("layers");
+for (const [id, , color] of LAYERS) {
+  const l = document.createElement("label");
+  l.innerHTML = `<input type="checkbox" checked><span class="sw" style="background:${color}"></span>${id}`;
+  l.firstChild.onchange = (e) => {
+    const v = e.target.checked ? "visible" : "none";
+    for (const m of [id, id + ":outline", id + ":label"]) if (map.getLayer(m)) map.setLayoutProperty(m, "visibility", v);
+  };
+  box.append(l);
+}
+
+const info = document.getElementById("info");
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+map.on("click", (e) => {
+  const r = 4;
+  const feats = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ids });
+  const seen = new Set();
+  let html = "";
+  for (const f of feats) {
+    const key = f.layer.id + JSON.stringify(f.properties) + f.geometry.type;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const rows = Object.entries(f.properties).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    html += `<h4>${esc(f.layer.id)} <small>${esc(f.geometry.type)}${Number.isFinite(f.id) || typeof f.id === "string" ? " #" + esc(f.id) : ""}</small></h4><table>${rows || "<tr><td colspan=2>(no properties)</td></tr>"}</table>`;
+  }
+  info.style.display = "block";
+  info.innerHTML = html || "no features";
+});
+
+map.on("error", (e) => console.error("map error:", e.error && (e.error.message || e.error), e.tile ? JSON.stringify(e.tile.tileID && e.tile.tileID.canonical) : ""));
+</script>
+</body>
+</html>
