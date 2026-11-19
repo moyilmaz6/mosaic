@@ -1,11 +1,27 @@
 #![allow(unsafe_code)] // the getrusage and sysconf calls
 
-// Process CPU time (user + system) in seconds and peak RSS in bytes, from getrusage(RUSAGE_SELF).
-pub fn usage() -> (f64, u64) {
+// What getrusage(RUSAGE_SELF) says about the whole process so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Usage {
+    pub user_s: f64,
+    pub system_s: f64,
+    pub peak_rss_bytes: u64,
+    pub minor_faults: u64,
+    pub major_faults: u64,
+}
+
+impl Usage {
+    pub fn cpu_s(&self) -> f64 {
+        self.user_s + self.system_s
+    }
+}
+
+// All zero when the call fails.
+pub fn usage() -> Usage {
     let mut ru = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `ru` is a valid out pointer for one rusage, and RUSAGE_SELF is always valid.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, ru.as_mut_ptr()) } != 0 {
-        return (0.0, 0);
+        return Usage::default();
     }
     // SAFETY: getrusage succeeded and filled the struct.
     let ru = unsafe { ru.assume_init() };
@@ -15,10 +31,14 @@ pub fn usage() -> (f64, u64) {
     } else {
         1024
     };
-    (
-        secs(ru.ru_utime) + secs(ru.ru_stime),
-        u64::try_from(ru.ru_maxrss).unwrap_or(0) * unit,
-    )
+    let count = |n: libc::c_long| u64::try_from(n).unwrap_or(0);
+    Usage {
+        user_s: secs(ru.ru_utime),
+        system_s: secs(ru.ru_stime),
+        peak_rss_bytes: count(ru.ru_maxrss) * unit,
+        minor_faults: count(ru.ru_minflt),
+        major_faults: count(ru.ru_majflt),
+    }
 }
 
 // CPU time of the calling thread in seconds.

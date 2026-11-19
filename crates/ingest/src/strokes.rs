@@ -20,7 +20,7 @@ use crate::plan::LineDataset;
 use crate::shared::Shard;
 use crate::tuple::{self, Interner, Table};
 use crate::write::{self, Classes};
-use crate::{Clock, IngestCtx, IngestError, Result};
+use crate::{Clock, IngestCtx, IngestError, Result, Stage};
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 const NONE: u32 = u32::MAX;
@@ -217,7 +217,7 @@ pub(crate) fn run(
     // CPU of one piece of work with no parallel work inside it.
     let timed = |cpu: f64| {
         let s = thread_cpu_s() - cpu;
-        clock.cpu(s);
+        clock.cpu(ds.ds.id, Stage::Strokes, s);
         cpu_ns.fetch_add((s * 1e9) as u64, Ordering::Relaxed);
     };
 
@@ -275,7 +275,15 @@ pub(crate) fn run(
             for (j, (k, e)) in keys.iter().zip(ends.chunks_mut(2)).enumerate() {
                 let lc = &chunks[k.chunk as usize];
                 let class = classes.code(k.chunk as usize, lc.lines[k.index as usize].class);
-                prepare(lc, k.index as usize, &ranged, class, s, &mut block, &mut table);
+                prepare(
+                    lc,
+                    k.index as usize,
+                    &ranged,
+                    class,
+                    s,
+                    &mut block,
+                    &mut table,
+                );
                 let xy = lc.xy(k.index as usize);
                 let l = (b * PREP + j) as u32;
                 for (end, p) in [xy[0], xy[xy.len() - 1]].into_iter().enumerate() {
@@ -388,7 +396,9 @@ pub(crate) fn run(
         .par_iter()
         .map(|(name, range)| {
             let chunks = &chunks[range.clone()];
-            let w = write::write_shard(builder, ds.ds.id, &[], &fields, name, chunks, verify)?;
+            let w = clock.write(ds.ds.id, || {
+                write::write_shard(builder, ds.ds.id, &[], &fields, name, chunks, verify)
+            })?;
             let mut c = w.counts;
             chunks.iter().for_each(|chunk| c += &chunk.counts);
             Ok((name.clone(), (c, w.entry, w.check)))
@@ -409,7 +419,11 @@ pub(crate) fn run(
 
 // Every tuple of the cell's blocks interned by bytes; partition p takes the tuples whose hash starts with p, in
 // block order, so ids do not depend on the thread count.
-fn cell_tuples(blocks: &[PrepBlock], first_block: usize, timed: &(impl Fn(f64) + Sync)) -> CellTuples {
+fn cell_tuples(
+    blocks: &[PrepBlock],
+    first_block: usize,
+    timed: &(impl Fn(f64) + Sync),
+) -> CellTuples {
     let mut base = Vec::with_capacity(blocks.len());
     let mut n = 0u32;
     for b in blocks {

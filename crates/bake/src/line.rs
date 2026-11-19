@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::time::Instant;
 
 use kiln_core::{Counter, Counts, Frame, GridRect, GridXY, Node};
 use kiln_geom::{Chains, Lines, TileGrid, clip_lines, snap_lines};
@@ -7,6 +6,7 @@ use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
 use crate::chain::{PieceRef, join_part};
+use crate::clock::{Clock, Phase};
 use crate::order::layer_order;
 use crate::rule::{LayerOut, Rule, ShardRule};
 use crate::unit::{
@@ -120,7 +120,6 @@ pub(crate) fn unit(
     counts: &mut Counts,
     bytes: &mut Vec<u8>,
 ) -> Unit {
-    let t0 = Instant::now();
     let r = tile.rect();
     let frame = Frame {
         x: r.min_x,
@@ -145,36 +144,38 @@ pub(crate) fn unit(
         };
         for y in cells.y0..=cells.y1 {
             for (wi, wc) in dw.row(y, cells.x0, cells.x1) {
-                scan_cell(&sc, wi, wc, l, counts);
+                scan_cell(&sc, wi, wc, l, &mut s.clock, counts);
             }
         }
-        strokes(&sc, l, counts);
+        if !l.hits.is_empty() {
+            s.clock.to(Phase::Lines);
+            strokes(&sc, l, counts);
+            s.clock.to(Phase::Find);
+        }
     }
-    let t1 = Instant::now();
-    counts[Counter::NsScan] += (t1 - t0).as_nanos() as u64;
-    if l.metas.is_empty() {
+    if s.line.metas.is_empty() {
         return Unit::Empty;
     }
+    s.clock.to(Phase::Attributes);
     project(rule, s, counts);
-    let t2 = Instant::now();
-    counts[Counter::NsAttributes] += (t2 - t1).as_nanos() as u64;
+    s.clock.to(Phase::Lines);
     let grid = TileGrid::new(tile, frame, rule.extent);
     spans(rule, square, &grid, s, counts);
-    let t3 = Instant::now();
-    counts[Counter::NsGeneral] += (t3 - t2).as_nanos() as u64;
     if s.feats.is_empty() {
         return Unit::Empty;
     }
+    s.clock.to(Phase::Attributes);
     s.cols.expand(rule, &s.feats, &s.line.rows);
+    s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
-    let t4 = Instant::now();
-    counts[Counter::NsOrder] += (t4 - t3).as_nanos() as u64;
+    s.clock.to(Phase::Encode);
     let out = &s.line.out;
     let attrs = s.cols.views(rule, layer);
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
         order: &s.order,
+        ids: None,
         geometry: Geometry::Lines(kiln_mlt::Lines {
             features: &out.features,
             lines: &out.lines,
@@ -189,7 +190,6 @@ pub(crate) fn unit(
     counts[Counter::LineSpansOut] += n;
     counts[Counter::VerticesOut] += vertices;
     counts[Counter::LineVerticesOut] += vertices;
-    counts[Counter::NsEncode] += t4.elapsed().as_nanos() as u64;
     Unit::Data
 }
 
@@ -214,6 +214,7 @@ fn scan_cell(
     wi: usize,
     wc: &WinCell<'_>,
     l: &mut LineScratch,
+    clock: &mut Clock,
     counts: &mut Counts,
 ) {
     let rule = sc.rule;
@@ -255,14 +256,18 @@ fn scan_cell(
             counts,
         );
         counts[Counter::LinePiecesHit] += found.len() as u64;
-        for &k in &found {
-            let h = hit(k as usize);
-            let Some(class) = rule.evaluate(shard, h.row) else {
-                continue;
-            };
-            l.seq.clear();
-            l.seq.push(h);
-            stroke(sc, shard, class, l, counts);
+        if !found.is_empty() {
+            clock.to(Phase::Lines);
+            for &k in &found {
+                let h = hit(k as usize);
+                let Some(class) = rule.evaluate(shard, h.row) else {
+                    continue;
+                };
+                l.seq.clear();
+                l.seq.push(h);
+                stroke(sc, shard, class, l, counts);
+            }
+            clock.to(Phase::Find);
         }
         let before = l.hits.len();
         for k in ordinary..end {

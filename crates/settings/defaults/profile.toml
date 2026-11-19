@@ -132,6 +132,7 @@ buffer_px = 4.0                         # ph
 tolerance_px = 0.1                      # ph
 tolerance_px_at = { "15" = 0.0625 }     # ph
 min_size_px = 1.0                       # ph
+feature_ids = true
 
   [[layer.class]]
   out = "building"
@@ -301,6 +302,7 @@ max_zoom = 15
 buffer_px = 64.0                        # ph
 tolerance_px = 0.1                      # ph
 min_size_px = 1.0                       # ph
+feature_ids = true
 sort_by = ["rank"]
 label_grid = { size_px = 64.0, limit = 4, max_zoom = 13 }   # ph
 
@@ -342,6 +344,7 @@ max_zoom = 15
 buffer_px = 64.0                        # ph
 tolerance_px = 0.1                      # ph
 min_size_px = 1.0                       # ph
+feature_ids = true
 label_grid = { size_px = 64.0, limit = 4, max_zoom = 15 }   # ph
 
   [[layer.class]]
@@ -381,6 +384,7 @@ max_zoom = 15
 buffer_px = 64.0                        # ph
 tolerance_px = 0.1                      # ph
 min_size_px = 1.0                       # ph
+feature_ids = true
 label_grid = { size_px = 64.0, limit = 4, max_zoom = 15 }   # ph
 
   [[layer.class]]

@@ -44,7 +44,7 @@ pub(crate) fn map_row_groups(
         .map_init(Scratch::default, |s, &rg| {
             let cpu = thread_cpu_s();
             let mapped = map_row_group(ctx, file, rg, s, false);
-            clock.mapped(thread_cpu_s() - cpu);
+            clock.mapped(file.main().id, thread_cpu_s() - cpu);
             mapped.map(|m| m.chunk)
         })
         .collect()

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Counter, Counts};
+use crate::{Counter, Counts, Usage};
 
 // One command's measurements; stages may be opened while `&mut Run` is passed on.
 pub struct Run {
@@ -19,6 +19,9 @@ struct State {
     counters: BTreeMap<String, u64>,
     disk: BTreeMap<String, u64>,
     layers: Vec<LayerReport>,
+    zooms: Vec<ZoomReport>,
+    phases: Vec<PhaseReport>,
+    datasets: Vec<DatasetReport>,
     notes: Vec<String>,
 }
 
@@ -36,6 +39,9 @@ impl Run {
             counters: BTreeMap::new(),
             disk: BTreeMap::new(),
             layers: Vec::new(),
+            zooms: Vec::new(),
+            phases: Vec::new(),
+            datasets: Vec::new(),
             notes: Vec::new(),
         };
         Run {
@@ -52,7 +58,7 @@ impl Run {
             state: Arc::clone(&self.state),
             name,
             start: Instant::now(),
-            cpu_start_s: crate::rusage::usage().0,
+            usage: crate::rusage::usage(),
             bytes_written: 0,
         }
     }
@@ -83,6 +89,18 @@ impl Run {
         lock(&self.state).layers.extend(layers);
     }
 
+    pub fn add_zooms(&self, zooms: Vec<ZoomReport>) {
+        lock(&self.state).zooms.extend(zooms);
+    }
+
+    pub fn add_phases(&self, phases: Vec<PhaseReport>) {
+        lock(&self.state).phases.extend(phases);
+    }
+
+    pub fn add_datasets(&self, datasets: Vec<DatasetReport>) {
+        lock(&self.state).datasets.extend(datasets);
+    }
+
     // Writes the report as JSON to `path`.
     pub fn finish(self, path: &Path) -> std::io::Result<RunReport> {
         let state = lock(&self.state);
@@ -93,6 +111,9 @@ impl Run {
             counters: state.counters.clone(),
             disk: state.disk.clone(),
             layers: state.layers.clone(),
+            zooms: state.zooms.clone(),
+            phases: state.phases.clone(),
+            datasets: state.datasets.clone(),
             notes: state.notes.clone(),
         };
         drop(state);
@@ -101,13 +122,13 @@ impl Run {
     }
 }
 
-// On drop records wall_s, cpu_s, cores, peak_rss_bytes and bytes_written into its Run.
+// On drop records wall time, CPU time, page faults, peak RSS and bytes written into its Run.
 #[must_use = "a stage ends when its guard drops"]
 pub struct StageGuard {
     state: Arc<Mutex<State>>,
     name: &'static str,
     start: Instant,
-    cpu_start_s: f64,
+    usage: Usage,
     bytes_written: u64,
 }
 
@@ -120,16 +141,18 @@ impl StageGuard {
 impl Drop for StageGuard {
     fn drop(&mut self) {
         let wall_s = self.start.elapsed().as_secs_f64();
-        let (cpu_total_s, peak_rss_bytes) = crate::rusage::usage();
-        let cpu_s = (cpu_total_s - self.cpu_start_s).max(0.0);
-        let stage = StageReport {
-            name: self.name.to_owned(),
+        let (a, b) = (self.usage, crate::rusage::usage());
+        let mut stage = StageReport::measured(
+            self.name,
             wall_s,
-            cpu_s,
-            cores: if wall_s > 0.0 { cpu_s / wall_s } else { 0.0 },
-            peak_rss_bytes,
-            bytes_written: self.bytes_written,
-        };
+            (b.cpu_s() - a.cpu_s()).max(0.0),
+            b.peak_rss_bytes,
+        );
+        stage.user_cpu_s = Some((b.user_s - a.user_s).max(0.0));
+        stage.system_cpu_s = Some((b.system_s - a.system_s).max(0.0));
+        stage.minor_faults = Some(b.minor_faults.saturating_sub(a.minor_faults));
+        stage.major_faults = Some(b.major_faults.saturating_sub(a.major_faults));
+        stage.bytes_written = self.bytes_written;
         lock(&self.state).stages.push(stage);
     }
 }
@@ -143,6 +166,12 @@ pub struct RunReport {
     pub disk: BTreeMap<String, u64>,
     pub layers: Vec<LayerReport>,
     #[serde(default)]
+    pub zooms: Vec<ZoomReport>,
+    #[serde(default)]
+    pub phases: Vec<PhaseReport>,
+    #[serde(default)]
+    pub datasets: Vec<DatasetReport>,
+    #[serde(default)]
     pub notes: Vec<String>,
 }
 
@@ -154,6 +183,57 @@ pub struct StageReport {
     pub cores: f64,
     pub peak_rss_bytes: u64,
     pub bytes_written: u64,
+    // Null where the stage is not one stretch of process time (stages measured by their caller).
+    #[serde(default)]
+    pub user_cpu_s: Option<f64>,
+    #[serde(default)]
+    pub system_cpu_s: Option<f64>,
+    #[serde(default)]
+    pub minor_faults: Option<u64>,
+    #[serde(default)]
+    pub major_faults: Option<u64>,
+}
+
+impl StageReport {
+    // A stage with only the figures its caller measured.
+    pub fn measured(name: &str, wall_s: f64, cpu_s: f64, peak_rss_bytes: u64) -> StageReport {
+        StageReport {
+            name: name.to_owned(),
+            wall_s,
+            cpu_s,
+            cores: if wall_s > 0.0 { cpu_s / wall_s } else { 0.0 },
+            peak_rss_bytes,
+            bytes_written: 0,
+            user_cpu_s: None,
+            system_cpu_s: None,
+            minor_faults: None,
+            major_faults: None,
+        }
+    }
+}
+
+// Bake only: the counters of one zoom's tasks, every listed counter present.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZoomReport {
+    pub zoom: u8,
+    pub counters: BTreeMap<String, u64>,
+}
+
+// Bake only: one row per (zoom, layer) that ran a unit, every phase present, in thread nanoseconds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PhaseReport {
+    pub zoom: u8,
+    pub layer: String,
+    pub units_timed: u64,
+    pub ns: BTreeMap<String, u64>,
+}
+
+// Ingest only: one row per dataset, its stage times and its counters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatasetReport {
+    pub dataset: String,
+    pub stages: BTreeMap<String, f64>,
+    pub counters: BTreeMap<String, u64>,
 }
 
 // Bake only: one row per (layer, zoom), over the data units (a fill unit has no key row; `units.fill`

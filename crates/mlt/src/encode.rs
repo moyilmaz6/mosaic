@@ -4,6 +4,7 @@ use crate::{AttrView, Geometry, LayerView, Lines, OutType, Polygons};
 
 const LAYER_TAG: u8 = 0x01;
 
+const COL_LONG_ID: u8 = 0x02;
 const COL_GEOMETRY: u8 = 0x04;
 const COL_BOOL: u8 = 0x0B;
 const COL_I64: u8 = 0x15;
@@ -66,7 +67,14 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
     body.push(LAYER_TAG);
     string(body, v.name.as_bytes());
     varint(body, u64::from(v.extent));
-    varint(body, 1 + v.attrs.iter().filter(|a| shown(a)).count() as u64);
+    let id_columns = u64::from(v.ids.is_some());
+    varint(
+        body,
+        id_columns + 1 + v.attrs.iter().filter(|a| shown(a)).count() as u64,
+    );
+    if v.ids.is_some() {
+        body.push(COL_LONG_ID);
+    }
     body.push(COL_GEOMETRY);
     for a in v.attrs.iter().filter(|a| shown(a)) {
         body.push(match a.ty {
@@ -76,6 +84,13 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
             OutType::Str => COL_STR,
         });
         string(body, a.name.as_bytes());
+    }
+    if let Some(ids) = v.ids {
+        buf.clear();
+        for &f in v.order {
+            varint(buf, ids[f as usize]);
+        }
+        stream(body, DATA, VARINT, v.order.len(), None, buf);
     }
     match v.geometry {
         Geometry::Polygons(p) => polygon_geometry(v.order, &p, body, buf, ints),

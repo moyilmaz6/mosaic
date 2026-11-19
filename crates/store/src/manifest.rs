@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
 
-pub(crate) const FORMAT: u32 = 3;
+pub(crate) const FORMAT: u32 = 4;
 pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -18,6 +18,9 @@ pub struct Manifest {
     pub release: String,
     #[serde(with = "extent")]
     pub extent: Extent,
+    // The box of every stored vertex, lon/lat; None when the store holds no geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "bounds")]
+    pub bounds: Option<Bbox>,
     pub base_level: u8,
     // blake3 of every dataset's id and roots; set by `StoreBuilder::finish`.
     #[serde(with = "hex128")]
@@ -59,7 +62,8 @@ pub struct DatasetManifest {
     pub shards: Vec<ShardEntry>,
 }
 
-// hilbert: first and last z13 cell; cell_box: min x, min y, max x, max y of its z13 cells, inclusive.
+// hilbert: first and last z13 cell; cell_box: min x, min y, max x, max y of its z13 cells, inclusive;
+// bounds: min x, min y, max x, max y of its piece boxes in grid steps, inclusive.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShardEntry {
     pub name: String,
@@ -77,6 +81,7 @@ pub struct ShardEntry {
     pub keep_bytes: u64,
     pub hilbert: [u64; 2],
     pub cell_box: [u32; 4],
+    pub bounds: [u32; 4],
     #[serde(with = "hex128")]
     pub base: u128,
     #[serde(with = "hex128")]
@@ -136,19 +141,26 @@ pub(crate) fn keep_path(dir: &Path, ds: DatasetId, name: &str) -> PathBuf {
 }
 
 pub(crate) fn read(dir: &Path) -> Result<Manifest> {
+    #[derive(Deserialize)]
+    struct Format {
+        format: u32,
+    }
     let path = dir.join(FILE);
     let text = std::fs::read_to_string(&path).map_err(io_err(&path))?;
-    let manifest: Manifest = toml::from_str(&text).map_err(|e| StoreError::Manifest {
+    let bad = |message: String| StoreError::Manifest {
         path: path.clone(),
-        message: e.to_string(),
-    })?;
-    if manifest.format != FORMAT {
-        return Err(StoreError::Manifest {
-            path,
-            message: format!("format {} is not {FORMAT}", manifest.format),
-        });
+        message,
+    };
+    // The format first, so that an older store is named as such rather than as a parse error.
+    let format = toml::from_str::<Format>(&text)
+        .map_err(|e| bad(e.to_string()))?
+        .format;
+    if format != FORMAT {
+        return Err(bad(format!(
+            "store format {format}, but this engine reads format {FORMAT}; run `kiln ingest` again"
+        )));
     }
-    Ok(manifest)
+    toml::from_str(&text).map_err(|e| bad(e.to_string()))
 }
 
 pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<u64> {
@@ -192,6 +204,27 @@ mod hex_build {
             *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
         }
         Ok(out)
+    }
+}
+
+mod bounds {
+    use kiln_core::Bbox;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(v: &Option<Bbox>, s: S) -> Result<S::Ok, S::Error> {
+        v.map(|b| [b.min_lon, b.min_lat, b.max_lon, b.max_lat])
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Bbox>, D::Error> {
+        Ok(
+            Option::<[f64; 4]>::deserialize(d)?.map(|[min_lon, min_lat, max_lon, max_lat]| Bbox {
+                min_lon,
+                min_lat,
+                max_lon,
+                max_lat,
+            }),
+        )
     }
 }
 

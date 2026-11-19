@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use bytemuck::Pod;
-use kiln_core::{BASE_LEVEL, DatasetId, KeepZoom, Node, Pos};
+use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Node, Pos};
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
@@ -329,10 +329,51 @@ impl ShardBuf {
         *bytemuck::from_bytes(&self.bytes()[..size_of::<Header>()])
     }
 
-    fn cell_keys(&self) -> &[u64] {
-        let s = self.sections[4];
-        debug_assert_eq!(s.tag, tag::CELL_KEYS);
+    // Section `i` of the table, which `ShardBuf::new` placed with tag `tag`.
+    fn section<T: Pod>(&self, i: usize, tag: u32) -> &[T] {
+        let s = self.sections[i];
+        debug_assert_eq!(s.tag, tag);
         bytemuck::cast_slice(&self.bytes()[s.offset as usize..(s.offset + s.len) as usize])
+    }
+
+    fn cell_keys(&self) -> &[u64] {
+        self.section(4, tag::CELL_KEYS)
+    }
+
+    // min x, min y, max x, max y of every piece box in grid steps, inclusive. A saturated side,
+    // read as two cells from the centre, falls short only where it is not the extreme: the extreme
+    // vertex lies in its own cell's piece, whose box there is exact.
+    fn bounds(&self) -> [u32; 4] {
+        const CELL_STEPS: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
+        let (keys, cells) = (self.cell_keys(), self.section::<CellRow>(5, tag::CELLS));
+        let bbox = self.section::<[i16; 4]>(3, tag::BBOX);
+        let mut b = [i64::MAX, i64::MAX, i64::MIN, i64::MIN];
+        for (i, &h) in keys.iter().enumerate() {
+            let n = Node::from_hilbert(BASE_LEVEL, h);
+            let half = 1i64 << (CELL_STEPS - 1);
+            let cx = (i64::from(n.x) << CELL_STEPS) + half;
+            let cy = (i64::from(n.y) << CELL_STEPS) + half;
+            for q in &bbox[cells[i].piece as usize..cells[i + 1].piece as usize] {
+                let at = |c: i64, v: i16| c + 2 * i64::from(v);
+                b = [
+                    b[0].min(at(cx, q[0])),
+                    b[1].min(at(cy, q[1])),
+                    b[2].max(at(cx, q[2])),
+                    b[3].max(at(cy, q[3])),
+                ];
+            }
+        }
+        if b[0] > b[2] {
+            return [u32::MAX, u32::MAX, 0, 0];
+        }
+        let max = [i64::from(GRID_STEPS), i64::from(GRID_STEPS) - 1];
+        [
+            b[0].clamp(0, max[0]),
+            b[1].clamp(0, max[1]),
+            b[2].clamp(0, max[0]),
+            b[3].clamp(0, max[1]),
+        ]
+        .map(|v| v as u32)
     }
 }
 
@@ -453,6 +494,7 @@ impl StoreBuilder {
                 keys.last().copied().unwrap_or(0),
             ],
             cell_box,
+            bounds: shard.bounds(),
             base,
             keep: keep_hash,
         })

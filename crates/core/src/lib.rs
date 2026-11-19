@@ -14,7 +14,7 @@ pub use extent::{Bbox, ZoomRange};
 pub use keep::KeepZoom;
 pub use node::{BASE_LEVEL, Node};
 pub use resources::Resources;
-pub use rusage::{thread_cpu_s, usage};
+pub use rusage::{Usage, thread_cpu_s, usage};
 pub use world::{
     Frame, GRID_SHIFT, GRID_STEPS, GridRect, GridXY, Pos, WorldRect, WorldXY, grid_point, project,
     project_pos, unproject, world_per_px,

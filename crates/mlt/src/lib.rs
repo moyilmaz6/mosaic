@@ -14,6 +14,8 @@ pub struct LayerView<'a> {
     pub name: &'a str,
     pub extent: u32,
     pub order: &'a [u32],
+    // A non-null id per feature, below 2^53; None writes no id column.
+    pub ids: Option<&'a [u64]>,
     pub geometry: Geometry<'a>,
     pub attrs: &'a [AttrView<'a>],
 }

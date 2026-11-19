@@ -1,10 +1,9 @@
-use std::time::Instant;
-
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, Node};
 use kiln_geom::TileGrid;
 use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
+use crate::clock::Phase;
 use crate::order::layer_order;
 use crate::rule::{LabelCells, LayerOut, Rule};
 use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks};
@@ -21,7 +20,6 @@ pub(crate) fn unit(
     counts: &mut Counts,
     bytes: &mut Vec<u8>,
 ) -> Unit {
-    let t0 = Instant::now();
     let r = tile.rect();
     let frame = Frame {
         x: r.min_x,
@@ -52,24 +50,23 @@ pub(crate) fn unit(
     }
     counts[Counter::PointsTested] += tested;
     counts[Counter::PointsMatched] += s.feats.len() as u64;
-    let t1 = Instant::now();
-    counts[Counter::NsScan] += (t1 - t0).as_nanos() as u64;
     if s.feats.is_empty() {
         return Unit::Empty;
     }
+    s.clock.to(Phase::Attributes);
     s.cols.fill(rule, &s.feats, false);
-    let t2 = Instant::now();
-    counts[Counter::NsAttributes] += (t2 - t1).as_nanos() as u64;
+    s.feature_ids(rule);
+    s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     if let Some(g) = rule.grid {
+        s.clock.to(Phase::Points);
         let dropped = thin(g, tile.z, &s.points, &mut s.order, &mut s.cell_count);
         counts[Counter::PointsDroppedGrid] += dropped;
     }
-    let t3 = Instant::now();
-    counts[Counter::NsOrder] += (t3 - t2).as_nanos() as u64;
     if s.order.is_empty() {
         return Unit::Empty;
     }
+    s.clock.to(Phase::Encode);
     let grid = TileGrid::new(tile, frame, rule.extent);
     for &f in &s.order {
         let p = &mut s.points[f as usize];
@@ -80,6 +77,7 @@ pub(crate) fn unit(
         name: &layer.name,
         extent: rule.extent,
         order: &s.order,
+        ids: rule.ids.then_some(&s.ids[..]),
         geometry: Geometry::Points(&s.points),
         attrs: &attrs,
     };
@@ -88,7 +86,6 @@ pub(crate) fn unit(
     counts[Counter::PointsOut] += n;
     counts[Counter::FeaturesOut] += n;
     counts[Counter::VerticesOut] += n;
-    counts[Counter::NsEncode] += t3.elapsed().as_nanos() as u64;
     Unit::Data
 }
 
@@ -130,6 +127,10 @@ fn scan_cell(
                 s.hits.push(k as u32);
             }
         }
+        if s.hits.is_empty() {
+            continue;
+        }
+        s.clock.to(Phase::Points);
         for &k in &s.hits {
             let p = &cell.pieces[k as usize];
             let v = p.vertex as usize;
@@ -158,6 +159,7 @@ fn scan_cell(
                 y: qy as i32,
             });
         }
+        s.clock.to(Phase::Find);
     }
     tested
 }

@@ -51,6 +51,9 @@ pub struct Layer {
     // Polygon layers: union shapes whose output attributes are all equal; false = repair only.
     #[serde(default)]
     pub merge: bool,
+    // Point and unmerged polygon layers: each tile feature carries a 53-bit id mixed from its GERS id.
+    #[serde(default)]
+    pub feature_ids: bool,
     // Attribute names or "$class_order"; tiebreak always last.
     #[serde(default)]
     pub sort_by: Vec<String>,

@@ -352,6 +352,11 @@ impl<'a> ShardView<'a> {
         range.map(move |i| view.cell(i))
     }
 
+    // Every cell's z13 Hilbert index, ascending.
+    pub fn cell_keys(&self) -> &'a [u64] {
+        self.cell_keys
+    }
+
     #[inline]
     pub fn cell(&self, i: usize) -> CellView<'a> {
         let (c, next) = (self.cells[i], self.cells[i + 1]);

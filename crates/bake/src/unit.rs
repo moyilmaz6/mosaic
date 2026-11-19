@@ -1,5 +1,4 @@
 use std::ops::Range;
-use std::time::Instant;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_geom::{
@@ -9,8 +8,9 @@ use kiln_geom::{
 use kiln_mlt::{EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
-use crate::attrs::Columns;
+use crate::attrs::{Columns, feature_id};
 use crate::chain::{PieceRef, join_part};
+use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::rule::{LayerOut, Rule, ShardRule};
@@ -71,6 +71,19 @@ pub(crate) struct UnitScratch {
     pub(crate) points: Vec<GridXY>,
     pub(crate) cell_count: Vec<u32>,
     pub(crate) line: LineScratch,
+    // One tile feature id per feature in `feats`, when the layer shows ids.
+    pub(crate) ids: Vec<u64>,
+    pub(crate) clock: Clock,
+}
+
+impl UnitScratch {
+    // `ids` filled from `feats` when the rule shows feature ids.
+    pub(crate) fn feature_ids(&mut self, rule: &Rule<'_>) {
+        if rule.ids {
+            self.ids.clear();
+            self.ids.extend(self.feats.iter().map(|f| feature_id(f.id)));
+        }
+    }
 }
 
 // A selected feature: where it is stored and the class rule it takes.
@@ -292,7 +305,6 @@ pub(crate) fn unit(
     counts: &mut Counts,
     bytes: &mut Vec<u8>,
 ) -> Unit {
-    let t0 = Instant::now();
     let region = read_region(rule, tile);
     let r = tile.rect();
     let frame = Frame {
@@ -325,38 +337,34 @@ pub(crate) fn unit(
         }
         gather_interiors(si, dw, &at, &mut s.gather);
     }
-    let t1 = Instant::now();
-    counts[Counter::NsScan] += (t1 - t0).as_nanos() as u64;
     if !s.gather.is_empty() {
+        s.clock.to(Phase::Polygons);
         general(rule, window, &at, s, counts);
     }
-    let t2 = Instant::now();
-    counts[Counter::NsGeneral] += (t2 - t1).as_nanos() as u64;
     if s.feats.is_empty() {
         return Unit::Empty;
     }
+    s.clock.to(Phase::Attributes);
     s.cols.fill(rule, &s.feats, false);
-    let t3 = Instant::now();
-    counts[Counter::NsAttributes] += (t3 - t2).as_nanos() as u64;
+    s.feature_ids(rule);
+    s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
-    let mut t4 = Instant::now();
-    counts[Counter::NsOrder] += (t4 - t3).as_nanos() as u64;
     let corners = square_corners(&at);
     if rule.merge {
+        s.clock.to(Phase::Merge);
         merge(&corners, s, counts);
-        let t = Instant::now();
-        counts[Counter::NsMerge] += (t - t4).as_nanos() as u64;
-        t4 = t;
         if s.order.is_empty() {
             return Unit::Empty;
         }
     }
+    s.clock.to(Phase::Encode);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
     let attrs = s.cols.views(rule, layer);
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
         order: &s.order,
+        ids: rule.ids.then_some(&s.ids[..]),
         geometry: Geometry::Polygons(Polygons {
             features: &s.out.features,
             polygons: &s.out.polygons,
@@ -368,7 +376,6 @@ pub(crate) fn unit(
     encode_layer(&view, &mut s.enc, bytes);
     counts[Counter::FeaturesOut] += s.order.len() as u64;
     counts[Counter::VerticesOut] += vertices(&s.out, &s.order);
-    counts[Counter::NsEncode] += t4.elapsed().as_nanos() as u64;
     if fill { Unit::Fill } else { Unit::Data }
 }
 
@@ -412,6 +419,9 @@ fn scan_cell(
                 &mut hits,
                 counts,
             );
+            if !hits.is_empty() {
+                s.clock.to(Phase::Polygons);
+            }
             let mut done = first;
             for &h in &hits {
                 let k = h as usize;
@@ -433,6 +443,7 @@ fn scan_cell(
                         .count();
                 local_feature(rule, &c, i..done, at, s, counts);
             }
+            s.clock.to(Phase::Find);
             s.hits = hits;
             ordinary..end
         } else {
@@ -774,7 +785,9 @@ fn finish(
     // A merge layer's features are checked, and repaired, in their groups.
     if !rule.merge && !feature_valid(out, f, &mut s.valid) {
         counts[Counter::FeaturesRepaired] += 1;
+        s.clock.to(Phase::Union);
         repair(out, f, &mut s.groups, &mut s.union, &mut s.unioned, counts);
+        s.clock.to(Phase::Polygons);
         if out.features.len() == f {
             return;
         }
@@ -806,7 +819,6 @@ fn repair(
     unioned: &mut Rings,
     counts: &mut Counts,
 ) {
-    let t = Instant::now();
     groups.clear();
     let polygons = copy_feature(out, f, &mut groups.rings);
     groups.rings.features.push(polygons);
@@ -825,7 +837,6 @@ fn repair(
         let polygons = copy_feature(unioned, 0, out);
         out.features.push(polygons);
     }
-    counts[Counter::NsUnion] += t.elapsed().as_nanos() as u64;
 }
 
 // Appends feature `f`'s polygons, rings and vertices to `dst`; returns its new polygon range.
@@ -874,6 +885,7 @@ fn merge(corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
         unioned,
         union: us,
         valid,
+        clock,
         ..
     } = s;
     let n = out.features.len();
@@ -936,9 +948,9 @@ fn merge(corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
         });
     }
     if !groups.groups.is_empty() {
-        let t = Instant::now();
+        clock.to(Phase::Union);
         union(groups, us, unioned, counts);
-        counts[Counter::NsUnion] += t.elapsed().as_nanos() as u64;
+        clock.to(Phase::Merge);
         counts[Counter::UnionCalls] += groups.groups.len() as u64;
         counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
     }

@@ -8,6 +8,24 @@ use kiln_store::{StrList, Value};
 use crate::rule::{AttrSource, LayerOut, Rule};
 use crate::unit::OutFeat;
 
+// The splitmix64 finalizer: every input bit moves every output bit.
+#[inline]
+pub(crate) fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+// A tile feature id: 53 bits mixed from the GERS id, exact as a JavaScript number and the same in
+// every tile, zoom and bake.
+#[inline]
+pub(crate) fn feature_id(gers: u128) -> u64 {
+    let (lo, hi) = (gers as u64, (gers >> 64) as u64);
+    mix64(lo ^ mix64(hi)) >> 11
+}
+
 // The output attribute columns of one unit: per attribute a present bit and a value word per feature;
 // a string is a code into the unit's dictionary, whose codes follow byte order.
 #[derive(Default)]

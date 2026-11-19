@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use crate::chunk::Chunk;
 use crate::map::{self, Raw, Shaper};
 use crate::plan::MappedDataset;
-use crate::{Clock, IngestCtx, IngestError, Result, write};
+use crate::{Clock, IngestCtx, IngestError, Result, Stage, write};
 
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
@@ -93,7 +93,7 @@ pub(crate) fn run<'p>(
         .map_init(Vec::new, |scratch, (chunk, raw)| {
             let cpu = thread_cpu_s();
             let (order, ends) = segments(&raw, bits, scratch);
-            clock.cpu(thread_cpu_s() - cpu);
+            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
             RawChunk {
                 chunk,
                 raw,
@@ -117,7 +117,7 @@ pub(crate) fn run<'p>(
                 }));
             });
             marks.sort_unstable_by_key(|m| m.chunk);
-            clock.cpu(thread_cpu_s() - cpu);
+            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
             marks
         })
         .collect();
@@ -161,7 +161,7 @@ pub(crate) fn run<'p>(
             if !verify {
                 *raw = Raw::default();
             }
-            clock.cpu(thread_cpu_s() - cpu);
+            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
         });
     drop(buckets);
 
@@ -201,7 +201,9 @@ pub(crate) fn run<'p>(
         .par_iter()
         .map(|(name, range)| {
             let chunks = &chunks[range.clone()];
-            let w = write::write_shard(builder, ds.id, &kinds, &[], name, chunks, verify)?;
+            let w = clock.write(ds.id, || {
+                write::write_shard(builder, ds.id, &kinds, &[], name, chunks, verify)
+            })?;
             let mut c = w.counts;
             chunks.iter().for_each(|chunk| c += &chunk.counts);
             Ok((*name, (c, w.entry, w.check)))

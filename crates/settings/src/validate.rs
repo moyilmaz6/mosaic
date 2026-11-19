@@ -91,6 +91,12 @@ fn layer(layer: &Layer) -> Result<(), String> {
     if layer.merge && kind != GeomKind::Polygon {
         return Err("merge is only for polygon layers".to_owned());
     }
+    if layer.feature_ids && layer.merge {
+        return Err("feature_ids is not allowed on a merged layer: one tile feature there is the union of several source features".to_owned());
+    }
+    if layer.feature_ids && kind == GeomKind::Line {
+        return Err("feature_ids is not allowed in a line layer: one tile feature there is a span of a stroke joined from several source features".to_owned());
+    }
     // A unit reads within one tile of its tile (the cut's margin), its square's centre lies farther
     // from the square's edge than the tolerance, and a hole too small to show is smaller than a tile.
     let at = |base: f64, map: &std::collections::BTreeMap<u8, f64>| {

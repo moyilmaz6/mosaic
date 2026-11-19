@@ -4,6 +4,7 @@ use std::time::Instant;
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::TaskOut;
 
+use crate::clock::{Phase, Timed, sample_shift, sampled};
 use crate::plan::{Task, contains, overlaps};
 use crate::rule::{Rule, Rules};
 use crate::unit::{Unit, UnitScratch, grow, unit};
@@ -19,6 +20,8 @@ pub(crate) struct TaskResult {
     pub counts: Counts,
     // (layer, bytes) of every data unit.
     pub sizes: Vec<(u16, u32)>,
+    // Per layer.
+    pub timed: Vec<Timed>,
 }
 
 thread_local! {
@@ -42,8 +45,10 @@ pub(crate) fn run_task(
         out: TaskOut::default(),
         counts: Counts::default(),
         sizes: Vec::new(),
+        timed: vec![Timed::default(); rules.layers.len()],
     };
     res.counts[Counter::Tasks] = 1;
+    res.counts[Counter::WindowShards] = window.shards;
     res.counts[Counter::NsWindow] = t0.elapsed().as_nanos() as u64;
     let t = Walk {
         rules,
@@ -54,6 +59,8 @@ pub(crate) fn run_task(
         window: &window,
     };
     SCRATCH.with_borrow_mut(|s| t.descend(task.node, s, &mut res));
+    res.counts[Counter::TaskBytes] = res.out.bytes.len() as u64;
+    res.counts[Counter::NsTask] = t0.elapsed().as_nanos() as u64;
     res
 }
 
@@ -102,6 +109,8 @@ impl Walk<'_, '_> {
     fn tile(&self, tile: Node, run: u64, s: &mut UnitScratch, res: &mut TaskResult) {
         let start = res.out.bytes.len();
         let (mut any, mut fill) = (false, true);
+        let shift = sample_shift(self.zoom);
+        let timed = sampled(tile, shift);
         for rule in self.zr {
             let layer = &self.rules.layers[usize::from(rule.layer)];
             let before = res.out.bytes.len();
@@ -111,7 +120,19 @@ impl Walk<'_, '_> {
                 GeomKind::Line => line::unit,
                 GeomKind::Polygon => unit,
             };
-            match unit(rule, layer, tile, self.window, s, c, &mut res.out.bytes) {
+            s.clock.begin(timed);
+            let done = unit(rule, layer, tile, self.window, s, c, &mut res.out.bytes);
+            let ns = s.clock.end();
+            if timed {
+                let t = &mut res.timed[usize::from(rule.layer)];
+                t.units += 1;
+                c[Counter::UnitsTimed] += 1;
+                for (p, (acc, n)) in Phase::ALL.into_iter().zip(t.ns.iter_mut().zip(ns)) {
+                    *acc += n << shift;
+                    c[p.counter()] += n << shift;
+                }
+            }
+            match done {
                 Unit::Empty => c[Counter::UnitsEmpty] += 1,
                 Unit::Fill => {
                     c[Counter::UnitsFill] += 1;
@@ -125,6 +146,9 @@ impl Walk<'_, '_> {
                     res.sizes.push((rule.layer, len));
                 }
             }
+        }
+        if res.out.bytes.len() > start {
+            res.counts[Counter::TilesOut] += run;
         }
         res.out.push(tile.tile_id(), run, start, any && fill);
     }

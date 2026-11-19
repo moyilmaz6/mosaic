@@ -71,79 +71,139 @@ pub(crate) struct DatasetWindow<'s> {
 
 pub(crate) struct Window<'s> {
     pub datasets: Vec<DatasetWindow<'s>>,
+    // Shards whose cells were read, summed over datasets and world copies.
+    pub shards: u64,
 }
 
-// Every shard's interior records by level, then Hilbert index at that level; built once per bake.
+// The level of the shard directory: a z8 Hilbert index fits the 16 bits above a shard index.
+const DIR_LEVEL: u8 = 8;
+const _: () = assert!(DIR_LEVEL <= BASE_LEVEL && 2 * DIR_LEVEL as u32 <= 16);
+
+// Per dataset, built once per bake: which shards hold cells under each DIR_LEVEL node, and every
+// shard's interior records merged by level, then Hilbert index at that level.
 pub(crate) struct Interiors {
-    datasets: Vec<(DatasetId, Vec<LevelIndex>)>,
+    datasets: Vec<DatasetIndex>,
+}
+
+struct DatasetIndex {
+    ds: DatasetId,
+    // Sorted, distinct: (Hilbert index at DIR_LEVEL) << 16 | shard index.
+    dir: Vec<u32>,
+    interiors: LevelIndex,
 }
 
 struct LevelIndex {
     hilbert: Vec<u32>,
     rows: Vec<InteriorRow>,
+    shards: Vec<u16>,
     // Level l is `starts[l]..starts[l + 1]`.
     starts: [usize; BASE_LEVEL as usize + 2],
 }
 
+// One shard's part of its dataset's index.
+struct ShardIndex {
+    dir: Vec<u32>,
+    // (level, Hilbert index at that level, shard, row).
+    interiors: Vec<(u8, u32, u16, InteriorRow)>,
+}
+
 impl Interiors {
+    // Shard indexes are positions in `Source::shards`, which every rule lists in store order.
     pub fn new(rules: &Rules<'_>) -> Interiors {
         let mut sources: Vec<&Source<'_>> = Vec::new();
         for src in rules.zooms.iter().flatten().flat_map(|r| &r.sources) {
-            if sources.iter().all(|s| s.ds != src.ds) {
-                sources.push(src);
+            match sources.iter().find(|s| s.ds == src.ds) {
+                None => sources.push(src),
+                Some(first) => assert!(
+                    first.shards.len() == src.shards.len()
+                        && first
+                            .shards
+                            .iter()
+                            .zip(&src.shards)
+                            .all(|(a, b)| std::ptr::eq(a.view.entry, b.view.entry)),
+                    "{}: rules list the dataset's shards in different orders",
+                    src.ds
+                ),
             }
         }
-        let shards: Vec<&ShardView<'_>> = sources
-            .iter()
-            .flat_map(|s| s.shards.iter().map(|sh| &sh.view))
-            .collect();
-        let mut built = shards
-            .into_par_iter()
-            .map(LevelIndex::new)
-            .collect::<Vec<_>>()
-            .into_iter();
         let datasets = sources
-            .iter()
-            .map(|s| (s.ds, built.by_ref().take(s.shards.len()).collect()))
+            .into_par_iter()
+            .map(|src| {
+                assert!(
+                    src.shards.len() <= 1 << 16,
+                    "{}: {} shards; the shard directory holds at most 65,536",
+                    src.ds,
+                    src.shards.len()
+                );
+                let parts: Vec<ShardIndex> = src
+                    .shards
+                    .par_iter()
+                    .enumerate()
+                    .map(|(si, sh)| ShardIndex::new(si as u16, &sh.view))
+                    .collect();
+                DatasetIndex::new(src.ds, parts)
+            })
             .collect();
         Interiors { datasets }
     }
 
-    fn dataset(&self, ds: DatasetId) -> &[LevelIndex] {
+    // Every dataset a rule reads is indexed.
+    fn dataset(&self, ds: DatasetId) -> &DatasetIndex {
         self.datasets
             .iter()
-            .find(|(d, _)| *d == ds)
-            .map_or(&[], |(_, v)| v.as_slice())
+            .find(|d| d.ds == ds)
+            .expect("the index covers every rule's datasets")
     }
 }
 
-impl LevelIndex {
-    // The store orders records by base Hilbert index, so each level's records are already in that
-    // level's Hilbert order: a stable split by level sorts them.
-    fn new(view: &ShardView<'_>) -> LevelIndex {
+impl ShardIndex {
+    fn new(si: u16, view: &ShardView<'_>) -> ShardIndex {
+        let up = 2 * u32::from(BASE_LEVEL - DIR_LEVEL);
+        let mut dir: Vec<u32> = Vec::new();
+        for &k in view.cell_keys() {
+            let key = ((k >> up) as u32) << 16 | u32::from(si);
+            if dir.last() != Some(&key) {
+                dir.push(key);
+            }
+        }
         let (keys, rows) = view.interiors(0..u64::MAX);
-        let level = |k: u64| (k & 0xff) as usize;
+        let interiors = keys
+            .iter()
+            .zip(rows)
+            .map(|(&k, &row)| {
+                let l = (k & 0xff) as u8;
+                let up = 2 * u32::from(BASE_LEVEL - l);
+                (l, ((k >> 8) >> up) as u32, si, row)
+            })
+            .collect();
+        ShardIndex { dir, interiors }
+    }
+}
+
+impl DatasetIndex {
+    fn new(ds: DatasetId, parts: Vec<ShardIndex>) -> DatasetIndex {
+        let mut dir: Vec<u32> = parts.iter().flat_map(|p| p.dir.iter().copied()).collect();
+        dir.sort_unstable();
+        dir.dedup();
+        let mut all: Vec<(u8, u32, u16, InteriorRow)> =
+            parts.into_iter().flat_map(|p| p.interiors).collect();
+        all.par_sort_unstable_by_key(|&(l, h, si, r)| (l, h, si, r.feature, r.part));
         let mut starts = [0; BASE_LEVEL as usize + 2];
-        for &k in keys {
-            starts[level(k) + 1] += 1;
+        for &(l, ..) in &all {
+            starts[usize::from(l) + 1] += 1;
         }
         for l in 1..starts.len() {
             starts[l] += starts[l - 1];
         }
-        let mut at = starts;
-        let mut hilbert = vec![0; keys.len()];
-        let mut sorted = rows.to_vec();
-        for (&k, &row) in keys.iter().zip(rows) {
-            let l = level(k);
-            let up = 2 * (u32::from(BASE_LEVEL) - l as u32);
-            hilbert[at[l]] = ((k >> 8) >> up) as u32;
-            sorted[at[l]] = row;
-            at[l] += 1;
-        }
-        LevelIndex {
-            hilbert,
-            rows: sorted,
-            starts,
+        DatasetIndex {
+            ds,
+            dir,
+            interiors: LevelIndex {
+                hilbert: all.iter().map(|e| e.1).collect(),
+                shards: all.iter().map(|e| e.2).collect(),
+                rows: all.iter().map(|e| e.3).collect(),
+                starts,
+            },
         }
     }
 }
@@ -175,10 +235,14 @@ impl<'s> Window<'s> {
                 CopyRanges { copy, levels }
             })
             .collect();
-        let mut datasets: Vec<DatasetWindow<'s>> = Vec::new();
+        let mut window = Window {
+            datasets: Vec::new(),
+            shards: 0,
+        };
+        let mut found: Vec<u16> = Vec::new();
         for rule in rules {
             for src in &rule.sources {
-                if datasets.iter().any(|d| d.ds == src.ds) {
+                if window.datasets.iter().any(|d| d.ds == src.ds) {
                     continue;
                 }
                 let index = interiors.dataset(src.ds);
@@ -188,36 +252,43 @@ impl<'s> Window<'s> {
                     interiors: Vec::new(),
                 };
                 for c in &copies {
-                    for (si, shard) in src.shards.iter().enumerate() {
+                    found.clear();
+                    for h in &c.levels[usize::from(DIR_LEVEL)] {
+                        let a = index.dir.partition_point(|&k| u64::from(k >> 16) < h.start);
+                        let b = index.dir.partition_point(|&k| u64::from(k >> 16) < h.end);
+                        found.extend(index.dir[a..b].iter().map(|&k| k as u16));
+                    }
+                    found.sort_unstable();
+                    found.dedup();
+                    window.shards += found.len() as u64;
+                    for &si in &found {
+                        let shard = &src.shards[usize::from(si)];
                         for h in &c.levels[usize::from(BASE_LEVEL)] {
                             for view in shard.view.cells(h.clone()) {
                                 let n = Node::from_hilbert(BASE_LEVEL, view.hilbert);
                                 w.cells.push(WinCell {
                                     y: n.y,
                                     x: i64::from(n.x) + c.copy * CELLS,
-                                    shard: si as u16,
+                                    shard: si,
                                     view,
                                 });
                             }
                         }
-                        let Some(ix) = index.get(si) else {
-                            continue;
-                        };
-                        for (level, ranges) in (0..=BASE_LEVEL).zip(&c.levels) {
-                            let at =
-                                ix.starts[usize::from(level)]..ix.starts[usize::from(level) + 1];
-                            let (hilbert, rows) = (&ix.hilbert[at.clone()], &ix.rows[at]);
-                            for h in ranges {
-                                let a = hilbert.partition_point(|&k| u64::from(k) < h.start);
-                                let b = hilbert.partition_point(|&k| u64::from(k) < h.end);
-                                for (&k, &row) in hilbert[a..b].iter().zip(&rows[a..b]) {
-                                    w.interiors.push(WinInterior {
-                                        shard: si as u16,
-                                        node: Node::from_hilbert(level, u64::from(k)),
-                                        copy: c.copy,
-                                        row,
-                                    });
-                                }
+                    }
+                    let ix = &index.interiors;
+                    for (level, ranges) in (0..=BASE_LEVEL).zip(&c.levels) {
+                        let base = ix.starts[usize::from(level)];
+                        let hilbert = &ix.hilbert[base..ix.starts[usize::from(level) + 1]];
+                        for h in ranges {
+                            let a = hilbert.partition_point(|&k| u64::from(k) < h.start);
+                            let b = hilbert.partition_point(|&k| u64::from(k) < h.end);
+                            for i in base + a..base + b {
+                                w.interiors.push(WinInterior {
+                                    shard: ix.shards[i],
+                                    node: Node::from_hilbert(level, u64::from(ix.hilbert[i])),
+                                    copy: c.copy,
+                                    row: ix.rows[i],
+                                });
                             }
                         }
                     }
@@ -227,10 +298,10 @@ impl<'s> Window<'s> {
                     let n = i.node;
                     (n.z, n.y, n.x, i.copy, i.shard, i.row.feature, i.row.part)
                 });
-                datasets.push(w);
+                window.datasets.push(w);
             }
         }
-        Window { datasets }
+        window
     }
 
     pub fn dataset(&self, ds: DatasetId) -> Option<&DatasetWindow<'s>> {
@@ -315,7 +386,9 @@ fn descend(
     let within =
         r.min_x <= nr.min_x && nr.max_x <= r.max_x && r.min_y <= nr.min_y && nr.max_y <= r.max_y;
     if n.z < level && !within {
-        for (d, (rx, ry)) in (0u64..).zip([(false, false), (false, true), (true, true), (true, false)]) {
+        for (d, (rx, ry)) in
+            (0u64..).zip([(false, false), (false, true), (true, true), (true, false)])
+        {
             let (bx, by) = (rx ^ flip, ry ^ flip);
             let (bx, by) = if swap { (by, bx) } else { (bx, by) };
             let child = Node {

@@ -41,6 +41,8 @@ pub(crate) struct Rule<'s> {
     pub vertex_t: KeepZoom,
     // Polygon features with equal output attributes are unioned.
     pub merge: bool,
+    // Each tile feature carries `attrs::feature_id` of its GERS id; never on merge or line layers.
+    pub ids: bool,
     pub sources: Vec<Source<'s>>,
     // Every [[layer.class]] in profile order; the index is the feature's class order.
     pub classes: Vec<ClassOut>,
@@ -594,6 +596,7 @@ impl<'a, 's> LayerShape<'a, 's> {
             part_t,
             vertex_t,
             merge: self.layer.merge && self.kind == GeomKind::Polygon,
+            ids: layer.feature_ids && !layer.merge && self.kind != GeomKind::Line,
             sources,
             classes,
             attrs: self.attrs.iter().map(OutAttr::copy).collect(),

@@ -223,6 +223,16 @@ fn metadata_json(meta: &ArchiveMeta) -> Vec<u8> {
     m.insert("name".into(), meta.name.clone().into());
     m.insert("attribution".into(), meta.attribution.clone().into());
     m.insert("vector_layers".into(), layers.into());
+    let b = &meta.bounds;
+    let center = center(b);
+    m.insert(
+        "bounds".into(),
+        json!([b.min_lon, b.min_lat, b.max_lon, b.max_lat]),
+    );
+    m.insert(
+        "center".into(),
+        json!([center[0], center[1], meta.center_zoom]),
+    );
     m.insert(
         "engine_build".into(),
         blake3::Hash::from_bytes(meta.engine_build)
@@ -259,10 +269,11 @@ fn header(meta: &ArchiveMeta, l: &Layout, root: &[u8], metadata: &[u8], leaves_l
         min_zoom,
         max_zoom,
         bounds: [e7(b.min_lon), e7(b.min_lat), e7(b.max_lon), e7(b.max_lat)],
-        center_zoom: min_zoom,
-        center: [
-            e7((b.min_lon + b.max_lon) / 2.0),
-            e7((b.min_lat + b.max_lat) / 2.0),
-        ],
+        center_zoom: meta.center_zoom.clamp(min_zoom, max_zoom),
+        center: center(b).map(e7),
     }
+}
+
+fn center(b: &kiln_core::Bbox) -> [f64; 2] {
+    [(b.min_lon + b.max_lon) / 2.0, (b.min_lat + b.max_lat) / 2.0]
 }
