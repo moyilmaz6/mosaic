@@ -16,6 +16,9 @@ pub fn is_valid(rings: &Rings) -> bool {
 pub struct ValidScratch {
     segs: Vec<Seg>,
     active: Vec<u32>,
+    // Grid: per cell the start of its segments in `ids` (cells + 1 entries).
+    starts: Vec<u32>,
+    ids: Vec<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +47,12 @@ enum Meet {
 // Up to this many segments every pair is tested in place: n^2 / 2 box tests on ring points stay below
 // building n segment records, sorting them and sweeping.
 const PAIRS: usize = 48;
+// Above this many segments candidate pairs come from a uniform grid instead of the x-sweep, whose
+// active list grows with every segment overlapping the sweep line.
+const GRID: usize = 256;
+// Grid cells per segment, and the most cell entries per segment before the sweep is cheaper.
+const CELLS_PER_SEG: u64 = 2;
+const ENTRIES_PER_SEG: usize = 8;
 // Coordinates below this magnitude keep every product of the predicate in i64.
 pub(crate) const SMALL: u32 = 1 << 29;
 
@@ -95,10 +104,149 @@ pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
         let ring = ring_xy(rings, r);
         segs.extend((0..ring.len()).map(|i| seg(ring, r, i)));
     }
+    if count > GRID {
+        let grid = Grid::new(segs);
+        if grid.fill(segs, &mut s.starts, &mut s.ids) {
+            return if small {
+                grid.free::<i64>(segs, &s.starts, &s.ids)
+            } else {
+                grid.free::<i128>(segs, &s.starts, &s.ids)
+            };
+        }
+    }
     if small {
         crossing_free::<i64>(segs, &mut s.active)
     } else {
         crossing_free::<i128>(segs, &mut s.active)
+    }
+}
+
+// A uniform grid over the segments' extent, about CELLS_PER_SEG cells per segment, each cell
+// listing the segments whose closed box covers it.
+struct Grid {
+    x0: i64,
+    y0: i64,
+    w: i64,
+    h: i64,
+    nx: i64,
+    cells: usize,
+}
+
+impl Grid {
+    fn new(segs: &[Seg]) -> Grid {
+        let (x0, y0, x1, y1) = segs.iter().fold(
+            (i64::MAX, i64::MAX, i64::MIN, i64::MIN),
+            |(a, b, c, d), s| {
+                (
+                    a.min(s.min_x.into()),
+                    b.min(s.min_y.into()),
+                    c.max(s.max_x.into()),
+                    d.max(s.max_y.into()),
+                )
+            },
+        );
+        let (dx, dy) = ((x1 - x0 + 1) as u64, (y1 - y0 + 1) as u64);
+        let target = CELLS_PER_SEG * segs.len() as u64;
+        let gx = ((target as f64 * dx as f64 / dy as f64).sqrt() as u64).clamp(1, target);
+        let gy = (target / gx).max(1);
+        let (w, h) = (dx.div_ceil(gx), dy.div_ceil(gy));
+        let nx = dx.div_ceil(w);
+        Grid {
+            x0,
+            y0,
+            w: w as i64,
+            h: h as i64,
+            nx: nx as i64,
+            cells: (nx * dy.div_ceil(h)) as usize,
+        }
+    }
+
+    // The cell column and row holding (x, y).
+    #[inline]
+    fn at(&self, x: i32, y: i32) -> (i64, i64) {
+        (
+            (i64::from(x) - self.x0) / self.w,
+            (i64::from(y) - self.y0) / self.h,
+        )
+    }
+
+    // The cells a segment's closed box covers: columns and rows, inclusive.
+    #[inline]
+    fn span(&self, s: &Seg) -> ([i64; 2], [i64; 2]) {
+        let (cx0, cy0) = self.at(s.min_x, s.min_y);
+        let (cx1, cy1) = self.at(s.max_x, s.max_y);
+        ([cx0, cx1], [cy0, cy1])
+    }
+
+    #[inline]
+    fn each(&self, s: &Seg, mut f: impl FnMut(usize)) {
+        let ([cx0, cx1], [cy0, cy1]) = self.span(s);
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                f((cy * self.nx + cx) as usize);
+            }
+        }
+    }
+
+    // Lists each segment in its cells; false, filling nothing, when that takes more than
+    // ENTRIES_PER_SEG entries per segment.
+    fn fill(&self, segs: &[Seg], starts: &mut Vec<u32>, ids: &mut Vec<u32>) -> bool {
+        let mut total = 0usize;
+        for s in segs {
+            let ([cx0, cx1], [cy0, cy1]) = self.span(s);
+            total += ((cx1 - cx0 + 1) * (cy1 - cy0 + 1)) as usize;
+            if total > ENTRIES_PER_SEG * segs.len() {
+                return false;
+            }
+        }
+        starts.clear();
+        starts.resize(self.cells + 1, 0);
+        for s in segs {
+            self.each(s, |c| starts[c] += 1);
+        }
+        let mut at = 0;
+        for n in starts.iter_mut() {
+            at += *n;
+            *n = at;
+        }
+        ids.clear();
+        ids.resize(total, 0);
+        for (i, s) in (0u32..).zip(segs) {
+            self.each(s, |c| {
+                starts[c] -= 1;
+                ids[starts[c] as usize] = i;
+            });
+        }
+        true
+    }
+
+    // `crossing_free` over the pairs of each cell; a pair whose closed boxes meet is tested only in
+    // the cell holding the low corner of their meet, which both cover.
+    fn free<T: Wide>(&self, segs: &[Seg], starts: &[u32], ids: &[u32]) -> bool {
+        for (c, w) in starts.windows(2).enumerate() {
+            let list = &ids[w[0] as usize..w[1] as usize];
+            if list.len() < 2 {
+                continue;
+            }
+            let here = ((c as i64) % self.nx, (c as i64) / self.nx);
+            for (k, &i) in list.iter().enumerate() {
+                let s = &segs[i as usize];
+                for &j in &list[k + 1..] {
+                    let t = &segs[j as usize];
+                    let meet = t.min_x <= s.max_x
+                        && s.min_x <= t.max_x
+                        && t.min_y <= s.max_y
+                        && s.min_y <= t.max_y;
+                    if meet
+                        && self.at(s.min_x.max(t.min_x), s.min_y.max(t.min_y)) == here
+                        && conflict::<T>(s, t)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
 

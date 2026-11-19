@@ -20,6 +20,7 @@ use rayon::prelude::*;
 
 use crate::chunk::{
     AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
+    WideDesc,
 };
 use crate::plan::{LineDataset, PlannedFile};
 use crate::wkb::Wkb;
@@ -297,6 +298,31 @@ pub(crate) fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
     counts[Counter::VerticesMapped] += pieces.iter().map(|p| u64::from(p.count)).sum::<u64>();
 }
 
+// A polygon feature's box over every vertex of its pieces from `first_piece` on, recorded unless they are LOCAL.
+fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
+    let pieces = &chunk.pieces[first_piece..];
+    if pieces
+        .first()
+        .is_none_or(|p| p.flags & PieceDesc::LOCAL != 0)
+    {
+        return;
+    }
+    let (lo, hi) = pieces
+        .iter()
+        .flat_map(|p| &chunk.xy[p.vertex as usize..(p.vertex + p.count) as usize])
+        .fold(([u32::MAX; 2], [0; 2]), |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        });
+    chunk.wide.push(WideDesc {
+        feature: feature as u32,
+        lo,
+        hi,
+    });
+}
+
 // Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change, then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
 pub(crate) fn shape_raw(
     limits: &Limits,
@@ -367,6 +393,7 @@ pub(crate) fn shape_raw(
             s.interiors(chunk, local, outer);
         }
         finish_pieces(chunk, first_piece);
+        record_wide(chunk, f, first_piece);
     }
     s.anchors = anchors;
     let counts = &mut chunk.counts;
@@ -773,6 +800,7 @@ impl Mapper<'_> {
         }
         if raw.is_none() {
             finish_pieces(chunk, first_piece);
+            record_wide(chunk, chunk.features.len(), first_piece);
         }
         let parts = chunk.parts.len() as u32 - first_part;
         let counts = &mut chunk.counts;

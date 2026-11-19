@@ -115,6 +115,13 @@ fn interior(id: [u64; 2], key: u64, part: u32) -> u128 {
     Mix::new(4, id).add(key).add(u64::from(part)).finish()
 }
 
+fn wide(id: [u64; 2], lo: Pos, hi: Pos) -> u128 {
+    Mix::new(8, id)
+        .add(u64::from(lo[0]) << 32 | u64::from(lo[1]))
+        .add(u64::from(hi[0]) << 32 | u64::from(hi[1]))
+        .finish()
+}
+
 fn attr(id: [u64; 2], a: usize) -> Mix {
     let mut m = Mix::new(5, id);
     m.add(a as u64);
@@ -308,6 +315,12 @@ pub(crate) fn chunks(
                     add(interior(c.features[at].id, d.key, d.part));
                 }
             }
+            for d in &c.wide {
+                let i = d.feature as usize;
+                if kept(ci, i) {
+                    add(wide(c.features[i].id, d.lo, d.hi));
+                }
+            }
             for (a, (col, &kind)) in c.attrs.iter().zip(attrs).enumerate() {
                 let rows = c.features.len();
                 each_hashed(
@@ -381,6 +394,9 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
             }
             for (k, g) in (0u64..).zip(s.ranges(r)) {
                 total = total.wrapping_add(range(f.id, k, g.start, tuples[g.tuple as usize]));
+            }
+            if let Some(b) = s.wide_box(r) {
+                total = total.wrapping_add(wide(f.id, [b[0], b[1]], [b[2], b[3]]));
             }
             for (a, col) in columns.iter().enumerate() {
                 let Some(v) = col.get(r) else {

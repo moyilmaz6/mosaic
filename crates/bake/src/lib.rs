@@ -208,7 +208,7 @@ fn center_zoom(b: &Bbox, zooms: ZoomRange) -> u8 {
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
-const ZOOM_COUNTERS: [Counter; 30] = [
+const ZOOM_COUNTERS: [Counter; 31] = [
     Counter::Tasks,
     Counter::TilesOut,
     Counter::TaskBytes,
@@ -226,6 +226,7 @@ const ZOOM_COUNTERS: [Counter; 30] = [
     Counter::PathCommon,
     Counter::PathGeneral,
     Counter::PathSlow,
+    Counter::PathSkippedBox,
     Counter::UnionCalls,
     Counter::NsTask,
     Counter::NsWindow,

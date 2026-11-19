@@ -15,6 +15,7 @@ pub(crate) struct Chunk {
     pub parts: Vec<PartDesc>,
     pub pieces: Vec<PieceDesc>,
     pub interiors: Vec<InteriorDesc>,
+    pub wide: Vec<WideDesc>,
     pub xy: Vec<Pos>,
     pub keep: Vec<KeepZoom>,
     // One per listed attribute, in settings order; values of the features in order.
@@ -94,6 +95,15 @@ pub(crate) struct InteriorDesc {
     pub key: u64,
     pub local: u32,
     pub part: u32,
+}
+
+// A polygon feature with a piece outside LOCAL: its index in `Chunk::features` and the box of its pieces' vertices, inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct WideDesc {
+    pub feature: u32,
+    pub lo: Pos,
+    pub hi: Pos,
 }
 
 // Valid bits, one per feature, beside the packed values of the valid ones.
@@ -213,6 +223,7 @@ impl Chunk {
             parts: Vec::with_capacity(rows),
             pieces: Vec::with_capacity(rows),
             interiors: Vec::new(),
+            wide: Vec::new(),
             xy: Vec::with_capacity(vertices),
             keep: Vec::with_capacity(vertices),
             attrs: attrs
@@ -238,6 +249,7 @@ impl Chunk {
             + size_of_val(self.parts.as_slice())
             + size_of_val(self.pieces.as_slice())
             + size_of_val(self.interiors.as_slice())
+            + size_of_val(self.wide.as_slice())
             + size_of_val(self.xy.as_slice())
             + size_of_val(self.keep.as_slice())
             + size_of_val(self.classes.lens.as_slice())

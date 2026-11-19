@@ -197,6 +197,31 @@ impl Square {
         self.chord(a, b).filter(|_| !along_max)
     }
 
+    // How far past the rounded crossing the exact one lies, clockwise along the boundary: (num, den), den > 0.
+    fn past(&self, a: GridXY, b: GridXY, side: Option<Side>) -> (i64, i64) {
+        let Some(side) = side else {
+            return (0, 1);
+        };
+        let (p, q) = if a <= b { (a, b) } else { (b, a) };
+        let [dx, dy] = vector(p, q);
+        let (px, py) = (i64::from(p.x), i64::from(p.y));
+        let (n, m, d, sign) = match side {
+            Side::Left => (dy, self.x0 - px, dx, -1),
+            Side::Right => (dy, self.x1 - px, dx, 1),
+            Side::Top => (dx, self.y0 - py, dy, 1),
+            Side::Bottom => (dx, self.y1 - py, dy, -1),
+        };
+        let r = round_div(n, m, d);
+        let small = |v: i64| v.unsigned_abs() < SMALL;
+        // At most |d| / 2.
+        let off = if small(n) && small(m) && small(d) {
+            n * m - r * d
+        } else {
+            (i128::from(n) * i128::from(m) - i128::from(r) * i128::from(d)) as i64
+        };
+        (sign * d.signum() * off, d.abs())
+    }
+
     fn start(&self, a: GridXY, b: GridXY, c: Chord) -> GridXY {
         c.enter.map_or(a, |side| self.crossing(a, b, side))
     }
@@ -368,6 +393,13 @@ fn doubled(p: GridXY) -> [i64; 2] {
     [2 * i64::from(p.x), 2 * i64::from(p.y)]
 }
 
+// A fragment's end on the boundary: its direction into the square and `Square::past` of its crossing.
+#[derive(Clone, Copy)]
+struct End {
+    dir: [i64; 2],
+    past: (i64, i64),
+}
+
 struct Frag {
     pts: Range<u32>,
     exit_at: u32,
@@ -376,6 +408,8 @@ struct Frag {
 #[derive(Clone, Copy)]
 struct Event {
     pos: i64,
+    // The exact crossing's offset from `pos` (`Square::past`): crossings rounded together keep their order.
+    past: (i64, i64),
     dir: [i64; 2],
     frag: u32,
     exit: bool,
@@ -439,8 +473,11 @@ impl Scratch {
     // Walks `count` segments from segment `first`, appending each run through the square as a fragment.
     fn trace(&mut self, xy: &[GridXY], first: usize, count: usize, sq: &Square) {
         let n = xy.len();
-        let mut open: Option<(usize, [i64; 2])> = None;
-        let mut last = [0, 0];
+        let mut open: Option<(usize, End)> = None;
+        let mut last = End {
+            dir: [0, 0],
+            past: (0, 1),
+        };
         for k in 0..count {
             let i = (first + k) % n;
             let (a, b) = (xy[i], xy[(i + 1) % n]);
@@ -449,11 +486,18 @@ impl Scratch {
                 continue;
             };
             if open.is_none() {
-                open = Some((self.pts.len(), vector(a, b)));
+                let entry = End {
+                    dir: vector(a, b),
+                    past: sq.past(a, b, c.enter),
+                };
+                open = Some((self.pts.len(), entry));
                 self.pts.push(sq.start(a, b, c));
             }
             push_new(&mut self.pts, sq.end(a, b, c));
-            last = vector(b, a);
+            last = End {
+                dir: vector(b, a),
+                past: sq.past(a, b, c.leave),
+            };
             if c.leave.is_some() {
                 self.finish(open.take(), last, sq);
             }
@@ -461,25 +505,27 @@ impl Scratch {
         self.finish(open, last, sq);
     }
 
-    fn finish(&mut self, open: Option<(usize, [i64; 2])>, exit_dir: [i64; 2], sq: &Square) {
-        let Some((start, entry_dir)) = open else {
+    fn finish(&mut self, open: Option<(usize, End)>, exit: End, sq: &Square) {
+        let Some((start, entry)) = open else {
             return;
         };
-        let (entry, exit) = (self.pts[start], self.pts[self.pts.len() - 1]);
-        let (Some(entry_pos), Some(exit_pos)) = (sq.pos(entry), sq.pos(exit)) else {
+        let (first, last) = (self.pts[start], self.pts[self.pts.len() - 1]);
+        let (Some(entry_pos), Some(exit_pos)) = (sq.pos(first), sq.pos(last)) else {
             self.pts.truncate(start);
             return;
         };
         let frag = self.frags.len() as u32;
         self.events.push(Event {
             pos: entry_pos,
-            dir: entry_dir,
+            past: entry.past,
+            dir: entry.dir,
             frag,
             exit: false,
         });
         self.events.push(Event {
             pos: exit_pos,
-            dir: exit_dir,
+            past: exit.past,
+            dir: exit.dir,
             frag,
             exit: true,
         });
@@ -508,6 +554,7 @@ impl Scratch {
         events.sort_by(|a, b| {
             a.pos
                 .cmp(&b.pos)
+                .then_with(|| less(b.past, a.past).cmp(&less(a.past, b.past)))
                 .then_with(|| turn_order(sq.outward(a.pos), b.dir, a.dir))
                 .then(a.exit.cmp(&b.exit))
                 .then_with(|| frag_pts(a.frag).cmp(frag_pts(b.frag)))

@@ -282,7 +282,7 @@ impl Work {
         half.clear();
         half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.p, 2 * e)));
         half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.q, 2 * e + 1)));
-        half.sort();
+        half.sort_unstable();
         pts.clear();
         adj.clear();
         adj_start.clear();

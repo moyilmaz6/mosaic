@@ -88,6 +88,7 @@ counters! {
     PathCommon => "path.common",
     PathGeneral => "path.general",
     PathSlow => "path.slow",
+    PathSkippedBox => "path.skipped_box",
     PointsTested => "points.tested",
     PointsMatched => "points.matched",
     PointsDroppedGrid => "points.dropped_label_grid",

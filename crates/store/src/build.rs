@@ -5,7 +5,7 @@ use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Node, P
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
-    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, tag,
+    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, WideRow, tag,
 };
 use crate::manifest::{self, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
@@ -23,6 +23,7 @@ pub struct ShardSizes {
     pub interiors: usize,
     pub classes: usize,
     pub class_bytes: usize,
+    pub wide: usize,
     pub ranges: usize,
     pub tuples: usize,
     pub attrs: Vec<AttrSize>,
@@ -90,6 +91,7 @@ pub struct ShardMut<'a> {
     pub interiors: &'a mut [InteriorRow],
     pub classes: &'a mut [ClassEntry],
     pub class_bytes: &'a mut [u8],
+    pub wide: &'a mut [WideRow],
     // features + 1 rows, or none without ranges.
     pub first_range: &'a mut [u32],
     pub ranges: &'a mut [RangeRow],
@@ -249,6 +251,7 @@ impl ShardBuf {
         l.push::<InteriorRow>(tag::INTERIORS, sizes.interiors);
         l.push::<ClassEntry>(tag::CLASSES, sizes.classes);
         l.push::<u8>(tag::CLASS_BYTES, sizes.class_bytes);
+        l.push::<WideRow>(tag::WIDE, sizes.wide);
         let ranges = sizes.ranges > 0;
         if ranges {
             l.push::<u32>(tag::FIRST_RANGE, sizes.features + 1);
@@ -298,6 +301,7 @@ impl ShardBuf {
             interiors: c.take(),
             classes: c.take(),
             class_bytes: c.take(),
+            wide: c.take(),
             first_range: &mut [],
             ranges: &mut [],
             attrs: Vec::new(),
@@ -334,6 +338,10 @@ impl ShardBuf {
         let s = self.sections[i];
         debug_assert_eq!(s.tag, tag);
         bytemuck::cast_slice(&self.bytes()[s.offset as usize..(s.offset + s.len) as usize])
+    }
+
+    fn wide_count(&self) -> u64 {
+        self.section::<WideRow>(14, tag::WIDE).len() as u64
     }
 
     fn cell_keys(&self) -> &[u64] {
@@ -485,6 +493,7 @@ impl StoreBuilder {
             cells,
             vertices,
             interiors,
+            wide: shard.wide_count(),
             ranges,
             tuples,
             bytes: shard.bytes().len() as u64,

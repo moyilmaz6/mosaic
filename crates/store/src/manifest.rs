@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
 
-pub(crate) const FORMAT: u32 = 4;
+pub(crate) const FORMAT: u32 = 5;
 pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +73,8 @@ pub struct ShardEntry {
     pub cells: u64,
     pub vertices: u64,
     pub interiors: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wide: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub ranges: u64,
     #[serde(default, skip_serializing_if = "is_zero")]

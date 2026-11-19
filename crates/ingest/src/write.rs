@@ -3,7 +3,7 @@ use kiln_settings::AttrKind;
 use kiln_store::{
     AttrMut, AttrSize, BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, KeepBuf,
     PartRow, PieceRow, RANK_ROWS, RangeRow, ShardBuf, ShardEntry, ShardMut, ShardSizes, SparseMut,
-    StoreBuilder, section,
+    StoreBuilder, WideRow, section,
 };
 use rayon::prelude::*;
 
@@ -67,6 +67,7 @@ pub(crate) fn write_shard(
     }
     let (pieces, interiors, vertices) = piece_order(chunks, &features, &classes);
     let (cells, runs, blocks) = cell_counts(&pieces);
+    let wide = wide_rows(chunks, &features);
     let src = SrcCols::new(attrs, chunks.iter().map(|c| &c.attrs[..]));
     let owners: Vec<(usize, &[AttrColumn])> = (0..)
         .zip(chunks)
@@ -98,6 +99,7 @@ pub(crate) fn write_shard(
         interiors: interiors.len(),
         classes: classes.entries.len(),
         class_bytes: classes.bytes.len(),
+        wide: wide.len(),
         ranges,
         tuples: if ranges > 0 { tuple_rows } else { 0 },
         attrs: attr_sizes,
@@ -121,6 +123,7 @@ pub(crate) fn write_shard(
         interiors: interior_rows,
         classes: class_entries,
         class_bytes,
+        wide: wide_out,
         first_range,
         ranges: range_rows,
         attrs: attr_out,
@@ -163,6 +166,7 @@ pub(crate) fn write_shard(
             }
             class_entries.copy_from_slice(&classes.entries);
             class_bytes.copy_from_slice(&classes.bytes);
+            wide_out.copy_from_slice(&wide);
         });
         s.spawn(move |_| {
             attr_out
@@ -188,7 +192,12 @@ pub(crate) fn write_shard(
         (Counter::BytesParts, bytes(&[section::PARTS])),
         (
             Counter::BytesPieces,
-            bytes(&[section::PIECES, section::BBOX, section::BLOCK_BBOX]),
+            bytes(&[
+                section::PIECES,
+                section::BBOX,
+                section::BLOCK_BBOX,
+                section::WIDE,
+            ]),
         ),
         (Counter::BytesVertices, bytes(&[section::XY, section::KEEP])),
         (
@@ -484,6 +493,26 @@ fn piece_order(
     pieces.truncate(pieces.len() - dropped);
     interiors.truncate(interiors.len() - int_dropped);
     (pieces, interiors, vertices)
+}
+
+// The kept features' boxes by feature row.
+fn wide_rows(chunks: &[Chunk], f: &FeatureOrder) -> Vec<WideRow> {
+    let mut rows: Vec<WideRow> = chunks
+        .iter()
+        .enumerate()
+        .flat_map(|(ci, c)| {
+            c.wide.iter().filter_map(move |d| {
+                let row = f.row_of[(f.base[ci] + d.feature) as usize];
+                (row != DROPPED).then_some(WideRow {
+                    feature: row,
+                    lo: d.lo,
+                    hi: d.hi,
+                })
+            })
+        })
+        .collect();
+    rows.par_sort_unstable_by_key(|r| r.feature);
+    rows
 }
 
 // (cells, class runs, block rows) of sorted piece keys.

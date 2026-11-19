@@ -3,7 +3,7 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 
 // counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -42,6 +42,7 @@ pub(crate) mod tag {
     pub const BLOCK_BBOX: u32 = 14;
     pub const FIRST_RANGE: u32 = 15;
     pub const RANGES: u32 = 16;
+    pub const WIDE: u32 = 17;
     pub const PART_KEEP: u32 = 1;
     pub const PIECE_KEEP: u32 = 2;
     pub const BLOCK_KEEP: u32 = 3;
@@ -167,6 +168,15 @@ pub struct ClassRun {
     pub _0: u16,
     pub ordinary: u32,
     pub end: u32,
+}
+
+// The box of every stored vertex of a feature with a piece outside `PieceRow::LOCAL`, inclusive; rows by feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[repr(C)]
+pub struct WideRow {
+    pub feature: u32,
+    pub lo: [u32; 2],
+    pub hi: [u32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]

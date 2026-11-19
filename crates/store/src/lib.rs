@@ -12,7 +12,7 @@ pub use build::{
 };
 pub use format::{
     BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, PartRole, PartRow, PieceRow,
-    RANK_ROWS, RangeRow,
+    RANK_ROWS, RangeRow, WideRow,
 };
 pub use manifest::{DatasetManifest, Extent, Manifest, ShardEntry, SourceFile};
 pub use view::{

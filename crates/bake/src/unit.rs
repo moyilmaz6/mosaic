@@ -163,6 +163,19 @@ struct At {
     vertex_t: KeepZoom,
 }
 
+impl At {
+    // A feature's stored box, moved by a copy's offset, shares no point with the closed square:
+    // nothing of it can reach the square (4.3 D's winding at the centre is 0).
+    #[inline]
+    fn misses(&self, b: [u32; 4], (ox, oy): (i64, i64)) -> bool {
+        let sq = self.square;
+        i64::from(b[2]) + ox < i64::from(sq.min_x)
+            || i64::from(b[0]) + ox > i64::from(sq.max_x)
+            || i64::from(b[3]) + oy < i64::from(sq.min_y)
+            || i64::from(b[1]) + oy > i64::from(sq.max_y)
+    }
+}
+
 // The clip square against one cell's piece boxes (2 grid steps per unit from the cell centre,
 // saturated): `meets` is conservative, `inside` exact.
 pub(crate) struct Probe {
@@ -287,7 +300,11 @@ impl Probe {
 // Added to a stored position of a cell in unwrapped column x, it is in the grid steps of `frame`.
 #[inline]
 pub(crate) fn cell_offset(frame: Frame, x: i64) -> (i64, i64) {
-    let copy = x.div_euclid(CELLS);
+    copy_offset(frame, x.div_euclid(CELLS))
+}
+
+#[inline]
+fn copy_offset(frame: Frame, copy: i64) -> (i64, i64) {
     (
         (copy << (32 - GRID_SHIFT)) - (frame.x >> GRID_SHIFT),
         -(frame.y >> GRID_SHIFT),
@@ -335,7 +352,7 @@ pub(crate) fn unit(
                 scan_cell(rule, si, wi, wc, &at, s, counts);
             }
         }
-        gather_interiors(si, dw, &at, &mut s.gather);
+        gather_interiors(rule, si, dw, &at, &mut s.gather);
     }
     if !s.gather.is_empty() {
         s.clock.to(Phase::Polygons);
@@ -449,22 +466,37 @@ fn scan_cell(
         } else {
             first..end
         };
-        for k in rest {
-            let p = &cell.pieces[k];
-            let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
-            s.gather.push(Gathered {
-                src: si as u8,
-                shard: wc.shard,
-                row: p.feature,
-                interior: false,
-                copy,
-                part: p.part,
-                offset: p.offset,
-                inside,
-                hilbert: cell.hilbert,
-                at: wi as u32,
-                piece: k as u32,
-            });
+        // A feature read in two world copies is settled whole in `general`.
+        let mut next = rest.start;
+        for run in cell.pieces[rest].chunk_by(|a, b| a.feature == b.feature) {
+            let pieces = next..next + run.len();
+            next = pieces.end;
+            let row = run[0].feature;
+            if at.single_copy
+                && shard
+                    .view
+                    .wide_box(row)
+                    .is_some_and(|b| at.misses(b, (c.probe.ox, c.probe.oy)))
+            {
+                counts[Counter::PathSkippedBox] += 1;
+                continue;
+            }
+            for (k, p) in pieces.zip(run) {
+                let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
+                s.gather.push(Gathered {
+                    src: si as u8,
+                    shard: wc.shard,
+                    row,
+                    interior: false,
+                    copy,
+                    part: p.part,
+                    offset: p.offset,
+                    inside,
+                    hilbert: cell.hilbert,
+                    at: wi as u32,
+                    piece: k as u32,
+                });
+            }
         }
     }
 }
@@ -505,8 +537,16 @@ pub(crate) fn scan_blocks(
 }
 
 // The interior records of the unit's read region (PLAN 4.3 D); only the general path reads them.
-fn gather_interiors(si: usize, dw: &DatasetWindow<'_>, at: &At, out: &mut Vec<Gathered>) {
+// Those of a feature whose box misses the square go with its pieces.
+fn gather_interiors(
+    rule: &Rule<'_>,
+    si: usize,
+    dw: &DatasetWindow<'_>,
+    at: &At,
+    out: &mut Vec<Gathered>,
+) {
     let b = CellBox::of(at.region);
+    let shards = &rule.sources[si].shards;
     for (ii, w) in dw.interiors_in_rows(b.y0, b.y1) {
         let n = w.node.rect();
         let shift = w.copy * WORLD;
@@ -515,6 +555,14 @@ fn gather_interiors(si: usize, dw: &DatasetWindow<'_>, at: &At, out: &mut Vec<Ga
             && r.min_x < n.max_x + shift
             && n.min_y < r.max_y
             && r.min_y < n.max_y)
+        {
+            continue;
+        }
+        if at.single_copy
+            && shards[usize::from(w.shard)]
+                .view
+                .wide_box(w.row.feature)
+                .is_some_and(|b| at.misses(b, copy_offset(at.frame, w.copy)))
         {
             continue;
         }
@@ -1037,6 +1085,17 @@ fn general(
         let parts = view.parts(row);
         let part_keep = view.part_keep(row);
         let cell = |e: &Gathered| &dw.cells[e.at as usize];
+        // Read in two world copies, each copy's box misses the square: as the scan's skip.
+        if !at.single_copy
+            && view.wide_box(row).is_some_and(|b| {
+                group
+                    .iter()
+                    .all(|e| at.misses(b, copy_offset(at.frame, e.copy)))
+            })
+        {
+            counts[Counter::PathSkippedBox] += 1;
+            continue;
+        }
         // Every piece is a whole outer ring whose box shares no area with the square: the feature
         // adds nothing, whatever its keeps (a hole would put the square inside its polygon).
         let apart = group.iter().all(|e| {

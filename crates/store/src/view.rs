@@ -11,7 +11,7 @@ use memmap2::Mmap;
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
-    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, tag,
+    RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, WideRow, tag,
 };
 use crate::manifest::{self, DatasetManifest, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
@@ -170,6 +170,7 @@ fn open_shard(
     m.require(tag::KEEP, size(e.vertices, 2))?;
     m.require(tag::INTERIOR_KEYS, size(e.interiors, 8))?;
     m.require(tag::INTERIORS, size(e.interiors, size_of::<InteriorRow>()))?;
+    m.require(tag::WIDE, size(e.wide, size_of::<WideRow>()))?;
     let ranged = m.sections.iter().any(|s| s.tag == tag::FIRST_RANGE);
     if ranged || e.ranges > 0 {
         m.require(tag::FIRST_RANGE, size(e.features + 1, 4))?;
@@ -188,6 +189,7 @@ fn open_shard(
             tag::CLASSES => size_of::<ClassEntry>() as u64,
             tag::FIRST_RANGE => 4,
             tag::RANGES => size_of::<RangeRow>() as u64,
+            tag::WIDE => size_of::<WideRow>() as u64,
             t if t >= tag::tuple(0, 0) => field(tag::tuple(0, 0))?,
             t if t >= tag::attr(0, 0) => field(tag::attr(0, 0))?,
             _ => 1,
@@ -272,6 +274,7 @@ pub struct ShardView<'a> {
     interiors: &'a [InteriorRow],
     classes: &'a [ClassEntry],
     class_bytes: &'a [u8],
+    wide: &'a [WideRow],
     first_range: &'a [u32],
     ranges: &'a [RangeRow],
     base: &'a [u8],
@@ -333,6 +336,7 @@ impl<'a> ShardView<'a> {
             interiors: section(b, s, tag::INTERIORS),
             classes: section(b, s, tag::CLASSES),
             class_bytes: section(b, s, tag::CLASS_BYTES),
+            wide: section(b, s, tag::WIDE),
             first_range: section(b, s, tag::FIRST_RANGE),
             ranges: section(b, s, tag::RANGES),
             base: b,
@@ -409,6 +413,15 @@ impl<'a> ShardView<'a> {
         let r =
             keys.partition_point(|&k| k >> 8 < h.start)..keys.partition_point(|&k| k >> 8 < h.end);
         (&keys[r.clone()], &self.interiors[r])
+    }
+
+    // The box of a feature's stored vertices [min x, min y, max x, max y], inclusive; None when every piece is LOCAL.
+    #[inline]
+    pub fn wide_box(&self, row: u32) -> Option<[u32; 4]> {
+        let w = self.wide;
+        w.binary_search_by_key(&row, |r| r.feature)
+            .ok()
+            .map(|i| [w[i].lo[0], w[i].lo[1], w[i].hi[0], w[i].hi[1]])
     }
 
     pub fn class_count(&self) -> usize {
