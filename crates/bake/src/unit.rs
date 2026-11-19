@@ -46,6 +46,8 @@ pub(crate) struct UnitScratch {
     out: Rings,
     pub(crate) feats: Vec<OutFeat>,
     gather: Vec<Gathered>,
+    // Single-copy units: the features passed over because their box misses the square, with repeats.
+    skipped: Vec<(u8, u16, u32)>,
     pub(crate) hits: Vec<u32>,
     kept: Chains,
     links: Vec<bool>,
@@ -343,6 +345,7 @@ pub(crate) fn unit(
     s.out.clear();
     s.feats.clear();
     s.gather.clear();
+    s.skipped.clear();
     for (si, src) in rule.sources.iter().enumerate() {
         let Some(dw) = window.dataset(src.ds) else {
             continue;
@@ -352,8 +355,11 @@ pub(crate) fn unit(
                 scan_cell(rule, si, wi, wc, &at, s, counts);
             }
         }
-        gather_interiors(rule, si, dw, &at, &mut s.gather);
+        gather_interiors(rule, si, dw, &at, &mut s.gather, &mut s.skipped);
     }
+    s.skipped.sort_unstable();
+    s.skipped.dedup();
+    counts[Counter::PathSkippedFeatures] += s.skipped.len() as u64;
     if !s.gather.is_empty() {
         s.clock.to(Phase::Polygons);
         general(rule, window, &at, s, counts);
@@ -478,7 +484,7 @@ fn scan_cell(
                     .wide_box(row)
                     .is_some_and(|b| at.misses(b, (c.probe.ox, c.probe.oy)))
             {
-                counts[Counter::PathSkippedBox] += 1;
+                s.skipped.push((si as u8, wc.shard, row));
                 continue;
             }
             for (k, p) in pieces.zip(run) {
@@ -544,6 +550,7 @@ fn gather_interiors(
     dw: &DatasetWindow<'_>,
     at: &At,
     out: &mut Vec<Gathered>,
+    skipped: &mut Vec<(u8, u16, u32)>,
 ) {
     let b = CellBox::of(at.region);
     let shards = &rule.sources[si].shards;
@@ -564,6 +571,7 @@ fn gather_interiors(
                 .wide_box(w.row.feature)
                 .is_some_and(|b| at.misses(b, copy_offset(at.frame, w.copy)))
         {
+            skipped.push((si as u8, w.shard, w.row.feature));
             continue;
         }
         out.push(Gathered {
@@ -1093,7 +1101,7 @@ fn general(
                     .all(|e| at.misses(b, copy_offset(at.frame, e.copy)))
             })
         {
-            counts[Counter::PathSkippedBox] += 1;
+            counts[Counter::PathSkippedFeatures] += 1;
             continue;
         }
         // Every piece is a whole outer ring whose box shares no area with the square: the feature

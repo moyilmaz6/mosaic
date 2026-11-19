@@ -19,9 +19,19 @@ const FIRST_LEAF: usize = 4096;
 pub fn join(tasks: &[TaskOut], meta: &ArchiveMeta, out: &Path, run: &mut Run) -> Result<()> {
     let mut stage = run.stage("bake.join");
     let layout = Layout::new(tasks);
+    let zooms = layout.zooms.unwrap_or((meta.min_zoom, meta.max_zoom));
+    let center_zoom = meta.center_zoom.clamp(zooms.0, zooms.1);
     let (root, leaves) = directories(&layout.entries);
-    let metadata = metadata_json(meta);
-    let head = header(meta, &layout, &root, &metadata, leaves.len() as u64);
+    let metadata = metadata_json(meta, center_zoom);
+    let head = header(
+        meta,
+        &layout,
+        zooms,
+        center_zoom,
+        &root,
+        &metadata,
+        leaves.len() as u64,
+    );
     let archive_len = head.data_off + head.data_len;
 
     let part = suffixed(out, ".tmp");
@@ -46,6 +56,11 @@ pub fn join(tasks: &[TaskOut], meta: &ArchiveMeta, out: &Path, run: &mut Run) ->
 
     stage.add_bytes(archive_len);
     run.add_disk(out, archive_len);
+    let b = &meta.bounds;
+    run.add_note(format!(
+        "archive bounds {:.6},{:.6},{:.6},{:.6}, centre zoom {center_zoom}",
+        b.min_lon, b.min_lat, b.max_lon, b.max_lat
+    ));
     let mut counts = Counts::default();
     counts[Counter::TilesWritten] = head.addressed;
     counts[Counter::TilesRuns] = head.entries;
@@ -206,7 +221,7 @@ fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
     }
 }
 
-fn metadata_json(meta: &ArchiveMeta) -> Vec<u8> {
+fn metadata_json(meta: &ArchiveMeta, center_zoom: u8) -> Vec<u8> {
     let layers: Vec<Value> = meta
         .layers
         .iter()
@@ -229,10 +244,7 @@ fn metadata_json(meta: &ArchiveMeta) -> Vec<u8> {
         "bounds".into(),
         json!([b.min_lon, b.min_lat, b.max_lon, b.max_lat]),
     );
-    m.insert(
-        "center".into(),
-        json!([center[0], center[1], meta.center_zoom]),
-    );
+    m.insert("center".into(), json!([center[0], center[1], center_zoom]));
     m.insert(
         "engine_build".into(),
         blake3::Hash::from_bytes(meta.engine_build)
@@ -247,11 +259,18 @@ fn metadata_json(meta: &ArchiveMeta) -> Vec<u8> {
     Value::Object(m).to_string().into_bytes()
 }
 
-fn header(meta: &ArchiveMeta, l: &Layout, root: &[u8], metadata: &[u8], leaves_len: u64) -> Header {
+fn header(
+    meta: &ArchiveMeta,
+    l: &Layout,
+    (min_zoom, max_zoom): (u8, u8),
+    center_zoom: u8,
+    root: &[u8],
+    metadata: &[u8],
+    leaves_len: u64,
+) -> Header {
     let root_off = HEADER_LEN as u64;
     let meta_off = root_off + root.len() as u64;
     let leaf_off = meta_off + metadata.len() as u64;
-    let (min_zoom, max_zoom) = l.zooms.unwrap_or((meta.min_zoom, meta.max_zoom));
     let e7 = |deg: f64| (deg * 1e7).round() as i32;
     let b = &meta.bounds;
     Header {
@@ -269,7 +288,7 @@ fn header(meta: &ArchiveMeta, l: &Layout, root: &[u8], metadata: &[u8], leaves_l
         min_zoom,
         max_zoom,
         bounds: [e7(b.min_lon), e7(b.min_lat), e7(b.max_lon), e7(b.max_lat)],
-        center_zoom: meta.center_zoom.clamp(min_zoom, max_zoom),
+        center_zoom,
         center: center(b).map(e7),
     }
 }

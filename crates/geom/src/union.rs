@@ -67,10 +67,13 @@ struct Work {
     next: Vec<Seg>,
     frags: Vec<Seg>,
     splits: Vec<(u32, GridXY)>,
-    moved: Vec<bool>,
     grid: Grid,
-    hot: Vec<GridXY>,
-    hot_grid: Grid,
+    verts: Vec<GridXY>,
+    taken: Vec<bool>,
+    front: Vec<GridXY>,
+    near: Vec<GridXY>,
+    bent: Vec<bool>,
+    newly: Vec<u32>,
     pts: Vec<GridXY>,
     half: Vec<(GridXY, u32)>,
     ends: Vec<[u32; 2]>,
@@ -146,10 +149,6 @@ impl Work {
             self.grid.build(segs.len(), |i| bounds(&segs[i]));
             self.splits.clear();
             let mut rounded = false;
-            if round == 0 {
-                self.moved.clear();
-                self.moved.resize(segs.len(), false);
-            }
             for cell in 0..self.grid.cells() {
                 let items = self.grid.items(cell);
                 for (k, &i) in items.iter().enumerate() {
@@ -162,21 +161,15 @@ impl Work {
                         if sa.x > tb.x || ta.x > sb.x || sa.y > tb.y || ta.y > sb.y {
                             continue;
                         }
-                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell
-                            && split_pair::<T>(s, t, i, j, &mut self.splits)
-                        {
-                            rounded = true;
-                            if round == 0 {
-                                self.moved[i as usize] = true;
-                                self.moved[j as usize] = true;
-                            }
+                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell {
+                            rounded |= split_pair::<T>(s, t, i, j, &mut self.splits);
                         }
                     }
                 }
             }
             // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
             let exact = round == 0 && !rounded;
-            if round == 0 && rounded {
+            if rounded {
                 self.snap::<T>();
             }
             if !self.resplit::<T>() {
@@ -193,42 +186,78 @@ impl Work {
         false
     }
 
-    // Hot pixels: every split point, and for a segment with a rounded split every vertex near it.
-    // Segments that keep their place are only snapped to the split points.
+    // Hot pixels: the split points, then to a fixpoint the ends and passed vertices of each bent segment.
     fn snap<T: Wide>(&mut self) {
         let Work {
             segs,
             splits,
-            moved,
             grid,
-            hot,
-            hot_grid,
+            verts,
+            taken,
+            front,
+            near,
+            bent,
+            newly,
             ..
         } = self;
-        hot.clear();
-        hot.extend(splits.iter().map(|s| s.1));
-        hot.sort_unstable();
-        hot.dedup();
-        hot_grid.build_on(grid, hot.len(), |i| (hot[i], hot[i]));
+        verts.clear();
+        verts.extend(segs.iter().flat_map(|s| [s.p, s.q]));
+        verts.sort_unstable();
+        verts.dedup();
+        taken.clear();
+        taken.resize(verts.len(), false);
+        front.clear();
+        front.extend(splits.iter().map(|s| s.1));
+        front.sort_unstable();
+        front.dedup();
+        for h in front.iter() {
+            if let Ok(k) = verts.binary_search(h) {
+                taken[k] = true;
+            }
+        }
+        bent.clear();
+        bent.resize(segs.len(), false);
         splits.clear();
-        for (i, s) in segs.iter().enumerate() {
-            let mut test = |h: GridXY| {
-                if h != s.p && h != s.q && passes::<T>(s, h) {
-                    splits.push((i as u32, h));
-                }
-            };
-            for c in grid.cover(bounds(s)) {
-                for &k in hot_grid.items(c) {
-                    test(hot[k as usize]);
-                }
-                if moved[i] {
-                    for &e in grid.items(c) {
-                        let t = &segs[e as usize];
-                        test(t.p);
-                        test(t.q);
+        while !front.is_empty() {
+            newly.clear();
+            for &h in front.iter() {
+                for &e in grid.items(grid.cell(h.x, h.y)) {
+                    let s = &segs[e as usize];
+                    if h == s.p || h == s.q || !passes::<T>(s, h) {
+                        continue;
+                    }
+                    splits.push((e, h));
+                    if !bent[e as usize] && orient::<T>(s.p, s.q, h) != T::default() {
+                        bent[e as usize] = true;
+                        newly.push(e);
                     }
                 }
             }
+            near.clear();
+            let mut heat = |v: GridXY| {
+                if let Ok(k) = verts.binary_search(&v)
+                    && !taken[k]
+                {
+                    taken[k] = true;
+                    near.push(v);
+                }
+            };
+            for &e in newly.iter() {
+                let s = &segs[e as usize];
+                heat(s.p);
+                heat(s.q);
+                for c in grid.cover(bounds(s)) {
+                    for &t in grid.items(c) {
+                        let t = &segs[t as usize];
+                        for v in [t.p, t.q] {
+                            if v != s.p && v != s.q && passes::<T>(s, v) {
+                                heat(v);
+                            }
+                        }
+                    }
+                }
+            }
+            std::mem::swap(front, near);
         }
     }
 
@@ -857,12 +886,6 @@ impl Grid {
         self.nx = self.axis(hi.x, lo.x) + 1;
         let cells = self.nx * (self.axis(hi.y, lo.y) + 1);
         self.place(cells, n, bounds);
-    }
-
-    // Items inside `like`'s area, placed in `like`'s cells.
-    fn build_on(&mut self, like: &Grid, n: usize, bounds: impl Fn(usize) -> (GridXY, GridXY)) {
-        (self.lo, self.size, self.nx) = (like.lo, like.size, like.nx);
-        self.place(like.cells(), n, bounds);
     }
 
     fn place(&mut self, cells: usize, n: usize, bounds: impl Fn(usize) -> (GridXY, GridXY)) {

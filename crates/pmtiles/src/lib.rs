@@ -21,7 +21,8 @@ pub struct ArchiveMeta {
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: Bbox,
-    // The view a reader opens at: the middle of `bounds` at this zoom.
+    // The deepest zoom at which `bounds` fits one tile; the archive opens at its middle at this zoom,
+    // held to the archive's zooms.
     pub center_zoom: u8,
     // The profile's [metadata] table, passed through as is.
     pub extra: serde_json::Map<String, serde_json::Value>,

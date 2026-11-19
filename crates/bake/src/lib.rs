@@ -127,14 +127,6 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
     ));
 
     let meta = archive_meta(&profile, &store, &rules, zooms, opts.bbox, run.build());
-    run.add_note(format!(
-        "archive bounds {:.6},{:.6},{:.6},{:.6}, centre zoom {}",
-        meta.bounds.min_lon,
-        meta.bounds.min_lat,
-        meta.bounds.max_lon,
-        meta.bounds.max_lat,
-        meta.center_zoom
-    ));
     if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|source| BakeError::Io {
             path: dir.to_path_buf(),
@@ -187,7 +179,7 @@ fn archive_meta(
         min_zoom: zooms.min,
         max_zoom: zooms.max,
         bounds,
-        center_zoom: center_zoom(&bounds, zooms),
+        center_zoom: center_zoom(&bounds),
         extra: match serde_json::to_value(&profile.metadata) {
             Ok(serde_json::Value::Object(map)) => map,
             _ => serde_json::Map::new(),
@@ -197,14 +189,14 @@ fn archive_meta(
     }
 }
 
-// The deepest zoom at which `b` fits in one tile's width and height, within `zooms`.
-fn center_zoom(b: &Bbox, zooms: ZoomRange) -> u8 {
+// The deepest zoom at which `b` fits in one tile's width and height.
+fn center_zoom(b: &Bbox) -> u8 {
     const WORLD: f64 = 4_294_967_296.0;
     let (top_left, bottom_right) = (project(b.min_lon, b.max_lat), project(b.max_lon, b.min_lat));
     let w = (bottom_right.x as f64 - top_left.x as f64) / WORLD;
     let h = (f64::from(bottom_right.y) - f64::from(top_left.y)) / WORLD;
     // The cast saturates: a point box gives 255, a box wider than the world 0.
-    ((-w.max(h).log2()).floor() as u8).clamp(zooms.min, zooms.max)
+    (-w.max(h).log2()).floor() as u8
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
@@ -226,7 +218,7 @@ const ZOOM_COUNTERS: [Counter; 31] = [
     Counter::PathCommon,
     Counter::PathGeneral,
     Counter::PathSlow,
-    Counter::PathSkippedBox,
+    Counter::PathSkippedFeatures,
     Counter::UnionCalls,
     Counter::NsTask,
     Counter::NsWindow,
