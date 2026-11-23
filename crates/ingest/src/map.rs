@@ -328,12 +328,14 @@ fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
     });
 }
 
-// Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change, then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
+// Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change and at `pins` (raw vertices,
+// ascending), then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
 pub(crate) fn shape_raw(
     limits: &Limits,
     chunk: &mut Chunk,
     raw: &Raw,
     tokens: &[u64],
+    pins: &[u32],
     s: &mut Shaper,
     mut keep: Option<&mut Vec<KeepZoom>>,
 ) {
@@ -373,6 +375,13 @@ pub(crate) fn shape_raw(
                     anchors.push(i);
                 }
                 prev = cur;
+            }
+            let from = pins.partition_point(|&v| (v as usize) < span.start);
+            let to = pins.partition_point(|&v| (v as usize) < span.start + n);
+            if from < to {
+                anchors.extend(pins[from..to].iter().map(|&v| v - span.start as u32));
+                anchors.sort_unstable();
+                anchors.dedup();
             }
             junctions += anchors.len() as u64;
             bare += u64::from(anchors.is_empty());

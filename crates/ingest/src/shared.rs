@@ -20,7 +20,7 @@ pub(crate) struct SegRec {
     pub _0: u32,
 }
 
-// A twin segment occurrence and its partner token.
+// A twin segment occurrence and its partner token; with PIN in `vertex`, a vertex every ring through it pins instead.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Mark {
@@ -49,21 +49,27 @@ struct Occ {
     vertex: u32,
 }
 
+pub(crate) const PIN: u32 = 1 << 31;
+
 #[derive(Default)]
 struct ShapeScratch {
     shaper: Shaper,
     tokens: Vec<u64>,
+    pins: Vec<u32>,
     keep: Vec<KeepZoom>,
 }
 
-// Every ring segment of row group `rg`'s raw rings into the bucket of its key.
-pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<()> {
+// Every ring segment of row group `rg`'s raw rings into the bucket of its key; the points a ring passes more than once.
+pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<Vec<u64>> {
     let mut by = vec![Vec::new(); BUCKETS];
+    let (mut seen, mut touches) = (Vec::new(), Vec::new());
     let mut start = 0;
     for (part, &end) in (0u32..).zip(&raw.ends) {
+        seen.clear();
         for vertex in start..end - 1 {
             let v = vertex as usize;
             let (u, w) = (canon(raw.xy[v]), canon(raw.xy[v + 1]));
+            seen.push(u);
             by[bucket(u, w)].push(SegRec {
                 u,
                 w,
@@ -73,15 +79,52 @@ pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<()> {
                 _0: 0,
             });
         }
+        seen.sort_unstable();
+        touches.extend(seen.windows(2).filter(|p| p[0] == p[1]).map(|p| p[0]));
         start = end;
     }
+    debug_assert!(start < PIN, "raw vertex numbers leave the PIN bit free");
+    touches.sort_unstable();
+    touches.dedup();
     let mut buf = Vec::new();
     for (b, recs) in by.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
         buf.clear();
         put_segs(&mut buf, rg, recs);
         segs.append(b, &buf, recs.len() as u64)?;
     }
-    Ok(())
+    Ok(touches)
+}
+
+// Points some ring passes more than once, behind a bitmap of their hashes that rejects most lookups.
+pub(crate) struct Touches {
+    bits: Vec<u64>,
+    points: Vec<u64>,
+}
+
+const TOUCH_BITS: u32 = 20;
+
+impl Touches {
+    pub fn new(mut points: Vec<u64>) -> Touches {
+        points.sort_unstable();
+        points.dedup();
+        let mut bits = vec![0; 1 << (TOUCH_BITS - 6)];
+        for &p in &points {
+            let h = touch_hash(p);
+            bits[h >> 6] |= 1 << (h & 63);
+        }
+        Touches { bits, points }
+    }
+
+    #[inline]
+    fn contains(&self, p: u64) -> bool {
+        let h = touch_hash(p);
+        self.bits[h >> 6] >> (h & 63) & 1 == 1 && self.points.binary_search(&p).is_ok()
+    }
+}
+
+#[inline]
+fn touch_hash(p: u64) -> usize {
+    (fold(p ^ K0, K1) >> (64 - TOUCH_BITS)) as usize
 }
 
 // One row group's segments of a bucket, in vertex order: each one's vertex and part as steps from the one
@@ -179,8 +222,9 @@ fn get_pos(bytes: &mut &[u8], from: u64) -> u64 {
     u64::from(x) << 32 | u64::from(get_delta(bytes, from as u32))
 }
 
-// The marks of one bucket's twins, sorted by (rg, vertex): each set of equal segments from more than one ring.
-pub(crate) fn twins(segs: &[SegRec]) -> Vec<Mark> {
+// The twin count and marks of one bucket, sorted by (rg, vertex): each set of equal segments from more than one ring,
+// and a pin at every segment start that some ring passes more than once.
+pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     let mut keyed: Vec<(u64, u32)> = (0u32..)
         .zip(segs)
         .map(|(i, s)| (key(s.u, s.w), i))
@@ -214,8 +258,16 @@ pub(crate) fn twins(segs: &[SegRec]) -> Vec<Mark> {
             }));
         }
     }
+    let twins = marks.len() as u64;
+    if !touches.points.is_empty() {
+        marks.extend(segs.iter().filter(|s| touches.contains(s.u)).map(|s| Mark {
+            token: 0,
+            rg: s.rg,
+            vertex: s.vertex | PIN,
+        }));
+    }
     marks.sort_unstable_by_key(|m| (m.rg, m.vertex));
-    marks
+    (twins, marks)
 }
 
 // Shapes one shard's chunks (row groups from `first`) from its marks sorted by (rg, vertex); marked keep-zooms to `verify`.
@@ -238,8 +290,12 @@ pub(crate) fn shape(
             let mine = &mine[..mine.partition_point(|m| m.rg == rg)];
             s.tokens.clear();
             s.tokens.resize(raw.xy.len(), 0);
+            s.pins.clear();
             for m in mine {
-                s.tokens[m.vertex as usize] = m.token;
+                match m.vertex & PIN {
+                    0 => s.tokens[m.vertex as usize] = m.token,
+                    _ => s.pins.push(m.vertex & !PIN),
+                }
             }
             s.keep.clear();
             if verify.is_some() {
@@ -250,12 +306,14 @@ pub(crate) fn shape(
                 &mut chunk,
                 &raw,
                 &s.tokens,
+                &s.pins,
                 &mut s.shaper,
                 verify.is_some().then_some(&mut s.keep),
             );
             let recs = match verify {
                 Some(_) => mine
                     .iter()
+                    .filter(|m| m.vertex & PIN == 0)
                     .map(|m| {
                         let v = m.vertex as usize;
                         let (u, w) = (canon(raw.xy[v]), canon(raw.xy[v + 1]));

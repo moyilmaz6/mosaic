@@ -298,6 +298,8 @@ struct Held<'p> {
     verify: Option<Buckets>,
     // Bytes of line frames read across all line shards.
     lines_read: AtomicU64,
+    // Points some ring of the main dataset passes more than once.
+    touches: Mutex<Vec<u64>>,
 }
 
 // A held row group in the work files and the bytes each frame decodes to; joins: its lines' (join cell, vertices);
@@ -435,10 +437,17 @@ fn write_held_types(
         .filter(|&g| held[g].segs.is_some())
         .flat_map(|g| (0..BUCKETS).map(move |b| (g, b)))
         .collect();
+    let touches: Vec<shared::Touches> = held
+        .iter()
+        .map(|h| {
+            let mut t = h.touches.lock().unwrap_or_else(PoisonError::into_inner);
+            shared::Touches::new(std::mem::take(&mut *t))
+        })
+        .collect();
     let twinned = budget.each(
         &twin_jobs,
         |&(g, b)| held[g].segs.as_ref().map_or(0, |s| s.records(b)) * SEG_BYTES * 3,
-        |&(g, b)| twin_bucket(&held[g], b, clock),
+        |&(g, b)| twin_bucket(&held[g], b, &touches[g], clock),
     )?;
     let mut marks: Vec<Vec<Vec<Frame>>> = held
         .iter()
@@ -638,6 +647,7 @@ fn held_groups<'p>(
                 marks: Frames::create(&path("marks"))?,
                 segs: shared.then(|| Buckets::create(&path("segs"))).transpose()?,
                 lines_read: AtomicU64::new(0),
+                touches: Mutex::default(),
                 verify: (shared && ctx.opts.verify)
                     .then(|| Buckets::create(&path("verify")))
                     .transpose()?,
@@ -707,7 +717,13 @@ fn map_held(
         Some(ds) => {
             if let Some(segs) = &h.segs {
                 let cpu = thread_cpu_s();
-                shared::spill_segments(&raw, index as u32, segs)?;
+                let touches = shared::spill_segments(&raw, index as u32, segs)?;
+                if !touches.is_empty() {
+                    h.touches
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(touches);
+                }
                 clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
             }
             chunk.encode(h.shared.then_some(&raw), &mut buf);
@@ -731,8 +747,13 @@ fn map_held(
     Ok(out)
 }
 
-// One bucket's twins: the marks count and, per main shard with marks, the frame of them.
-fn twin_bucket(h: &Held, b: usize, clock: &Clock) -> Result<(u64, Vec<(usize, Frame)>)> {
+// One bucket's twins: their count and, per main shard with marks, the frame of them.
+fn twin_bucket(
+    h: &Held,
+    b: usize,
+    touches: &shared::Touches,
+    clock: &Clock,
+) -> Result<(u64, Vec<(usize, Frame)>)> {
     let ds = h.main.expect("a shared group has a main dataset");
     let bytes = h
         .segs
@@ -742,7 +763,7 @@ fn twin_bucket(h: &Held, b: usize, clock: &Clock) -> Result<(u64, Vec<(usize, Fr
     let cpu = thread_cpu_s();
     let segs = shared::get_segs(&bytes);
     drop(bytes);
-    let marks = shared::twins(&segs);
+    let (twins, marks) = shared::twins(&segs, touches);
     drop(segs);
     clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
     let shard_of = |m: &Mark| h.shards.partition_point(|(_, r)| r.end <= m.rg as usize);
@@ -752,7 +773,7 @@ fn twin_bucket(h: &Held, b: usize, clock: &Clock) -> Result<(u64, Vec<(usize, Fr
         shared::put_marks(&mut buf, run);
         out.push((shard_of(&run[0]), h.marks.append(&buf)?));
     }
-    Ok((marks.len() as u64, out))
+    Ok((twins, out))
 }
 
 // One main shard of a held type: its chunks decoded, shaped from its marks when shared, and written.

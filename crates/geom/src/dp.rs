@@ -83,7 +83,10 @@ pub fn dp_keep(
         }
         s.pts.clear();
         s.pts.extend(s.seq.iter().map(at));
-        s.stack.push((0, s.seq.len() as u32 - 1, f64::INFINITY));
+        let last = s.seq.len() as u32 - 1;
+        // A stretch that closes on itself pins its farthest point, as a ring with one pin does.
+        let closes = s.pts[0] == s.pts[last as usize];
+        s.stack.push((0, last, f64::INFINITY));
         while let Some((lo, hi, parent)) = s.stack.pop() {
             let span = &s.pts[lo as usize..=hi as usize];
             let found = if wide {
@@ -95,8 +98,12 @@ pub fn dp_keep(
                 continue;
             };
             let best = lo + best as u32;
-            let importance = d.min(parent);
-            let k = KeepZoom::from_zoom((tol0 / importance).log2());
+            let (k, importance) = if closes && (lo, hi) == (0, last) {
+                (ANCHOR, f64::INFINITY)
+            } else {
+                let importance = d.min(parent);
+                (KeepZoom::from_zoom((tol0 / importance).log2()), importance)
+            };
             keep[s.seq[best as usize] as usize] = k;
             if k.present(store) {
                 s.stack
