@@ -127,6 +127,7 @@ fn main() -> anyhow::Result<()> {
                 verify: a.verify,
                 resources: a.resources.into(),
             };
+            threads(&opts.resources)?;
             with_report(&opts.store, |run| Ok(kiln_ingest::run(&opts, run)?))
         }
         Command::Cut(_) => anyhow::bail!("kiln cut is not built yet on the new store"),
@@ -139,6 +140,7 @@ fn main() -> anyhow::Result<()> {
                 bbox: a.bbox,
                 resources: a.resources.into(),
             };
+            threads(&opts.resources)?;
             with_report(&opts.out, |run| Ok(kiln_bake::bake(&opts, run)?))
         }
         Command::Release {
@@ -152,6 +154,14 @@ fn main() -> anyhow::Result<()> {
 }
 
 // Runs one command and writes its report to `<target>.report.json`.
+// The process-wide rayon pool every stage's parallel work runs on.
+fn threads(r: &Resources) -> anyhow::Result<()> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(r.threads())
+        .build_global()
+        .context("building the thread pool")
+}
+
 fn with_report(
     target: &Path,
     f: impl FnOnce(&mut Run) -> anyhow::Result<()>,

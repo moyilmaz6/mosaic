@@ -222,7 +222,7 @@ fn equal(v: &Value<'_>, w: &Want) -> bool {
     }
 }
 
-// The output type of a stored attribute kind (PLAN 2.6, output values).
+// The output type of a stored attribute kind.
 fn out_type(kind: AttrKind) -> OutType {
     match kind {
         AttrKind::Bool => OutType::Bool,

@@ -1,276 +1,107 @@
-use std::ops::Range;
-
-use kiln_core::report::Run;
-use kiln_core::{Counter, Counts, GRID_STEPS, KeepZoom, Pos, thread_cpu_s};
-use kiln_store::{ShardEntry, StoreBuilder};
+use bytemuck::{Pod, Zeroable};
+use kiln_core::{DatasetId, GRID_STEPS, KeepZoom, Pos, thread_cpu_s};
+use kiln_settings::Limits;
 use rayon::prelude::*;
 
 use crate::chunk::Chunk;
 use crate::map::{self, Raw, Shaper};
-use crate::plan::MappedDataset;
-use crate::{Clock, IngestCtx, IngestError, Result, Stage, write};
+use crate::spill::{BUCKETS, Buckets};
+use crate::{Clock, Result, Stage};
 
-pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
-
-// Peak bytes a shared dataset in flight holds per estimated raw vertex (map::vertices_in); Paris division_area: 53, 67 under verify.
-pub(crate) const BYTES_PER_VERTEX: u64 = 72;
-
-// One ring segment (a vertex to the next) of a bucket; key: hash of its undirected, wrapped end points.
-#[derive(Clone, Copy)]
-struct Seg {
-    key: u64,
-    chunk: u32,
-    vertex: u32,
+// One ring segment (a vertex to the next); u, w: `canon` of its ends in ring order.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct SegRec {
+    pub u: u64,
+    pub w: u64,
+    pub rg: u32,
+    pub part: u32,
+    pub vertex: u32,
+    pub _0: u32,
 }
 
 // A twin segment occurrence and its partner token.
-#[derive(Clone, Copy)]
-struct Mark {
-    token: u64,
-    chunk: u32,
-    vertex: u32,
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct Mark {
+    pub token: u64,
+    pub rg: u32,
+    pub vertex: u32,
 }
 
-struct RawChunk {
-    chunk: Chunk,
-    raw: Raw,
-    // Start vertices of the chunk's segments grouped by bucket; bucket b ends at ends[b].
-    order: Vec<u32>,
-    ends: Vec<u32>,
-    // Under verify: the keep-zoom of every raw vertex.
-    keep: Vec<KeepZoom>,
+// Under verify: a marked segment's canonical end points (a <= b) and its end keep-zooms, a's first.
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct VerRec {
+    pub a: u64,
+    pub b: u64,
+    pub keep: [KeepZoom; 2],
+    pub _0: u32,
 }
 
-impl RawChunk {
-    fn bucket(&self, b: usize) -> &[u32] {
-        let start = if b == 0 { 0 } else { self.ends[b - 1] as usize };
-        &self.order[start..self.ends[b] as usize]
-    }
-}
-
-// One occurrence in a run of equal keys, its end points canonical (a <= b); ring: chunk << 32 | part; flip: the ring runs b to a.
+// One occurrence in a run of equal keys, its end points canonical (a <= b); ring: rg << 32 | part.
 #[derive(Clone, Copy)]
 struct Occ {
     a: u64,
     b: u64,
     ring: u64,
-    chunk: u32,
+    rg: u32,
     vertex: u32,
-    flip: bool,
-}
-
-#[derive(Default)]
-struct Group {
-    segs: Vec<Seg>,
-    occ: Vec<Occ>,
-    rings: Vec<u64>,
 }
 
 #[derive(Default)]
 struct ShapeScratch {
     shaper: Shaper,
     tokens: Vec<u64>,
+    keep: Vec<KeepZoom>,
 }
 
-// A whole shared dataset mapped (`map::map_held` with rings left raw, in shard order): finds the junctions of every ring
-// across all of it, then simplifies each shared border once and writes the shards, each named with its row-group range.
-pub(crate) fn run<'p>(
-    ctx: &IngestCtx,
-    ds: &MappedDataset,
-    shards: &[(&'p str, Range<usize>)],
-    mapped: Vec<(Chunk, Raw)>,
-    builder: &StoreBuilder,
-    clock: &Clock,
-    report: &Run,
-) -> Result<Vec<(&'p str, Shard)>> {
-    let verify = ctx.opts.verify;
-    let kinds: Vec<_> = ds.attrs.iter().map(|a| a.kind).collect();
-    let threads = rayon::current_num_threads();
-    let bits = (threads.next_power_of_two().trailing_zeros() + 4).clamp(4, 12);
-
-    let mut raws: Vec<RawChunk> = mapped
-        .into_par_iter()
-        .map_init(Vec::new, |scratch, (chunk, raw)| {
-            let cpu = thread_cpu_s();
-            let (order, ends) = segments(&raw, bits, scratch);
-            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
-            RawChunk {
-                chunk,
-                raw,
-                order,
-                ends,
-                keep: Vec::new(),
-            }
-        })
-        .collect();
-
-    let buckets: Vec<Vec<Mark>> = (0..1usize << bits)
-        .into_par_iter()
-        .map_init(Group::default, |g, b| {
-            let cpu = thread_cpu_s();
-            let mut marks = Vec::new();
-            twins(&raws, b, g, |occ, rings| {
-                marks.extend(occ.iter().map(|o| Mark {
-                    token: token(o.ring, rings),
-                    chunk: o.chunk,
-                    vertex: o.vertex,
-                }));
-            });
-            marks.sort_unstable_by_key(|m| m.chunk);
-            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
-            marks
-        })
-        .collect();
-    let mut counts = Counts::default();
-    counts[Counter::SharedSegments] = buckets.iter().map(|m| m.len() as u64).sum();
-
-    let limits = &ctx.settings.limits;
-    raws.par_iter_mut()
-        .enumerate()
-        .for_each_init(ShapeScratch::default, |s, (c, r)| {
-            let cpu = thread_cpu_s();
-            let RawChunk {
-                chunk,
-                raw,
-                order,
-                keep,
-                ..
-            } = r;
-            if !verify {
-                *order = Vec::new();
-            }
-            s.tokens.clear();
-            s.tokens.resize(raw.xy.len(), 0);
-            for marks in &buckets {
-                let lo = marks.partition_point(|m| (m.chunk as usize) < c);
-                for m in marks[lo..].iter().take_while(|m| m.chunk as usize == c) {
-                    s.tokens[m.vertex as usize] = m.token;
-                }
-            }
-            if verify {
-                keep.reserve_exact(raw.xy.len());
-            }
-            map::shape_raw(
-                limits,
-                chunk,
-                raw,
-                &s.tokens,
-                &mut s.shaper,
-                verify.then_some(keep),
-            );
-            if !verify {
-                *raw = Raw::default();
-            }
-            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
-        });
-    drop(buckets);
-
-    if verify {
-        let mismatches: u64 = (0..1usize << bits)
-            .into_par_iter()
-            .map_init(Group::default, |g, b| {
-                let mut n = 0;
-                twins(&raws, b, g, |occ, _| {
-                    let at = |o: &Occ| {
-                        let keep = &raws[o.chunk as usize].keep;
-                        let v = o.vertex as usize;
-                        let (x, y) = (keep[v], keep[v + 1]);
-                        if o.flip { (y, x) } else { (x, y) }
-                    };
-                    let first = at(&occ[0]);
-                    n += occ[1..].iter().filter(|o| at(o) != first).count() as u64;
-                });
-                n
-            })
-            .sum();
-        counts[Counter::SharedMismatches] = mismatches;
-        let line = format!(
-            "{}: {} twin segments, {mismatches} keep-zoom mismatches",
-            ds.id,
-            counts[Counter::SharedSegments]
-        );
-        if mismatches > 0 {
-            return Err(IngestError::Verify(line));
-        }
-        report.add_note(format!("verify {line}"));
-    }
-
-    let chunks: Vec<Chunk> = raws.into_iter().map(|r| r.chunk).collect();
-    clock.write_start.get_or_init(std::time::Instant::now);
-    let mut out = shards
-        .par_iter()
-        .map(|(name, range)| {
-            let chunks = &chunks[range.clone()];
-            let w = clock.write(ds.id, || {
-                write::write_shard(builder, ds.id, &kinds, &[], name, chunks, verify)
-            })?;
-            let mut c = w.counts;
-            chunks.iter().for_each(|chunk| c += &chunk.counts);
-            Ok((*name, (c, w.entry, w.check)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    if let Some((_, (c, _, _))) = out.first_mut() {
-        *c += &counts;
-    }
-    Ok(out)
-}
-
-// Start vertices of the chunk's segments, grouped by the top `bits` of their keys, and the group ends.
-fn segments(raw: &Raw, bits: u32, scratch: &mut Vec<(u32, u32)>) -> (Vec<u32>, Vec<u32>) {
-    let shift = 64 - bits;
-    let mut ends = vec![0u32; 1 << bits];
-    scratch.clear();
+// Every ring segment of row group `rg`'s raw rings into the bucket of its key.
+pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets<SegRec>) -> Result<()> {
+    let mut by = vec![Vec::new(); BUCKETS];
     let mut start = 0;
-    for &end in &raw.ends {
-        for v in start..end - 1 {
-            let b = (key_at(&raw.xy, v as usize) >> shift) as u32;
-            ends[b as usize] += 1;
-            scratch.push((v, b));
+    for (part, &end) in (0u32..).zip(&raw.ends) {
+        for vertex in start..end - 1 {
+            let v = vertex as usize;
+            let (u, w) = (canon(raw.xy[v]), canon(raw.xy[v + 1]));
+            by[bucket(u, w)].push(SegRec {
+                u,
+                w,
+                rg,
+                part,
+                vertex,
+                _0: 0,
+            });
         }
         start = end;
     }
-    let mut at = 0;
-    for e in &mut ends {
-        (*e, at) = (at, at + *e);
+    for (b, recs) in by.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
+        segs.append(b, recs)?;
     }
-    let mut order = vec![0; scratch.len()];
-    for &(v, b) in scratch.iter() {
-        let e = &mut ends[b as usize];
-        order[*e as usize] = v;
-        *e += 1;
-    }
-    (order, ends)
+    Ok(())
 }
 
-// Calls `f` for each set of equal segments of bucket `b` from more than one ring: the occurrences sorted by ring, and the distinct rings.
-fn twins(raws: &[RawChunk], b: usize, g: &mut Group, mut f: impl FnMut(&[Occ], &[u64])) {
-    let Group { segs, occ, rings } = g;
-    segs.clear();
-    for (chunk, r) in (0u32..).zip(raws) {
-        segs.extend(r.bucket(b).iter().map(|&vertex| Seg {
-            key: key_at(&r.raw.xy, vertex as usize),
-            chunk,
-            vertex,
-        }));
-    }
-    segs.sort_unstable_by_key(|s| s.key);
-    for run in segs.chunk_by(|x, y| x.key == y.key).filter(|r| r.len() > 1) {
+// The marks of one bucket's twins, sorted by (rg, vertex): each set of equal segments from more than one ring.
+pub(crate) fn twins(segs: &[SegRec]) -> Vec<Mark> {
+    let mut keyed: Vec<(u64, u32)> = (0u32..)
+        .zip(segs)
+        .map(|(i, s)| (key(s.u, s.w), i))
+        .collect();
+    keyed.sort_unstable_by_key(|k| k.0);
+    let (mut occ, mut rings, mut marks) = (Vec::new(), Vec::new(), Vec::new());
+    for run in keyed.chunk_by(|x, y| x.0 == y.0).filter(|r| r.len() > 1) {
         occ.clear();
-        occ.extend(run.iter().map(|s| {
-            let raw = &raws[s.chunk as usize].raw;
-            let v = s.vertex as usize;
-            let (u, w) = (canon(raw.xy[v]), canon(raw.xy[v + 1]));
-            let part = raw.ends.partition_point(|&e| e as usize <= v) as u64;
+        occ.extend(run.iter().map(|&(_, i)| {
+            let s = &segs[i as usize];
             Occ {
-                a: u.min(w),
-                b: u.max(w),
-                ring: u64::from(s.chunk) << 32 | part,
-                chunk: s.chunk,
+                a: s.u.min(s.w),
+                b: s.u.max(s.w),
+                ring: u64::from(s.rg) << 32 | u64::from(s.part),
+                rg: s.rg,
                 vertex: s.vertex,
-                flip: u > w,
             }
         }));
-        occ.sort_unstable_by_key(|o| (o.a, o.b, o.ring));
+        occ.sort_unstable_by_key(|o: &Occ| (o.a, o.b, o.ring));
         for same in occ.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
             if same[0].ring == same[same.len() - 1].ring {
                 continue;
@@ -278,9 +109,91 @@ fn twins(raws: &[RawChunk], b: usize, g: &mut Group, mut f: impl FnMut(&[Occ], &
             rings.clear();
             rings.extend(same.iter().map(|o| o.ring));
             rings.dedup();
-            f(same, rings);
+            marks.extend(same.iter().map(|o| Mark {
+                token: token(o.ring, &rings),
+                rg: o.rg,
+                vertex: o.vertex,
+            }));
         }
     }
+    marks.sort_unstable_by_key(|m| (m.rg, m.vertex));
+    marks
+}
+
+// Shapes one shard's chunks (row groups from `first`) from its marks sorted by (rg, vertex); marked keep-zooms to `verify`.
+pub(crate) fn shape(
+    limits: &Limits,
+    ds: DatasetId,
+    first: usize,
+    raws: Vec<(Chunk, Raw)>,
+    marks: &[Mark],
+    verify: Option<&Buckets<VerRec>>,
+    clock: &Clock,
+) -> Result<Vec<Chunk>> {
+    let shaped: Vec<(Chunk, Vec<VerRec>)> = raws
+        .into_par_iter()
+        .enumerate()
+        .map_init(ShapeScratch::default, |s, (i, (mut chunk, raw))| {
+            let cpu = thread_cpu_s();
+            let rg = (first + i) as u32;
+            let mine = &marks[marks.partition_point(|m| m.rg < rg)..];
+            let mine = &mine[..mine.partition_point(|m| m.rg == rg)];
+            s.tokens.clear();
+            s.tokens.resize(raw.xy.len(), 0);
+            for m in mine {
+                s.tokens[m.vertex as usize] = m.token;
+            }
+            s.keep.clear();
+            if verify.is_some() {
+                s.keep.reserve_exact(raw.xy.len());
+            }
+            map::shape_raw(
+                limits,
+                &mut chunk,
+                &raw,
+                &s.tokens,
+                &mut s.shaper,
+                verify.is_some().then_some(&mut s.keep),
+            );
+            let recs = match verify {
+                Some(_) => mine
+                    .iter()
+                    .map(|m| {
+                        let v = m.vertex as usize;
+                        let (u, w) = (canon(raw.xy[v]), canon(raw.xy[v + 1]));
+                        let (x, y) = (s.keep[v], s.keep[v + 1]);
+                        VerRec {
+                            a: u.min(w),
+                            b: u.max(w),
+                            keep: if u > w { [y, x] } else { [x, y] },
+                            _0: 0,
+                        }
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
+            clock.cpu(ds, Stage::Shared, thread_cpu_s() - cpu);
+            (chunk, recs)
+        })
+        .collect();
+    if let Some(verify) = verify {
+        let mut by = vec![Vec::new(); BUCKETS];
+        for r in shaped.iter().flat_map(|s| &s.1) {
+            by[bucket(r.a, r.b)].push(*r);
+        }
+        for (b, recs) in by.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
+            verify.append(b, recs)?;
+        }
+    }
+    Ok(shaped.into_iter().map(|s| s.0).collect())
+}
+
+// Occurrences of a twin segment whose keep-zooms differ from the segment's first.
+pub(crate) fn mismatches(recs: &mut [VerRec]) -> u64 {
+    recs.sort_unstable_by_key(|r| (r.a, r.b, r.keep));
+    recs.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b))
+        .map(|same| same[1..].iter().filter(|r| r.keep != same[0].keep).count() as u64)
+        .sum()
 }
 
 const SINGLE_MAX: u64 = 1 << 63;
@@ -314,9 +227,13 @@ fn fold(x: u64, y: u64) -> u64 {
     m as u64 ^ (m >> 64) as u64
 }
 
-// The key of the segment from vertex `v` to the next.
+// The key of the segment between canonical end points `u` and `w`, either way round.
 #[inline]
-fn key_at(xy: &[Pos], v: usize) -> u64 {
-    let (u, w) = (canon(xy[v]), canon(xy[v + 1]));
+fn key(u: u64, w: u64) -> u64 {
     fold(fold(u.min(w) ^ K0, K1) ^ u.max(w), K2)
+}
+
+#[inline]
+fn bucket(u: u64, w: u64) -> usize {
+    (key(u, w) >> (64 - BUCKETS.trailing_zeros())) as usize
 }

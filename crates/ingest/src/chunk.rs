@@ -7,6 +7,7 @@ use kiln_settings::AttrKind;
 use kiln_store::RangeRow;
 
 use crate::attrs::AttrPath;
+use crate::map::Raw;
 
 // One row group's output for one dataset in flat arrays; `local` is a feature's row in the row group.
 #[derive(Debug)]
@@ -326,5 +327,223 @@ impl LineChunk {
     #[inline]
     pub fn value(&self, r: &RangedRec) -> &[u8] {
         &self.values[r.value as usize..(r.value + r.len) as usize]
+    }
+}
+
+// Work file codecs: every Vec as a u64 element count and its bytes; decode copies.
+fn put_u64(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn put<T: Pod>(out: &mut Vec<u8>, v: &[T]) {
+    put_u64(out, v.len() as u64);
+    out.extend_from_slice(bytemuck::cast_slice(v));
+}
+
+fn put_counts(out: &mut Vec<u8>, c: &Counts) {
+    out.extend_from_slice(bytemuck::cast_slice(&c.0));
+}
+
+fn put_columns(out: &mut Vec<u8>, columns: &[AttrColumn]) {
+    put_u64(out, columns.len() as u64);
+    columns.iter().for_each(|c| c.encode(out));
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> &'a [u8] {
+        let (head, rest) = self.0.split_at(n);
+        self.0 = rest;
+        head
+    }
+
+    fn u64(&mut self) -> u64 {
+        u64::from_le_bytes(self.take(8).try_into().expect("8 bytes"))
+    }
+
+    fn vec<T: Pod>(&mut self) -> Vec<T> {
+        let n = self.u64() as usize;
+        let mut v = vec![T::zeroed(); n];
+        let bytes = self.take(size_of_val(v.as_slice()));
+        bytemuck::cast_slice_mut::<T, u8>(&mut v).copy_from_slice(bytes);
+        v
+    }
+
+    fn counts(&mut self) -> Counts {
+        let mut c = Counts::default();
+        let bytes = self.take(size_of_val(&c.0));
+        bytemuck::cast_slice_mut::<u64, u8>(&mut c.0).copy_from_slice(bytes);
+        c
+    }
+
+    fn columns(&mut self) -> Vec<AttrColumn> {
+        let n = self.u64() as usize;
+        (0..n).map(|_| AttrColumn::decode(self)).collect()
+    }
+
+    fn classes(&mut self) -> ClassDict {
+        ClassDict {
+            lens: self.vec(),
+            bytes: self.vec(),
+            ..ClassDict::default()
+        }
+    }
+}
+
+impl ClassDict {
+    fn encode(&self, out: &mut Vec<u8>) {
+        put(out, &self.lens);
+        put(out, &self.bytes);
+    }
+}
+
+impl AttrColumn {
+    fn encode(&self, out: &mut Vec<u8>) {
+        put(out, &self.valid);
+        put_u64(out, u64::from(self.len));
+        match &self.values {
+            AttrValues::Bool(v) => {
+                put_u64(out, 0);
+                put(out, v);
+            }
+            AttrValues::Int(v) => {
+                put_u64(out, 1);
+                put(out, v);
+            }
+            AttrValues::Float(v) => {
+                put_u64(out, 2);
+                put(out, v);
+            }
+            AttrValues::Str { lens, bytes } => {
+                put_u64(out, 3);
+                put(out, lens);
+                put(out, bytes);
+            }
+            AttrValues::List {
+                counts,
+                lens,
+                bytes,
+            } => {
+                put_u64(out, 4);
+                put(out, counts);
+                put(out, lens);
+                put(out, bytes);
+            }
+        }
+    }
+
+    fn decode(r: &mut Reader) -> AttrColumn {
+        let valid = r.vec();
+        let len = r.u64() as u32;
+        let values = match r.u64() {
+            0 => AttrValues::Bool(r.vec()),
+            1 => AttrValues::Int(r.vec()),
+            2 => AttrValues::Float(r.vec()),
+            3 => AttrValues::Str {
+                lens: r.vec(),
+                bytes: r.vec(),
+            },
+            4 => AttrValues::List {
+                counts: r.vec(),
+                lens: r.vec(),
+                bytes: r.vec(),
+            },
+            tag => unreachable!("attribute column tag {tag}"),
+        };
+        AttrColumn { valid, len, values }
+    }
+}
+
+impl Chunk {
+    // The chunk and its raw rings (empty when None) as one work file frame.
+    pub fn encode(&self, raw: Option<&Raw>, out: &mut Vec<u8>) {
+        put(out, &self.features);
+        put(out, &self.parts);
+        put(out, &self.pieces);
+        put(out, &self.interiors);
+        put(out, &self.wide);
+        put(out, &self.xy);
+        put(out, &self.keep);
+        put_columns(out, &self.attrs);
+        put(out, &self.ranges);
+        match &self.tuples {
+            Some(t) => {
+                put_u64(out, 1);
+                put_columns(out, &t.columns);
+                put_u64(out, u64::from(t.len));
+            }
+            None => put_u64(out, 0),
+        }
+        self.classes.encode(out);
+        put_counts(out, &self.counts);
+        let empty = Raw::default();
+        let raw = raw.unwrap_or(&empty);
+        put(out, &raw.xy);
+        put(out, &raw.ends);
+        let holds: Vec<u8> = raw.holds.iter().map(|&h| u8::from(h)).collect();
+        put(out, &holds);
+    }
+
+    pub fn decode(bytes: &[u8]) -> (Chunk, Raw) {
+        let mut r = Reader(bytes);
+        let chunk = Chunk {
+            features: r.vec(),
+            parts: r.vec(),
+            pieces: r.vec(),
+            interiors: r.vec(),
+            wide: r.vec(),
+            xy: r.vec(),
+            keep: r.vec(),
+            attrs: r.columns(),
+            ranges: r.vec(),
+            tuples: match r.u64() {
+                0 => None,
+                _ => Some(Tuples {
+                    columns: r.columns(),
+                    len: r.u64() as u32,
+                }),
+            },
+            classes: r.classes(),
+            counts: r.counts(),
+        };
+        let raw = Raw {
+            xy: r.vec(),
+            ends: r.vec(),
+            holds: r.vec::<u8>().into_iter().map(|h| h != 0).collect(),
+        };
+        debug_assert!(r.0.is_empty());
+        (chunk, raw)
+    }
+}
+
+impl LineChunk {
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        put(out, &self.lines);
+        put(out, &self.xy);
+        put(out, &self.head);
+        put(out, &self.head_ends);
+        put(out, &self.ranged);
+        put(out, &self.ranged_ends);
+        put(out, &self.values);
+        self.classes.encode(out);
+        put_counts(out, &self.counts);
+    }
+
+    pub fn decode(bytes: &[u8]) -> LineChunk {
+        let mut r = Reader(bytes);
+        let chunk = LineChunk {
+            lines: r.vec(),
+            xy: r.vec(),
+            head: r.vec(),
+            head_ends: r.vec(),
+            ranged: r.vec(),
+            ranged_ends: r.vec(),
+            values: r.vec(),
+            classes: r.classes(),
+            counts: r.counts(),
+        };
+        debug_assert!(r.0.is_empty());
+        chunk
     }
 }

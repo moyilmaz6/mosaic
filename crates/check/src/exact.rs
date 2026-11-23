@@ -28,7 +28,7 @@ enum Shape {
 
 type Unit = Vec<(GersId, Shape)>;
 
-// C1: every unit's geometry from the store against the same clip of the whole feature (PLAN 5).
+// C1: every unit's geometry from the store against the same clip of the whole feature.
 pub(crate) fn run(args: &ExactArgs) -> Result<()> {
     let store = Store::open(&args.store)?;
     let profile = Profile::load(args.profile.as_deref())?;
@@ -319,7 +319,7 @@ fn world_copies(r: WorldRect) -> std::ops::RangeInclusive<i64> {
     (r.min_x - 1).div_euclid(WORLD)..=(r.max_x - 1).div_euclid(WORLD)
 }
 
-// Half-open, as every rectangle (PLAN 2.1).
+// Half-open, as every rectangle.
 fn inside(r: GridRect, p: GridXY) -> bool {
     r.min_x <= p.x && p.x < r.max_x && r.min_y <= p.y && p.y < r.max_y
 }

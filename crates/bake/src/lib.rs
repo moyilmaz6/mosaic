@@ -16,18 +16,17 @@ use std::fs;
 use std::path::PathBuf;
 
 use kiln_core::report::{LayerReport, PhaseReport, Run, ZoomReport};
-use kiln_core::{Bbox, Counter, Counts, Resources, ZoomRange, project};
-use kiln_pmtiles::{ArchiveMeta, PmtilesError, TaskOut, VectorLayer, join};
+use kiln_core::{Bbox, Budget, Counter, Counts, Resources, ZoomRange, project};
+use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError, VectorLayer};
 use kiln_settings::{Profile, SettingsError};
 use kiln_store::{Extent, Store, StoreError};
-use rayon::prelude::*;
 
 pub use rule::LimitError;
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, zoom_range};
 use crate::rule::Rules;
-use crate::task::{TaskResult, run_task};
+use crate::task::{SizeStats, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,8 +52,6 @@ pub enum BakeError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Archive(#[from] PmtilesError),
-    #[error(transparent)]
-    ThreadPool(#[from] rayon::ThreadPoolBuildError),
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,
@@ -64,7 +61,7 @@ pub enum BakeError {
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
 
-// Rules, plan, every task in parallel with its tiles in memory, then the join; every bake is full.
+// Rules, plan, then every task in parallel under the memory budget, each writing its tiles when done; every bake is full.
 pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
     let stage = run.stage("bake.rules");
     let profile = Profile::load(opts.profile.as_deref())?;
@@ -73,40 +70,39 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(opts.resources.threads())
-        .build()?;
     let (tasks, interiors) = {
         let _stage = run.stage("bake.plan");
-        pool.install(|| rayon::join(|| plan(&rules, zooms, bound), || Interiors::new(&rules)))
+        rayon::join(|| plan(&rules, zooms, bound), || Interiors::new(&rules))
     };
-    let results: Vec<TaskResult> = {
+    if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir).map_err(|source| BakeError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+    }
+    let writer = ArchiveWriter::create(&opts.out)?;
+    let budget = Budget::new(opts.resources.memory_mb() << 20);
+    let results = {
         let _stage = run.stage("bake.tasks");
-        pool.install(|| {
-            tasks
-                .par_iter()
-                .map(|&t| run_task(&rules, &interiors, t, bound))
-                .collect()
-        })
+        budget.each(
+            &tasks,
+            |t| t.bytes,
+            |&t| run_task(&rules, &interiors, t, bound, &writer),
+        )?
     };
     let mut counts = Counts::default();
     let mut zoom_counts: BTreeMap<u8, Counts> = BTreeMap::new();
     let mut timed: BTreeMap<(u8, u16), Timed> = BTreeMap::new();
-    let mut sizes: BTreeMap<(u16, u8), Vec<u64>> = BTreeMap::new();
-    let mut outs: Vec<TaskOut> = Vec::with_capacity(results.len());
+    let mut sizes: BTreeMap<(u16, u8), SizeStats> = BTreeMap::new();
     for r in results {
         counts += &r.counts;
         *zoom_counts.entry(r.zoom).or_default() += &r.counts;
         for (layer, t) in (0u16..).zip(&r.timed).filter(|(_, t)| t.units > 0) {
             *timed.entry((r.zoom, layer)).or_default() += t;
         }
-        for &(layer, len) in &r.sizes {
-            sizes
-                .entry((layer, r.zoom))
-                .or_default()
-                .push(u64::from(len));
+        for (layer, stats) in (0u16..).zip(&r.sizes).filter(|(_, s)| s.units > 0) {
+            sizes.entry((layer, r.zoom)).or_default().merge(stats);
         }
-        outs.push(r.out);
     }
     run.add_counts(&counts);
     run.add_layers(layer_reports(&rules, sizes));
@@ -127,13 +123,7 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
     ));
 
     let meta = archive_meta(&profile, &store, &rules, zooms, opts.bbox, run.build());
-    if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
-        fs::create_dir_all(dir).map_err(|source| BakeError::Io {
-            path: dir.to_path_buf(),
-            source,
-        })?;
-    }
-    pool.install(|| join(&outs, &meta, &opts.out, run))?;
+    writer.finish(&meta, run)?;
     Ok(())
 }
 
@@ -264,19 +254,16 @@ fn phase_reports(rules: &Rules<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<P
 }
 
 // Data unit sizes per (layer, zoom).
-fn layer_reports(rules: &Rules<'_>, sizes: BTreeMap<(u16, u8), Vec<u64>>) -> Vec<LayerReport> {
+fn layer_reports(rules: &Rules<'_>, sizes: BTreeMap<(u16, u8), SizeStats>) -> Vec<LayerReport> {
     sizes
         .into_iter()
-        .map(|((layer, zoom), mut sizes)| {
-            sizes.sort_unstable();
-            LayerReport {
-                layer: rules.layers[usize::from(layer)].name.clone(),
-                zoom,
-                units: sizes.len() as u64,
-                bytes_total: sizes.iter().sum(),
-                bytes_max: sizes[sizes.len() - 1],
-                bytes_p99: sizes[(sizes.len() * 99).div_ceil(100) - 1],
-            }
+        .map(|((layer, zoom), s)| LayerReport {
+            layer: rules.layers[usize::from(layer)].name.clone(),
+            zoom,
+            units: s.units,
+            bytes_total: s.total,
+            bytes_max: s.max,
+            bytes_p99: s.p99(),
         })
         .collect()
 }

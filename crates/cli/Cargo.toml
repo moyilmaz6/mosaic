@@ -15,6 +15,7 @@ clap.workspace = true
 kiln_bake.workspace = true
 kiln_core.workspace = true
 kiln_ingest.workspace = true
+rayon.workspace = true
 
 [build-dependencies]
 blake3.workspace = true

@@ -1,10 +1,9 @@
-// Line datasets: line records of every row group, held, joined into strokes per z8 join cell, tuples interned per join
-// cell, each stroke simplified once and cut into z13 pieces, written as shards of whole join cells in Hilbert order.
+// Line datasets: the line records of one shard's join cells joined into strokes per z8 join cell, tuples interned per
+// join cell, each stroke simplified once and cut into z13 pieces, written as one shard of whole join cells in Hilbert order.
 
 use std::ops::Range;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use kiln_core::report::Run;
 use kiln_core::{
     Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s, unproject,
 };
@@ -17,10 +16,9 @@ use crate::chunk::{
 };
 use crate::map::{self, Shaper};
 use crate::plan::LineDataset;
-use crate::shared::Shard;
 use crate::tuple::{self, Interner, Table};
 use crate::write::{self, Classes};
-use crate::{Clock, IngestCtx, IngestError, Result, Stage};
+use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage};
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 const NONE: u32 = u32::MAX;
@@ -31,8 +29,70 @@ const BATCH: usize = 1024;
 const SLICE: usize = 8192;
 const PARTS: usize = 16;
 
-// Peak bytes a line dataset in flight holds per estimated raw vertex (map::vertices_in); Paris lines alone: about 133, process included.
+// Peak bytes a line shard in flight holds per input vertex of its join cells.
 pub(crate) const BYTES_PER_VERTEX: u64 = 136;
+// Bytes an input vertex counts toward `shard_bytes` when line shards are cut.
+const LINE_SHARD_BYTES_PER_VERTEX: u64 = 16; // ph
+
+// Whole join cells: their range, input vertices and the row groups (group numbering) with lines in them.
+pub(crate) struct LineShard {
+    pub name: String,
+    pub joins: Range<u32>,
+    pub vertices: u64,
+    pub rgs: Vec<usize>,
+}
+
+// Join cells in order, cut once their input vertices reach `shard_bytes`, from each row group's sorted (join cell, vertices).
+pub(crate) fn cut(hists: &[&[(u32, u64)]], shard_bytes: u64) -> Vec<LineShard> {
+    let mut all: Vec<(u32, u64)> = hists.iter().flat_map(|h| h.iter().copied()).collect();
+    all.sort_unstable_by_key(|c| c.0);
+    let mut cells: Vec<(u32, u64)> = Vec::new();
+    for (join, v) in all {
+        match cells.last_mut() {
+            Some(c) if c.0 == join => c.1 += v,
+            _ => cells.push((join, v)),
+        }
+    }
+    let mut shards = Vec::new();
+    let (mut first, mut vertices) = (0usize, 0u64);
+    for (k, &(join, v)) in cells.iter().enumerate() {
+        vertices += v;
+        if vertices * LINE_SHARD_BYTES_PER_VERTEX >= shard_bytes || k + 1 == cells.len() {
+            let joins = cells[first].0..join + 1;
+            let rgs = (0..hists.len())
+                .filter(|&r| {
+                    let h = hists[r];
+                    let at = h.partition_point(|c| c.0 < joins.start);
+                    h.get(at).is_some_and(|c| c.0 < joins.end)
+                })
+                .collect();
+            shards.push(LineShard {
+                name: format!("{:05}", joins.start),
+                joins,
+                vertices,
+                rgs,
+            });
+            (first, vertices) = (k + 1, 0);
+        }
+    }
+    shards
+}
+
+// A row group's (join cell, vertices) of its lines, sorted by join cell.
+pub(crate) fn histogram(lc: &LineChunk) -> Vec<(u32, u64)> {
+    let mut h: Vec<(u32, u64)> = (0..lc.lines.len())
+        .map(|i| (lc.lines[i].join, lc.xy(i).len() as u64))
+        .collect();
+    h.sort_unstable_by_key(|c| c.0);
+    let mut out: Vec<(u32, u64)> = Vec::new();
+    for (join, v) in h {
+        match out.last_mut() {
+            Some(c) if c.0 == join => c.1 += v,
+            _ => out.push((join, v)),
+        }
+    }
+    out
+}
 
 // A line record after dedupe, in (join cell, id, source part) order: its index is the line's number.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -193,15 +253,16 @@ impl Ctx<'_> {
     }
 }
 
-// Joins, simplifies and writes one line dataset from its mapped row groups, in row group order.
+// Joins, simplifies and writes the lines of join cells `joins` as shard `name`, from the row groups holding them, in order.
 pub(crate) fn run(
     ctx: &IngestCtx,
     ds: &LineDataset,
     chunks: Vec<LineChunk>,
+    joins: Range<u32>,
+    name: &str,
     builder: &StoreBuilder,
     clock: &Clock,
-    report: &Run,
-) -> Result<Vec<(String, Shard)>> {
+) -> Result<Shard> {
     let limits = &ctx.settings.limits;
     if limits.stroke_join_level > 8 {
         return Err(IngestError::Source(
@@ -211,15 +272,8 @@ pub(crate) fn run(
     let fields = ds.fields();
     let ranged: Vec<AttrKind> = ds.ranged.iter().map(|a| a.kind).collect();
     let mut counts = Counts::default();
-    chunks.iter().for_each(|c| counts += &c.counts);
-    let vertices_in = counts[Counter::LineVerticesIn];
-    let cpu_ns = AtomicU64::new(0);
     // CPU of one piece of work with no parallel work inside it.
-    let timed = |cpu: f64| {
-        let s = thread_cpu_s() - cpu;
-        clock.cpu(ds.ds.id, Stage::Strokes, s);
-        cpu_ns.fetch_add((s * 1e9) as u64, Ordering::Relaxed);
-    };
+    let timed = |cpu: f64| clock.cpu(ds.ds.id, Stage::Strokes, thread_cpu_s() - cpu);
 
     let classes = Classes::of(chunks.iter().map(|c| &c.classes))?;
     let mut dict = ClassDict::default();
@@ -227,19 +281,23 @@ pub(crate) fn run(
         dict.code(key);
     }
 
-    // Every record, sorted once by (join cell, id, source part); copies of one (id, source part) are dropped.
+    // Every record in `joins`, sorted once by (join cell, id, source part); copies of one (id, source part) are dropped.
+    let (lo, hi) = (joins.start, joins.end);
     let mut keys: Vec<LineKey> = chunks
         .par_iter()
         .enumerate()
         .flat_map_iter(|(c, lc)| {
-            (0u32..).zip(&lc.lines).map(move |(i, l)| LineKey {
-                join: l.join,
-                id_hi: l.id[1],
-                id_lo: l.id[0],
-                part: l.source_part,
-                chunk: c as u32,
-                index: i,
-            })
+            (0u32..)
+                .zip(&lc.lines)
+                .filter(move |(_, l)| lo <= l.join && l.join < hi)
+                .map(move |(i, l)| LineKey {
+                    join: l.join,
+                    id_hi: l.id[1],
+                    id_lo: l.id[0],
+                    part: l.source_part,
+                    chunk: c as u32,
+                    index: i,
+                })
         })
         .collect();
     keys.par_sort_unstable();
@@ -375,46 +433,23 @@ pub(crate) fn run(
         .sum();
     counts[Counter::TuplesDistinct] = distinct;
     drop(per_cell);
-
-    // Shards of whole cells in Hilbert order, cut once their chunks reach `shard_bytes`.
-    let mut shards: Vec<(String, Range<usize>)> = Vec::new();
-    let (mut first, mut bytes, mut at) = (0usize, 0u64, 0usize);
-    for (k, &n) in per_cell_chunks.iter().enumerate() {
-        bytes += out[at..at + n].iter().map(Chunk::bytes).sum::<u64>();
-        at += n;
-        if bytes >= ctx.settings.store.shard_bytes || k + 1 == cells.len() {
-            let start = shards.last().map_or(0, |s| s.1.end);
-            shards.push((format!("{:05}", keys[cells[first].start].join), start..at));
-            (first, bytes) = (k + 1, 0);
-        }
-    }
     drop(keys);
+
     let chunks = out;
-    let verify = ctx.opts.verify;
-    clock.write_start.get_or_init(std::time::Instant::now);
-    let mut written = shards
-        .par_iter()
-        .map(|(name, range)| {
-            let chunks = &chunks[range.clone()];
-            let w = clock.write(ds.ds.id, || {
-                write::write_shard(builder, ds.ds.id, &[], &fields, name, chunks, verify)
-            })?;
-            let mut c = w.counts;
-            chunks.iter().for_each(|chunk| c += &chunk.counts);
-            Ok((name.clone(), (c, w.entry, w.check)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let cpu = cpu_ns.load(Ordering::Relaxed) as f64 * 1e-9;
-    report.add_note(format!(
-        "{}: {vertices_in} line vertices; strokes {cpu:.3} CPU s, {:.0} ns per line vertex",
-        ds.ds.id,
-        cpu * 1e9 / vertices_in.max(1) as f64
-    ));
-    match written.first_mut() {
-        Some((_, (c, _, _))) => *c += &counts,
-        None => written.push((String::new(), (counts, None, 0))),
-    }
-    Ok(written)
+    let w = clock.write(ds.ds.id, || {
+        write::write_shard(
+            builder,
+            ds.ds.id,
+            &[],
+            &fields,
+            name,
+            &chunks,
+            ctx.opts.verify,
+        )
+    })?;
+    counts += &w.counts;
+    chunks.iter().for_each(|chunk| counts += &chunk.counts);
+    Ok((counts, w.entry, w.check))
 }
 
 // Every tuple of the cell's blocks interned by bytes; partition p takes the tuples whose hash starts with p, in

@@ -152,7 +152,7 @@ impl Header {
         for (i, w) in words.iter().enumerate() {
             b[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
         }
-        b[96..100].copy_from_slice(&[1, NO_COMPRESSION, NO_COMPRESSION, MLT]);
+        b[96..100].copy_from_slice(&[0, NO_COMPRESSION, NO_COMPRESSION, MLT]);
         b[100] = self.min_zoom;
         b[101] = self.max_zoom;
         for (i, v) in self.bounds.iter().enumerate() {
@@ -165,9 +165,13 @@ impl Header {
         b
     }
 
-    // None unless this is an uncompressed, clustered, MLT PMTiles v3 header.
+    // None unless this is an uncompressed, MLT PMTiles v3 header.
     pub(crate) fn decode(b: &[u8]) -> Option<Header> {
-        if b.len() < HEADER_LEN || &b[..7] != b"PMTiles" || b[7] != 3 || b[96..100] != [1, 1, 1, 6]
+        if b.len() < HEADER_LEN
+            || &b[..7] != b"PMTiles"
+            || b[7] != 3
+            || b[96] > 1
+            || b[97..100] != [1, 1, 6]
         {
             return None;
         }

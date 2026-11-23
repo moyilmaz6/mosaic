@@ -8,12 +8,14 @@ mod plan;
 mod remote;
 mod shared;
 mod source;
+mod spill;
 mod strokes;
 mod tuple;
 mod wkb;
 mod write;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -22,13 +24,18 @@ use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
 use kiln_core::{
-    BASE_LEVEL, Bbox, Counter, Counts, DatasetId, GeomKind, OvertureType, Resources, WorldXY,
-    thread_cpu_s, unproject, usage,
+    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GeomKind, OvertureType, Resources,
+    WorldXY, thread_cpu_s, unproject, usage,
 };
 use kiln_settings::{IngestSettings, SettingsError};
-use kiln_store::{DatasetManifest, Extent, Manifest, SourceFile, Store, StoreBuilder, StoreError};
+use kiln_store::{
+    DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
+};
 
-use crate::shared::Shard;
+use crate::chunk::{Chunk, LineChunk};
+use crate::shared::{Mark, SegRec, VerRec};
+use crate::spill::{BUCKETS, Buckets, Frame, Frames};
+use crate::strokes::LineShard;
 use rayon::prelude::*;
 
 pub use remote::{Release, latest_release};
@@ -84,11 +91,12 @@ pub enum IngestError {
     Http { url: String, message: String },
     #[error("{0}")]
     Source(String),
-    #[error(transparent)]
-    ThreadPool(#[from] rayon::ThreadPoolBuildError),
 }
 
 pub type Result<T, E = IngestError> = std::result::Result<T, E>;
+
+// A written shard's counts, entry (None when it holds nothing) and check.
+pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
 // Plan, then map and write shard by shard; the manifest last.
 pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
@@ -96,17 +104,14 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         settings: IngestSettings::load(opts.settings.as_deref())?,
         opts: opts.clone(),
     };
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(opts.resources.threads())
-        .build()?;
-    pool.install(|| {
-        let plan = {
-            let _stage = run.stage("ingest.plan");
-            plan::build(&ctx, run)?
-        };
-        let datasets: Vec<DatasetId> = plan.absent.keys().copied().collect();
-        let builder = StoreBuilder::create(&opts.store, &datasets)?;
-        let (shards, times) = write_store(&ctx, &plan, &builder, run)?;
+    let plan = {
+        let _stage = run.stage("ingest.plan");
+        plan::build(&ctx, run)?
+    };
+    let datasets: Vec<DatasetId> = plan.absent.keys().copied().collect();
+    let builder = StoreBuilder::create(&opts.store, &datasets)?;
+    let (shards, times) = write_store(&ctx, &plan, &builder, run)?;
+    {
         let mut checks = BTreeMap::<DatasetId, u128>::new();
         let mut entries = BTreeMap::<DatasetId, Vec<_>>::new();
         let mut per = BTreeMap::<DatasetId, Counts>::new();
@@ -186,7 +191,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
             }
         }
         Ok(())
-    })
+    }
 }
 
 // The lon/lat box of the shards' bounds (grid steps, inclusive); None when no shard holds a piece.
@@ -260,8 +265,55 @@ fn dataset_reports(per: &BTreeMap<DatasetId, Counts>, times: &StageTimes) -> Vec
         .collect()
 }
 
-// Maps and writes every shard, as many at once as the memory budget allows; returns per shard its dataset, counts, entry and check,
-// and the stage times per dataset.
+// Peak bytes a held row-group job holds per estimated raw vertex (map::vertices_in).
+const HELD_BYTES_PER_VERTEX: u64 = 64; // ph
+// Peak bytes a plain shard job holds per uncompressed input byte of its row groups.
+const PLAIN_BYTES_PER_INPUT_BYTE: u64 = 3; // ph
+
+fn plain_bytes(plan: &plan::IngestPlan, shard: &plan::PlannedShard) -> u64 {
+    let file = &plan.files[shard.file];
+    let groups = file.open.row_groups();
+    file.row_groups[shard.row_groups.clone()]
+        .iter()
+        .map(|&rg| groups[rg].total_byte_size().max(0) as u64)
+        .sum::<u64>()
+        * PLAIN_BYTES_PER_INPUT_BYTE
+}
+
+// The files of one type with a shared polygon or a line dataset, each row group mapped once into work files.
+struct Held<'p> {
+    main: Option<&'p plan::MappedDataset>,
+    line: Option<&'p plan::LineDataset>,
+    shared: bool,
+    // Group numbering: (plan file, row group), files in plan order.
+    rgs: Vec<(usize, usize)>,
+    // The main dataset's shards: name and range of group numbering.
+    shards: Vec<(&'p str, Range<usize>)>,
+    chunks: Frames,
+    lines: Frames,
+    marks: Frames,
+    segs: Option<Buckets<SegRec>>,
+    verify: Option<Buckets<VerRec>>,
+    // Bytes of line frames read across all line shards.
+    lines_read: AtomicU64,
+}
+
+// A held row group in the work files; joins: its lines' (join cell, vertices); counts: its line dataset's, reported once.
+#[derive(Default)]
+struct HeldRg {
+    chunk: Option<Frame>,
+    lines: Option<Frame>,
+    joins: Vec<(u32, u64)>,
+    counts: Counts,
+}
+
+#[derive(Clone, Copy)]
+enum WriteJob {
+    Main { group: usize, shard: usize },
+    Line { group: usize, shard: usize },
+}
+
+// Maps and writes every shard in budgeted phases (map, twins, write, verify); dataset-level counts as one entry per dataset.
 fn write_store(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
@@ -277,102 +329,40 @@ fn write_store(
         per: Mutex::new(BTreeMap::new()),
     };
     let cpu_start = usage().cpu_s();
-    let limits = &ctx.settings.limits;
-    let shared_main = |file: &plan::PlannedFile| {
-        file.dataset.as_ref().is_some_and(|d| {
-            d.id.kind == GeomKind::Polygon && limits.shared_stretches.contains(&d.id)
-        })
-    };
-    // The files of a type with a shared polygon or a line dataset are mapped together and held whole.
-    let held_file = |file: &plan::PlannedFile| file.line.is_some() || shared_main(file);
-    let mut groups = BTreeMap::<OvertureType, Vec<usize>>::new();
-    for (f, file) in plan.files.iter().enumerate().filter(|(_, f)| held_file(f)) {
-        groups.entry(file.open.file.ty).or_default().push(f);
-    }
-    let plain: Vec<&plan::PlannedShard> = plan
-        .shards
-        .iter()
-        .filter(|s| !held_file(&plan.files[s.file]))
+    let budget = Budget::new(ctx.opts.resources.memory_mb() << 20);
+    let spill = ctx
+        .opts
+        .resources
+        .work_dir
+        .as_deref()
+        .unwrap_or(&ctx.opts.store)
+        .join(".spill");
+    remove_dir(&spill)?;
+    let _spill_guard = RemoveDir(spill.clone());
+    std::fs::create_dir_all(&spill).map_err(io_error(&spill))?;
+    let (held, is_held) = held_groups(ctx, plan, &spill)?;
+    let plain: Vec<usize> = (0..plan.shards.len())
+        .filter(|&s| !is_held[plan.shards[s].file])
         .collect();
-    let held: Vec<u64> = groups
-        .values()
-        .map(|files| {
-            let first = &plan.files[files[0]];
-            let per_vertex = if shared_main(first) {
-                shared::BYTES_PER_VERTEX
-            } else {
-                0
-            }
-            .max(if first.line.is_some() {
-                strokes::BYTES_PER_VERTEX
-            } else {
-                0
-            });
-            files
-                .iter()
-                .flat_map(|&f| {
-                    let file = &plan.files[f];
-                    file.row_groups
-                        .iter()
-                        .map(move |&rg| map::vertices_in(file, rg))
-                })
-                .sum::<u64>()
-                * per_vertex
-        })
-        .collect();
-    let memory = ctx.opts.resources.memory_mb() << 20;
-    let largest = held.iter().copied().max().unwrap_or(0);
-    // Shared datasets in flight at once: as many of the largest as fit in half the budget, at least one.
-    let shared_lanes = (memory / 2)
-        .checked_div(largest)
-        .unwrap_or(u64::MAX)
-        .clamp(1, held.len().max(1) as u64) as usize;
-    // A shard in flight holds its chunks, its file buffer and its keys: about 4 x its compressed bytes.
-    let per_shard = 4 * ctx.settings.store.shard_bytes;
-    let lanes = memory
-        .saturating_sub(shared_lanes as u64 * largest)
-        .checked_div(per_shard)
-        .unwrap_or(1)
-        .clamp(1, ctx.opts.resources.threads() as u64)
-        .min(plain.len().max(1) as u64) as usize;
-    let shared: Vec<Vec<usize>> = groups.into_values().collect();
-    let next_shared = AtomicUsize::new(0);
-    let next = AtomicUsize::new(0);
-    let (lanes, shared) = rayon::join(
-        || {
-            (0..lanes)
-                .into_par_iter()
-                .map(|_| {
-                    let mut out = Vec::new();
-                    while let Some(shard) = plain.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let file = &plan.files[shard.file];
-                        let rgs = &file.row_groups[shard.row_groups.clone()];
-                        let chunks = map::map_row_groups(ctx, file, rgs, &clock)?;
-                        clock.write_start.get_or_init(Instant::now);
-                        let ds = file.main();
-                        let w = write_plain(ctx, builder, &clock, ds, &shard.name, &chunks)?;
-                        out.push((ds.id, shard.name.clone(), w));
-                    }
-                    Ok(out)
-                })
-                .collect::<Result<Vec<_>>>()
-        },
-        || {
-            (0..shared_lanes)
-                .into_par_iter()
-                .map(|_| {
-                    let mut out = Vec::new();
-                    while let Some(files) = shared.get(next_shared.fetch_add(1, Ordering::Relaxed))
-                    {
-                        out.extend(run_held(ctx, plan, files, builder, &clock, run)?);
-                    }
-                    Ok(out)
-                })
-                .collect::<Result<Vec<_>>>()
-        },
-    );
-    let mut done: Vec<_> = lanes?.into_iter().chain(shared?).flatten().collect();
+    // Plain shards share the budget with the held phases instead of waiting at their barriers.
+    let (plain, held_done) = std::thread::scope(|s| {
+        let plain = s.spawn(|| {
+            budget.each(
+                &plain,
+                |&i| plain_bytes(plan, &plan.shards[i]),
+                |&i| map_plain(ctx, plan, builder, &clock, &plan.shards[i]),
+            )
+        });
+        let held_done = write_held_types(ctx, plan, builder, run, &budget, &clock, &held);
+        let plain = plain
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
+        (plain, held_done)
+    });
+    let mut done = held_done?;
+    done.extend(plain?);
     done.sort_unstable_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+
     let wall = clock.start.elapsed().as_secs_f64();
     let now = usage();
     let (cpu, peak) = (now.cpu_s(), now.peak_rss_bytes);
@@ -402,6 +392,275 @@ fn write_store(
     Ok((done.into_iter().map(|(ds, _, r)| (ds, r)).collect(), times))
 }
 
+// The held types' phases (map, twins, write, verify), each one `each`; dataset-level counts as one entry per dataset.
+fn write_held_types(
+    ctx: &IngestCtx,
+    plan: &plan::IngestPlan,
+    builder: &StoreBuilder,
+    run: &Run,
+    budget: &Budget,
+    clock: &Clock,
+    held: &[Held],
+) -> Result<Vec<(DatasetId, String, Shard)>> {
+    let mut done: Vec<(DatasetId, String, Shard)> = Vec::new();
+    let mut per_ds = BTreeMap::<DatasetId, Counts>::new();
+    let jobs: Vec<(usize, usize)> = (0..held.len())
+        .flat_map(|g| (0..held[g].rgs.len()).map(move |i| (g, i)))
+        .collect();
+    let mapped = budget.each(
+        &jobs,
+        |&(g, i)| {
+            let (f, rg) = held[g].rgs[i];
+            map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
+        },
+        |&(g, i)| map_held(ctx, plan, &held[g], i, clock),
+    )?;
+    let mut rgs: Vec<Vec<HeldRg>> = held
+        .iter()
+        .map(|h| Vec::with_capacity(h.rgs.len()))
+        .collect();
+    for (&(g, _), r) in jobs.iter().zip(mapped) {
+        if let Some(l) = held[g].line {
+            *per_ds.entry(l.ds.id).or_default() += &r.counts;
+        }
+        rgs[g].push(r);
+    }
+
+    let twin_jobs: Vec<(usize, usize)> = (0..held.len())
+        .filter(|&g| held[g].segs.is_some())
+        .flat_map(|g| (0..BUCKETS).map(move |b| (g, b)))
+        .collect();
+    let twinned = budget.each(
+        &twin_jobs,
+        |&(g, b)| held[g].segs.as_ref().map_or(0, |s| s.bytes(b)) * 3,
+        |&(g, b)| twin_bucket(&held[g], b, clock),
+    )?;
+    let mut marks: Vec<Vec<Vec<Frame>>> = held
+        .iter()
+        .map(|h| vec![Vec::new(); h.shards.len()])
+        .collect();
+    for (&(g, _), (n, frames)) in twin_jobs.iter().zip(twinned) {
+        let ds = held[g].main.expect("a shared group has a main dataset");
+        per_ds.entry(ds.id).or_default()[Counter::SharedSegments] += n;
+        for (shard, f) in frames {
+            marks[g][shard].push(f);
+        }
+    }
+
+    let shard_bytes = ctx.settings.store.shard_bytes;
+    let cuts: Vec<Vec<LineShard>> = held
+        .iter()
+        .zip(&rgs)
+        .map(|(h, rgs)| match h.line {
+            Some(_) => {
+                let hists: Vec<&[(u32, u64)]> = rgs.iter().map(|r| r.joins.as_slice()).collect();
+                strokes::cut(&hists, shard_bytes)
+            }
+            None => Vec::new(),
+        })
+        .collect();
+    let mut write_jobs = Vec::new();
+    for (group, h) in held.iter().enumerate() {
+        write_jobs.extend((0..h.shards.len()).map(|shard| WriteJob::Main { group, shard }));
+        write_jobs.extend((0..cuts[group].len()).map(|shard| WriteJob::Line { group, shard }));
+    }
+    let frame_bytes = |f: Option<Frame>| f.map_or(0, |f| f.len);
+    let written = budget.each(
+        &write_jobs,
+        |&job| match job {
+            WriteJob::Main { group, shard } => {
+                let range = held[group].shards[shard].1.clone();
+                rgs[group][range]
+                    .iter()
+                    .map(|r| frame_bytes(r.chunk))
+                    .sum::<u64>()
+                    * 4
+            }
+            WriteJob::Line { group, shard } => {
+                let s = &cuts[group][shard];
+                s.vertices * strokes::BYTES_PER_VERTEX
+                    + s.rgs
+                        .iter()
+                        .map(|&i| frame_bytes(rgs[group][i].lines))
+                        .sum::<u64>()
+            }
+        },
+        |&job| match job {
+            WriteJob::Main { group, shard } => write_held(
+                ctx,
+                builder,
+                clock,
+                &held[group],
+                &rgs[group],
+                &marks[group][shard],
+                shard,
+            ),
+            WriteJob::Line { group, shard } => write_lines(
+                ctx,
+                builder,
+                clock,
+                &held[group],
+                &rgs[group],
+                &cuts[group][shard],
+            ),
+        },
+    )?;
+    done.extend(written);
+
+    let verify_jobs: Vec<(usize, usize)> = (0..held.len())
+        .filter(|&g| held[g].verify.is_some())
+        .flat_map(|g| (0..BUCKETS).map(move |b| (g, b)))
+        .collect();
+    let checked = budget.each(
+        &verify_jobs,
+        |&(g, b)| held[g].verify.as_ref().map_or(0, |v| v.bytes(b)),
+        |&(g, b)| -> Result<u64> {
+            let mut recs = held[g]
+                .verify
+                .as_ref()
+                .expect("a verify job has records")
+                .read(b)?;
+            Ok(shared::mismatches(&mut recs))
+        },
+    )?;
+    let mut mismatches = vec![0u64; held.len()];
+    for (&(g, _), n) in verify_jobs.iter().zip(checked) {
+        mismatches[g] += n;
+    }
+    for (g, h) in held.iter().enumerate().filter(|(_, h)| h.verify.is_some()) {
+        let id = h.main.expect("a shared group has a main dataset").id;
+        let counts = per_ds.entry(id).or_default();
+        counts[Counter::SharedMismatches] = mismatches[g];
+        let line = format!(
+            "{id}: {} twin segments, {} keep-zoom mismatches",
+            counts[Counter::SharedSegments],
+            mismatches[g]
+        );
+        if mismatches[g] > 0 {
+            return Err(IngestError::Verify(line));
+        }
+        run.add_note(format!("verify {line}"));
+    }
+    for (g, h) in held.iter().enumerate() {
+        let Some(l) = h.line else { continue };
+        let id = l.ds.id;
+        let vertices_in = per_ds.get(&id).map_or(0, |c| c[Counter::LineVerticesIn]);
+        let cpu = clock.seconds(id, Stage::Strokes);
+        run.add_note(format!(
+            "{id}: {vertices_in} line vertices; strokes {cpu:.3} CPU s, {:.0} ns per line vertex",
+            cpu * 1e9 / vertices_in.max(1) as f64
+        ));
+        let read = h.lines_read.load(Ordering::Relaxed);
+        let total: u64 = rgs[g].iter().map(|r| frame_bytes(r.lines)).sum();
+        run.add_note(format!(
+            "{id}: line frames read {read} of {total} bytes ({:.2}x)",
+            read as f64 / total.max(1) as f64
+        ));
+    }
+    done.extend(
+        per_ds
+            .into_iter()
+            .map(|(ds, c)| (ds, String::new(), (c, None, 0))),
+    );
+    Ok(done)
+}
+
+// Removes the work directory on every exit path.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        let _ = remove_dir(&self.0);
+    }
+}
+
+fn remove_dir(dir: &Path) -> Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_error(dir)(e)),
+        _ => Ok(()),
+    }
+}
+
+// The held types in type order, their work files in `spill`; and per plan file whether it is held.
+fn held_groups<'p>(
+    ctx: &IngestCtx,
+    plan: &'p plan::IngestPlan,
+    spill: &Path,
+) -> Result<(Vec<Held<'p>>, Vec<bool>)> {
+    let limits = &ctx.settings.limits;
+    let shared_main = |file: &plan::PlannedFile| {
+        file.dataset.as_ref().is_some_and(|d| {
+            d.id.kind == GeomKind::Polygon && limits.shared_stretches.contains(&d.id)
+        })
+    };
+    let mut groups = BTreeMap::<OvertureType, Vec<usize>>::new();
+    let mut is_held = vec![false; plan.files.len()];
+    for (f, file) in plan.files.iter().enumerate() {
+        if file.line.is_some() || shared_main(file) {
+            groups.entry(file.open.file.ty).or_default().push(f);
+            is_held[f] = true;
+        }
+    }
+    let held = groups
+        .into_values()
+        .enumerate()
+        .map(|(g, files)| {
+            let first = &plan.files[files[0]];
+            let shared = shared_main(first);
+            let mut rgs = Vec::new();
+            let mut at = BTreeMap::new();
+            for &f in &files {
+                at.insert(f, rgs.len());
+                rgs.extend(plan.files[f].row_groups.iter().map(|&rg| (f, rg)));
+            }
+            let shards = plan
+                .shards
+                .iter()
+                .filter_map(|s| {
+                    let at = at.get(&s.file)?;
+                    Some((
+                        s.name.as_str(),
+                        at + s.row_groups.start..at + s.row_groups.end,
+                    ))
+                })
+                .collect();
+            let path = |what: &str| spill.join(format!("{g}.{what}"));
+            Ok(Held {
+                main: first.dataset.as_ref(),
+                line: first.line.as_ref(),
+                shared,
+                rgs,
+                shards,
+                chunks: Frames::create(&path("chunks"))?,
+                lines: Frames::create(&path("lines"))?,
+                marks: Frames::create(&path("marks"))?,
+                segs: shared.then(|| Buckets::create(&path("segs"))).transpose()?,
+                lines_read: AtomicU64::new(0),
+                verify: (shared && ctx.opts.verify)
+                    .then(|| Buckets::create(&path("verify")))
+                    .transpose()?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok((held, is_held))
+}
+
+fn map_plain(
+    ctx: &IngestCtx,
+    plan: &plan::IngestPlan,
+    builder: &StoreBuilder,
+    clock: &Clock,
+    shard: &plan::PlannedShard,
+) -> Result<(DatasetId, String, Shard)> {
+    let file = &plan.files[shard.file];
+    let rgs = &file.row_groups[shard.row_groups.clone()];
+    let chunks = map::map_row_groups(ctx, file, rgs, clock)?;
+    clock.write_start.get_or_init(Instant::now);
+    let ds = file.main();
+    let w = write_plain(ctx, builder, clock, ds, &shard.name, &chunks)?;
+    Ok((ds.id, shard.name.clone(), w))
+}
+
 fn write_plain(
     ctx: &IngestCtx,
     builder: &StoreBuilder,
@@ -419,102 +678,143 @@ fn write_plain(
     Ok((counts, w.entry, w.check))
 }
 
-// The files of one type, each row group read once: its main dataset's shards (shared or plain) and its line dataset.
-fn run_held(
+// One held row group read once: its main chunk and line records into the work files, its ring segments into buckets.
+fn map_held(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
-    files: &[usize],
+    h: &Held,
+    index: usize,
+    clock: &Clock,
+) -> Result<HeldRg> {
+    let (f, rg) = h.rgs[index];
+    let cpu = thread_cpu_s();
+    let map::Mapped { chunk, raw, lines } = map::map_held(
+        ctx,
+        &plan.files[f],
+        rg,
+        &mut map::Scratch::default(),
+        h.shared,
+    )?;
+    // One pass maps both datasets of a type: its time goes to the main dataset when there is one.
+    if let Some(ds) = h.main.or(h.line.map(|l| &l.ds)) {
+        clock.mapped(ds.id, thread_cpu_s() - cpu);
+    }
+    let mut out = HeldRg::default();
+    let mut buf = Vec::new();
+    match h.main {
+        Some(ds) => {
+            if let Some(segs) = &h.segs {
+                let cpu = thread_cpu_s();
+                shared::spill_segments(&raw, index as u32, segs)?;
+                clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
+            }
+            chunk.encode(h.shared.then_some(&raw), &mut buf);
+            out.chunk = Some(h.chunks.append(&buf)?);
+        }
+        // A line-only type's read and drop counts, which no main shard reports.
+        None => out.counts += &chunk.counts,
+    }
+    drop((chunk, raw));
+    if let Some(lc) = lines {
+        out.counts += &lc.counts;
+        if !lc.lines.is_empty() {
+            out.joins = strokes::histogram(&lc);
+            buf.clear();
+            lc.encode(&mut buf);
+            out.lines = Some(h.lines.append(&buf)?);
+        }
+    }
+    Ok(out)
+}
+
+// One bucket's twins: the marks count and, per main shard with marks, the frame of them.
+fn twin_bucket(h: &Held, b: usize, clock: &Clock) -> Result<(u64, Vec<(usize, Frame)>)> {
+    let ds = h.main.expect("a shared group has a main dataset");
+    let segs = h
+        .segs
+        .as_ref()
+        .expect("a shared group has segments")
+        .read(b)?;
+    let cpu = thread_cpu_s();
+    let marks = shared::twins(&segs);
+    drop(segs);
+    clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
+    let shard_of = |m: &Mark| h.shards.partition_point(|(_, r)| r.end <= m.rg as usize);
+    let mut out = Vec::new();
+    for run in marks.chunk_by(|x, y| shard_of(x) == shard_of(y)) {
+        out.push((
+            shard_of(&run[0]),
+            h.marks.append(bytemuck::cast_slice(run))?,
+        ));
+    }
+    Ok((marks.len() as u64, out))
+}
+
+// One main shard of a held type: its chunks decoded, shaped from its marks when shared, and written.
+fn write_held(
+    ctx: &IngestCtx,
     builder: &StoreBuilder,
     clock: &Clock,
-    run: &Run,
-) -> Result<Vec<(DatasetId, String, Shard)>> {
-    let first = &plan.files[files[0]];
-    let (main, line) = (first.dataset.as_ref(), first.line.as_ref());
-    // One pass maps both datasets of a type: its time goes to the main dataset when there is one.
-    let mapped_ds = main.or(line.map(|l| &l.ds)).map(|d| d.id);
-    let shared = main.is_some_and(|d| {
-        d.id.kind == GeomKind::Polygon && ctx.settings.limits.shared_stretches.contains(&d.id)
-    });
-    let mut jobs = Vec::new();
-    let mut job_of = BTreeMap::new();
-    for &f in files {
-        job_of.insert(f, jobs.len());
-        let file = &plan.files[f];
-        jobs.extend(file.row_groups.iter().map(|&rg| (file, rg)));
-    }
-    let mapped: Vec<map::Mapped> = jobs
+    h: &Held,
+    rgs: &[HeldRg],
+    marks: &[Frame],
+    shard: usize,
+) -> Result<(DatasetId, String, Shard)> {
+    clock.write_start.get_or_init(Instant::now);
+    let (name, range) = &h.shards[shard];
+    let ds = h.main.expect("a main shard has a main dataset");
+    let raws = rgs[range.clone()]
         .par_iter()
-        .map_init(map::Scratch::default, |s, &(file, rg)| {
-            let cpu = thread_cpu_s();
-            let m = map::map_held(ctx, file, rg, s, shared);
-            if let Some(ds) = mapped_ds {
-                clock.mapped(ds, thread_cpu_s() - cpu);
-            }
-            m
+        .map(|r| {
+            let f = r.chunk.expect("a held main row group has a chunk");
+            Ok(Chunk::decode(&h.chunks.read(f)?))
         })
-        .collect::<Result<_>>()?;
-    let mut mains = Vec::with_capacity(mapped.len());
-    let mut lines = Vec::with_capacity(mapped.len());
-    // A line-only type's read and drop counts, which no main shard reports.
-    let mut read = Counts::default();
-    for m in mapped {
-        if main.is_none() {
-            read += &m.chunk.counts;
+        .collect::<Result<Vec<_>>>()?;
+    let chunks = if h.shared {
+        let mut all: Vec<Mark> = Vec::new();
+        for &f in marks {
+            all.extend(h.marks.read_pod::<Mark>(f)?);
         }
-        mains.push((m.chunk, m.raw));
-        lines.extend(m.lines);
-    }
-    let shards: Vec<(&str, std::ops::Range<usize>)> = plan
-        .shards
-        .iter()
-        .filter_map(|s| {
-            let at = job_of.get(&s.file)?;
-            Some((
-                s.name.as_str(),
-                at + s.row_groups.start..at + s.row_groups.end,
-            ))
+        all.sort_unstable_by_key(|m| (m.rg, m.vertex));
+        let limits = &ctx.settings.limits;
+        shared::shape(
+            limits,
+            ds.id,
+            range.start,
+            raws,
+            &all,
+            h.verify.as_ref(),
+            clock,
+        )?
+    } else {
+        raws.into_iter().map(|(c, _)| c).collect()
+    };
+    let w = write_plain(ctx, builder, clock, ds, name, &chunks)?;
+    Ok((ds.id, (*name).to_owned(), w))
+}
+
+// One line shard: the line records of the row groups with lines in its join cells, decoded, joined and written.
+fn write_lines(
+    ctx: &IngestCtx,
+    builder: &StoreBuilder,
+    clock: &Clock,
+    h: &Held,
+    rgs: &[HeldRg],
+    s: &LineShard,
+) -> Result<(DatasetId, String, Shard)> {
+    clock.write_start.get_or_init(Instant::now);
+    let l = h.line.expect("a line shard has a line dataset");
+    let chunks = s
+        .rgs
+        .par_iter()
+        .map(|&i| {
+            let f = rgs[i].lines.expect("a row group with join cells has lines");
+            h.lines_read.fetch_add(f.len, Ordering::Relaxed);
+            Ok(LineChunk::decode(&h.lines.read(f)?))
         })
-        .collect();
-    let (main_out, line_out) = rayon::join(
-        || -> Result<Vec<(DatasetId, String, Shard)>> {
-            let Some(ds) = main else {
-                return Ok(Vec::new());
-            };
-            if shared {
-                let out = shared::run(ctx, ds, &shards, mains, builder, clock, run)?;
-                return Ok(out
-                    .into_iter()
-                    .map(|(name, w)| (ds.id, name.to_owned(), w))
-                    .collect());
-            }
-            let chunks: Vec<chunk::Chunk> = mains.into_iter().map(|(c, _)| c).collect();
-            clock.write_start.get_or_init(Instant::now);
-            shards
-                .par_iter()
-                .map(|(name, range)| {
-                    let w = write_plain(ctx, builder, clock, ds, name, &chunks[range.clone()])?;
-                    Ok((ds.id, (*name).to_owned(), w))
-                })
-                .collect()
-        },
-        || -> Result<Vec<(DatasetId, String, Shard)>> {
-            let Some(l) = line else {
-                return Ok(Vec::new());
-            };
-            let out = strokes::run(ctx, l, lines, builder, clock, run)?;
-            Ok(out
-                .into_iter()
-                .map(|(name, w)| (l.ds.id, name, w))
-                .collect())
-        },
-    );
-    let mut out = main_out?;
-    let mut line_out = line_out?;
-    if let Some((_, _, (c, _, _))) = line_out.first_mut() {
-        *c += &read;
-    }
-    out.append(&mut line_out);
-    Ok(out)
+        .collect::<Result<Vec<_>>>()?;
+    let w = strokes::run(ctx, l, chunks, s.joins.clone(), &s.name, builder, clock)?;
+    Ok((l.ds.id, s.name.clone(), w))
 }
 
 // The per-dataset stages of the report: map, shared and strokes in thread CPU seconds of their
@@ -579,6 +879,11 @@ impl Clock {
         self.map_cpu_ns
             .fetch_add((cpu_s * 1e9) as u64, Ordering::Relaxed);
         self.add(ds, stage, cpu_s, 0);
+    }
+
+    fn seconds(&self, ds: DatasetId, stage: Stage) -> f64 {
+        let per = self.per.lock().unwrap_or_else(PoisonError::into_inner);
+        per.get(&(ds, stage)).map_or(0.0, |t| t.seconds)
     }
 
     pub fn mapped(&self, ds: DatasetId, cpu_s: f64) {

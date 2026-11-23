@@ -17,7 +17,7 @@ pub struct ClipScratch {
 // Appends one feature: `kept` clipped to `rect` and closed along it by ring direction. When no kept
 // ring decides the square's side, `stored` fills every stored chain of the feature and returns where
 // they are complete, or None when it has shown they cannot hold the square, and `held` stands for an
-// interior record or a hidden hole in the tile (PLAN 4.3 D). Returns true when the stored geometry was gathered.
+// interior record or a hidden hole in the tile. Returns true when the stored geometry was gathered.
 pub fn clip_close(
     kept: &Chains,
     rect: GridRect,

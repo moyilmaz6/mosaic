@@ -1,17 +1,27 @@
+use std::mem::size_of;
+
 use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, Node, WorldRect, ZoomRange, project};
 use kiln_store::{Extent, Store};
 
 use crate::BakeOptions;
 use crate::rule::Rules;
+use crate::window::WinCell;
 
 // A task's estimated work, in pieces under its node, stays under this.
 const TASK_PIECES: u64 = 1 << 15;
+const CELL_BYTES: u64 = size_of::<WinCell<'_>>() as u64; // ph
+const PIECE_BYTES: u64 = 64; // ph
+const OUT_BYTES_PER_PIECE: u64 = 32; // ph
 
 // Every tile of zoom `zoom` under `node`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Task {
     pub zoom: u8,
     pub node: Node,
+    // Position in plan order.
+    pub index: usize,
+    // Estimated memory while it runs.
+    pub bytes: u64,
 }
 
 // The tasks of every zoom in TileID order: per zoom the quadtree is split until a node holds few
@@ -32,7 +42,12 @@ fn split(index: &PieceIndex, bound: Option<WorldRect>, node: Node, zoom: u8, out
         return;
     }
     if node.z == zoom || index.pieces(node) <= TASK_PIECES {
-        out.push(Task { zoom, node });
+        out.push(Task {
+            zoom,
+            node,
+            index: out.len(),
+            bytes: index.bytes(node),
+        });
         return;
     }
     for child in node.children() {
@@ -79,14 +94,25 @@ impl PieceIndex {
         }
     }
 
-    // Pieces in the base cells under `node`; below the base level, those of its base cell.
-    fn pieces(&self, node: Node) -> u64 {
+    // The key range of the base cells under `node`; below the base level, of its base cell.
+    fn range(&self, node: Node) -> (usize, usize) {
         let n = node.ancestor(BASE_LEVEL);
         let shift = 2 * u32::from(BASE_LEVEL - n.z);
         let (a, b) = (n.hilbert() << shift, (n.hilbert() + 1) << shift);
         let i = self.keys.partition_point(|&k| k < a);
         let j = self.keys.partition_point(|&k| k < b);
+        (i, j)
+    }
+
+    fn pieces(&self, node: Node) -> u64 {
+        let (i, j) = self.range(node);
         self.cum[j] - self.cum[i]
+    }
+
+    fn bytes(&self, node: Node) -> u64 {
+        let (i, j) = self.range(node);
+        (j - i) as u64 * CELL_BYTES
+            + (self.cum[j] - self.cum[i]) * (PIECE_BYTES + OUT_BYTES_PER_PIECE)
     }
 }
 

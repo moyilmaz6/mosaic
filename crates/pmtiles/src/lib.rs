@@ -1,8 +1,8 @@
-// The archive format is private to this crate: tasks hand over their tiles in memory, `join` lays them out.
+// The archive format is private to this crate: tasks hand over their tiles in memory, `ArchiveWriter` lays them out as they come.
 
 mod archive;
 mod format;
-mod join;
+mod writer;
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use kiln_core::Bbox;
 
 pub use archive::Archive;
-pub use join::join;
+pub use writer::ArchiveWriter;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchiveMeta {

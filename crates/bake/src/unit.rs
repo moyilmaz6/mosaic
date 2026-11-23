@@ -542,7 +542,7 @@ pub(crate) fn scan_blocks(
     counts[Counter::PiecesHit] += hits.len() as u64;
 }
 
-// The interior records of the unit's read region (PLAN 4.3 D); only the general path reads them.
+// The interior records of the unit's read region; only the general path reads them.
 // Those of a feature whose box misses the square go with its pieces.
 fn gather_interiors(
     rule: &Rule<'_>,
