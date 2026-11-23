@@ -109,6 +109,11 @@ pub(crate) struct Raw {
 }
 
 impl Raw {
+    pub fn bytes(&self) -> u64 {
+        (size_of_val(self.xy.as_slice()) + size_of_val(self.ends.as_slice()) + self.holds.len())
+            as u64
+    }
+
     #[inline]
     pub fn span(&self, part: u32) -> std::ops::Range<usize> {
         let p = part as usize;

@@ -267,6 +267,8 @@ fn dataset_reports(per: &BTreeMap<DatasetId, Counts>, times: &StageTimes) -> Vec
 
 // Peak bytes a held row-group job holds per estimated raw vertex (map::vertices_in).
 const HELD_BYTES_PER_VERTEX: u64 = 64; // ph
+const SEG_BYTES: u64 = size_of::<SegRec>() as u64;
+const VER_BYTES: u64 = size_of::<VerRec>() as u64;
 // Peak bytes a plain shard job holds per uncompressed input byte of its row groups.
 const PLAIN_BYTES_PER_INPUT_BYTE: u64 = 3; // ph
 
@@ -292,17 +294,20 @@ struct Held<'p> {
     chunks: Frames,
     lines: Frames,
     marks: Frames,
-    segs: Option<Buckets<SegRec>>,
-    verify: Option<Buckets<VerRec>>,
+    segs: Option<Buckets>,
+    verify: Option<Buckets>,
     // Bytes of line frames read across all line shards.
     lines_read: AtomicU64,
 }
 
-// A held row group in the work files; joins: its lines' (join cell, vertices); counts: its line dataset's, reported once.
+// A held row group in the work files and the bytes each frame decodes to; joins: its lines' (join cell, vertices);
+// counts: its line dataset's, reported once.
 #[derive(Default)]
 struct HeldRg {
     chunk: Option<Frame>,
+    chunk_bytes: u64,
     lines: Option<Frame>,
+    lines_bytes: u64,
     joins: Vec<(u32, u64)>,
     counts: Counts,
 }
@@ -432,7 +437,7 @@ fn write_held_types(
         .collect();
     let twinned = budget.each(
         &twin_jobs,
-        |&(g, b)| held[g].segs.as_ref().map_or(0, |s| s.bytes(b)) * 3,
+        |&(g, b)| held[g].segs.as_ref().map_or(0, |s| s.records(b)) * SEG_BYTES * 3,
         |&(g, b)| twin_bucket(&held[g], b, clock),
     )?;
     let mut marks: Vec<Vec<Vec<Frame>>> = held
@@ -464,24 +469,19 @@ fn write_held_types(
         write_jobs.extend((0..h.shards.len()).map(|shard| WriteJob::Main { group, shard }));
         write_jobs.extend((0..cuts[group].len()).map(|shard| WriteJob::Line { group, shard }));
     }
-    let frame_bytes = |f: Option<Frame>| f.map_or(0, |f| f.len);
     let written = budget.each(
         &write_jobs,
         |&job| match job {
             WriteJob::Main { group, shard } => {
                 let range = held[group].shards[shard].1.clone();
-                rgs[group][range]
-                    .iter()
-                    .map(|r| frame_bytes(r.chunk))
-                    .sum::<u64>()
-                    * 4
+                rgs[group][range].iter().map(|r| r.chunk_bytes).sum::<u64>() * 4
             }
             WriteJob::Line { group, shard } => {
                 let s = &cuts[group][shard];
                 s.vertices * strokes::BYTES_PER_VERTEX
                     + s.rgs
                         .iter()
-                        .map(|&i| frame_bytes(rgs[group][i].lines))
+                        .map(|&i| rgs[group][i].lines_bytes)
                         .sum::<u64>()
             }
         },
@@ -513,13 +513,15 @@ fn write_held_types(
         .collect();
     let checked = budget.each(
         &verify_jobs,
-        |&(g, b)| held[g].verify.as_ref().map_or(0, |v| v.bytes(b)),
+        |&(g, b)| held[g].verify.as_ref().map_or(0, |v| v.records(b)) * VER_BYTES,
         |&(g, b)| -> Result<u64> {
-            let mut recs = held[g]
+            let bytes = held[g]
                 .verify
                 .as_ref()
                 .expect("a verify job has records")
                 .read(b)?;
+            let mut recs = vec![bytemuck::Zeroable::zeroed(); bytes.len() / VER_BYTES as usize];
+            bytemuck::cast_slice_mut::<VerRec, u8>(&mut recs).copy_from_slice(&bytes);
             Ok(shared::mismatches(&mut recs))
         },
     )?;
@@ -551,7 +553,7 @@ fn write_held_types(
             cpu * 1e9 / vertices_in.max(1) as f64
         ));
         let read = h.lines_read.load(Ordering::Relaxed);
-        let total: u64 = rgs[g].iter().map(|r| frame_bytes(r.lines)).sum();
+        let total: u64 = rgs[g].iter().filter_map(|r| r.lines).map(|f| f.len).sum();
         run.add_note(format!(
             "{id}: line frames read {read} of {total} bytes ({:.2}x)",
             read as f64 / total.max(1) as f64
@@ -710,6 +712,7 @@ fn map_held(
             }
             chunk.encode(h.shared.then_some(&raw), &mut buf);
             out.chunk = Some(h.chunks.append(&buf)?);
+            out.chunk_bytes = chunk.bytes() + if h.shared { raw.bytes() } else { 0 };
         }
         // A line-only type's read and drop counts, which no main shard reports.
         None => out.counts += &chunk.counts,
@@ -722,6 +725,7 @@ fn map_held(
             buf.clear();
             lc.encode(&mut buf);
             out.lines = Some(h.lines.append(&buf)?);
+            out.lines_bytes = lc.bytes();
         }
     }
     Ok(out)
@@ -730,22 +734,23 @@ fn map_held(
 // One bucket's twins: the marks count and, per main shard with marks, the frame of them.
 fn twin_bucket(h: &Held, b: usize, clock: &Clock) -> Result<(u64, Vec<(usize, Frame)>)> {
     let ds = h.main.expect("a shared group has a main dataset");
-    let segs = h
+    let bytes = h
         .segs
         .as_ref()
         .expect("a shared group has segments")
         .read(b)?;
     let cpu = thread_cpu_s();
+    let segs = shared::get_segs(&bytes);
+    drop(bytes);
     let marks = shared::twins(&segs);
     drop(segs);
     clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
     let shard_of = |m: &Mark| h.shards.partition_point(|(_, r)| r.end <= m.rg as usize);
-    let mut out = Vec::new();
+    let (mut out, mut buf) = (Vec::new(), Vec::new());
     for run in marks.chunk_by(|x, y| shard_of(x) == shard_of(y)) {
-        out.push((
-            shard_of(&run[0]),
-            h.marks.append(bytemuck::cast_slice(run))?,
-        ));
+        buf.clear();
+        shared::put_marks(&mut buf, run);
+        out.push((shard_of(&run[0]), h.marks.append(&buf)?));
     }
     Ok((marks.len() as u64, out))
 }
@@ -773,7 +778,7 @@ fn write_held(
     let chunks = if h.shared {
         let mut all: Vec<Mark> = Vec::new();
         for &f in marks {
-            all.extend(h.marks.read_pod::<Mark>(f)?);
+            shared::get_marks(&h.marks.read(f)?, &mut all);
         }
         all.sort_unstable_by_key(|m| (m.rg, m.vertex));
         let limits = &ctx.settings.limits;

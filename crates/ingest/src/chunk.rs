@@ -8,6 +8,7 @@ use kiln_store::RangeRow;
 
 use crate::attrs::AttrPath;
 use crate::map::Raw;
+use crate::spill::{get_xy, put_xy};
 
 // One row group's output for one dataset in flat arrays; `local` is a feature's row in the row group.
 #[derive(Debug)]
@@ -301,6 +302,18 @@ pub(crate) struct LineChunk {
 }
 
 impl LineChunk {
+    pub fn bytes(&self) -> u64 {
+        (size_of_val(self.lines.as_slice())
+            + size_of_val(self.xy.as_slice())
+            + self.head.len()
+            + size_of_val(self.head_ends.as_slice())
+            + size_of_val(self.ranged.as_slice())
+            + size_of_val(self.ranged_ends.as_slice())
+            + self.values.len()
+            + size_of_val(self.classes.lens.as_slice())
+            + self.classes.bytes.len()) as u64
+    }
+
     #[inline]
     pub fn xy(&self, line: usize) -> &[Pos] {
         let end = self
@@ -330,7 +343,7 @@ impl LineChunk {
     }
 }
 
-// Work file codecs: every Vec as a u64 element count and its bytes; decode copies.
+// Work file codecs: every Vec as a u64 element count and its bytes, points as deltas; decode copies.
 fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
@@ -463,7 +476,7 @@ impl Chunk {
         put(out, &self.pieces);
         put(out, &self.interiors);
         put(out, &self.wide);
-        put(out, &self.xy);
+        put_xy(out, &self.xy);
         put(out, &self.keep);
         put_columns(out, &self.attrs);
         put(out, &self.ranges);
@@ -479,7 +492,7 @@ impl Chunk {
         put_counts(out, &self.counts);
         let empty = Raw::default();
         let raw = raw.unwrap_or(&empty);
-        put(out, &raw.xy);
+        put_xy(out, &raw.xy);
         put(out, &raw.ends);
         let holds: Vec<u8> = raw.holds.iter().map(|&h| u8::from(h)).collect();
         put(out, &holds);
@@ -493,7 +506,7 @@ impl Chunk {
             pieces: r.vec(),
             interiors: r.vec(),
             wide: r.vec(),
-            xy: r.vec(),
+            xy: get_xy(&mut r.0),
             keep: r.vec(),
             attrs: r.columns(),
             ranges: r.vec(),
@@ -508,7 +521,7 @@ impl Chunk {
             counts: r.counts(),
         };
         let raw = Raw {
-            xy: r.vec(),
+            xy: get_xy(&mut r.0),
             ends: r.vec(),
             holds: r.vec::<u8>().into_iter().map(|h| h != 0).collect(),
         };
@@ -520,7 +533,7 @@ impl Chunk {
 impl LineChunk {
     pub fn encode(&self, out: &mut Vec<u8>) {
         put(out, &self.lines);
-        put(out, &self.xy);
+        put_xy(out, &self.xy);
         put(out, &self.head);
         put(out, &self.head_ends);
         put(out, &self.ranged);
@@ -534,7 +547,7 @@ impl LineChunk {
         let mut r = Reader(bytes);
         let chunk = LineChunk {
             lines: r.vec(),
-            xy: r.vec(),
+            xy: get_xy(&mut r.0),
             head: r.vec(),
             head_ends: r.vec(),
             ranged: r.vec(),

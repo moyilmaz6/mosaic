@@ -5,7 +5,7 @@ use rayon::prelude::*;
 
 use crate::chunk::Chunk;
 use crate::map::{self, Raw, Shaper};
-use crate::spill::{BUCKETS, Buckets};
+use crate::spill::{BUCKETS, Buckets, get_delta, get_var, put_delta, put_var};
 use crate::{Clock, Result, Stage};
 
 // One ring segment (a vertex to the next); u, w: `canon` of its ends in ring order.
@@ -57,7 +57,7 @@ struct ShapeScratch {
 }
 
 // Every ring segment of row group `rg`'s raw rings into the bucket of its key.
-pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets<SegRec>) -> Result<()> {
+pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<()> {
     let mut by = vec![Vec::new(); BUCKETS];
     let mut start = 0;
     for (part, &end) in (0u32..).zip(&raw.ends) {
@@ -75,10 +75,108 @@ pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets<SegRec>) -> Resu
         }
         start = end;
     }
+    let mut buf = Vec::new();
     for (b, recs) in by.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
-        segs.append(b, recs)?;
+        buf.clear();
+        put_segs(&mut buf, rg, recs);
+        segs.append(b, &buf, recs.len() as u64)?;
     }
     Ok(())
+}
+
+// One row group's segments of a bucket, in vertex order: each one's vertex and part as steps from the one
+// before, u as a step from the u before, w as a step from u.
+fn put_segs(out: &mut Vec<u8>, rg: u32, recs: &[SegRec]) {
+    put_var(out, u64::from(rg));
+    put_var(out, recs.len() as u64);
+    let (mut vertex, mut part, mut u) = (0, 0, 0);
+    for s in recs {
+        let step = u64::from(s.vertex - vertex) << 1;
+        if s.part == part {
+            put_var(out, step);
+        } else {
+            put_var(out, step | 1);
+            put_var(out, u64::from(s.part - part));
+        }
+        put_pos(out, u, s.u);
+        put_pos(out, s.u, s.w);
+        (vertex, part, u) = (s.vertex, s.part, s.u);
+    }
+}
+
+// The segments of a bucket's concatenated frames.
+pub(crate) fn get_segs(mut bytes: &[u8]) -> Vec<SegRec> {
+    let mut recs = Vec::new();
+    while !bytes.is_empty() {
+        let rg = get_var(&mut bytes) as u32;
+        let n = get_var(&mut bytes) as usize;
+        recs.reserve(n);
+        let (mut vertex, mut part, mut u) = (0, 0, 0);
+        for _ in 0..n {
+            let step = get_var(&mut bytes);
+            vertex += (step >> 1) as u32;
+            if step & 1 == 1 {
+                part += get_var(&mut bytes) as u32;
+            }
+            u = get_pos(&mut bytes, u);
+            let w = get_pos(&mut bytes, u);
+            recs.push(SegRec {
+                u,
+                w,
+                rg,
+                part,
+                vertex,
+                _0: 0,
+            });
+        }
+    }
+    recs
+}
+
+// Marks sorted by (rg, vertex): rg and vertex as steps, the token's high half as a step from rg.
+pub(crate) fn put_marks(out: &mut Vec<u8>, marks: &[Mark]) {
+    put_var(out, marks.len() as u64);
+    let (mut rg, mut vertex) = (0, 0);
+    for m in marks {
+        if m.rg != rg {
+            vertex = 0;
+        }
+        put_var(out, u64::from(m.rg - rg));
+        put_var(out, u64::from(m.vertex - vertex));
+        put_delta(out, m.rg, (m.token >> 32) as u32);
+        put_var(out, m.token & 0xffff_ffff);
+        (rg, vertex) = (m.rg, m.vertex);
+    }
+}
+
+pub(crate) fn get_marks(mut bytes: &[u8], out: &mut Vec<Mark>) {
+    let n = get_var(&mut bytes) as usize;
+    out.reserve(n);
+    let (mut rg, mut vertex) = (0, 0);
+    for _ in 0..n {
+        let step = get_var(&mut bytes) as u32;
+        if step != 0 {
+            vertex = 0;
+        }
+        rg += step;
+        vertex += get_var(&mut bytes) as u32;
+        let high = get_delta(&mut bytes, rg);
+        let token = u64::from(high) << 32 | get_var(&mut bytes);
+        out.push(Mark { token, rg, vertex });
+    }
+    debug_assert!(bytes.is_empty());
+}
+
+#[inline]
+fn put_pos(out: &mut Vec<u8>, from: u64, to: u64) {
+    put_delta(out, (from >> 32) as u32, (to >> 32) as u32);
+    put_delta(out, from as u32, to as u32);
+}
+
+#[inline]
+fn get_pos(bytes: &mut &[u8], from: u64) -> u64 {
+    let x = get_delta(bytes, (from >> 32) as u32);
+    u64::from(x) << 32 | u64::from(get_delta(bytes, from as u32))
 }
 
 // The marks of one bucket's twins, sorted by (rg, vertex): each set of equal segments from more than one ring.
@@ -127,7 +225,7 @@ pub(crate) fn shape(
     first: usize,
     raws: Vec<(Chunk, Raw)>,
     marks: &[Mark],
-    verify: Option<&Buckets<VerRec>>,
+    verify: Option<&Buckets>,
     clock: &Clock,
 ) -> Result<Vec<Chunk>> {
     let shaped: Vec<(Chunk, Vec<VerRec>)> = raws
@@ -182,7 +280,7 @@ pub(crate) fn shape(
             by[bucket(r.a, r.b)].push(*r);
         }
         for (b, recs) in by.iter().enumerate().filter(|(_, r)| !r.is_empty()) {
-            verify.append(b, recs)?;
+            verify.append(b, bytemuck::cast_slice(recs), recs.len() as u64)?;
         }
     }
     Ok(shaped.into_iter().map(|s| s.0).collect())
