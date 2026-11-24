@@ -351,3 +351,41 @@ existing model.
 Not done, for the owner: everyday POIs need `class_from = "basic_category"` on places (cost model:
 only a class key skips runs), which changes the Green Menu keys. Dual-carriageway merging and
 duplicate-POI removal are engine features left for later.
+
+## Review follow-up (approved list)
+
+From the single branch review. Fix in one pass; numbers refer to the review.
+
+1. **Signed zero.** Canonicalise `-0.0` to `+0.0` in `conform` (`expr/src/eval.rs`), so `min`/`max`/
+   `clamp` give the same column bits on every platform.
+2. **Line gates by level.** Split each zoom-specialized line `where` into conjuncts at or below
+   `ROW_LEVEL` (checked per stroke in `select`) and the rest (checked per range). Compute
+   `stroke_rows` per rule and zoom from whether the specialized range outputs read the fact
+   (`Program::reads(slot)`), not once per layer.
+3. **One let evaluation per feature.** The gate and the columns of a kept feature share one let
+   cache, as the plan says ("A let is computed once per feature").
+4. **Supply chain and identity.** `crates/check` leaves the workspace again (excluded, its own
+   lockfile), so its dependencies are not in the engine's lockfile. `INGEST_CODE_ID` hashes only the
+   lock entries in the dependency closure of `STORE_CRATES`, so a bump elsewhere does not re-ingest.
+5. **Label fallback cost.** Try finer interior-cell levels before polylabel, and run polylabel on a
+   simplified copy of the ring, so the cost no longer grows with vertices × probes.
+6. **Fold to a fixpoint.** `rebuild` re-folds a node that becomes constant once its children fold.
+7. **Layering.** The portable math moves to a std-only `kiln_math` crate (added to `STORE_CRATES`), so
+   `kiln_expr` stays std-only. `kiln_settings` keeps the `where` text only; ingest compiles and
+   validates `ClassFilter`, so settings and store no longer depend on expr or the vocabulary.
+8. **Program sharing.** The immutable parts of a `Program` sit behind one `Arc`; specialized programs
+   drop `literals`.
+9. **Diagnostics.** A path the store lacks says it is not ingested (or absent from the release) and
+   names the datasets. `ExprError::render(source)` in `kiln_expr` replaces `caret` and both `blame`s.
+10. **API and semantics.** The facade re-exports `Value`, `Scratch`, `Signature`, `Param`, `Type`. A let
+    may not take a name the schema resolves (`zoom`, `class`, a path). Duplicate layer names are an
+    error. `sort` stops stripping a leading `-`: a descending numeric sort is the expression `-rank`.
+11. **Cleanup.** Remove dead `kiln_core::ClassKey`, `map_held`, unused `RELEASE`/`SCHEMA` (or use
+    `RELEASE` in the ingest report), the unread manifest `index`. Share the zoom slot constant
+    between profile and bake. Build `ZoomNote` text only for `explain`. Name drop tallies for what
+    they count. Fix the `asin` comment.
+
+Kept as is: a null `label_grid` knob turns the grid off at that zoom (the default uses it at z15);
+unused shared lets are only syntax-checked; label datasets still copy the parent's columns (one
+write path; a per-label attribute subset is the option if store size matters at planet scale);
+the infrastructure `where` stays written out three times.
