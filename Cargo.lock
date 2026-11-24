@@ -972,6 +972,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiln_expr"
+version = "0.1.0"
+
+[[package]]
 name = "kiln_geom"
 version = "0.1.0"
 dependencies = [

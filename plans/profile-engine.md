@@ -116,8 +116,10 @@ out = "..."
   per class code.
 - `Program::conjuncts(output) -> Vec<(Level, Expr)>` splits a top-level `&&` for conservative
   hoisting.
-- `Program::eval(&self, output, row: &dyn Row, frame: &mut Frame) -> Value<'_>`. `Frame` holds the
-  `Scratch` and the per-row `let` cache. There is no allocation per row after warm-up.
+- `Program::row(row, &mut frame) -> Eval<'a>`, then `Eval::eval(output) -> Value<'a>`: one `Eval` per
+  row shares the `let` cache and the scratch across that row's outputs. There is no allocation per
+  row after warm-up. This is the only way to evaluate a `Program`; `Expr::eval` is for a single
+  output. (As built in `crates/expr`.)
 - `ExprError` carries the byte span and a message. Parse, name, type and arity errors are all
   reported at compile time.
 
@@ -135,6 +137,8 @@ call      has(x)  first(list)  lower(x)  min  max  clamp  log2  round  clean_nam
 ```
 
 **Semantics.** This is fixed before any public API exists.
+- **Only `true` counts in a condition.** A `where` or a `?:` whose condition is null or false
+  takes the drop or else branch.
 - **Booleans are three-valued, Kleene logic.** `&&` and `||` are lazy: false && null = false,
   true || null = true. `!null` = null.
 - **Comparisons with null yield null.** So `x != y` is not "not equal" when either side is null;
