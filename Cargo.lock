@@ -933,6 +933,9 @@ dependencies = [
  "kiln_settings",
  "kiln_store",
  "rayon",
+ "serde",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]

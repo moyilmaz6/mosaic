@@ -1,12 +1,51 @@
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
+
+use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
+}
+
+struct Shared {
+    pool: ThreadPool,
+    threads: usize,
+}
+
+// A rayon pool of its own; a `Budget` made inside `install` sends its lane threads' parallel work back to it.
+pub struct Pool(Arc<Shared>);
+
+impl Pool {
+    // One worker more than `threads`: the worker running `install`'s closure blocks while a budget's lanes work.
+    pub fn new(threads: usize) -> Result<Pool, ThreadPoolBuildError> {
+        let pool = ThreadPoolBuilder::new().num_threads(threads + 1).build()?;
+        Ok(Pool(Arc::new(Shared { pool, threads })))
+    }
+
+    pub fn install<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+        let shared = Arc::clone(&self.0);
+        self.0.pool.install(move || {
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    CURRENT.with(|c| *c.borrow_mut() = None);
+                }
+            }
+            CURRENT.with(|c| *c.borrow_mut() = Some(shared));
+            let _reset = Reset;
+            f()
+        })
+    }
+}
 
 // Bytes that work in flight may hold at once.
 pub struct Budget {
     total: u64,
     state: Mutex<State>,
     freed: Condvar,
+    pool: Option<Arc<Shared>>,
 }
 
 struct State {
@@ -32,6 +71,7 @@ impl Budget {
                 serving: 0,
             }),
             freed: Condvar::new(),
+            pool: CURRENT.with(|c| c.borrow().clone()),
         }
     }
 
@@ -55,7 +95,7 @@ impl Budget {
 
     // Runs every job on its own lane thread, largest cost first, each under a permit of its cost; results
     // in job order, or the first error, after which no new job starts. Jobs' parallel work goes to the
-    // global rayon pool; call it from outside that pool, so no worker waits for a permit.
+    // rayon pool it was made in (the global one outside a `Pool`); call it from outside that pool, so no worker waits for a permit.
     pub fn each<J: Sync, T: Send, E: Send>(
         &self,
         jobs: &[J],
@@ -66,7 +106,11 @@ impl Budget {
         order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let next = AtomicUsize::new(0);
         let failed = AtomicBool::new(false);
-        let lanes = rayon::current_num_threads().min(jobs.len());
+        let lanes = self
+            .pool
+            .as_ref()
+            .map_or_else(rayon::current_num_threads, |p| p.threads)
+            .min(jobs.len());
         let mut done: Vec<(usize, Result<T, E>)> = thread::scope(|s| {
             let lanes: Vec<_> = (0..lanes)
                 .map(|_| {
@@ -80,7 +124,10 @@ impl Budget {
                             if failed.load(Ordering::Relaxed) {
                                 break;
                             }
-                            let r = run(&jobs[i]);
+                            let r = match &self.pool {
+                                Some(shared) => shared.pool.install(|| run(&jobs[i])),
+                                None => run(&jobs[i]),
+                            };
                             if r.is_err() {
                                 failed.store(true, Ordering::Relaxed);
                             }

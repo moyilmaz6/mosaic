@@ -1,11 +1,9 @@
 mod ingest;
-mod job;
 mod validate;
 
 use std::path::{Path, PathBuf};
 
 pub use ingest::{AttrKind, AttributeSpec, DatasetSettings, IngestSettings, Limits, StoreSettings};
-pub use job::{Job, JobBake, JobIngest};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {

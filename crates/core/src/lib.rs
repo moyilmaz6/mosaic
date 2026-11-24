@@ -9,7 +9,7 @@ mod resources;
 mod rusage;
 mod world;
 
-pub use budget::{Budget, Permit};
+pub use budget::{Budget, Permit, Pool};
 pub use counts::{Counter, Counts};
 pub use dataset::{ClassKey, DatasetId, GeomKind, GersId, OvertureType, ParseError};
 pub use extent::{Bbox, ZoomRange};
