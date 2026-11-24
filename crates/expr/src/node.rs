@@ -184,21 +184,55 @@ pub(crate) struct Out {
     pub root: Id,
 }
 
+// What every specialization of a compiled unit shares: strings, sets, ranges, tables, functions,
+// path labels and the names of the shared lets read.
+#[derive(Default)]
+pub(crate) struct Fixed {
+    pub pool: Vec<u8>,
+    pub sets: Vec<Set>,
+    pub ranges: Vec<Bounds>,
+    pub tables: Vec<Table>,
+    pub functions: Vec<Arc<dyn Function>>,
+    pub labels: Vec<String>,
+    pub shared: Vec<String>,
+}
+
+impl Fixed {
+    #[inline]
+    pub(crate) fn bytes(&self, offset: u32, len: u32) -> &[u8] {
+        &self.pool[offset as usize..(offset + len) as usize]
+    }
+
+    #[inline]
+    pub(crate) fn value(&self, c: Const) -> Value<'_> {
+        match c {
+            Const::Null => Value::Null,
+            Const::Bool(b) => Value::Bool(b),
+            Const::Int(i) => Value::Int(i),
+            Const::Float(f) => Value::Float(f),
+            Const::Str(o, l) => Value::Str(self.bytes(o, l)),
+        }
+    }
+
+    pub(crate) fn intern(&mut self, bytes: &[u8]) -> Const {
+        let offset = self.pool.len() as u32;
+        self.pool.extend_from_slice(bytes);
+        Const::Str(offset, bytes.len() as u32)
+    }
+}
+
 // A compiled unit: typed nodes in an arena, with lets computed at most once per row.
 #[derive(Clone, Default)]
 pub struct Program {
+    pub(crate) fixed: Arc<Fixed>,
     pub(crate) nodes: Vec<Node>,
     pub(crate) edges: Vec<Id>,
-    pub(crate) pool: Vec<u8>,
-    pub(crate) sets: Vec<Set>,
-    pub(crate) ranges: Vec<Bounds>,
-    pub(crate) tables: Vec<Table>,
-    pub(crate) functions: Vec<Arc<dyn Function>>,
-    pub(crate) labels: Vec<String>,
+    // Strings folded by `specialize`, addressed after the fixed pool.
+    pub(crate) local: Vec<u8>,
     pub(crate) lets: Vec<LetDef>,
     pub(crate) outputs: Vec<Out>,
+    // Empty after `specialize`.
     pub(crate) literals: Vec<Literal>,
-    pub(crate) shared: Vec<String>,
 }
 
 impl Program {
@@ -213,7 +247,7 @@ impl Program {
 
     // The shared lets the unit read, directly or through each other, in the unit's order.
     pub fn shared_lets(&self) -> &[String] {
-        &self.shared
+        &self.fixed.shared
     }
 
     // The string literals compared directly with `slot` (`==`, `!=`, `in [..]`), then the keys of
@@ -244,23 +278,24 @@ impl Program {
 
     #[inline]
     pub(crate) fn bytes(&self, offset: u32, len: u32) -> &[u8] {
-        &self.pool[offset as usize..(offset + len) as usize]
+        let (o, l) = (offset as usize, len as usize);
+        match o.checked_sub(self.fixed.pool.len()) {
+            Some(o) => &self.local[o..o + l],
+            None => &self.fixed.pool[o..o + l],
+        }
     }
 
     #[inline]
     pub(crate) fn value(&self, c: Const) -> Value<'_> {
         match c {
-            Const::Null => Value::Null,
-            Const::Bool(b) => Value::Bool(b),
-            Const::Int(i) => Value::Int(i),
-            Const::Float(f) => Value::Float(f),
             Const::Str(o, l) => Value::Str(self.bytes(o, l)),
+            c => self.fixed.value(c),
         }
     }
 
     pub(crate) fn intern(&mut self, bytes: &[u8]) -> Const {
-        let offset = self.pool.len() as u32;
-        self.pool.extend_from_slice(bytes);
+        let offset = (self.fixed.pool.len() + self.local.len()) as u32;
+        self.local.extend_from_slice(bytes);
         Const::Str(offset, bytes.len() as u32)
     }
 }
@@ -277,7 +312,7 @@ impl fmt::Debug for Program {
 
 impl Set {
     #[inline]
-    pub(crate) fn contains(&self, p: &Program, v: Value<'_>) -> Value<'static> {
+    pub(crate) fn contains(&self, p: &Fixed, v: Value<'_>) -> Value<'static> {
         let hit = match (self, v) {
             (Set::Str(keys), Value::Str(s)) => keys
                 .binary_search_by(|&(o, l)| p.bytes(o, l).cmp(s))
@@ -308,7 +343,7 @@ impl Bounds {
 
 impl Table {
     #[inline]
-    pub(crate) fn get<'p>(&self, p: &'p Program, key: &[u8]) -> Value<'p> {
+    pub(crate) fn get<'p>(&self, p: &'p Fixed, key: &[u8]) -> Value<'p> {
         match self.keys.binary_search_by(|&(o, l)| p.bytes(o, l).cmp(key)) {
             Ok(i) => p.value(self.values[i]),
             Err(_) => Value::Null,

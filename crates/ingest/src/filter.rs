@@ -1,5 +1,5 @@
 use kiln_core::DatasetId;
-use kiln_expr::{Frame, Level, Program, Registry, Row, Schema, Slot, Type, Unit, Value, caret};
+use kiln_expr::{ExprError, Frame, Level, Program, Registry, Row, Schema, Slot, Type, Unit, Value};
 use kiln_overture::{LogicalSchema, rejected_literals};
 
 // A dataset's `where`: a boolean over the class level, `class` and `subtype`, and nothing else.
@@ -65,10 +65,15 @@ impl ClassFilter {
             .ok_or_else(|| format!("{dataset} is not an Overture dataset"))?;
         let mut unit = Unit::new();
         unit.output("where", Type::Bool, source);
-        let program = Program::compile(&unit, &schema, &Registry::builtin())
-            .map_err(|e| blame(source, &e.message, &e.span))?;
+        let program =
+            Program::compile(&unit, &schema, &Registry::builtin()).map_err(|e| e.render(source))?;
         if let Some((site, message)) = rejected_literals(dataset, &schema, &program).first() {
-            return Err(blame(source, message, &site.span));
+            let e = ExprError {
+                item: None,
+                span: site.span.clone(),
+                message: message.clone(),
+            };
+            return Err(e.render(source));
         }
         let slot = |name| schema.slot(name).map(|(slot, ..)| slot);
         Ok(ClassFilter {
@@ -89,13 +94,4 @@ impl ClassFilter {
         let mut eval = self.program.row(&row, &mut frame);
         matches!(eval.eval(0), Value::Bool(true))
     }
-}
-
-fn blame(source: &str, message: &str, span: &std::ops::Range<usize>) -> String {
-    let mut out = format!("{message} (bytes {}..{})", span.start, span.end);
-    if let Some(lines) = caret(source, span) {
-        out.push('\n');
-        out.push_str(&lines);
-    }
-    out
 }

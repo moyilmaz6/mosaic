@@ -1,20 +1,23 @@
+# Outside the workspace with its own lockfile; `cargo build --release` here writes target/release/kiln-check.
 [package]
 name = "kiln_check"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-publish.workspace = true
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
 
 [[bin]]
 name = "kiln-check"
 path = "src/main.rs"
 
 [dependencies]
-anyhow.workspace = true
-kiln_core.workspace = true
-clap.workspace = true
-kiln_pmtiles.workspace = true
-mlt-core.workspace = true
+anyhow = "1.0.104"
+clap = { version = "4.6.8", features = ["derive"] }
+kiln_core = { path = "../core" }
+kiln_pmtiles = { path = "../pmtiles" }
+mlt-core = "0.22.2"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"

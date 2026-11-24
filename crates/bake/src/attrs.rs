@@ -2,11 +2,11 @@ use std::cmp::Ordering;
 use std::ops::Range;
 
 use kiln_core::Counts;
-use kiln_expr::{Frame, Value};
+use kiln_expr::{Frame, Saved, Value};
 use kiln_mlt::{AttrView, OutType};
 
 use crate::row::StoreRow;
-use crate::rule::{LayerOut, Rule};
+use crate::rule::{LayerOut, NONE, Rule};
 
 // The splitmix64 finalizer: every input bit moves every output bit.
 #[inline]
@@ -36,7 +36,7 @@ pub(crate) struct Columns {
     words: usize,
     present: Vec<u64>,
     values: Vec<u64>,
-    // Rows that passed the per-range gate; every row when filled without it.
+    // Rows that passed the per-range gate.
     shown: Vec<bool>,
     // Before coding, a string row holds its index in its column's `strings`; a repeat of the last value is not stored again.
     arena: Vec<u8>,
@@ -52,15 +52,16 @@ pub(crate) struct Columns {
 }
 
 impl Columns {
-    // Row i is evaluated over `at(i)`; with `gate`, a row failing its per-range gate is left empty and not shown.
+    // Row i is evaluated over `at(i)`: its class program, the id of its lets in `saved` (or NONE)
+    // and the row; a row failing its per-range gate is left empty and not shown.
     pub fn fill<'r, 's: 'r>(
         &mut self,
         rule: &'r Rule<'s>,
         frame: &mut Frame,
+        saved: &Saved,
         counts: &mut Counts,
         n: usize,
-        gate: bool,
-        at: impl Fn(usize) -> (u32, StoreRow<'r, 's>),
+        at: impl Fn(usize) -> (u32, u32, StoreRow<'r, 's>),
     ) {
         let columns = &rule.outputs.columns;
         let (width, words) = (columns.len(), n.div_ceil(64));
@@ -80,10 +81,13 @@ impl Columns {
         self.dict.clear();
         self.dict_at.clear();
         for fi in 0..n {
-            let (p, row) = at(fi);
+            let (p, id, row) = at(fi);
             let cp = &rule.programs[p as usize];
-            let mut e = cp.program.row(&row, frame);
-            let on = !gate || !cp.gate.per_range() || rule.passes(cp, &mut e, counts);
+            let mut e = match id {
+                NONE => cp.program.row(&row, frame),
+                id => cp.program.resume(&row, frame, saved, id),
+            };
+            let on = rule.passes(&cp.gate.range, &mut e, counts);
             self.shown.push(on);
             if !on {
                 continue;

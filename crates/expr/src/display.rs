@@ -36,7 +36,7 @@ fn write_const(p: &Program, c: Const, f: &mut fmt::Formatter<'_>) -> fmt::Result
 }
 
 fn write_node(p: &Program, id: Id, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let label = |l: u32| p.labels[l as usize].as_str();
+    let label = |l: u32| p.fixed.labels[l as usize].as_str();
     let binary = |a: Id, op: &str, b: Id, f: &mut fmt::Formatter<'_>| {
         f.write_char('(')?;
         write_node(p, a, f)?;
@@ -120,7 +120,7 @@ fn write_node(p: &Program, id: Id, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_char('(')?;
             write_node(p, x, f)?;
             f.write_str(" in [")?;
-            match &p.sets[s as usize] {
+            match &p.fixed.sets[s as usize] {
                 Set::Int(xs) => write_list(xs.iter(), |x, f| write!(f, "{x}"), f)?,
                 Set::Float(xs) => write_list(xs.iter(), |x, f| write!(f, "{x:?}"), f)?,
                 Set::Str(xs) => write_list(xs.iter(), |&(o, l), f| write_str(p.bytes(o, l), f), f)?,
@@ -130,7 +130,7 @@ fn write_node(p: &Program, id: Id, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         Op::InRange(x, r) => {
             f.write_char('(')?;
             write_node(p, x, f)?;
-            match p.ranges[r as usize] {
+            match p.fixed.ranges[r as usize] {
                 Bounds::Int(lo, hi, inclusive) => {
                     write!(f, " in {lo}..{}{hi})", if inclusive { "=" } else { "" })
                 }
@@ -140,12 +140,12 @@ fn write_node(p: &Program, id: Id, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             }
         }
         Op::Lookup(t, k) => {
-            write!(f, "{}[", p.tables[t as usize].name)?;
+            write!(f, "{}[", p.fixed.tables[t as usize].name)?;
             write_node(p, k, f)?;
             f.write_char(']')
         }
         Op::Call(func, start, len) => {
-            write!(f, "{}(", p.functions[func as usize].name())?;
+            write!(f, "{}(", p.fixed.functions[func as usize].name())?;
             let args = &p.edges[start as usize..(start + len) as usize];
             write_list(args.iter(), |&a, f| write_node(p, a, f), f)?;
             f.write_char(')')

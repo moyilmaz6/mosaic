@@ -56,7 +56,6 @@ pub(crate) struct ZoomParts<'a> {
     pub outputs: &'a Outputs,
     // The `where` conjuncts that need more than the class.
     pub residual: &'a [Expr],
-    pub descending: bool,
 }
 
 impl ZoomNote {
@@ -83,8 +82,7 @@ impl ZoomNote {
         });
         note[6] = expr(p.outputs.min_zoom);
         note[7] = expr(p.outputs.max_zoom);
-        note[8] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i))
-            .map(|s| if p.descending { format!("-{s}") } else { s });
+        note[8] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i));
         ZoomNote(note)
     }
 }
@@ -119,7 +117,7 @@ fn classes_text(classes: &BTreeMap<[Option<&[u8]>; 2], u32>) -> String {
 
 impl<'s> BoundProfile<'s> {
     // Per layer: datasets, zooms, the settings and class set at each zoom, and the output columns.
-    pub fn explain(&self) -> impl Display + '_ {
+    pub(crate) fn explain(&self) -> impl Display + '_ {
         Explain(self)
     }
 }

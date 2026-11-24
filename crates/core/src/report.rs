@@ -257,13 +257,14 @@ pub struct LayerReport {
     pub bytes_p99: u64,
 }
 
-// Bake only: per layer, summed over zooms and units, the candidates each profile stage dropped:
-// class runs skipped whole, rows failing `where`, rows failing a feature zoom, points over the label grid.
+// Bake only: per layer, summed over zooms and units, what each profile stage dropped: class runs
+// skipped whole, failed evaluations of `where` and of a feature zoom (a feature is evaluated in
+// every unit that reads it, a line per stroke and per range tuple), points over the label grid.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DropReport {
     pub layer: String,
     pub class_runs: u64,
-    pub filter: u64,
-    pub feature_zoom: u64,
-    pub label_grid: u64,
+    pub where_evals: u64,
+    pub feature_zoom_evals: u64,
+    pub label_grid_points: u64,
 }

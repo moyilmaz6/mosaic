@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
 use std::mem;
+use std::sync::Arc;
 
 use crate::func::{Param, Registry};
 use crate::lex::is_ident;
 use crate::node::{
-    Arith, Bounds, Cmp, Const, Id, LetDef, Literal, Node, Op, Out, Path, Program, Set, Table, Ty,
+    Arith, Bounds, Cmp, Const, Fixed, Id, LetDef, Literal, Node, Op, Out, Path, Program, Set,
+    Table, Ty,
 };
 use crate::parse::{Ast, AstKind, BinOp, Span, UnOp, parse};
 use crate::{ExprError, Level, Schema, Type, Value};
@@ -111,6 +113,7 @@ impl Program {
             unit,
             schema,
             registry,
+            fixed: Fixed::default(),
             program: Program::default(),
             item: String::new(),
             lets: vec![LetState::Todo; unit.lets.len()],
@@ -128,6 +131,12 @@ impl Program {
             }
             if c.table_index.contains_key(name.as_str()) {
                 return c.fail(&(0..0), format!("`{name}` is also a table"));
+            }
+            if schema.slot(name).is_some() {
+                return c.fail(
+                    &(0..0),
+                    format!("`{name}` already names a field or built-in here; a let needs a name of its own"),
+                );
             }
             if c.let_index.insert(name.as_str(), i).is_some() {
                 return c.fail(&(0..0), format!("`{name}` is defined twice"));
@@ -161,14 +170,17 @@ impl Program {
                 root,
             });
         }
-        c.program.shared = unit
+        c.fixed.shared = unit
             .lets
             .iter()
             .zip(&c.lets)
             .filter(|(l, state)| l.shared && !matches!(state, LetState::Todo))
             .map(|(l, _)| l.name.clone())
             .collect();
-        Ok(c.program)
+        Ok(Program {
+            fixed: Arc::new(c.fixed),
+            ..c.program
+        })
     }
 }
 
@@ -192,6 +204,7 @@ struct Compiler<'u> {
     unit: &'u Unit,
     schema: &'u dyn Schema,
     registry: &'u Registry,
+    fixed: Fixed,
     program: Program,
     item: String,
     lets: Vec<LetState>,
@@ -273,7 +286,7 @@ impl<'u> Compiler<'u> {
             let mut keys = Vec::with_capacity(sorted.len());
             let mut values = Vec::with_capacity(sorted.len());
             for (key, lit) in sorted {
-                let Const::Str(o, l) = self.program.intern(key.as_bytes()) else {
+                let Const::Str(o, l) = self.fixed.intern(key.as_bytes()) else {
                     unreachable!()
                 };
                 keys.push((o, l));
@@ -283,11 +296,11 @@ impl<'u> Compiler<'u> {
                 };
                 values.push(value);
             }
-            let index = self.program.tables.len() as u32;
+            let index = self.fixed.tables.len() as u32;
             if self.table_index.insert(name.as_str(), index).is_some() {
                 return self.fail(&whole, format!("table `{name}` is defined twice"));
             }
-            self.program.tables.push(Table {
+            self.fixed.tables.push(Table {
                 name: name.clone(),
                 ty,
                 keys,
@@ -303,7 +316,7 @@ impl<'u> Compiler<'u> {
             Lit::Bool(b) => Const::Bool(*b),
             Lit::Int(i) => Const::Int(*i),
             Lit::Float(f) => Const::Float(*f),
-            Lit::Str(s) => self.program.intern(s),
+            Lit::Str(s) => self.fixed.intern(s),
         }
     }
 
@@ -352,8 +365,8 @@ impl<'u> Compiler<'u> {
         let label = match self.label_index.get(name) {
             Some(&i) => i,
             None => {
-                let i = self.program.labels.len() as u32;
-                self.program.labels.push(name.to_string());
+                let i = self.fixed.labels.len() as u32;
+                self.fixed.labels.push(name.to_string());
                 self.label_index.insert(name.to_string(), i);
                 i
             }
@@ -362,7 +375,7 @@ impl<'u> Compiler<'u> {
     }
 
     fn map_key(&mut self, path: Path, key: &str) -> Id {
-        let c = self.program.intern(key.as_bytes());
+        let c = self.fixed.intern(key.as_bytes());
         let key = self.konst(c, Ty::Str);
         self.push(Op::MapGet(path, key), Ty::Str, path.level)
     }
@@ -425,11 +438,11 @@ impl<'u> Compiler<'u> {
         {
             let k = self.lower(key)?;
             let k = self.coerce(k, Ty::Str, &key.span, "a table key")?;
-            let ty = self.program.tables[t as usize].ty;
+            let ty = self.fixed.tables[t as usize].ty;
             if let Op::Load(path) = self.program.nodes[k as usize].op {
-                for i in 0..self.program.tables[t as usize].keys.len() {
-                    let (o, l) = self.program.tables[t as usize].keys[i];
-                    let value = String::from_utf8_lossy(self.program.bytes(o, l)).into_owned();
+                for i in 0..self.fixed.tables[t as usize].keys.len() {
+                    let (o, l) = self.fixed.tables[t as usize].keys[i];
+                    let value = String::from_utf8_lossy(self.fixed.bytes(o, l)).into_owned();
                     self.program.literals.push(Literal {
                         slot: path.slot,
                         item: self.item.clone(),
@@ -459,7 +472,7 @@ impl<'u> Compiler<'u> {
             AstKind::Int(i) => self.konst(Const::Int(*i), Ty::Int),
             AstKind::Float(f) => self.konst(Const::Float(*f), Ty::Float),
             AstKind::Str(s) => {
-                let c = self.program.intern(s);
+                let c = self.fixed.intern(s);
                 self.konst(c, Ty::Str)
             }
             AstKind::Path(_) | AstKind::Index(..) => match self.lower_ref(ast)? {
@@ -702,7 +715,7 @@ impl<'u> Compiler<'u> {
                     keys.dedup();
                     let keys = keys
                         .iter()
-                        .map(|k| match self.program.intern(k) {
+                        .map(|k| match self.fixed.intern(k) {
                             Const::Str(o, l) => (o, l),
                             _ => unreachable!(),
                         })
@@ -745,8 +758,8 @@ impl<'u> Compiler<'u> {
                 for item in items {
                     self.note_literal(needle, item);
                 }
-                let index = self.program.sets.len() as u32;
-                self.program.sets.push(set);
+                let index = self.fixed.sets.len() as u32;
+                self.fixed.sets.push(set);
                 Ok(self.push(Op::InSet(needle, index), Ty::Bool, self.lv(needle)))
             }
             AstKind::Range(lo, hi, inclusive) => {
@@ -773,8 +786,8 @@ impl<'u> Compiler<'u> {
                 } else {
                     needle
                 };
-                let index = self.program.ranges.len() as u32;
-                self.program.ranges.push(bounds);
+                let index = self.fixed.ranges.len() as u32;
+                self.fixed.ranges.push(bounds);
                 Ok(self.push(Op::InRange(needle, index), Ty::Bool, self.lv(needle)))
             }
             _ => match self.lower_ref(b)? {
@@ -875,10 +888,10 @@ impl<'u> Compiler<'u> {
             Param::Type(t) => t.into(),
             Param::Number => number,
         };
-        let next = self.program.functions.len() as u32;
+        let next = self.fixed.functions.len() as u32;
         let f = *self.function_index.entry(name.to_string()).or_insert(next);
         if f == next {
-            self.program.functions.push(function.clone());
+            self.fixed.functions.push(function.clone());
         }
         let start = self.program.edges.len() as u32;
         self.program.edges.extend_from_slice(&ids);

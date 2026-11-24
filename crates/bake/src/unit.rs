@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
-use kiln_expr::Frame as ExprFrame;
+use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
     Chains, ClipScratch, RingGroups, Rings, TileGrid, UnionScratch, ValidScratch, clip_close,
     feature_valid, reduce_ring, snap, union,
@@ -35,8 +35,9 @@ pub(crate) enum Unit {
 pub(crate) struct OutFeat {
     pub tiebreak: u64,
     pub id: u128,
-    // The feature's class program in `Rule::programs`.
+    // The feature's class program in `Rule::programs`, and its lets kept by `select`, or NONE.
     pub prog: u32,
+    pub saved: u32,
     pub src: u8,
     pub shard: u16,
     pub row: u32,
@@ -79,6 +80,8 @@ pub(crate) struct UnitScratch {
     pub(crate) ids: Vec<u64>,
     pub(crate) clock: Clock,
     pub(crate) frame: ExprFrame,
+    // The lets the gates of this unit's features computed.
+    pub(crate) saved: Saved,
 }
 
 impl UnitScratch {
@@ -93,8 +96,13 @@ impl UnitScratch {
     // The attribute and sort columns of `feats`, each evaluated over its feature row.
     pub(crate) fn fill(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
         let feats = &self.feats;
-        self.cols
-            .fill(rule, &mut self.frame, counts, feats.len(), false, |i| {
+        self.cols.fill(
+            rule,
+            &mut self.frame,
+            &self.saved,
+            counts,
+            feats.len(),
+            |i| {
                 let f = &feats[i];
                 let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
                 let row = StoreRow {
@@ -102,18 +110,20 @@ impl UnitScratch {
                     row: f.row,
                     fact: shard.view.feature(f.row).fact,
                 };
-                (f.prog, row)
-            });
+                (f.prog, f.saved, row)
+            },
+        );
     }
 }
 
-// A selected feature: where it is stored and its class program.
+// A selected feature: where it is stored, its class program and its saved lets.
 #[derive(Clone, Copy)]
 struct Found {
     src: u8,
     shard: u16,
     row: u32,
     prog: u32,
+    saved: u32,
 }
 
 // One window cell as the scan reads it.
@@ -363,6 +373,7 @@ pub(crate) fn unit(
     };
     s.out.clear();
     s.feats.clear();
+    s.saved.clear();
     s.gather.clear();
     s.skipped.clear();
     for (si, src) in rule.sources.iter().enumerate() {
@@ -623,7 +634,8 @@ fn local_feature(
     let (shard, probe) = (c.shard, &c.probe);
     let cell = &c.wc.view;
     let row = cell.pieces[g.start].feature;
-    let Some(prog) = rule.select(shard, row, &mut s.frame, counts) else {
+    let Some((prog, saved)) = rule.select(shard, row, &mut s.frame, Some(&mut s.saved), counts)
+    else {
         return;
     };
     let found = Found {
@@ -631,6 +643,7 @@ fn local_feature(
         shard: c.wc.shard,
         row,
         prog,
+        saved,
     };
     let f = s.out.features.len();
     if g.len() == 1 && probe.inside(cell.bbox[g.start]) {
@@ -873,6 +886,7 @@ fn finish(
         shard,
         row,
         prog,
+        saved,
     } = found;
     let view = &rule.sources[usize::from(src)].shards[usize::from(shard)].view;
     let feature = view.feature(row);
@@ -880,6 +894,7 @@ fn finish(
         tiebreak: feature.tiebreak,
         id: feature.id().0,
         prog,
+        saved,
         src,
         shard,
         row,
@@ -1166,7 +1181,8 @@ fn general(
             counts[Counter::DroppedEmptyAfterClip] += 1;
             continue;
         }
-        let Some(prog) = rule.select(shard, row, &mut s.frame, counts) else {
+        let Some((prog, saved)) = rule.select(shard, row, &mut s.frame, Some(&mut s.saved), counts)
+        else {
             continue;
         };
         let in_tile = |e: &Gathered| {
@@ -1248,6 +1264,7 @@ fn general(
             shard: shard_index,
             row,
             prog,
+            saved,
         };
         finish(rule, found, f, false, at, s, counts);
     }

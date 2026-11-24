@@ -202,7 +202,7 @@ from = "place.point"
 min_zoom = 13                              # static envelope
 max_zoom = 15
 where = "has(civic[class]) && has(name) && script_ok(name, first(addresses.country))"
-sort = "-rank"                             # a leading minus means descending
+sort = "-rank"                             # ascending, nulls last: -rank sorts descending
 label_grid = { size_px = 64, limit = 6 }   # zoom-only; per-feature limits deferred
 
 [layer.let]                                # acyclic; not output
@@ -268,11 +268,13 @@ library caller can run it more than once (`cli/src/main.rs:145`).
    coexists with native points: `DatasetId` gains a role, written `water.polygon.label`.
    - **One anchor per source feature:** the largest component's best interior cell centre, with
      deterministic tie-breaks (area, then Hilbert index), holes respected.
-   - **Fallback:** a bounded polylabel search when there is no whole interior cell.
+   - **Fallback:** a thin polygon first tries interior cells up to three levels finer, then a
+     bounded polylabel search (over a simplified copy of a large polygon, its result checked
+     against the polygon), then the middle of the widest span.
    - **The row carries the parent's class, attributes and `area_m2`.** Today's point ingest writes
      `fact = 0` (`ingest/src/map.rs:887`).
-   - **Shared-stretch polygons** take the deferred path (`map.rs:776`), so anchors are computed
-     after their geometry is final.
+   - **Anchors are computed on the cleaned full geometry before shaping.** Shaping never moves
+     coordinates, so shared-stretch polygons, which take the deferred path, get the same anchor.
 
 ## Tooling
 

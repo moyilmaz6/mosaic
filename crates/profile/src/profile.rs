@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
-use kiln_expr::{Registry, Type, Unit, Value, caret, check_syntax};
+use kiln_expr::{ExprError, Registry, Type, Unit, Value, check_syntax};
 
 use crate::source::{LabelGrid, LayerSource, Scalar, Source, ZoomValue};
 use crate::{ProfileError, example, typed};
@@ -40,7 +40,7 @@ pub struct Layer {
     pub filter: Option<String>,
     pub feature_min_zoom: Option<String>,
     pub feature_max_zoom: Option<String>,
-    pub sort: Option<Sort>,
+    pub sort: Option<String>,
     pub label_grid: Option<LabelGrid>,
     // None on point layers, which take no buffer.
     pub buffer_px: Option<ZoomValue>,
@@ -50,12 +50,6 @@ pub struct Layer {
     pub feature_ids: bool,
     pub lets: Vec<(String, String)>,
     pub attributes: Vec<(String, String)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sort {
-    pub expr: String,
-    pub descending: bool,
 }
 
 impl Layer {
@@ -134,10 +128,19 @@ impl Profile {
             .collect();
         let shared = source.lets;
         for (name, source) in &shared {
-            check_syntax(source).map_err(|e| {
-                let at = caret(source, &e.span).map_or(String::new(), |c| format!("\n{c}"));
-                invalid(format!("let.{name}: {e}{at}"))
-            })?;
+            check_syntax(source)
+                .map_err(|e| invalid(format!("let.{name}: {}", e.render(source))))?;
+        }
+        if let Some(name) = source
+            .layers
+            .iter()
+            .enumerate()
+            .find(|(i, l)| source.layers[..*i].iter().any(|o| o.name == l.name))
+            .map(|(_, l)| &l.name)
+        {
+            return Err(invalid(format!(
+                "layer {name:?} is defined twice; a tile has one layer of a name"
+            )));
         }
         let layers = source
             .layers
@@ -177,6 +180,12 @@ impl Profile {
     pub fn zoom_unit(&self, layer: &Layer) -> Unit {
         zoom_unit(&self.tables, &self.lets, layer)
     }
+
+    // An error from compiling one of the layer's units, under the profile key it came from and
+    // with the source line it points at.
+    pub fn render(&self, layer: &Layer, e: &ExprError) -> String {
+        typed::render(layer, &self.lets, e)
+    }
 }
 
 pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &Layer) -> Unit {
@@ -199,7 +208,7 @@ pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &
         unit.output_any(format!("attributes.{name}"), source);
     }
     if let Some(sort) = &layer.sort {
-        unit.output_any("sort", &sort.expr);
+        unit.output_any("sort", sort);
     }
     unit
 }
@@ -288,16 +297,6 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         }
         _ => {}
     }
-    let sort = l.sort.map(|s| match s.trim_start().strip_prefix('-') {
-        Some(rest) => Sort {
-            expr: rest.to_owned(),
-            descending: true,
-        },
-        None => Sort {
-            expr: s,
-            descending: false,
-        },
-    });
     Ok(Layer {
         name: l.name,
         from: l.from,
@@ -307,7 +306,7 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         filter: l.filter,
         feature_min_zoom: l.feature_min_zoom,
         feature_max_zoom: l.feature_max_zoom,
-        sort,
+        sort: l.sort,
         label_grid: l.label_grid,
         buffer_px: l.buffer_px,
         tolerance_px: l.tolerance_px,

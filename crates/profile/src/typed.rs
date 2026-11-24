@@ -1,5 +1,5 @@
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, LiteralSite, Program, Registry, Schema, caret};
+use kiln_expr::{ExprError, LiteralSite, Program, Registry, Schema};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Layer, Table, layer_unit, zoom_unit};
@@ -21,7 +21,7 @@ pub(crate) fn compile(
     layer: &Layer,
     registry: &Registry,
 ) -> Result<Vec<Compiled>, String> {
-    let blame = |e: ExprError| blame(layer, shared, &e);
+    let blame = |e: ExprError| render(layer, shared, &e);
     let knobs = zoom_unit(tables, shared, layer);
     Program::compile(&knobs, &ZoomSchema, registry).map_err(blame)?;
 
@@ -83,6 +83,15 @@ fn checked(c: &Compiled) -> Vec<LiteralSite> {
         .collect()
 }
 
+// "where: message (bytes a..b)" under the profile key the error's item came from, and its source line.
+pub(crate) fn render(layer: &Layer, shared: &[(String, String)], e: &ExprError) -> String {
+    let item = e.item.as_deref().unwrap_or("");
+    match origin(layer, shared, item) {
+        Some((key, source)) => format!("{key}: {}", e.render(source)),
+        None => format!("{item}: {}", e.render("")),
+    }
+}
+
 // The unit item of an error as the profile key it came from, and the source text under it.
 fn origin<'l>(
     layer: &'l Layer,
@@ -101,7 +110,7 @@ fn origin<'l>(
         "where" => layer.filter.as_deref()?,
         "feature_min_zoom" => layer.feature_min_zoom.as_deref()?,
         "feature_max_zoom" => layer.feature_max_zoom.as_deref()?,
-        "sort" => &layer.sort.as_ref()?.expr,
+        "sort" => layer.sort.as_deref()?,
         _ => {
             if let Some(name) = key.strip_prefix("attributes.") {
                 let (_, source) = layer.attributes.iter().find(|(n, _)| n == name)?;
@@ -116,25 +125,4 @@ fn origin<'l>(
         }
     };
     Some((key.to_owned(), source))
-}
-
-// "where: message (bytes a..b)" and the source line with carets under the span.
-fn blame(layer: &Layer, shared: &[(String, String)], e: &ExprError) -> String {
-    let item = e.item.as_deref().unwrap_or("");
-    let found = origin(layer, shared, item);
-    let mut out = match &found {
-        Some((key, _)) => key.clone(),
-        None => item.to_owned(),
-    };
-    out.push_str(&format!(
-        ": {} (bytes {}..{})",
-        e.message, e.span.start, e.span.end
-    ));
-    if let Some((_, source)) = found
-        && let Some(lines) = caret(source, &e.span)
-    {
-        out.push('\n');
-        out.push_str(&lines);
-    }
-    out
 }

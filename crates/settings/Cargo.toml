@@ -7,8 +7,6 @@ publish.workspace = true
 
 [dependencies]
 kiln_core.workspace = true
-kiln_expr.workspace = true
-kiln_overture.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true

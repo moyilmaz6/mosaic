@@ -108,6 +108,7 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     z.copysign(y)
 }
 
+// Not musl's asin: atan2(x, sqrt(1 - x^2)) over the ports above, so the same bits on every target.
 pub fn asin(x: f64) -> f64 {
     atan2(x, ((1.0 - x) * (1.0 + x)).sqrt())
 }

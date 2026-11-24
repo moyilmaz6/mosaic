@@ -317,9 +317,3 @@ impl fmt::Display for GersId {
         )
     }
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ClassKey {
-    pub subtype: Option<String>,
-    pub class: Option<String>,
-}

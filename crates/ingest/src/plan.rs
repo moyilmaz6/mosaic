@@ -3,11 +3,12 @@ use std::ops::Range;
 
 use kiln_core::report::Run;
 use kiln_core::{DatasetId, GeomKind, OvertureType};
-use kiln_settings::{AttrKind, ClassFilter};
+use kiln_settings::AttrKind;
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
 use crate::attrs::AttrPath;
+use crate::filter::ClassFilter;
 use crate::source::{OpenFile, SourceFile, list_files};
 use crate::{IngestCtx, IngestError, Result, Source};
 
@@ -106,9 +107,11 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .class_from
                     .as_deref()
                     .map(|p| AttrPath::new(p, AttrKind::String)),
-                filter: ctx
-                    .settings
-                    .class_filter(id)
+                filter: settings
+                    .filter
+                    .as_deref()
+                    .map(|s| ClassFilter::compile(id, s))
+                    .transpose()
                     .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
             })
         };

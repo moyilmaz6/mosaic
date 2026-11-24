@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 pub use builder::Builder;
 pub use gate::Check;
-pub use profile::{Layer, Profile, Sort, Table};
+pub use profile::{Layer, Profile, Table};
 pub use source::{ExampleSource, LabelGrid, LayerSource, Scalar, Source, ZoomValue};
 pub use zoom::ZoomSchema;
 

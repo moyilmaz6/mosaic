@@ -9,6 +9,7 @@ publish.workspace = true
 kiln_core.workspace = true
 kiln_expr.workspace = true
 kiln_geom.workspace = true
+kiln_math.workspace = true
 kiln_mlt.workspace = true
 kiln_pmtiles.workspace = true
 kiln_profile.workspace = true

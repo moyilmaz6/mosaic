@@ -52,9 +52,7 @@ pub fn explain(job: &Job) -> Result<String> {
 pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     let profile = resolve(&job.bake.profile, registry)?;
     let store = Store::open(&job.store)?;
-    Ok(kiln_bake::bind(&profile, &store, registry)?
-        .explain()
-        .to_string())
+    Ok(kiln_bake::explain(&profile, &store, registry)?)
 }
 
 fn resolve<'a>(profile: &'a BakeProfile, registry: &Registry) -> Result<Cow<'a, Profile>> {
@@ -73,6 +71,7 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
     let profile = resolve(&job.bake.profile, registry)?;
     let mut ingest_report = None;
     if let Some(ingest) = &job.ingest {
+        let settings = kiln_ingest::load_settings(ingest.settings.as_deref())?;
         let source = if ingest.is_latest() {
             Source::Url(kiln_ingest::latest_release()?.base_url)
         } else {
@@ -90,7 +89,7 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             resources: job.resources.clone(),
         };
         let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest)?;
+        let fingerprint = ingest_fingerprint(&ingest, &settings)?;
         if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
             eprintln!("ingest skipped: {} is current", ingest.store.display());
         } else {
@@ -131,7 +130,7 @@ fn io(path: &Path, source: std::io::Error) -> Error {
 }
 
 // Everything that decides the store's bytes: store format, store-crate code, parsed settings, source and bbox.
-fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
+fn ingest_fingerprint(opts: &IngestOptions, settings: &IngestSettings) -> Result<blake3::Hash> {
     // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {
         Source::Url(url) => url.clone(),
@@ -140,7 +139,7 @@ fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
             .display()
             .to_string(),
     };
-    let settings = IngestSettings::load(opts.settings.as_deref())?.canonical();
+    let settings = settings.canonical();
     let mut h = blake3::Hasher::new();
     for part in [
         &kiln_store::FORMAT.to_le_bytes()[..],

@@ -8,10 +8,9 @@ use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
-use crate::row::{CLASS_LEVEL, KnownRow, LayerSchema, ROW_LEVEL};
+use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL};
 use crate::rule::{
-    ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, SortKey, Source,
-    margin,
+    ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -22,7 +21,7 @@ pub struct BoundProfile<'s> {
     pub(crate) layers: Vec<LayerOut>,
     // zooms[z]: the rules of zoom z in layer order.
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
-    // Per layer, what `explain` prints.
+    // Per layer, what `explain` prints; empty unless bound for it.
     pub(crate) notes: Vec<LayerNote>,
 }
 
@@ -42,8 +41,8 @@ pub enum BindError {
         needed: String,
         reason: String,
     },
-    #[error("layer {layer}: {source}")]
-    Expr { layer: String, source: ExprError },
+    #[error("layer {layer}: {message}")]
+    Expr { layer: String, message: String },
     #[error("layer {layer}: {message}")]
     Profile { layer: String, message: String },
 }
@@ -53,6 +52,23 @@ pub fn bind<'s>(
     profile: &Profile,
     store: &'s Store,
     registry: &Registry,
+) -> Result<BoundProfile<'s>, BindError> {
+    bind_with(profile, store, registry, false)
+}
+
+// What the profile does to the store: per layer and zoom, the classes kept, the residual expressions
+// and the output columns.
+pub fn explain(profile: &Profile, store: &Store, registry: &Registry) -> Result<String, BindError> {
+    Ok(bind_with(profile, store, registry, true)?
+        .explain()
+        .to_string())
+}
+
+fn bind_with<'s>(
+    profile: &Profile,
+    store: &'s Store,
+    registry: &Registry,
+    explain: bool,
 ) -> Result<BoundProfile<'s>, BindError> {
     let limits = &store.manifest().limits;
     let mut layers = Vec::with_capacity(profile.layers.len());
@@ -72,8 +88,8 @@ pub fn bind<'s>(
         let mut zoom_notes = Vec::new();
         if let Some(b) = &shape.bound {
             for z in layer.min_zoom..=top {
-                let (rule, note) = shape.rule(b, z, &mut frame)?;
-                zoom_notes.push(note);
+                let (rule, note) = shape.rule(b, z, explain, &mut frame)?;
+                zoom_notes.extend(note);
                 if let Some(rule) = rule {
                     if zooms.len() <= usize::from(z) {
                         zooms.resize_with(usize::from(z) + 1, Vec::new);
@@ -82,18 +98,20 @@ pub fn bind<'s>(
                 }
             }
         }
-        notes.push(LayerNote {
-            kind: layer.kind,
-            datasets: layer
-                .from
-                .iter()
-                .map(|&d| (d, shape.datasets.iter().any(|(id, _)| *id == d)))
-                .collect(),
-            min_zoom: layer.min_zoom,
-            zooms: zoom_notes,
-            columns: shape.columns,
-            shared: shape.shared,
-        });
+        if explain {
+            notes.push(LayerNote {
+                kind: layer.kind,
+                datasets: layer
+                    .from
+                    .iter()
+                    .map(|&d| (d, shape.datasets.iter().any(|(id, _)| *id == d)))
+                    .collect(),
+                min_zoom: layer.min_zoom,
+                zooms: zoom_notes,
+                columns: shape.columns,
+                shared: shape.shared,
+            });
+        }
         layers.push(LayerOut {
             name: layer.name.clone(),
             min_zoom: layer.min_zoom,
@@ -131,10 +149,9 @@ struct Bound {
     views: Vec<Program>,
     view_of: Vec<usize>,
     outputs: Outputs,
-    sort: Option<SortKey>,
+    sort: Option<OutType>,
     // Per store path of the schema: the path when an expression reads it.
     paths: Vec<Option<String>>,
-    stroke_rows: bool,
 }
 
 impl<'a, 's> Shape<'a, 's> {
@@ -152,9 +169,9 @@ impl<'a, 's> Shape<'a, 's> {
             .into_iter()
             .filter_map(|ds| Some((ds, store.dataset(ds)?)))
             .collect();
-        let expr = |source| BindError::Expr {
+        let expr = |e| BindError::Expr {
             layer: layer.name.clone(),
-            source,
+            message: profile.render(layer, &e),
         };
         let mut shape = Shape {
             profile,
@@ -239,7 +256,6 @@ impl<'a, 's> Shape<'a, 's> {
             .collect();
         shape.bound = Some(Bound {
             paths: schema.used().map(|p| p.map(str::to_owned)).collect(),
-            stroke_rows: layer.kind == GeomKind::Line && schema.reads_fact(),
             views,
             view_of,
             outputs,
@@ -270,14 +286,17 @@ impl<'a, 's> Shape<'a, 's> {
             .ok_or_else(|| self.profile_err(format!("{} is null at zoom {z}", Layer::KNOBS[k])))
     }
 
+    // The rule at zoom `z`, and with `explain` what it prints for the zoom.
     fn rule(
         &self,
         b: &Bound,
         z: u8,
+        explain: bool,
         frame: &mut Frame,
-    ) -> Result<(Option<Rule<'s>>, ZoomNote), BindError> {
+    ) -> Result<(Option<Rule<'s>>, Option<ZoomNote>), BindError> {
         let (layer, limits) = (self.layer, self.limits);
         let point = layer.kind == GeomKind::Point;
+        let line = layer.kind == GeomKind::Line;
         let tolerance = self.knob(TOLERANCE, z, frame)?;
         let min_size = self.knob(MIN_SIZE, z, frame)?;
         if tolerance < limits.finest_tolerance_px {
@@ -353,19 +372,17 @@ impl<'a, 's> Shape<'a, 's> {
                 let mut class_program = Vec::with_capacity(codes);
                 for code in 0..codes as u16 {
                     let key = view.class(code);
-                    let p = *by_key.entry((v, key)).or_insert_with(|| {
-                        let known = KnownRow { zoom: z, key };
-                        class_program_of(at_zoom, &b.outputs, hoisted, &known, frame).map_or(
-                            NONE,
-                            |cp| {
-                                programs.push(cp);
-                                programs.len() as u32 - 1
-                            },
-                        )
-                    });
+                    let p =
+                        *by_key.entry((v, key)).or_insert_with(|| {
+                            let known = KnownRow { zoom: z, key };
+                            class_program_of(at_zoom, &b.outputs, hoisted, &known, line, frame)
+                                .map_or(NONE, |cp| {
+                                    programs.push(cp);
+                                    programs.len() as u32 - 1
+                                })
+                        });
                     class_program.push(p);
                 }
-                let line = layer.kind == GeomKind::Line;
                 let columns = b
                     .paths
                     .iter()
@@ -394,25 +411,26 @@ impl<'a, 's> Shape<'a, 's> {
                 sources.push(Source { ds: *ds, shards });
             }
         }
-        // A class key is kept when any view keeps it.
-        let mut classes: BTreeMap<ClassKey<'_>, u32> = BTreeMap::new();
-        for (&(_, key), &p) in &by_key {
-            let kept = classes.entry(key).or_insert(p);
-            if *kept == NONE {
-                *kept = p;
-            }
-        }
         let (union_at_zoom, _, residual) = &at_zoom[0];
-        let note = ZoomNote::new(&ZoomParts {
-            tolerance,
-            min_size,
-            buffer: (!point).then_some(buffer_px),
-            grid: grid_values,
-            classes: &classes,
-            at_zoom: union_at_zoom,
-            outputs: &b.outputs,
-            residual,
-            descending: self.layer.sort.as_ref().is_some_and(|s| s.descending),
+        let note = explain.then(|| {
+            // A class key is kept when any view keeps it.
+            let mut classes: BTreeMap<ClassKey<'_>, u32> = BTreeMap::new();
+            for (&(_, key), &p) in &by_key {
+                let kept = classes.entry(key).or_insert(p);
+                if *kept == NONE {
+                    *kept = p;
+                }
+            }
+            ZoomNote::new(&ZoomParts {
+                tolerance,
+                min_size,
+                buffer: (!point).then_some(buffer_px),
+                grid: grid_values,
+                classes: &classes,
+                at_zoom: union_at_zoom,
+                outputs: &b.outputs,
+                residual,
+            })
         });
         if sources.is_empty() {
             return Ok((None, note));
@@ -433,6 +451,7 @@ impl<'a, 's> Shape<'a, 's> {
                 margin(limits.finest_tolerance_px, vertex_t),
             )
         };
+        let stroke_rows = line && reads_fact_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
             zoom: z,
@@ -448,19 +467,21 @@ impl<'a, 's> Shape<'a, 's> {
             programs,
             outputs: b.outputs.clone(),
             sort: b.sort,
-            stroke_rows: b.stroke_rows,
+            stroke_rows,
             grid,
         };
         Ok((Some(rule), note))
     }
 }
 
-// None when no row of the class can pass: a hoisted `where` conjunct is not true, or a gate folds to a failing constant.
+// None when no row of the class can pass: a hoisted `where` conjunct is not true, or a gate folds to
+// a failing constant. In a line layer, the `where` conjuncts that need no range field are checked per stroke.
 fn class_program_of(
     at_zoom: &Program,
     outputs: &Outputs,
     hoisted: &[Expr],
     known: &KnownRow<'_>,
+    line: bool,
     frame: &mut Frame,
 ) -> Option<ClassProgram> {
     if hoisted
@@ -469,31 +490,49 @@ fn class_program_of(
     {
         return None;
     }
-    let program = at_zoom.specialize(known, CLASS_LEVEL);
-    let mut level = Level(0);
-    let mut open = |out: Option<usize>, check: Check| -> Option<bool> {
+    let mut program = at_zoom.specialize(known, CLASS_LEVEL);
+    let mut gate = Gate::default();
+    let checks = [
+        (outputs.filter, Check::Filter),
+        (outputs.min_zoom, Check::MinZoom),
+        (outputs.max_zoom, Check::MaxZoom),
+    ];
+    for (k, (out, check)) in checks.into_iter().enumerate() {
         let Some(i) = out else {
-            return Some(false);
+            continue;
         };
-        match program.constant(i) {
-            Some(v) => check.pass(v, known.zoom).then_some(false),
-            None => {
-                level = level.max(program.level(i));
-                Some(true)
+        if let Some(v) = program.constant(i) {
+            if !check.pass(v, known.zoom) {
+                return None;
             }
+            continue;
         }
-    };
-    let filter = open(outputs.filter, Check::Filter)?;
-    let min_zoom = open(outputs.min_zoom, Check::MinZoom)?;
-    let max_zoom = open(outputs.max_zoom, Check::MaxZoom)?;
-    Some(ClassProgram {
-        program,
-        gate: Gate {
-            filter,
-            min_zoom,
-            max_zoom,
-            level,
-        },
+        if !line || program.level(i) <= ROW_LEVEL {
+            gate.row.0[k] = Some((i, check));
+            continue;
+        }
+        if matches!(check, Check::Filter) {
+            let rest = program.split(i, ROW_LEVEL);
+            if program.constant(i).is_none() {
+                gate.row.0[k] = Some((i, check));
+            }
+            gate.range.0[k] = Some((rest, check));
+        } else {
+            gate.range.0[k] = Some((i, check));
+        }
+    }
+    Some(ClassProgram { program, gate })
+}
+
+// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m.
+fn reads_fact_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
+    programs.iter().any(|cp| {
+        let columns = outputs.columns.iter().map(|&(i, _)| i);
+        cp.gate
+            .range
+            .outputs()
+            .chain(columns)
+            .any(|i| cp.program.reads(i, FACT))
     })
 }
 
@@ -512,7 +551,7 @@ fn compile(
     layer: &Layer,
     schema: &dyn Schema,
     registry: &Registry,
-) -> Result<(Program, Outputs, Option<SortKey>), ExprError> {
+) -> Result<(Program, Outputs, Option<OutType>), ExprError> {
     let program = Program::compile(&profile.unit(layer), schema, registry)?;
     let typed = |name: &str| {
         let i = program.output(name).expect("the layer's unit declares it");
@@ -525,10 +564,7 @@ fn compile(
         .collect();
     let attrs = columns.len();
     columns.extend(layer.sort.iter().map(|_| typed("sort")));
-    let sort = layer.sort.as_ref().map(|s| SortKey {
-        ty: columns[attrs].1,
-        descending: s.descending,
-    });
+    let sort = layer.sort.as_ref().map(|_| columns[attrs].1);
     let outputs = Outputs {
         filter: program.output("where"),
         min_zoom: program.output("feature_min_zoom"),

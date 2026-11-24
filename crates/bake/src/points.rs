@@ -35,6 +35,7 @@ pub(crate) fn unit(
     };
     let b = CellBox::of(r);
     s.feats.clear();
+    s.saved.clear();
     s.points.clear();
     let mut tested = 0;
     for (si, src) in rule.sources.iter().enumerate() {
@@ -143,7 +144,9 @@ fn scan_cell(
                 continue;
             }
             tested += 1;
-            let Some(prog) = rule.select(shard, p.feature, &mut s.frame, counts) else {
+            let Some((prog, saved)) =
+                rule.select(shard, p.feature, &mut s.frame, Some(&mut s.saved), counts)
+            else {
                 continue;
             };
             let f = shard.view.feature(p.feature);
@@ -151,6 +154,7 @@ fn scan_cell(
                 tiebreak: f.tiebreak,
                 id: f.id().0,
                 prog,
+                saved,
                 src: si as u8,
                 shard: wc.shard,
                 row: p.feature,

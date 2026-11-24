@@ -56,7 +56,7 @@ pub struct LayerSource {
     pub feature_min_zoom: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature_max_zoom: Option<String>,
-    // A leading `-` sorts descending.
+    // Ascending, nulls last: `-rank` sorts a number descending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -9,13 +9,14 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, WorldXY, math, thread_cpu_s, unproject,
+    Node, Pos, Role, WorldXY, thread_cpu_s, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
     interior_nodes, label_anchor,
 };
-use kiln_settings::{AttrKind, ClassFilter, Limits};
+use kiln_math as math;
+use kiln_settings::{AttrKind, Limits};
 use kiln_store::PartRole;
 use rayon::prelude::*;
 
@@ -23,6 +24,7 @@ use crate::chunk::{
     AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
     WideDesc,
 };
+use crate::filter::ClassFilter;
 use crate::plan::{LineDataset, MappedDataset, PlannedFile};
 use crate::wkb::Wkb;
 use crate::{Clock, IngestCtx, IngestError, Result, attrs, tuple};
@@ -76,16 +78,6 @@ pub(crate) struct Mapped {
     pub chunks: Vec<Chunk>,
     pub raw: Raw,
     pub lines: Option<LineChunk>,
-}
-
-pub(crate) fn map_held(
-    ctx: &IngestCtx,
-    file: &PlannedFile,
-    rg: usize,
-    s: &mut Scratch,
-    raw: bool,
-) -> Result<Mapped> {
-    map_row_group(ctx, file, rg, s, raw)
 }
 
 #[derive(Default)]
@@ -480,7 +472,7 @@ struct Polygon {
     hi: Pos,
 }
 
-fn map_row_group(
+pub(crate) fn map_row_group(
     ctx: &IngestCtx,
     file: &PlannedFile,
     rg: usize,

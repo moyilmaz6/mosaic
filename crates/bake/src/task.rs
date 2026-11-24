@@ -29,34 +29,34 @@ pub(crate) struct TaskResult {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Drops {
     pub class_runs: u64,
-    pub filter: u64,
-    pub feature_zoom: u64,
-    pub label_grid: u64,
+    pub where_evals: u64,
+    pub feature_zoom_evals: u64,
+    pub label_grid_points: u64,
 }
 
 impl Drops {
     fn of(c: &Counts) -> Drops {
         Drops {
             class_runs: c[Counter::DropClassRuns],
-            filter: c[Counter::DropFilter],
-            feature_zoom: c[Counter::DropZoomGate],
-            label_grid: c[Counter::PointsDroppedGrid],
+            where_evals: c[Counter::DropWhereEvals],
+            feature_zoom_evals: c[Counter::DropFeatureZoomEvals],
+            label_grid_points: c[Counter::PointsDroppedGrid],
         }
     }
 
     fn add_since(&mut self, then: Drops, c: &Counts) {
         let now = Drops::of(c);
         self.class_runs += now.class_runs - then.class_runs;
-        self.filter += now.filter - then.filter;
-        self.feature_zoom += now.feature_zoom - then.feature_zoom;
-        self.label_grid += now.label_grid - then.label_grid;
+        self.where_evals += now.where_evals - then.where_evals;
+        self.feature_zoom_evals += now.feature_zoom_evals - then.feature_zoom_evals;
+        self.label_grid_points += now.label_grid_points - then.label_grid_points;
     }
 
     pub fn merge(&mut self, o: Drops) {
         self.class_runs += o.class_runs;
-        self.filter += o.filter;
-        self.feature_zoom += o.feature_zoom;
-        self.label_grid += o.label_grid;
+        self.where_evals += o.where_evals;
+        self.feature_zoom_evals += o.feature_zoom_evals;
+        self.label_grid_points += o.label_grid_points;
     }
 }
 

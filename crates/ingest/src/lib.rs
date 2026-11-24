@@ -3,6 +3,7 @@
 mod attrs;
 mod check;
 mod chunk;
+mod filter;
 mod map;
 mod plan;
 mod remote;
@@ -33,6 +34,7 @@ use kiln_store::{
 };
 
 use crate::chunk::{Chunk, LineChunk};
+use crate::filter::ClassFilter;
 use crate::shared::{Mark, SegRec, VerRec};
 use crate::spill::{BUCKETS, Buckets, Frame, Frames};
 use crate::strokes::LineShard;
@@ -98,16 +100,37 @@ pub type Result<T, E = IngestError> = std::result::Result<T, E>;
 // A written shard's counts, entry (None when it holds nothing) and check.
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
+// The ingest settings at `path` (None = the embedded default), every dataset's `where` compiled
+// against the Overture vocabulary.
+pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
+    IngestSettings::load_with(path, |settings| {
+        for (&id, ds) in &settings.datasets {
+            if let Some(source) = &ds.filter {
+                ClassFilter::compile(id, source)
+                    .map_err(|e| format!("dataset.\"{id}\".where: {e}"))?;
+            }
+        }
+        Ok(())
+    })
+}
+
 // Plan, then map and write shard by shard; the manifest last.
 pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     let ctx = IngestCtx {
-        settings: IngestSettings::load(opts.settings.as_deref())?,
+        settings: load_settings(opts.settings.as_deref())?,
         opts: opts.clone(),
     };
     let plan = {
         let _stage = run.stage("ingest.plan");
         plan::build(&ctx, run)?
     };
+    if plan.release != kiln_overture::RELEASE {
+        run.add_note(format!(
+            "release {:?}: `where` class and subtype names were checked against the vocabulary of {}",
+            plan.release,
+            kiln_overture::RELEASE
+        ));
+    }
     let datasets: Vec<DatasetId> = plan.absent.keys().copied().collect();
     let builder = StoreBuilder::create(&opts.store, &datasets)?;
     let (shards, times) = write_store(&ctx, &plan, &builder, run)?;
@@ -154,7 +177,6 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                         .iter()
                         .filter(|_| id.kind == GeomKind::Line);
                     let d = DatasetManifest {
-                        index: ctx.settings.dataset_code(id).expect("an enabled dataset"),
                         features: 0,
                         attributes: s.attributes.iter().chain(ranged).cloned().collect(),
                         absent: absent.clone(),
@@ -732,7 +754,7 @@ fn map_held(
     let (f, rg) = h.rgs[index];
     let file = &plan.files[f];
     let cpu = thread_cpu_s();
-    let map::Mapped { chunks, raw, lines } = map::map_held(
+    let map::Mapped { chunks, raw, lines } = map::map_row_group(
         ctx,
         file,
         rg,

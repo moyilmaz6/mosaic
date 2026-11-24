@@ -10,7 +10,7 @@ use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{LayerOut, Rule, ShardRule};
+use crate::rule::{LayerOut, NONE, Rule, ShardRule};
 use crate::unit::{
     OutFeat, Probe, Unit, UnitScratch, cell_offset, clip_rect, read_region, scan_blocks,
 };
@@ -268,7 +268,7 @@ fn scan_cell(
             clock.to(Phase::Lines);
             for &k in &found {
                 let h = hit(k as usize);
-                let Some(prog) = rule.select(shard, h.row, frame, counts) else {
+                let Some((prog, _)) = rule.select(shard, h.row, frame, None, counts) else {
                     continue;
                 };
                 l.seq.clear();
@@ -299,7 +299,7 @@ fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, frame: &mut ExprFrame, counts
     for group in hits.chunk_by(same) {
         let h = group[0];
         let shard = &sc.rule.sources[sc.si].shards[usize::from(h.shard)];
-        let Some(prog) = sc.rule.select(shard, h.row, frame, counts) else {
+        let Some((prog, _)) = sc.rule.select(shard, h.row, frame, None, counts) else {
             continue;
         };
         if group
@@ -483,14 +483,18 @@ fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> GridXY {
 // Each distinct row the chains show evaluated once: its gate on the range, then its columns.
 fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
     let UnitScratch {
-        line, cols, frame, ..
+        line,
+        cols,
+        frame,
+        saved,
+        ..
     } = s;
     let keys = &mut line.tuples;
     keys.sort_unstable();
     keys.dedup();
     counts[Counter::LineTuplesProjected] += keys.len() as u64;
     let keys = &*keys;
-    cols.fill(rule, frame, counts, keys.len(), true, |i| {
+    cols.fill(rule, frame, saved, counts, keys.len(), |i| {
         let k = keys[i];
         let (prog, src, shard) = ((k >> 96) as u32, (k >> 88) as u8, (k >> 72) as u16);
         let (stroke, tuple) = ((k >> 32) as u32, k as u32);
@@ -505,7 +509,7 @@ fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
             row: tuple,
             fact,
         };
-        (prog, row)
+        (prog, NONE, row)
     });
 }
 
@@ -544,6 +548,7 @@ fn spans(
             tiebreak: feature.tiebreak,
             id: feature.id().0,
             prog: m.prog,
+            saved: NONE,
             src: m.src,
             shard: m.shard,
             row: m.row,

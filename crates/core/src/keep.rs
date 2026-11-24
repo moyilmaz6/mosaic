@@ -1,4 +1,4 @@
-use crate::math;
+use kiln_math as math;
 
 // Zoom in 1/16 steps, signed: a part can be present from below zoom 0.
 #[derive(

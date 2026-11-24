@@ -11,6 +11,9 @@ const CELLS_ACROSS: u32 = 16;
 const MAX_LEVEL: u8 = WORLD_BITS as u8 - 1;
 // The polylabel fallback evaluates at most this many cells.
 const MAX_PROBES: usize = 1024;
+// Above this many vertices, polylabel searches a simplified copy, its tolerance this fraction of the extent.
+const SIMPLIFY_ABOVE: usize = 1024;
+const SIMPLIFY_SHARE: f64 = 1.0 / 2048.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct LabelScratch {
@@ -18,10 +21,12 @@ pub struct LabelScratch {
     nodes: Vec<Node>,
     probes: BinaryHeap<Probe>,
     xs: Vec<f64>,
+    simple: Simplified,
 }
 
 // A label point of one polygon whose unclosed rings end at `ends` (outer first), inside it and off its holes: the
-// centre of its largest interior cell (ties by Hilbert index), else the best point of a bounded polylabel search.
+// centre of its largest interior cell (ties by Hilbert index) at the extent's level, else the deepest
+// point of a bounded polylabel search (over a simplified copy of a large polygon, checked against the polygon).
 pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     let outer = &xy[..ends[0] as usize];
     let (lo, hi) = outer.iter().fold(([u32::MAX; 2], [0; 2]), |(lo, hi), p| {
@@ -42,7 +47,110 @@ pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
             return [centre(n.x), centre(n.y)];
         }
     }
-    polylabel(xy, ends, lo, hi, s).unwrap_or_else(|| widest_span(xy, ends, lo, hi, s))
+    let found = if xy.len() <= SIMPLIFY_ABOVE {
+        polylabel(xy, ends, lo, hi, &mut s.probes)
+    } else {
+        let tol = f64::from(extent) * SIMPLIFY_SHARE;
+        s.simple.of(xy, ends, tol);
+        let Simplified {
+            xy: sxy,
+            ends: sends,
+            ..
+        } = &s.simple;
+        (!sends.is_empty())
+            .then(|| polylabel(sxy, sends, lo, hi, &mut s.probes))
+            .flatten()
+            .filter(|p| signed_distance(f64::from(p[0]), f64::from(p[1]), xy, ends) >= 1.0)
+    };
+    found.unwrap_or_else(|| widest_span(xy, ends, lo, hi, &mut s.xs))
+}
+
+// A copy of a polygon's rings simplified by Douglas-Peucker, each from its first vertex and the vertex
+// farthest from it; a hole left with under 3 vertices is dropped, and an outer one empties the copy.
+#[derive(Clone, Debug, Default)]
+struct Simplified {
+    xy: Vec<Pos>,
+    ends: Vec<u32>,
+    keep: Vec<bool>,
+    stack: Vec<(usize, usize)>,
+}
+
+impl Simplified {
+    fn of(&mut self, xy: &[Pos], ends: &[u32], tol: f64) {
+        self.xy.clear();
+        self.ends.clear();
+        let mut start = 0;
+        for (r, &end) in ends.iter().enumerate() {
+            let ring = &xy[start..end as usize];
+            start = end as usize;
+            let before = self.xy.len();
+            self.ring(ring, tol);
+            if self.xy.len() - before >= 3 {
+                self.ends.push(self.xy.len() as u32);
+            } else if r == 0 {
+                self.xy.clear();
+                return;
+            } else {
+                self.xy.truncate(before);
+            }
+        }
+    }
+
+    fn ring(&mut self, ring: &[Pos], tol: f64) {
+        let n = ring.len();
+        if n <= 3 {
+            self.xy.extend_from_slice(ring);
+            return;
+        }
+        let at = |i: usize| {
+            let p = ring[i % n];
+            (f64::from(p[0]), f64::from(p[1]))
+        };
+        let (x0, y0) = at(0);
+        let far = (1..n)
+            .max_by(|&i, &j| {
+                let d = |k| {
+                    let (x, y) = at(k);
+                    (x - x0).powi(2) + (y - y0).powi(2)
+                };
+                d(i).total_cmp(&d(j)).then(j.cmp(&i))
+            })
+            .unwrap_or(1);
+        self.keep.clear();
+        self.keep.resize(n, false);
+        self.keep[0] = true;
+        self.keep[far] = true;
+        self.stack.clear();
+        self.stack.extend([(0, far), (far, n)]);
+        while let Some((a, b)) = self.stack.pop() {
+            let ((ax, ay), (bx, by)) = (at(a), at(b));
+            let (dx, dy) = (bx - ax, by - ay);
+            let len = dx.hypot(dy);
+            let best = (a + 1..b)
+                .map(|k| {
+                    let (x, y) = at(k);
+                    let d = if len > 0.0 {
+                        ((x - ax) * dy - (y - ay) * dx).abs() / len
+                    } else {
+                        (x - ax).hypot(y - ay)
+                    };
+                    (k, d)
+                })
+                .max_by(|p, q| p.1.total_cmp(&q.1).then(q.0.cmp(&p.0)));
+            if let Some((k, d)) = best
+                && d > tol
+            {
+                self.keep[k] = true;
+                self.stack.extend([(a, k), (k, b)]);
+            }
+        }
+        self.xy.extend(
+            ring.iter()
+                .zip(&self.keep)
+                .filter(|(_, k)| **k)
+                .map(|(p, _)| *p),
+        );
+    }
 }
 
 // A cell of the search: its centre, half its side, the signed distance of the centre to the boundary
@@ -93,20 +201,26 @@ impl Ord for Probe {
 }
 
 // The pole of inaccessibility to within a grid step or MAX_PROBES cells; None unless it is a step inside.
-fn polylabel(xy: &[Pos], ends: &[u32], lo: Pos, hi: Pos, s: &mut LabelScratch) -> Option<Pos> {
+fn polylabel(
+    xy: &[Pos],
+    ends: &[u32],
+    lo: Pos,
+    hi: Pos,
+    probes: &mut BinaryHeap<Probe>,
+) -> Option<Pos> {
     let (w, h) = (f64::from(hi[0] - lo[0]), f64::from(hi[1] - lo[1]));
     let n = MAX_PROBES as f64;
     let cell = w.min(h).max((w * h / n).sqrt()).max(w.max(h) / n);
     if cell <= 0.0 {
         return None;
     }
-    s.probes.clear();
+    probes.clear();
     let (x0, y0) = (f64::from(lo[0]), f64::from(lo[1]));
     let mut y = y0;
     while y < y0 + h {
         let mut x = x0;
         while x < x0 + w {
-            s.probes.push(Probe::new(
+            probes.push(Probe::new(
                 x + cell / 2.0,
                 y + cell / 2.0,
                 cell / 2.0,
@@ -119,36 +233,36 @@ fn polylabel(xy: &[Pos], ends: &[u32], lo: Pos, hi: Pos, s: &mut LabelScratch) -
     }
     let (cx, cy) = centroid(&xy[..ends[0] as usize]);
     let mut best = Probe::new(cx, cy, 0.0, xy, ends);
-    let mut probes = s.probes.len();
-    while let Some(p) = s.probes.pop() {
+    let mut count = probes.len();
+    while let Some(p) = probes.pop() {
         if p.d > best.d {
             best = p;
         }
-        if p.max - best.d <= 1.0 || probes >= MAX_PROBES {
+        if p.max - best.d <= 1.0 || count >= MAX_PROBES {
             continue;
         }
         let h = p.h / 2.0;
         for (dx, dy) in [(-h, -h), (h, -h), (-h, h), (h, h)] {
-            s.probes.push(Probe::new(p.x + dx, p.y + dy, h, xy, ends));
+            probes.push(Probe::new(p.x + dx, p.y + dy, h, xy, ends));
         }
-        probes += 4;
+        count += 4;
     }
     (best.d >= 1.0).then(|| [best.x.round() as u32, best.y.round() as u32])
 }
 
 // The middle of the widest inside span of the row halfway down the polygon: inside whenever the polygon is.
-fn widest_span(xy: &[Pos], ends: &[u32], lo: Pos, hi: Pos, s: &mut LabelScratch) -> Pos {
+fn widest_span(xy: &[Pos], ends: &[u32], lo: Pos, hi: Pos, xs: &mut Vec<f64>) -> Pos {
     let row = f64::from(lo[1]) + f64::from(hi[1] - lo[1]) / 2.0 + 0.25;
-    s.xs.clear();
+    xs.clear();
     for (a, b) in segments(xy, ends) {
         let (ay, by) = (f64::from(a[1]), f64::from(b[1]));
         if (ay < row) != (by < row) {
             let (ax, bx) = (f64::from(a[0]), f64::from(b[0]));
-            s.xs.push(ax + (row - ay) * (bx - ax) / (by - ay));
+            xs.push(ax + (row - ay) * (bx - ax) / (by - ay));
         }
     }
-    s.xs.sort_unstable_by(f64::total_cmp);
-    let (spans, _) = s.xs.as_chunks::<2>();
+    xs.sort_unstable_by(f64::total_cmp);
+    let (spans, _) = xs.as_chunks::<2>();
     let mid = spans
         .iter()
         .max_by(|[a0, a1], [b0, b1]| (a1 - a0).total_cmp(&(b1 - b0)))

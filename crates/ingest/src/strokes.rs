@@ -5,8 +5,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, math, thread_cpu_s, unproject,
+    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s, unproject,
 };
+use kiln_math as math;
 use kiln_settings::AttrKind;
 use kiln_store::{PartRole, RangeRow, StoreBuilder};
 use rayon::prelude::*;

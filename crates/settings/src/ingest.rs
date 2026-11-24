@@ -4,7 +4,7 @@ use std::path::Path;
 use kiln_core::{DatasetId, GeomKind};
 use serde::{Deserialize, Serialize};
 
-use crate::{ClassFilter, SettingsError};
+use crate::SettingsError;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,33 +21,24 @@ impl IngestSettings {
 
     // The file at `path` replaces the embedded default as a whole.
     pub fn load(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
+        Self::load_with(path, |_| Ok(()))
+    }
+
+    // As `load`, then `check`, whose message is reported as an invalid setting.
+    pub fn load_with(
+        path: Option<&Path>,
+        check: impl FnOnce(&IngestSettings) -> Result<(), String>,
+    ) -> Result<IngestSettings, SettingsError> {
         let (origin, text) = crate::read_text(path, Self::DEFAULT_TOML)?;
-        crate::parse(&origin, &text, crate::validate::ingest)
+        crate::parse(&origin, &text, |s: &IngestSettings| {
+            crate::validate::ingest(s)?;
+            check(s)
+        })
     }
 
     // The settings as validated and serialized in field, dataset and attribute order, free of comments and layout.
     pub fn canonical(&self) -> String {
         toml::to_string(self).expect("ingest settings serialize to TOML")
-    }
-
-    // The compiled `where` of a dataset; None when it has none.
-    pub fn class_filter(&self, ds: DatasetId) -> Result<Option<ClassFilter>, String> {
-        let source = self.datasets.get(&ds).and_then(|d| d.filter.as_deref());
-        source.map(|s| ClassFilter::compile(ds, s)).transpose()
-    }
-
-    // The datasets a store holds, in id order: each enabled dataset, then its label dataset when it asks for one.
-    pub fn stored(&self) -> impl Iterator<Item = DatasetId> + '_ {
-        self.datasets
-            .iter()
-            .flat_map(|(&id, ds)| std::iter::once(id).chain(id.label().filter(|_| ds.label)))
-    }
-
-    // The u8 code of a dataset: its rank among the stored datasets, as in the manifest.
-    pub fn dataset_code(&self, ds: DatasetId) -> Option<u8> {
-        self.stored()
-            .position(|d| d == ds)
-            .and_then(|i| u8::try_from(i).ok())
     }
 }
 

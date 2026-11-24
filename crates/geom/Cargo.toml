@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 kiln_core.workspace = true
+kiln_math.workspace = true
 
 [lints]
 workspace = true

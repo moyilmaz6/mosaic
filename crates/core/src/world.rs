@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use crate::math;
+use kiln_math as math;
 
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;

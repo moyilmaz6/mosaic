@@ -1,0 +1,3 @@
+# One target directory for the workspace and the excluded crates/check, from either directory.
+[build]
+target-dir = "target"

@@ -1,6 +1,27 @@
 use crate::eval::{Eval, Frame};
 use crate::node::{Const, Expr, Id, LetDef, Node, Op, Out, Program, Ty};
-use crate::{Level, Row, Type, Value};
+use crate::{Level, Row, Slot, Type, Value};
+
+// The empty row that a node over constants is evaluated against.
+struct Nothing;
+
+impl Row for Nothing {
+    fn get(&self, _: Slot) -> Value<'_> {
+        Value::Null
+    }
+
+    fn map_get(&self, _: Slot, _: &[u8]) -> Value<'_> {
+        Value::Null
+    }
+
+    fn list_first(&self, _: Slot) -> Value<'_> {
+        Value::Null
+    }
+
+    fn list_contains(&self, _: Slot, _: &[u8]) -> Option<bool> {
+        None
+    }
+}
 
 impl Program {
     // Partial evaluation: every node whose level is at most `upto` is folded using `known`.
@@ -23,7 +44,7 @@ impl Program {
     // The top-level `&&` operands of an output, each with its level, for conservative hoisting.
     pub fn conjuncts(&self, output: usize) -> Vec<(Level, Expr)> {
         let mut parts = Vec::new();
-        self.split(self.outputs[output].root, &mut parts);
+        self.and_parts(self.outputs[output].root, &mut parts);
         parts
             .into_iter()
             .map(|id| {
@@ -51,14 +72,80 @@ impl Program {
         }]))
     }
 
-    fn split(&self, id: Id, out: &mut Vec<Id>) {
+    // Splits a `&&` output: its conjuncts at or below `upto` stay the output, the others become a
+    // new last output, whose index is returned; a side with no conjunct is `true`.
+    pub fn split(&mut self, output: usize, upto: Level) -> usize {
+        let mut parts = Vec::new();
+        self.and_parts(self.outputs[output].root, &mut parts);
+        let (low, high): (Vec<Id>, Vec<Id>) = parts
+            .into_iter()
+            .partition(|&id| self.nodes[id as usize].level <= upto);
+        let (low, high) = (self.all(&low), self.all(&high));
+        self.outputs[output].root = low;
+        self.outputs.push(Out {
+            name: format!("{}, above level {}", self.outputs[output].name, upto.0),
+            ty: Type::Bool,
+            root: high,
+        });
+        self.outputs.len() - 1
+    }
+
+    // Whether the output depends on `slot`, through its lets too.
+    pub fn reads(&self, output: usize, slot: Slot) -> bool {
+        let mut seen = vec![false; self.nodes.len()];
+        let mut todo = vec![self.outputs[output].root];
+        while let Some(id) = todo.pop() {
+            if std::mem::replace(&mut seen[id as usize], true) {
+                continue;
+            }
+            match self.nodes[id as usize].op {
+                Op::Load(p) | Op::ListFirst(p) | Op::ListAny(p) if p.slot == slot => return true,
+                Op::MapGet(p, _) | Op::ListHas(p, _) if p.slot == slot => return true,
+                Op::Const(_) | Op::Load(_) | Op::ListFirst(_) | Op::ListAny(_) => {}
+                Op::MapGet(_, x) | Op::ListHas(_, x) => todo.push(x),
+                Op::Let(i) => todo.push(self.lets[i as usize].root),
+                Op::Not(x) | Op::Neg(x) | Op::Widen(x) | Op::Has(x) => todo.push(x),
+                Op::InSet(x, _) | Op::InRange(x, _) | Op::Lookup(_, x) => todo.push(x),
+                Op::Arith(_, a, b)
+                | Op::Cmp(_, a, b)
+                | Op::And(a, b)
+                | Op::Or(a, b)
+                | Op::Coalesce(a, b) => todo.extend([a, b]),
+                Op::Cond(c, a, b) => todo.extend([c, a, b]),
+                Op::Call(_, start, len) => {
+                    todo.extend_from_slice(&self.edges[start as usize..(start + len) as usize]);
+                }
+            }
+        }
+        false
+    }
+
+    fn and_parts(&self, id: Id, out: &mut Vec<Id>) {
         match self.nodes[id as usize].op {
             Op::And(a, b) => {
-                self.split(a, out);
-                self.split(b, out);
+                self.and_parts(a, out);
+                self.and_parts(b, out);
             }
             _ => out.push(id),
         }
+    }
+
+    // The `&&` of `parts` in order, `true` when there are none.
+    fn all(&mut self, parts: &[Id]) -> Id {
+        let Some((&first, rest)) = parts.split_first() else {
+            return self.push_node(Op::Const(Const::Bool(true)), Ty::Bool, Level(0));
+        };
+        rest.iter().fold(first, |a, &b| {
+            let level = self.nodes[a as usize]
+                .level
+                .max(self.nodes[b as usize].level);
+            self.push_node(Op::And(a, b), Ty::Bool, level)
+        })
+    }
+
+    fn push_node(&mut self, op: Op, ty: Ty, level: Level) -> Id {
+        self.nodes.push(Node { op, ty, level });
+        self.nodes.len() as Id - 1
     }
 }
 
@@ -68,23 +155,15 @@ struct Rebuild<'a, 'e> {
     memo: Vec<Option<Id>>,
     lets: Vec<Option<Id>>,
     fold: Option<(&'e mut Eval<'a>, Level)>,
+    frame: Frame,
 }
 
 impl<'a, 'e> Rebuild<'a, 'e> {
     fn new(old: &'a Program, fold: Option<(&'e mut Eval<'a>, Level)>) -> Self {
         let new = Program {
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            pool: old.pool.clone(),
-            sets: old.sets.clone(),
-            ranges: old.ranges.clone(),
-            tables: old.tables.clone(),
-            functions: old.functions.clone(),
-            labels: old.labels.clone(),
-            lets: Vec::new(),
-            outputs: Vec::new(),
-            literals: old.literals.clone(),
-            shared: old.shared.clone(),
+            fixed: old.fixed.clone(),
+            local: old.local.clone(),
+            ..Program::default()
         };
         Self {
             old,
@@ -92,6 +171,7 @@ impl<'a, 'e> Rebuild<'a, 'e> {
             memo: vec![None; old.nodes.len()],
             lets: vec![None; old.lets.len()],
             fold,
+            frame: Frame::new(),
         }
     }
 
@@ -132,6 +212,44 @@ impl<'a, 'e> Rebuild<'a, 'e> {
         self.push(Op::Const(c), ty, Level(0))
     }
 
+    // A rebuilt node whose inputs all folded to constants is itself folded, so folding reaches a fixpoint.
+    fn settle(&mut self, id: Id) -> Id {
+        let node = self.new.nodes[id as usize];
+        let known = |i: &Id| matches!(self.new.nodes[*i as usize].op, Op::Const(_));
+        let ready = match node.op {
+            Op::Not(x) | Op::Neg(x) | Op::Widen(x) | Op::Has(x) => known(&x),
+            Op::InSet(x, _) | Op::InRange(x, _) | Op::Lookup(_, x) => known(&x),
+            Op::Arith(_, a, b)
+            | Op::Cmp(_, a, b)
+            | Op::And(a, b)
+            | Op::Or(a, b)
+            | Op::Coalesce(a, b) => known(&a) && known(&b),
+            Op::Cond(c, a, b) => known(&c) && known(&a) && known(&b),
+            Op::Call(_, start, len) => self.new.edges[start as usize..(start + len) as usize]
+                .iter()
+                .all(known),
+            _ => false,
+        };
+        if !ready {
+            return id;
+        }
+        let folded = match self.new.row(&Nothing, &mut self.frame).node(id) {
+            Value::Null => Ok(Const::Null),
+            Value::Bool(b) => Ok(Const::Bool(b)),
+            Value::Int(i) => Ok(Const::Int(i)),
+            Value::Float(f) => Ok(Const::Float(f)),
+            Value::Str(s) => Err(s.to_vec()),
+        };
+        if id as usize + 1 == self.new.nodes.len() {
+            self.new.nodes.pop();
+            if let Op::Call(_, start, _) = node.op {
+                self.new.edges.truncate(start as usize);
+            }
+        }
+        let c = folded.unwrap_or_else(|s| self.new.intern(&s));
+        self.push(Op::Const(c), node.ty, Level(0))
+    }
+
     fn null(&mut self, ty: Ty) -> Id {
         self.push(Op::Const(Const::Null), ty, Level(0))
     }
@@ -146,7 +264,10 @@ impl<'a, 'e> Rebuild<'a, 'e> {
                 let v = eval.node(id);
                 self.konst(v, node.ty)
             }
-            _ => self.rebuild(node),
+            _ => {
+                let rebuilt = self.rebuild(node);
+                self.settle(rebuilt)
+            }
         };
         self.memo[id as usize] = Some(new);
         new

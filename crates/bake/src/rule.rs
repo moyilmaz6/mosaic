@@ -1,9 +1,9 @@
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
-use kiln_expr::{Eval, Frame, Level, Program};
+use kiln_expr::{Eval, Frame, Program, Saved};
 use kiln_mlt::OutType;
 use kiln_store::{Column, ShardView};
 
-use crate::row::{ROW_LEVEL, StoreRow};
+use crate::row::StoreRow;
 use kiln_profile::Check;
 
 // What a layer shows at every zoom.
@@ -35,8 +35,9 @@ pub(crate) struct Rule<'s> {
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    pub sort: Option<SortKey>,
-    // Line layers whose expressions read length_m: their rows are (stroke, tuple), not tuples.
+    // The sort key's type, when the layer sorts.
+    pub sort: Option<OutType>,
+    // Line layers whose per-range outputs read length_m at this zoom: their rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
 }
@@ -52,41 +53,32 @@ pub(crate) struct Outputs {
     pub attrs: usize,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SortKey {
-    pub ty: OutType,
-    pub descending: bool,
-}
-
 pub(crate) struct ClassProgram {
     pub program: Program,
     pub gate: Gate,
 }
 
-// The gate outputs a row still has to pass: the others pass for every row of the class.
-#[derive(Clone, Copy, Debug)]
+// The gate outputs a row still has to pass, by where they are checked; the others pass for every row of the class.
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Gate {
-    pub filter: bool,
-    pub min_zoom: bool,
-    pub max_zoom: bool,
-    pub level: Level,
+    // Per feature row, or per stroke in a line layer.
+    pub row: Checks,
+    // Line layers: per range tuple.
+    pub range: Checks,
 }
 
-impl Gate {
-    // Checked per feature row, or per stroke in a line layer.
+// At most one output each for `where`, the feature min zoom and the feature max zoom, in that order.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Checks(pub [Option<(usize, Check)>; 3]);
+
+impl Checks {
     #[inline]
-    pub fn per_row(&self) -> bool {
-        self.checks() && self.level <= ROW_LEVEL
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(Option::is_none)
     }
 
-    // Line layers: checked per range tuple.
-    #[inline]
-    pub fn per_range(&self) -> bool {
-        self.checks() && self.level > ROW_LEVEL
-    }
-
-    fn checks(&self) -> bool {
-        self.filter || self.min_zoom || self.max_zoom
+    pub fn outputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.0.iter().flatten().map(|&(i, _)| i)
     }
 }
 
@@ -131,53 +123,52 @@ impl ShardRule<'_> {
 // The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
 // rounding), rounded up to whole grid steps, plus one step; in world units.
 pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
-    let effective = finest_tolerance_px * kiln_core::math::exp2_sixteenths(384 - i32::from(t.0));
+    let effective = finest_tolerance_px * kiln_math::exp2_sixteenths(384 - i32::from(t.0));
     let step = 1i64 << GRID_SHIFT;
     step * ((effective / step as f64).ceil().min(f64::from(1 << 30)) as i64 + 1)
 }
 
 impl Rule<'_> {
-    // The row's class program when it passes the per-row gate; a per-range gate waits for the ranges.
+    // The row's class program when it passes the per-row gate (a per-range gate waits for the ranges),
+    // and the id of the lets the gate computed in `saved`, or NONE.
     #[inline]
     pub fn select(
         &self,
         shard: &ShardRule<'_>,
         row: u32,
         frame: &mut Frame,
+        saved: Option<&mut Saved>,
         counts: &mut Counts,
-    ) -> Option<u32> {
+    ) -> Option<(u32, u32)> {
         let f = shard.view.feature(row);
         let p = shard.program(f.class)?;
         let cp = &self.programs[p as usize];
-        if cp.gate.per_row() {
-            let r = StoreRow {
-                columns: &shard.columns,
-                row,
-                fact: f.fact,
-            };
-            if !self.passes(cp, &mut cp.program.row(&r, frame), counts) {
-                return None;
-            }
+        if cp.gate.row.is_empty() {
+            return Some((p, NONE));
         }
-        Some(p)
+        let r = StoreRow {
+            columns: &shard.columns,
+            row,
+            fact: f.fact,
+        };
+        let mut e = cp.program.row(&r, frame);
+        if !self.passes(&cp.gate.row, &mut e, counts) {
+            return None;
+        }
+        Some((p, saved.map_or(NONE, |s| e.save(s))))
     }
 
-    // A failing row is tallied as dropped by `where` or by a feature zoom.
+    // A failing row adds one failed evaluation of `where` or of a feature zoom to the tallies.
     #[inline]
-    pub fn passes(&self, cp: &ClassProgram, e: &mut Eval<'_>, counts: &mut Counts) -> bool {
-        let (o, g, z) = (&self.outputs, &cp.gate, self.zoom);
-        let mut check = |on: bool, out: Option<usize>, c: Check| {
-            !on || out.is_some_and(|i| c.pass(e.eval(i), z))
-        };
-        if !check(g.filter, o.filter, Check::Filter) {
-            counts[Counter::DropFilter] += 1;
-            return false;
-        }
-        if !(check(g.min_zoom, o.min_zoom, Check::MinZoom)
-            && check(g.max_zoom, o.max_zoom, Check::MaxZoom))
-        {
-            counts[Counter::DropZoomGate] += 1;
-            return false;
+    pub fn passes(&self, checks: &Checks, e: &mut Eval<'_>, counts: &mut Counts) -> bool {
+        for &(i, check) in checks.0.iter().flatten() {
+            if !check.pass(e.eval(i), self.zoom) {
+                counts[match check {
+                    Check::Filter => Counter::DropWhereEvals,
+                    Check::MinZoom | Check::MaxZoom => Counter::DropFeatureZoomEvals,
+                }] += 1;
+                return false;
+            }
         }
         true
     }

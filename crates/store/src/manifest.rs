@@ -46,8 +46,6 @@ pub struct SourceFile {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatasetManifest {
-    // The dataset's u8 code.
-    pub index: u8,
     pub features: u64,
     pub attributes: Vec<AttributeSpec>,
     // Listed paths missing from the source.

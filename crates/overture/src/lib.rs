@@ -9,8 +9,8 @@ use kiln_expr::Type;
 pub use check::{ClassField, check_class, rejected_literals};
 pub use schema::{LogicalSchema, UnionSchema};
 
+// The release whose vocabulary (types, subtypes, classes) this crate holds.
 pub const RELEASE: &str = "2026-11-18.0";
-pub const SCHEMA: &str = "2.0.0";
 
 #[derive(Clone, Copy, Debug)]
 pub struct TypeSpec {

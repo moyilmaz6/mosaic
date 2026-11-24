@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use kiln_core::Role;
 
-use crate::{ClassFilter, IngestSettings};
+use crate::IngestSettings;
 
 const MAX_ZOOM: u8 = 30;
 
@@ -40,10 +40,6 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
             return Err(format!(
                 "dataset.\"{id}\".label: only polygon datasets have label points"
             ));
-        }
-        if let Some(source) = &ds.filter {
-            ClassFilter::compile(*id, source)
-                .map_err(|e| format!("dataset.\"{id}\".where: {e}"))?;
         }
     }
     // A type's files are read once for all its datasets, with one column read as the class.

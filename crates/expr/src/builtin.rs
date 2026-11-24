@@ -114,7 +114,7 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         variadic: false,
         returns: FLOAT,
         call: |args, _| match *args {
-            [Value::Float(x)] => finite(kiln_core::math::log2(x)),
+            [Value::Float(x)] => finite(kiln_math::log2(x)),
             _ => Value::Null,
         },
     },

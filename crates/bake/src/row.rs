@@ -2,14 +2,15 @@ use std::cell::Cell;
 
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
+use kiln_profile::ZoomSchema;
 use kiln_settings::AttrKind;
 use kiln_store::{Column, DatasetView, Value as Stored};
 
-pub(crate) const ZOOM: Slot = Slot(0);
+pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
-const FACT: Slot = Slot(3);
+pub(crate) const FACT: Slot = Slot(3);
 const PATHS: u32 = 4;
 
 pub(crate) const CLASS_LEVEL: Level = Level(1);
@@ -20,6 +21,8 @@ pub(crate) const ROW_LEVEL: Level = Level(2);
 pub(crate) struct LayerSchema {
     kind: GeomKind,
     datasets: Vec<DatasetId>,
+    // Per dataset, the listed attribute paths no file of the release had.
+    absent: Vec<Vec<String>>,
     // The fact names, then the paths.
     names: Vec<Name>,
     facts: usize,
@@ -67,13 +70,7 @@ impl LayerSchema {
         for (d, (_, view)) in datasets.iter().enumerate() {
             let m = view.manifest;
             for a in &m.attributes {
-                let absent = m.absent.iter().any(|x| {
-                    a.path == *x
-                        || a.path
-                            .strip_prefix(x.as_str())
-                            .is_some_and(|r| r.starts_with('.'))
-                });
-                if !absent {
+                if !covers(&m.absent, &a.path) {
                     hold(&mut names, facts, &a.path, d, expr_type(a.kind));
                 }
             }
@@ -81,6 +78,10 @@ impl LayerSchema {
         LayerSchema {
             kind,
             datasets: datasets.iter().map(|(id, _)| *id).collect(),
+            absent: datasets
+                .iter()
+                .map(|(_, v)| v.manifest.absent.clone())
+                .collect(),
             used: names.iter().map(|_| Cell::new(false)).collect(),
             names,
             facts,
@@ -101,10 +102,6 @@ impl LayerSchema {
             .iter()
             .zip(&self.used[self.facts..])
             .map(|(n, u)| u.get().then_some(n.name.as_str()))
-    }
-
-    pub fn reads_fact(&self) -> bool {
-        self.used[..self.facts].iter().any(Cell::get)
     }
 
     // The names read that dataset `d` lacks, by index.
@@ -139,6 +136,31 @@ impl LayerSchema {
         })
     }
 
+    // A name the profile's vocabulary knows but the store does not hold as one type.
+    fn missing_name(&self, name: &str) -> String {
+        self.conflict(name).unwrap_or_else(|| {
+            let list = |ds: Vec<&DatasetId>| {
+                ds.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            };
+            let absent: Vec<_> = (self.datasets.iter().zip(&self.absent))
+                .filter(|(_, a)| covers(a, name))
+                .map(|(d, _)| d)
+                .collect();
+            if absent.is_empty() {
+                let was = if self.datasets.len() == 1 { "was" } else { "were" };
+                format!(
+                    "`{name}` is not in the store: {} {was} ingested without it; add it to the attributes in the ingest settings",
+                    list(self.datasets.iter().collect())
+                )
+            } else {
+                format!(
+                    "`{name}` is not in the store: the release has none in {}",
+                    list(absent)
+                )
+            }
+        })
+    }
+
     fn conflict(&self, name: &str) -> Option<String> {
         let n = self.names.iter().find(|n| n.name == name)?;
         let mut held = self
@@ -158,7 +180,7 @@ impl Schema for LayerSchema {
     }
 
     fn missing(&self, name: &str) -> Option<String> {
-        self.conflict(name)
+        Some(self.missing_name(name))
     }
 }
 
@@ -174,8 +196,18 @@ impl Schema for DatasetSchema<'_> {
     }
 
     fn missing(&self, name: &str) -> Option<String> {
-        self.layer.conflict(name)
+        Some(self.layer.missing_name(name))
     }
+}
+
+// `path` is one of `paths`, or a field under one.
+fn covers(paths: &[String], path: &str) -> bool {
+    paths.iter().any(|x| {
+        path == x
+            || path
+                .strip_prefix(x.as_str())
+                .is_some_and(|r| r.starts_with('.'))
+    })
 }
 
 pub(crate) fn expr_type(kind: AttrKind) -> Type {

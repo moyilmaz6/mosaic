@@ -24,7 +24,7 @@ use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError, VectorLayer};
 use kiln_profile::Profile;
 use kiln_store::{Extent, Store, StoreError};
 
-pub use bind::{BindError, BoundProfile, bind};
+pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, zoom_range};
@@ -193,7 +193,7 @@ fn center_zoom(b: &Bbox) -> u8 {
     let w = (bottom_right.x as f64 - top_left.x as f64) / WORLD;
     let h = (f64::from(bottom_right.y) - f64::from(top_left.y)) / WORLD;
     // The cast saturates: a point box gives 255, a box wider than the world 0.
-    (-kiln_core::math::log2(w.max(h))).floor() as u8
+    (-kiln_math::log2(w.max(h))).floor() as u8
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
@@ -286,9 +286,9 @@ fn drop_reports(rules: &BoundProfile<'_>, drops: &[Drops]) -> Vec<DropReport> {
         .map(|(l, d)| DropReport {
             layer: l.name.clone(),
             class_runs: d.class_runs,
-            filter: d.filter,
-            feature_zoom: d.feature_zoom,
-            label_grid: d.label_grid,
+            where_evals: d.where_evals,
+            feature_zoom_evals: d.feature_zoom_evals,
+            label_grid_points: d.label_grid_points,
         })
         .collect()
 }

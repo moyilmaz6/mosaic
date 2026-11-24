@@ -127,6 +127,65 @@ impl Program {
     }
 }
 
+// The let values of rows evaluated earlier, kept past their `Eval`: `Program::resume` starts a
+// later `Eval` of the same program and row with them, so a let is not computed twice.
+#[derive(Default)]
+pub struct Saved {
+    // Per saved row, its first entry.
+    rows: Vec<u32>,
+    entries: Vec<(u32, Held)>,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+enum Held {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(u32, u32),
+}
+
+impl Saved {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.rows.clear();
+        self.entries.clear();
+        self.bytes.clear();
+    }
+}
+
+impl Program {
+    // As `row`, with the lets that `Eval::save` kept as `id` already computed.
+    pub fn resume<'a>(
+        &'a self,
+        row: &'a dyn Row,
+        frame: &'a mut Frame,
+        saved: &'a Saved,
+        id: u32,
+    ) -> Eval<'a> {
+        let mut e = self.row(row, frame);
+        let start = saved.rows[id as usize] as usize;
+        let end = saved
+            .rows
+            .get(id as usize + 1)
+            .map_or(saved.entries.len(), |&r| r as usize);
+        for &(i, held) in &saved.entries[start..end] {
+            e.cache[i as usize] = Some(match held {
+                Held::Null => Value::Null,
+                Held::Bool(b) => Value::Bool(b),
+                Held::Int(i) => Value::Int(i),
+                Held::Float(f) => Value::Float(f),
+                Held::Str(o, l) => Value::Str(&saved.bytes[o as usize..(o + l) as usize]),
+            });
+        }
+        e
+    }
+}
+
 impl Drop for Eval<'_> {
     fn drop(&mut self) {
         *self.home_cache = recycle(mem::take(&mut self.cache));
@@ -134,11 +193,12 @@ impl Drop for Eval<'_> {
     }
 }
 
+// `v` as a `ty`, else null; a float zero is +0.0, as `min` and `max` may return either zero.
 #[inline]
 pub(crate) fn conform(v: Value<'_>, ty: Ty) -> Value<'_> {
     match (ty, v) {
         (Ty::Bool, Value::Bool(_)) | (Ty::Int, Value::Int(_)) | (Ty::Str, Value::Str(_)) => v,
-        (Ty::Float, Value::Float(f)) if f.is_finite() => v,
+        (Ty::Float, Value::Float(f)) if f.is_finite() => Value::Float(f + 0.0),
         (Ty::Float, Value::Int(i)) => Value::Float(i as f64),
         _ => Value::Null,
     }
@@ -198,6 +258,30 @@ fn compare(op: Cmp, a: Value<'_>, b: Value<'_>) -> Value<'static> {
 impl<'a> Eval<'a> {
     pub fn eval(&mut self, output: usize) -> Value<'a> {
         self.node(self.program.outputs[output].root)
+    }
+
+    // Keeps the lets computed so far in `saved`; returns the id `Program::resume` takes.
+    pub fn save(&self, saved: &mut Saved) -> u32 {
+        let id = saved.rows.len() as u32;
+        saved.rows.push(saved.entries.len() as u32);
+        for (i, v) in self.cache.iter().enumerate() {
+            let Some(v) = *v else {
+                continue;
+            };
+            let held = match v {
+                Value::Null => Held::Null,
+                Value::Bool(b) => Held::Bool(b),
+                Value::Int(i) => Held::Int(i),
+                Value::Float(f) => Held::Float(f),
+                Value::Str(s) => {
+                    let o = saved.bytes.len() as u32;
+                    saved.bytes.extend_from_slice(s);
+                    Held::Str(o, s.len() as u32)
+                }
+            };
+            saved.entries.push((i as u32, held));
+        }
+        id
     }
 
     pub(crate) fn node(&mut self, id: Id) -> Value<'a> {
@@ -270,10 +354,10 @@ impl<'a> Eval<'a> {
                 Value::Bool(true) => self.node(a),
                 _ => self.node(b),
             },
-            Op::InSet(x, s) => p.sets[s as usize].contains(p, self.node(x)),
-            Op::InRange(x, r) => p.ranges[r as usize].contains(self.node(x)),
+            Op::InSet(x, s) => p.fixed.sets[s as usize].contains(&p.fixed, self.node(x)),
+            Op::InRange(x, r) => p.fixed.ranges[r as usize].contains(self.node(x)),
             Op::Lookup(t, k) => match self.node(k) {
-                Value::Str(k) => p.tables[t as usize].get(p, k),
+                Value::Str(k) => p.fixed.tables[t as usize].get(&p.fixed, k),
                 _ => Value::Null,
             },
             Op::Call(f, start, len) => {
@@ -282,7 +366,7 @@ impl<'a> Eval<'a> {
                     let v = self.node(arg);
                     self.args.push(v);
                 }
-                let r = p.functions[f as usize].call(&self.args[base..], self.scratch);
+                let r = p.fixed.functions[f as usize].call(&self.args[base..], self.scratch);
                 self.args.truncate(base);
                 conform(r, node.ty)
             }

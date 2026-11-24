@@ -3,7 +3,6 @@ mod counts;
 mod dataset;
 mod extent;
 mod keep;
-pub mod math;
 mod node;
 pub mod report;
 mod resources;
@@ -12,7 +11,7 @@ mod world;
 
 pub use budget::{Budget, Permit, Pool};
 pub use counts::{Counter, Counts};
-pub use dataset::{ClassKey, DatasetId, GeomKind, GersId, OvertureType, ParseError, Role};
+pub use dataset::{DatasetId, GeomKind, GersId, OvertureType, ParseError, Role};
 pub use extent::{Bbox, ZoomRange};
 pub use keep::KeepZoom;
 pub use node::{BASE_LEVEL, Node};

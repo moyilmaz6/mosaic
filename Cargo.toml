@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["crates/check"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +16,7 @@ unsafe_code = "deny"
 
 [workspace.dependencies]
 kiln_core = { path = "crates/core" }
+kiln_math = { path = "crates/math" }
 kiln_settings = { path = "crates/settings" }
 kiln_geom = { path = "crates/geom" }
 kiln_store = { path = "crates/store" }
@@ -43,7 +45,6 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 libc = "0.2.191"
 ureq = "3.5.2"
-mlt-core = "0.22.2"
 
 [profile.release]
 lto = "fat"

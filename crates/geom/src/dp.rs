@@ -1,6 +1,7 @@
 use std::ops::Mul;
 
-use kiln_core::{KeepZoom, Pos, math, world_per_px};
+use kiln_core::{KeepZoom, Pos, world_per_px};
+use kiln_math as math;
 
 // Pins (junctions, line ends, ring anchors) are present whenever their part is.
 const ANCHOR: KeepZoom = KeepZoom::MIN;
