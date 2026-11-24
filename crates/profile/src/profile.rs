@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
-use kiln_expr::{Registry, Type, Unit, Value};
+use kiln_expr::{Registry, Type, Unit, Value, caret, check_syntax};
 
 use crate::source::{LabelGrid, LayerSource, Scalar, Source, ZoomValue};
 use crate::{ProfileError, example, typed};
@@ -18,6 +18,8 @@ pub struct Profile {
     pub max_zoom: u8,
     pub metadata: toml::Table,
     pub tables: Vec<Table>,
+    // Shared lets in source order; a layer compiles the ones it reads.
+    pub lets: Vec<(String, String)>,
     pub layers: Vec<Layer>,
 }
 
@@ -130,15 +132,22 @@ impl Profile {
                 entries: entries.into_iter().collect(),
             })
             .collect();
+        let shared = source.lets;
+        for (name, source) in &shared {
+            check_syntax(source).map_err(|e| {
+                let at = caret(source, &e.span).map_or(String::new(), |c| format!("\n{c}"));
+                invalid(format!("let.{name}: {e}{at}"))
+            })?;
+        }
         let layers = source
             .layers
             .into_iter()
             .map(|l| {
                 let name = l.name.clone();
                 let examples = l.examples.clone();
-                layer(l)
+                layer(l, &shared)
                     .and_then(|layer| {
-                        let compiled = typed::compile(&tables, &layer, registry)?;
+                        let compiled = typed::compile(&tables, &shared, &layer, registry)?;
                         example::check(&layer, &compiled, &examples)?;
                         Ok(layer)
                     })
@@ -152,6 +161,7 @@ impl Profile {
             max_zoom: source.max_zoom,
             metadata: source.metadata,
             tables,
+            lets: shared,
             layers,
         })
     }
@@ -160,18 +170,18 @@ impl Profile {
     // sort key, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`,
     // `attributes.<name>` and `sort`.
     pub fn unit(&self, layer: &Layer) -> Unit {
-        layer_unit(&self.tables, layer)
+        layer_unit(&self.tables, &self.lets, layer)
     }
 
     // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn zoom_unit(&self, layer: &Layer) -> Unit {
-        zoom_unit(&self.tables, layer)
+        zoom_unit(&self.tables, &self.lets, layer)
     }
 }
 
-pub(crate) fn layer_unit(tables: &[Table], layer: &Layer) -> Unit {
+pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &Layer) -> Unit {
     let mut unit = Unit::new();
-    add_tables(&mut unit, tables);
+    add_common(&mut unit, tables, shared);
     for (name, source) in &layer.lets {
         unit.define(name, source);
     }
@@ -194,9 +204,9 @@ pub(crate) fn layer_unit(tables: &[Table], layer: &Layer) -> Unit {
     unit
 }
 
-pub(crate) fn zoom_unit(tables: &[Table], layer: &Layer) -> Unit {
+pub(crate) fn zoom_unit(tables: &[Table], shared: &[(String, String)], layer: &Layer) -> Unit {
     let mut unit = Unit::new();
-    add_tables(&mut unit, tables);
+    add_common(&mut unit, tables, shared);
     for (key, value) in Layer::KNOBS.into_iter().zip(layer.knobs()) {
         if let Some(ZoomValue::Expr(source)) = value {
             unit.output(key, Type::Float, source);
@@ -205,7 +215,10 @@ pub(crate) fn zoom_unit(tables: &[Table], layer: &Layer) -> Unit {
     unit
 }
 
-fn add_tables(unit: &mut Unit, tables: &[Table]) {
+fn add_common(unit: &mut Unit, tables: &[Table], shared: &[(String, String)]) {
+    for (name, source) in shared {
+        unit.share(name, source);
+    }
     for t in tables {
         unit.table(
             &t.name,
@@ -230,7 +243,16 @@ fn zoom(key: &str, z: u8) -> Result<(), String> {
 }
 
 // The shape checks of one layer; expressions are checked by `typed::compile`.
-fn layer(l: LayerSource) -> Result<Layer, String> {
+fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
+    if let Some((name, _)) = l
+        .lets
+        .iter()
+        .find(|(n, _)| shared.iter().any(|(s, _)| s == n))
+    {
+        return Err(format!(
+            "let.{name} is also a shared let; a name has one meaning in a profile"
+        ));
+    }
     zoom("min_zoom", l.min_zoom)?;
     zoom("max_zoom", l.max_zoom)?;
     if l.min_zoom > l.max_zoom {

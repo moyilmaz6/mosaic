@@ -7,7 +7,7 @@ use kiln_core::{GeomKind, OvertureType};
 use kiln_expr::Type;
 
 pub use check::{ClassField, check_class, rejected_literals};
-pub use schema::LogicalSchema;
+pub use schema::{LogicalSchema, UnionSchema};
 
 pub const RELEASE: &str = "2026-11-18.0";
 pub const SCHEMA: &str = "2.0.0";

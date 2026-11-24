@@ -35,8 +35,15 @@ impl From<Value<'_>> for Lit {
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
     tables: Vec<(String, Vec<(String, Lit)>)>,
-    lets: Vec<(String, String)>,
+    lets: Vec<LetSource>,
     outputs: Vec<(String, Option<Type>, String)>,
+}
+
+#[derive(Clone, Debug)]
+struct LetSource {
+    name: String,
+    source: String,
+    shared: bool,
 }
 
 impl Unit {
@@ -58,7 +65,22 @@ impl Unit {
     }
 
     pub fn define(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
-        self.lets.push((name.into(), source.into()));
+        self.lets.push(LetSource {
+            name: name.into(),
+            source: source.into(),
+            shared: false,
+        });
+        self
+    }
+
+    // A let compiled only when the unit reads it; it sees the tables, the schema and the other
+    // shared lets, not the unit's own lets.
+    pub fn share(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
+        self.lets.push(LetSource {
+            name: name.into(),
+            source: source.into(),
+            shared: true,
+        });
         self
     }
 
@@ -96,9 +118,10 @@ impl Program {
             table_index: BTreeMap::new(),
             function_index: BTreeMap::new(),
             label_index: BTreeMap::new(),
+            in_shared: false,
         };
         c.tables()?;
-        for (i, (name, _)) in unit.lets.iter().enumerate() {
+        for (i, LetSource { name, .. }) in unit.lets.iter().enumerate() {
             c.item = format!("let {name}");
             if !is_ident(name) {
                 return c.fail(&(0..0), "a let name must be an identifier");
@@ -110,8 +133,8 @@ impl Program {
                 return c.fail(&(0..0), format!("`{name}` is defined twice"));
             }
         }
-        for (i, (name, _)) in unit.lets.iter().enumerate() {
-            c.item = format!("let {name}");
+        for (i, l) in unit.lets.iter().enumerate().filter(|(_, l)| !l.shared) {
+            c.item = format!("let {}", l.name);
             c.ensure_let(i, &(0..0))?;
         }
         for (name, ty, src) in &unit.outputs {
@@ -138,6 +161,13 @@ impl Program {
                 root,
             });
         }
+        c.program.shared = unit
+            .lets
+            .iter()
+            .zip(&c.lets)
+            .filter(|(l, state)| l.shared && !matches!(state, LetState::Todo))
+            .map(|(l, _)| l.name.clone())
+            .collect();
         Ok(c.program)
     }
 }
@@ -169,6 +199,8 @@ struct Compiler<'u> {
     table_index: BTreeMap<&'u str, u32>,
     function_index: BTreeMap<String, u32>,
     label_index: BTreeMap<String, u32>,
+    // Lowering a shared let, which does not see the unit's own lets.
+    in_shared: bool,
 }
 
 impl<'u> Compiler<'u> {
@@ -281,16 +313,22 @@ impl<'u> Compiler<'u> {
             LetState::List(p) => Ok(Ref::List(p)),
             LetState::Map(p) => Ok(Ref::Map(p)),
             LetState::Busy => {
-                let name = &self.unit.lets[i].0;
+                let name = &self.unit.lets[i].name;
                 self.fail(span, format!("let `{name}` is part of a cycle"))
             }
             LetState::Todo => {
                 self.lets[i] = LetState::Busy;
-                let (name, src) = &self.unit.lets[i];
+                let LetSource {
+                    name,
+                    source,
+                    shared,
+                } = &self.unit.lets[i];
                 let saved = mem::replace(&mut self.item, format!("let {name}"));
-                let ast = self.parse(src)?;
+                let scope = mem::replace(&mut self.in_shared, *shared);
+                let ast = self.parse(source)?;
                 let r = self.lower_ref(&ast)?;
                 self.item = saved;
+                self.in_shared = scope;
                 let (state, r) = match r {
                     Ref::Node(body) => {
                         let index = self.program.lets.len() as u32;
@@ -339,7 +377,9 @@ impl<'u> Compiler<'u> {
 
     fn path(&mut self, segments: &[String], span: &Span) -> Result<Ref, ExprError> {
         let first = segments[0].as_str();
-        if let Some(&i) = self.let_index.get(first) {
+        if let Some(&i) = self.let_index.get(first)
+            && (self.unit.lets[i].shared || !self.in_shared)
+        {
             let r = self.ensure_let(i, span)?;
             return match (r, segments.len()) {
                 (r, 1) => Ok(r),
@@ -371,7 +411,11 @@ impl<'u> Compiler<'u> {
                 return Ok(Ref::Node(self.map_key(path, key)));
             }
         }
-        self.fail(span, format!("unknown name `{full}`"))
+        let message = self
+            .schema
+            .missing(&full)
+            .unwrap_or_else(|| format!("unknown name `{full}`"));
+        self.fail(span, message)
     }
 
     fn index(&mut self, base: &Ast, key: &Ast) -> Result<Id, ExprError> {

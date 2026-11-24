@@ -31,6 +31,8 @@ pub(crate) struct LayerNote {
     // One per zoom from `min_zoom`; empty when the store holds none of the datasets.
     pub zooms: Vec<ZoomNote>,
     pub columns: Vec<ColumnNote>,
+    // The shared lets the layer reads, in profile order.
+    pub shared: Vec<String>,
 }
 
 pub(crate) struct ColumnNote {
@@ -150,6 +152,9 @@ impl Display for Explain<'_, '_> {
             if note.zooms.is_empty() {
                 writeln!(f, "  no data in the store")?;
                 continue;
+            }
+            if !note.shared.is_empty() {
+                writeln!(f, "  shared lets: {}", note.shared.join(", "))?;
             }
             for (t, track) in TRACKS.iter().enumerate() {
                 let runs = runs(note, t);

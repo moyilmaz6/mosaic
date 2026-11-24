@@ -5,14 +5,17 @@ use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, 
 use kiln_mlt::OutType;
 use kiln_profile::{Check, Layer, Profile, ZoomSchema, ZoomValue};
 use kiln_settings::Limits;
-use kiln_store::{Column, DatasetManifest, DatasetView, Store};
+use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
-use crate::row::{CLASS_LEVEL, KnownRow, LayerSchema, ROW_LEVEL, expr_type};
+use crate::row::{CLASS_LEVEL, KnownRow, LayerSchema, ROW_LEVEL};
 use crate::rule::{
     ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, SortKey, Source,
     margin,
 };
+
+// A store's class key: subtype, then class.
+type ClassKey<'s> = [Option<&'s [u8]>; 2];
 
 // A profile bound to one store: names resolved, class codes mapped, programs specialized per zoom.
 pub struct BoundProfile<'s> {
@@ -89,6 +92,7 @@ pub fn bind<'s>(
             min_zoom: layer.min_zoom,
             zooms: zoom_notes,
             columns: shape.columns,
+            shared: shape.shared,
         });
         layers.push(LayerOut {
             name: layer.name.clone(),
@@ -114,13 +118,18 @@ struct Shape<'a, 's> {
     datasets: Vec<(DatasetId, DatasetView<'s>)>,
     fields: Vec<(String, OutType)>,
     columns: Vec<ColumnNote>,
+    // The shared lets the layer reads.
+    shared: Vec<String>,
     knobs: Knobs,
     // None when the store holds none of the layer's datasets.
     bound: Option<Bound>,
 }
 
 struct Bound {
-    program: Program,
+    // The layer's program over the union of its datasets' names, then one per set of names some
+    // dataset lacks, those read as null; `view_of[d]` is dataset d's.
+    views: Vec<Program>,
+    view_of: Vec<usize>,
     outputs: Outputs,
     sort: Option<SortKey>,
     // Per store path of the schema: the path when an expression reads it.
@@ -154,6 +163,7 @@ impl<'a, 's> Shape<'a, 's> {
             limits: &store.manifest().limits,
             fields: Vec::new(),
             columns: Vec::new(),
+            shared: Vec::new(),
             knobs: Knobs::compile(profile, layer, registry).map_err(expr)?,
             bound: None,
             datasets,
@@ -167,12 +177,26 @@ impl<'a, 's> Shape<'a, 's> {
                 .collect();
             return Ok(shape);
         }
-        let schema = LayerSchema::new(
-            layer.kind,
-            shared_fact(&shape.datasets),
-            shared_paths(&shape.datasets),
-        );
+        let schema = LayerSchema::new(layer.kind, &shape.datasets);
         let (program, outputs, sort) = compile(profile, layer, &schema, registry).map_err(expr)?;
+        let mut views = vec![program];
+        let mut lacking: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut view_of = Vec::with_capacity(shape.datasets.len());
+        for d in 0..shape.datasets.len() {
+            let lacks = schema.lacks(d);
+            let v = match lacking.iter().position(|l| *l == lacks) {
+                Some(v) => v,
+                None => {
+                    let (view, ..) =
+                        compile(profile, layer, &schema.seen_from(d), registry).map_err(expr)?;
+                    views.push(view);
+                    lacking.push(lacks);
+                    views.len() - 1
+                }
+            };
+            view_of.push(v);
+        }
+        let program = &views[0];
         if layer.kind == GeomKind::Line
             && let Some(&(i, _)) = outputs.columns.get(outputs.attrs)
             && program.level(i) > ROW_LEVEL
@@ -201,12 +225,25 @@ impl<'a, 's> Shape<'a, 's> {
                 sort,
             })
             .collect();
+        let reads = |name: &String| {
+            [program, &shape.knobs.program]
+                .iter()
+                .any(|p| p.shared_lets().contains(name))
+        };
+        shape.shared = profile
+            .lets
+            .iter()
+            .map(|(name, _)| name)
+            .filter(|n| reads(n))
+            .cloned()
+            .collect();
         shape.bound = Some(Bound {
-            program,
-            outputs,
-            sort,
             paths: schema.used().map(|p| p.map(str::to_owned)).collect(),
             stroke_rows: layer.kind == GeomKind::Line && schema.reads_fact(),
+            views,
+            view_of,
+            outputs,
+            sort,
         });
         Ok(shape)
     }
@@ -284,34 +321,41 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .transpose()?;
 
-        let at_zoom = b.program.specialize(
-            &KnownRow {
-                zoom: z,
-                key: [None; 2],
-            },
-            Level(0),
-        );
-        let (hoisted, residual): (Vec<_>, Vec<_>) = b
-            .outputs
-            .filter
-            .map_or_else(Vec::new, |w| at_zoom.conjuncts(w))
-            .into_iter()
-            .partition(|(level, _)| *level <= CLASS_LEVEL);
-        let hoisted: Vec<Expr> = hoisted.into_iter().map(|(_, e)| e).collect();
-        let residual: Vec<Expr> = residual.into_iter().map(|(_, e)| e).collect();
+        let zoom_row = KnownRow {
+            zoom: z,
+            key: [None; 2],
+        };
+        // Per view: its program at this zoom, and the `where` conjuncts that need no more than the class, then the rest.
+        let at_zoom: Vec<(Program, Vec<Expr>, Vec<Expr>)> = b
+            .views
+            .iter()
+            .map(|view| {
+                let program = view.specialize(&zoom_row, Level(0));
+                let (hoisted, residual): (Vec<_>, Vec<_>) = b
+                    .outputs
+                    .filter
+                    .map_or_else(Vec::new, |w| program.conjuncts(w))
+                    .into_iter()
+                    .partition(|(level, _)| *level <= CLASS_LEVEL);
+                let exprs = |parts: Vec<(Level, Expr)>| parts.into_iter().map(|(_, e)| e).collect();
+                (program, exprs(hoisted), exprs(residual))
+            })
+            .collect();
         let mut programs = Vec::new();
-        let mut by_key: BTreeMap<[Option<&'s [u8]>; 2], u32> = BTreeMap::new();
+        let mut by_key: BTreeMap<(usize, ClassKey<'s>), u32> = BTreeMap::new();
         let mut sources = Vec::new();
-        for (ds, d) in &self.datasets {
+        for (i, (ds, d)) in self.datasets.iter().enumerate() {
+            let v = b.view_of[i];
+            let (at_zoom, hoisted, _) = &at_zoom[v];
             let mut shards = Vec::with_capacity(d.shards.len());
             for view in &d.shards {
                 let codes = view.class_count();
                 let mut class_program = Vec::with_capacity(codes);
                 for code in 0..codes as u16 {
                     let key = view.class(code);
-                    let p = *by_key.entry(key).or_insert_with(|| {
+                    let p = *by_key.entry((v, key)).or_insert_with(|| {
                         let known = KnownRow { zoom: z, key };
-                        class_program_of(&at_zoom, &b.outputs, &hoisted, &known, frame).map_or(
+                        class_program_of(at_zoom, &b.outputs, hoisted, &known, frame).map_or(
                             NONE,
                             |cp| {
                                 programs.push(cp);
@@ -350,15 +394,24 @@ impl<'a, 's> Shape<'a, 's> {
                 sources.push(Source { ds: *ds, shards });
             }
         }
+        // A class key is kept when any view keeps it.
+        let mut classes: BTreeMap<ClassKey<'_>, u32> = BTreeMap::new();
+        for (&(_, key), &p) in &by_key {
+            let kept = classes.entry(key).or_insert(p);
+            if *kept == NONE {
+                *kept = p;
+            }
+        }
+        let (union_at_zoom, _, residual) = &at_zoom[0];
         let note = ZoomNote::new(&ZoomParts {
             tolerance,
             min_size,
             buffer: (!point).then_some(buffer_px),
             grid: grid_values,
-            classes: &by_key,
-            at_zoom: &at_zoom,
+            classes: &classes,
+            at_zoom: union_at_zoom,
             outputs: &b.outputs,
-            residual: &residual,
+            residual,
             descending: self.layer.sort.as_ref().is_some_and(|s| s.descending),
         });
         if sources.is_empty() {
@@ -442,40 +495,6 @@ fn class_program_of(
             level,
         },
     })
-}
-
-// The per-feature number every dataset of the layer stores under one name.
-fn shared_fact(datasets: &[(DatasetId, DatasetView<'_>)]) -> Option<&'static str> {
-    let fact = datasets.first()?.0.fact();
-    fact.filter(|_| datasets.iter().all(|(d, _)| d.fact() == fact))
-}
-
-// The store paths readable in every dataset of the layer: present, not absent, of one type.
-fn shared_paths(datasets: &[(DatasetId, DatasetView<'_>)]) -> Vec<(String, Type)> {
-    let ty = |d: &DatasetManifest, path: &str| {
-        let absent = d.absent.iter().any(|a| {
-            path == a
-                || path
-                    .strip_prefix(a.as_str())
-                    .is_some_and(|r| r.starts_with('.'))
-        });
-        let found = d.attributes.iter().find(|a| a.path == path);
-        found.filter(|_| !absent).map(|a| expr_type(a.kind))
-    };
-    let Some(((_, first), rest)) = datasets.split_first() else {
-        return Vec::new();
-    };
-    first
-        .manifest
-        .attributes
-        .iter()
-        .filter_map(|a| {
-            let t = ty(first.manifest, &a.path)?;
-            rest.iter()
-                .all(|(_, d)| ty(d.manifest, &a.path) == Some(t))
-                .then(|| (a.path.clone(), t))
-        })
-        .collect()
 }
 
 fn out_type(ty: Type) -> OutType {

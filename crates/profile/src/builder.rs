@@ -15,6 +15,7 @@ impl Profile {
                 max_zoom: 15,
                 metadata: toml::Table::new(),
                 tables: Default::default(),
+                lets: Vec::new(),
                 layers: Vec::new(),
             },
         }
@@ -57,6 +58,12 @@ impl Builder {
             .map(|(k, v)| (k.into(), v.into()))
             .collect();
         self.source.tables.insert(name.into(), entries);
+        self
+    }
+
+    // A shared let, any layer may read it; the TOML key is the top-level `let`.
+    pub fn define(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
+        self.source.lets.push((name.into(), expr.into()));
         self
     }
 

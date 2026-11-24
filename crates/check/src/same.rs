@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use kiln_core::Node;
 use kiln_pmtiles::Archive;
-use mlt_core::{Decoder, Parser, TileLayer};
+use mlt_core::{Decoder, Parser, PropKind, PropValue, TileLayer};
 
 use crate::{Findings, SameArgs, tile_name};
 
@@ -239,12 +239,14 @@ fn layers(at: &str, a: &[TileLayer], b: &[TileLayer], findings: &mut Findings) {
                 lb.extent().get()
             ));
         } else if la.property_names() != lb.property_names()
-            || la.property_kinds() != lb.property_kinds()
+            || !same_kinds(la.property_kinds(), lb.property_kinds())
         {
             findings.add(format_args!(
-                "{at} layer {name}: columns {:?} and {:?}",
+                "{at} layer {name}: columns {:?} {:?} and {:?} {:?}",
                 la.property_names(),
-                lb.property_names()
+                la.property_kinds(),
+                lb.property_names(),
+                lb.property_kinds()
             ));
         } else if la.feature_count() != lb.feature_count() {
             findings.add(format_args!(
@@ -283,11 +285,45 @@ fn feature(
         .properties()
         .iter()
         .zip(b.properties())
-        .position(|(x, y)| x != y)?;
+        .position(|(x, y)| !same_value(x, y))?;
     Some(format!(
         "property {}: {:?} and {:?}",
         layer.property_names()[column],
         a.properties()[column],
         b.properties()[column]
     ))
+}
+
+// Integers compare by value whatever their width: a column is INT_32 in a tile where it fits.
+fn int_kind(k: PropKind) -> bool {
+    matches!(
+        k,
+        PropKind::I8 | PropKind::U8 | PropKind::I32 | PropKind::U32 | PropKind::I64 | PropKind::U64
+    )
+}
+
+fn same_kinds(a: &[PropKind], b: &[PropKind]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(&x, &y)| x == y || (int_kind(x) && int_kind(y)))
+}
+
+fn int(v: &PropValue) -> Option<Option<i128>> {
+    Some(match *v {
+        PropValue::I8(x) => x.map(i128::from),
+        PropValue::U8(x) => x.map(i128::from),
+        PropValue::I32(x) => x.map(i128::from),
+        PropValue::U32(x) => x.map(i128::from),
+        PropValue::I64(x) => x.map(i128::from),
+        PropValue::U64(x) => x.map(i128::from),
+        _ => return None,
+    })
+}
+
+fn same_value(a: &PropValue, b: &PropValue) -> bool {
+    match (int(a), int(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => a == b,
+    }
 }

@@ -7,6 +7,7 @@ const LAYER_TAG: u8 = 0x01;
 const COL_LONG_ID: u8 = 0x02;
 const COL_GEOMETRY: u8 = 0x04;
 const COL_BOOL: u8 = 0x0B;
+const COL_I32: u8 = 0x11;
 const COL_I64: u8 = 0x15;
 const COL_F64: u8 = 0x1B;
 const COL_STR: u8 = 0x1D;
@@ -79,6 +80,7 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
     for a in v.attrs.iter().filter(|a| shown(a)) {
         body.push(match a.ty {
             OutType::Bool => COL_BOOL,
+            OutType::I64 if narrow(v.order, a) => COL_I32,
             OutType::I64 => COL_I64,
             OutType::F64 => COL_F64,
             OutType::Str => COL_STR,
@@ -113,6 +115,15 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
 #[inline]
 fn bit(bits: &[u64], i: u32) -> bool {
     bits[(i >> 6) as usize] >> (i & 63) & 1 != 0
+}
+
+// An integer column whose values in the unit all fit 32 bits is typed INT_32; its zigzag varints
+// are the same bytes either way.
+fn narrow(order: &[u32], a: &AttrView<'_>) -> bool {
+    order
+        .iter()
+        .filter(|&&f| bit(a.present, f))
+        .all(|&f| i32::try_from(a.values[f as usize] as i64).is_ok())
 }
 
 // Every feature a point: one RLE type stream and the vertices in order.

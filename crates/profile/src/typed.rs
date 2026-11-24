@@ -1,13 +1,14 @@
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, LiteralSite, Program, Registry, caret};
-use kiln_overture::{LogicalSchema, rejected_literals};
+use kiln_expr::{ExprError, LiteralSite, Program, Registry, Schema, caret};
+use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Layer, Table, layer_unit, zoom_unit};
 use crate::zoom::ZoomSchema;
 
-// A layer's program compiled against the Overture schema of one of its datasets.
+// A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
 pub(crate) struct Compiled {
     pub dataset: DatasetId,
+    // The dataset's own names: a name only another dataset has is not in it.
     pub schema: LogicalSchema,
     pub program: Program,
 }
@@ -16,94 +17,84 @@ pub(crate) struct Compiled {
 // `from`, whose class and subtype literals must be in the Overture vocabulary.
 pub(crate) fn compile(
     tables: &[Table],
+    shared: &[(String, String)],
     layer: &Layer,
     registry: &Registry,
 ) -> Result<Vec<Compiled>, String> {
-    let knobs = zoom_unit(tables, layer);
-    Program::compile(&knobs, &ZoomSchema, registry).map_err(|e| blame(layer, &e, None))?;
+    let blame = |e: ExprError| blame(layer, shared, &e);
+    let knobs = zoom_unit(tables, shared, layer);
+    Program::compile(&knobs, &ZoomSchema, registry).map_err(blame)?;
 
-    let unit = layer_unit(tables, layer);
+    let unit = layer_unit(tables, shared, layer);
     let mut datasets = layer.from.clone();
     datasets.dedup();
-    let many = datasets.len() > 1;
-    let mut compiled: Vec<Compiled> = Vec::with_capacity(datasets.len());
-    for dataset in datasets {
-        let schema = LogicalSchema::new(dataset)
-            .ok_or_else(|| format!("{dataset} is not an Overture dataset"))?;
-        let program = Program::compile(&unit, &schema, registry)
-            .map_err(|e| blame(layer, &e, many.then_some(dataset)))?;
-        if let Some(first) = compiled.first() {
-            same_types(layer, first, dataset, &program)?;
-        }
-        compiled.push(Compiled {
-            dataset,
-            schema,
-            program,
-        });
-    }
-    vocabulary(layer, &compiled)?;
+    let members = datasets
+        .into_iter()
+        .map(|d| {
+            LogicalSchema::new(d)
+                .map(|s| (d, s))
+                .ok_or_else(|| format!("{d} is not an Overture dataset"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let compiled = (0..members.len())
+        .map(|at| {
+            let (dataset, schema) = members[at];
+            let program = Program::compile(&unit, &UnionSchema::new(&members, at), registry)
+                .map_err(blame)?;
+            Ok(Compiled {
+                dataset,
+                schema,
+                program,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    vocabulary(&compiled).map_err(blame)?;
     Ok(compiled)
 }
 
-// Every attribute and the sort key must have one type across the datasets.
-fn same_types(
-    layer: &Layer,
-    first: &Compiled,
-    dataset: DatasetId,
-    program: &Program,
-) -> Result<(), String> {
-    let names = layer
-        .attributes
+// A literal compared with `class` or `subtype` that every dataset having that field rejects.
+fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
+    let same = |a: &LiteralSite, b: &LiteralSite| (&a.item, &a.span) == (&b.item, &b.span);
+    let rejected: Vec<_> = compiled
         .iter()
-        .map(|(name, _)| format!("attributes.{name}"))
-        .chain(layer.sort.iter().map(|_| "sort".to_owned()));
-    for name in names {
-        let (Some(a), Some(b)) = (first.program.output(&name), program.output(&name)) else {
-            continue;
-        };
-        let (ta, tb) = (first.program.output_type(a), program.output_type(b));
-        if ta != tb {
-            return Err(format!(
-                "{name} is {ta} on {} but {tb} on {dataset}",
-                first.dataset
-            ));
-        }
-    }
-    Ok(())
-}
-
-// A literal compared with `class` or `subtype` that every dataset's vocabulary rejects.
-fn vocabulary(layer: &Layer, compiled: &[Compiled]) -> Result<(), String> {
-    let rejected: Vec<_> = compiled.iter().map(rejections).collect();
-    let Some((first, rest)) = rejected.split_first() else {
-        return Ok(());
-    };
-    for (site, message) in first {
-        let everywhere = rest.iter().all(|r| {
-            r.iter()
-                .any(|(s, _)| (&s.item, &s.span) == (&site.item, &site.span))
+        .map(|c| rejected_literals(c.dataset, &c.schema, &c.program))
+        .collect();
+    for (site, message) in rejected.iter().flatten() {
+        let everywhere = compiled.iter().zip(&rejected).all(|(c, r)| {
+            r.iter().any(|(s, _)| same(s, site)) || !checked(c).iter().any(|s| same(s, site))
         });
         if everywhere {
-            let e = ExprError {
+            return Err(ExprError {
                 item: Some(site.item.clone()),
                 span: site.span.clone(),
                 message: message.clone(),
-            };
-            return Err(blame(layer, &e, None));
+            });
         }
     }
     Ok(())
 }
 
-fn rejections(c: &Compiled) -> Vec<(LiteralSite, String)> {
-    rejected_literals(c.dataset, &c.schema, &c.program)
+// The literals compared with the dataset's own `class` and `subtype`.
+fn checked(c: &Compiled) -> Vec<LiteralSite> {
+    ["class", "subtype"]
+        .into_iter()
+        .filter_map(|name| c.schema.slot(name))
+        .flat_map(|(slot, ..)| c.program.literals_for(slot))
+        .collect()
 }
 
 // The unit item of an error as the profile key it came from, and the source text under it.
-fn origin<'l>(layer: &'l Layer, item: &str) -> Option<(String, &'l str)> {
+fn origin<'l>(
+    layer: &'l Layer,
+    shared: &'l [(String, String)],
+    item: &str,
+) -> Option<(String, &'l str)> {
     if let Some(name) = item.strip_prefix("let ") {
-        let (_, source) = layer.lets.iter().find(|(n, _)| n == name)?;
-        return Some((format!("let.{name}"), source));
+        if let Some((_, source)) = layer.lets.iter().find(|(n, _)| n == name) {
+            return Some((format!("let.{name}"), source));
+        }
+        let (_, source) = shared.iter().find(|(n, _)| n == name)?;
+        return Some((format!("shared let.{name}"), source));
     }
     let key = item.strip_prefix("output ")?;
     let source = match key {
@@ -128,16 +119,13 @@ fn origin<'l>(layer: &'l Layer, item: &str) -> Option<(String, &'l str)> {
 }
 
 // "where: message (bytes a..b)" and the source line with carets under the span.
-fn blame(layer: &Layer, e: &ExprError, dataset: Option<DatasetId>) -> String {
+fn blame(layer: &Layer, shared: &[(String, String)], e: &ExprError) -> String {
     let item = e.item.as_deref().unwrap_or("");
-    let found = origin(layer, item);
+    let found = origin(layer, shared, item);
     let mut out = match &found {
         Some((key, _)) => key.clone(),
         None => item.to_owned(),
     };
-    if let Some(ds) = dataset {
-        out.push_str(&format!(" (on {ds})"));
-    }
     out.push_str(&format!(
         ": {} (bytes {}..{})",
         e.message, e.span.start, e.span.end

@@ -198,6 +198,7 @@ pub struct Program {
     pub(crate) lets: Vec<LetDef>,
     pub(crate) outputs: Vec<Out>,
     pub(crate) literals: Vec<Literal>,
+    pub(crate) shared: Vec<String>,
 }
 
 impl Program {
@@ -208,6 +209,11 @@ impl Program {
 
     pub fn output_type(&self, output: usize) -> Type {
         self.outputs[output].ty
+    }
+
+    // The shared lets the unit read, directly or through each other, in the unit's order.
+    pub fn shared_lets(&self) -> &[String] {
+        &self.shared
     }
 
     // The string literals compared directly with `slot` (`==`, `!=`, `in [..]`), then the keys of

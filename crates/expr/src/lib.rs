@@ -34,6 +34,11 @@ pub struct Level(pub u8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot(pub u32);
 
+impl Slot {
+    // A name the schema knows that has no value here: rows read null from slots they do not hold.
+    pub const NULL: Slot = Slot(u32::MAX);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value<'a> {
     Null,
@@ -73,6 +78,11 @@ pub fn caret(source: &str, span: &Range<usize>) -> Option<String> {
 
 pub trait Schema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)>;
+
+    // Why `name` has no slot, where the schema can say more than that the name is unknown.
+    fn missing(&self, _name: &str) -> Option<String> {
+        None
+    }
 }
 
 pub trait Row {

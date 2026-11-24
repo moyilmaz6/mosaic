@@ -21,6 +21,15 @@ pub struct Source {
     // Lookup tables by name, each keyed by string.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tables: BTreeMap<String, BTreeMap<String, Scalar>>,
+    // Named expressions any layer may read; each layer compiles only the ones it reads.
+    #[serde(
+        default,
+        rename = "let",
+        deserialize_with = "ordered",
+        serialize_with = "ordered_out",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub lets: Vec<(String, String)>,
     // Array order = layer order in every tile.
     #[serde(rename = "layer")]
     pub layers: Vec<LayerSource>,

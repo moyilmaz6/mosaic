@@ -39,13 +39,8 @@ pub fn check_class(ty: OvertureType, field: ClassField, value: &str) -> Result<(
     if known.is_empty() {
         return Err(format!("{name} has no {what}"));
     }
-    let nearest = known
-        .iter()
-        .map(|k| (distance(k, value), *k))
-        .min_by_key(|&(d, _)| d)
-        .filter(|&(d, _)| d <= (value.len() / 3).max(2));
-    Err(match nearest {
-        Some((_, k)) => format!("unknown {name} {what} '{value}'; did you mean '{k}'?"),
+    Err(match nearest(known.iter().copied(), value) {
+        Some(k) => format!("unknown {name} {what} '{value}'; did you mean '{k}'?"),
         None if known.len() <= 16 => {
             format!(
                 "unknown {name} {what} '{value}'; one of {}",
@@ -83,6 +78,18 @@ pub fn rejected_literals(
         }
     }
     out
+}
+
+// The candidate closest to `value` by edit distance, when it is close enough to be a typo.
+pub(crate) fn nearest<'k>(
+    candidates: impl Iterator<Item = &'k str>,
+    value: &str,
+) -> Option<&'k str> {
+    candidates
+        .map(|k| (distance(k, value), k))
+        .min_by_key(|&(d, _)| d)
+        .filter(|&(d, _)| d <= (value.len() / 3).max(2))
+        .map(|(_, k)| k)
 }
 
 fn distance(a: &str, b: &str) -> usize {

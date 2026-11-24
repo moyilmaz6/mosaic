@@ -1,6 +1,7 @@
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Level, Schema, Slot, Type};
 
+use crate::check::nearest;
 use crate::{TypeSpec, of};
 
 const ZOOM: Slot = Slot(0);
@@ -38,6 +39,60 @@ impl LogicalSchema {
 
     pub fn spec(&self) -> &'static TypeSpec {
         self.spec
+    }
+
+    // Every name `slot` may resolve, maps without their keys.
+    fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["zoom", "class", "subtype"]
+            .into_iter()
+            .filter(|n| self.slot(n).is_some())
+            .chain(self.fact)
+            .chain(self.spec.columns.iter().map(|c| c.path))
+    }
+}
+
+// A layer's datasets as one of them sees them: a name only the others have reads as null here,
+// and a name they type differently is an error.
+#[derive(Clone, Copy, Debug)]
+pub struct UnionSchema<'a> {
+    members: &'a [(DatasetId, LogicalSchema)],
+    at: usize,
+}
+
+impl<'a> UnionSchema<'a> {
+    pub fn new(members: &'a [(DatasetId, LogicalSchema)], at: usize) -> UnionSchema<'a> {
+        UnionSchema { members, at }
+    }
+
+    // The members that have `name`, with its type in each.
+    fn typed(&self, name: &str) -> impl Iterator<Item = (DatasetId, Type)> + '_ {
+        let name = name.to_owned();
+        self.members
+            .iter()
+            .filter_map(move |(d, s)| s.slot(&name).map(|(_, ty, _)| (*d, ty)))
+    }
+}
+
+impl Schema for UnionSchema<'_> {
+    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
+        let mut typed = self.typed(name);
+        let (_, ty) = typed.next()?;
+        if typed.any(|(_, t)| t != ty) {
+            return None;
+        }
+        let own = self.members[self.at].1.slot(name);
+        Some(own.unwrap_or((Slot::NULL, ty, Level(0))))
+    }
+
+    fn missing(&self, name: &str) -> Option<String> {
+        let mut typed = self.typed(name);
+        if let Some((a, ta)) = typed.next() {
+            let (b, tb) = typed.find(|(_, t)| *t != ta)?;
+            return Some(format!("`{name}` is {ta} in {a} but {tb} in {b}"));
+        }
+        let names = self.members.iter().flat_map(|(_, s)| s.names());
+        let near = nearest(names, name)?;
+        Some(format!("unknown name `{name}`; did you mean `{near}`?"))
     }
 }
 

@@ -57,28 +57,25 @@ const STYLE = {
   water: ["fill", "#6aaee8"], bathymetry: ["fill", "#2f6fb5"], buildings: ["fill", "#f0a35e"],
   building_parts: ["fill", "#c46a1c"],
   borders: ["line", "#d6249f"], boundaries: ["line", "#d6249f"], waterways: ["line", "#0b5fd6"],
-  transit: ["line", "#7a3cc2"], rail: ["line", "#7a3cc2"], roads: ["line", "#d62828"],
+  transit: ["line", "#7a3cc2"], rail: ["line", "#7a3cc2"], roads: ["line", "#d62828"], ferries: ["line", "#0b8fb3"],
   place_labels: ["point", "#111111"], places: ["point", "#111111"],
   civic_landmarks: ["point", "#0a8f3c"], pois: ["point", "#0a8f3c"],
   transit_stations: ["point", "#e6a700"], stations: ["point", "#e6a700"],
-  water_labels: ["point", "#0b5fd6"], marine_labels: ["point", "#0b5fd6"],
-  natural_labels: ["point", "#6b4f1d"], peaks: ["point", "#6b4f1d"], landuse_labels: ["point", "#2e7d32"],
+  water_labels: ["point", "#0b5fd6"], natural_labels: ["point", "#6b4f1d"], landuse_labels: ["point", "#2e7d32"],
 };
-const WIDTH = { borders: 1.5, boundaries: 1.5, waterways: 1.2, transit: 1.2, rail: 1.2, roads: 1.6 };
-// Labels with a `rank` show from rank / 10, as a style using the default profile would. Integer columns
-// decode as BigInt, which only `to-number` turns into a number expressions can compare.
-const RANK = ["to-number", ["get", "rank"], 0];
-const REVEAL = ["<=", RANK, ["*", ["zoom"], 10]];
+const WIDTH = { borders: 1.5, boundaries: 1.5, waterways: 1.2, transit: 1.2, rail: 1.2, roads: 1.6, ferries: 1.2 };
+// Labels with a `rank` show from rank / 10, as a style using the default profile would.
+const REVEAL = ["<=", ["get", "rank"], ["*", ["zoom"], 10]];
 const darker = (hex) => "#" + hex.slice(1).match(/../g).map(c => Math.round(parseInt(c, 16) * 0.55).toString(16).padStart(2, "0")).join("");
 
 const a = ARCHIVES[arch];
 const url = new URL(a.file, location.href).href;
 const meta = await new pmtiles.PMTiles(url).getMetadata();
-const LAYERS = (meta.vector_layers || []).filter((l) => l.id in STYLE).map((l) => [l.id, ...STYLE[l.id], l.minzoom, l.maxzoom]);
+const LAYERS = (meta.vector_layers || []).filter((l) => l.id in STYLE).map((l) => [l.id, ...STYLE[l.id], l.minzoom, l.maxzoom, "rank" in (l.fields || {})]);
 
 const layers = [{ id: "bg", type: "background", paint: { "background-color": "#ffffff" } }];
 const ids = [];
-for (const [id, kind, color, lo, hi] of LAYERS) {
+for (const [id, kind, color, lo, hi, ranked] of LAYERS) {
   const range = { minzoom: lo, ...(hi < 15 ? { maxzoom: hi + 1 } : {}) };
   const base = { source: "k", "source-layer": id, ...range };
   if (kind === "fill") {
@@ -89,10 +86,11 @@ for (const [id, kind, color, lo, hi] of LAYERS) {
     layers.push({ ...base, id, type: "line", layout: { "line-cap": "butt", "line-join": "round" },
       paint: { "line-color": color, "line-width": ["interpolate", ["linear"], ["zoom"], 0, w * 0.5, 8, w, 14, w * 2, 18, w * 6] } });
   } else {
-    layers.push({ ...base, id, type: "circle", filter: REVEAL, paint: { "circle-color": color, "circle-radius": 3, "circle-stroke-color": "#fff", "circle-stroke-width": 1 } });
-    layers.push({ ...base, id: id + ":label", type: "symbol", filter: REVEAL,
+    const rank = ranked ? { filter: REVEAL } : {};
+    layers.push({ ...base, id, type: "circle", ...rank, paint: { "circle-color": color, "circle-radius": 3, "circle-stroke-color": "#fff", "circle-stroke-width": 1 } });
+    layers.push({ ...base, id: id + ":label", type: "symbol", ...rank,
       layout: { "text-field": ["coalesce", ["get", "name"], ""], "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"], "text-size": 11, "text-offset": [0, 0.8], "text-anchor": "top", "text-optional": true,
-        "symbol-sort-key": RANK },
+        ...(ranked ? { "symbol-sort-key": ["get", "rank"] } : {}) },
       paint: { "text-color": darker(color), "text-halo-color": "#fff", "text-halo-width": 1.2 } });
   }
   ids.push(id);

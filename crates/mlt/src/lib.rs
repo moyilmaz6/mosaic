@@ -52,7 +52,8 @@ pub struct AttrView<'a> {
     pub name: &'a str,
     pub ty: OutType,
     pub present: &'a [u64],
-    // Bool: 0 or 1; I64: the bits of the i64; F64: the bits of the f64; Str: a code into `dict`.
+    // Bool: 0 or 1; I64: the bits of the i64, written as INT_32 when the unit's values all fit;
+    // F64: the bits of the f64; Str: a code into `dict`.
     pub values: &'a [u64],
     // Str: code -> range of `bytes`; one entry per distinct string.
     pub dict: &'a [Range<u32>],

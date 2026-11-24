@@ -84,6 +84,7 @@ impl<'a, 'e> Rebuild<'a, 'e> {
             lets: Vec::new(),
             outputs: Vec::new(),
             literals: old.literals.clone(),
+            shared: old.shared.clone(),
         };
         Self {
             old,

@@ -1,9 +1,9 @@
 use std::cell::Cell;
 
-use kiln_core::GeomKind;
+use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_settings::AttrKind;
-use kiln_store::{Column, Value as Stored};
+use kiln_store::{Column, DatasetView, Value as Stored};
 
 pub(crate) const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
@@ -15,64 +15,166 @@ const PATHS: u32 = 4;
 pub(crate) const CLASS_LEVEL: Level = Level(1);
 pub(crate) const ROW_LEVEL: Level = Level(2);
 
-// The names a layer's expressions read, and which of them they do read.
+// The names a layer's expressions read: the union of its datasets' facts and stored paths, and
+// which of them the expressions do read.
 pub(crate) struct LayerSchema {
     kind: GeomKind,
-    fact: Option<&'static str>,
-    paths: Vec<(String, Type)>,
+    datasets: Vec<DatasetId>,
+    // The fact names, then the paths.
+    names: Vec<Name>,
+    facts: usize,
     used: Vec<Cell<bool>>,
-    reads_fact: Cell<bool>,
+}
+
+struct Name {
+    name: String,
+    // Per dataset, its type there; None where the dataset lacks it.
+    held: Vec<Option<Type>>,
+}
+
+impl Name {
+    // None when the datasets type it differently.
+    fn ty(&self) -> Option<Type> {
+        let mut types = self.held.iter().flatten();
+        let ty = *types.next()?;
+        types.all(|&t| t == ty).then_some(ty)
+    }
 }
 
 impl LayerSchema {
-    pub fn new(
-        kind: GeomKind,
-        fact: Option<&'static str>,
-        paths: Vec<(String, Type)>,
-    ) -> LayerSchema {
+    pub fn new(kind: GeomKind, datasets: &[(DatasetId, DatasetView<'_>)]) -> LayerSchema {
+        let n = datasets.len();
+        let mut names: Vec<Name> = Vec::new();
+        let hold = |names: &mut Vec<Name>, start: usize, name: &str, d: usize, ty: Type| {
+            let i = match names[start..].iter().position(|x| x.name == name) {
+                Some(i) => start + i,
+                None => {
+                    names.push(Name {
+                        name: name.to_owned(),
+                        held: vec![None; n],
+                    });
+                    names.len() - 1
+                }
+            };
+            names[i].held[d] = Some(ty);
+        };
+        for (d, (id, _)) in datasets.iter().enumerate() {
+            if let Some(fact) = id.fact() {
+                hold(&mut names, 0, fact, d, Type::Float);
+            }
+        }
+        let facts = names.len();
+        for (d, (_, view)) in datasets.iter().enumerate() {
+            let m = view.manifest;
+            for a in &m.attributes {
+                let absent = m.absent.iter().any(|x| {
+                    a.path == *x
+                        || a.path
+                            .strip_prefix(x.as_str())
+                            .is_some_and(|r| r.starts_with('.'))
+                });
+                if !absent {
+                    hold(&mut names, facts, &a.path, d, expr_type(a.kind));
+                }
+            }
+        }
         LayerSchema {
             kind,
-            fact,
-            used: paths.iter().map(|_| Cell::new(false)).collect(),
-            paths,
-            reads_fact: Cell::new(false),
+            datasets: datasets.iter().map(|(id, _)| *id).collect(),
+            used: names.iter().map(|_| Cell::new(false)).collect(),
+            names,
+            facts,
+        }
+    }
+
+    // The schema as dataset `d` sees it: a name only other datasets hold reads as null.
+    pub fn seen_from(&self, d: usize) -> DatasetSchema<'_> {
+        DatasetSchema {
+            layer: self,
+            at: Some(d),
         }
     }
 
     // The store paths the compiled expressions read, by path index.
     pub fn used(&self) -> impl Iterator<Item = Option<&str>> {
-        self.paths
+        self.names[self.facts..]
             .iter()
-            .zip(&self.used)
-            .map(|((p, _), u)| u.get().then_some(p.as_str()))
+            .zip(&self.used[self.facts..])
+            .map(|(n, u)| u.get().then_some(n.name.as_str()))
     }
 
     pub fn reads_fact(&self) -> bool {
-        self.reads_fact.get()
+        self.used[..self.facts].iter().any(Cell::get)
     }
-}
 
-impl Schema for LayerSchema {
-    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
+    // The names read that dataset `d` lacks, by index.
+    pub fn lacks(&self, d: usize) -> Vec<usize> {
+        (0..self.names.len())
+            .filter(|&i| self.used[i].get() && self.names[i].held[d].is_none())
+            .collect()
+    }
+
+    fn resolve(&self, name: &str, at: Option<usize>) -> Option<(Slot, Type, Level)> {
         Some(match name {
             "zoom" => (ZOOM, Type::Int, Level(0)),
             "class" => (CLASS, Type::Str, CLASS_LEVEL),
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
-            _ if Some(name) == self.fact => {
-                self.reads_fact.set(true);
-                (FACT, Type::Float, ROW_LEVEL)
-            }
             _ => {
-                let i = self.paths.iter().position(|(p, _)| p == name)?;
+                let i = self.names.iter().position(|n| n.name == name)?;
+                let ty = self.names[i].ty()?;
+                if at.is_some_and(|d| self.names[i].held[d].is_none()) {
+                    return Some((Slot::NULL, ty, Level(0)));
+                }
                 self.used[i].set(true);
+                if i < self.facts {
+                    return Some((FACT, ty, ROW_LEVEL));
+                }
                 // A line's paths are its range tuples' fields, a level below the stroke row.
                 let level = match self.kind {
                     GeomKind::Line => Level(3),
                     _ => ROW_LEVEL,
                 };
-                (Slot(PATHS + i as u32), self.paths[i].1, level)
+                (Slot(PATHS + (i - self.facts) as u32), ty, level)
             }
         })
+    }
+
+    fn conflict(&self, name: &str) -> Option<String> {
+        let n = self.names.iter().find(|n| n.name == name)?;
+        let mut held = self
+            .datasets
+            .iter()
+            .zip(&n.held)
+            .filter_map(|(d, t)| Some((d, (*t)?)));
+        let (a, ta) = held.next()?;
+        let (b, tb) = held.find(|(_, t)| *t != ta)?;
+        Some(format!("`{name}` is {ta} in {a} but {tb} in {b}"))
+    }
+}
+
+impl Schema for LayerSchema {
+    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
+        self.resolve(name, None)
+    }
+
+    fn missing(&self, name: &str) -> Option<String> {
+        self.conflict(name)
+    }
+}
+
+// A layer's schema as one of its datasets sees it.
+pub(crate) struct DatasetSchema<'a> {
+    layer: &'a LayerSchema,
+    at: Option<usize>,
+}
+
+impl Schema for DatasetSchema<'_> {
+    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
+        self.layer.resolve(name, self.at)
+    }
+
+    fn missing(&self, name: &str) -> Option<String> {
+        self.layer.conflict(name)
     }
 }
 
