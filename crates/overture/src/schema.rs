@@ -1,12 +1,15 @@
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Level, Schema, Slot, Type};
 
-use crate::check::nearest;
+use crate::check::{check_value, nearest, vocabulary};
 use crate::{TypeSpec, of};
 
 const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
+// The key's roles, subtype then class, by name and slot.
+const ROLES: [&str; 2] = ["subtype", "class"];
+const ROLE_SLOTS: [Slot; 2] = [SUBTYPE, CLASS];
 // The dataset's stored per-feature number (`DatasetId::fact`).
 const FACT: Slot = Slot(3);
 const COLUMNS: u32 = 4;
@@ -22,10 +25,12 @@ pub struct LogicalSchema {
     // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
     fact: Option<&'static str>,
+    // The columns read as the subtype and the class; each reads by its role's name and by its own.
+    key: [&'static str; 2],
 }
 
 impl LogicalSchema {
-    // None when Overture has no such geometry for the type.
+    // None when Overture has no such geometry for the type. The key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
         spec.geometry
@@ -34,11 +39,83 @@ impl LogicalSchema {
                 spec,
                 kind: dataset.geom(),
                 fact: dataset.fact(),
+                key: spec.key,
             })
+    }
+
+    // As `new`, with a role that `key` names read from that column: a string column of the type, set per feature.
+    pub fn keyed(dataset: DatasetId, key: [Option<&str>; 2]) -> Result<LogicalSchema, String> {
+        let mut schema = LogicalSchema::new(dataset)
+            .ok_or_else(|| format!("{dataset} is not an Overture dataset"))?;
+        let spec = schema.spec;
+        let keyable = || {
+            let columns = spec.columns.iter();
+            let strings = columns.filter(|c| c.ty == Type::Str && !c.per_range);
+            ROLES
+                .into_iter()
+                .filter(|&r| vocabulary(spec, r).is_some())
+                .chain(strings.map(|c| c.path))
+        };
+        for ((role, path), own) in ROLES.into_iter().zip(key).zip(&mut schema.key) {
+            let Some(path) = path else {
+                continue;
+            };
+            *own = keyable().find(|&k| k == path).ok_or_else(|| {
+                let near = nearest(keyable(), path)
+                    .map(|k| format!("; did you mean {k:?}?"))
+                    .unwrap_or_default();
+                format!(
+                    "key.{role} = {path:?}: {} has no string column of that name{near}",
+                    spec.name
+                )
+            })?;
+        }
+        Ok(schema)
     }
 
     pub fn spec(&self) -> &'static TypeSpec {
         self.spec
+    }
+
+    // The columns read as the subtype and the class.
+    pub fn key(&self) -> [&'static str; 2] {
+        self.key
+    }
+
+    // Checks a literal compared with `name`, a key role or a column, against that column's vocabulary.
+    pub fn check(&self, name: &str, value: &str) -> Result<(), String> {
+        let path = self.role(name).map_or(name, |r| self.key[r]);
+        check_value(self.spec, path, value).map_err(|e| {
+            let other = self.key.into_iter().find(|&k| {
+                k != path
+                    && vocabulary(self.spec, k).is_some_and(|(known, _)| known.contains(&value))
+            });
+            match other {
+                Some(k) => format!("{e}; '{value}' is a {k}"),
+                None => e,
+            }
+        })
+    }
+
+    // Each slot whose literals are checked, with the column whose vocabulary applies.
+    pub fn vocabularies(&self) -> Vec<(Slot, &'static str)> {
+        let columns = self.spec.columns.iter().filter(|c| !c.values.is_empty());
+        let mut out: Vec<(Slot, &'static str)> = Vec::new();
+        for name in ROLES.into_iter().chain(columns.map(|c| c.path)) {
+            if let Some((slot, ..)) = self.slot(name)
+                && !out.iter().any(|(s, _)| *s == slot)
+            {
+                let path = self.role(name).map_or(name, |r| self.key[r]);
+                out.push((slot, path));
+            }
+        }
+        out
+    }
+
+    // The role `name` reads: its own name or its key column's.
+    fn role(&self, name: &str) -> Option<usize> {
+        let by_role = ROLES.iter().position(|&r| r == name);
+        by_role.or_else(|| self.key.iter().position(|&k| k == name))
     }
 
     // Every name `slot` may resolve, maps without their keys.
@@ -100,10 +177,9 @@ impl Schema for LogicalSchema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
         match name {
             "zoom" => Some((ZOOM, Type::Int, Level(0))),
-            "class" => (!self.spec.classes.is_empty()).then_some((CLASS, Type::Str, CLASS_LEVEL)),
-            "subtype" => {
-                (!self.spec.subtypes.is_empty()).then_some((SUBTYPE, Type::Str, CLASS_LEVEL))
-            }
+            _ if let Some(r) = self.role(name) => vocabulary(self.spec, self.key[r])
+                .is_some()
+                .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),
             _ if Some(name) == self.fact => Some((FACT, Type::Float, ROW_LEVEL)),
             _ => {
                 let i = self.spec.columns.iter().position(|c| c.path == name)?;

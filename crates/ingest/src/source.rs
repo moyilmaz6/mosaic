@@ -81,14 +81,14 @@ pub(crate) fn list_files(
         .collect()
 }
 
-// A source file with its footer read once; strings and binaries read as views of the pages, `subtype`, `class` and the class column as dictionaries.
+// A source file with its footer read once; strings and binaries read as views of the pages, the key columns as dictionaries.
 pub(crate) struct OpenFile {
     pub file: SourceFile,
     meta: ArrowReaderMetadata,
 }
 
 impl OpenFile {
-    pub fn open(file: SourceFile, class_from: Option<&AttrPath>) -> Result<OpenFile> {
+    pub fn open(file: SourceFile, key: &[AttrPath]) -> Result<OpenFile> {
         let handle = Handle::open(&file)?;
         let plain = ArrowReaderMetadata::load(
             &handle,
@@ -98,10 +98,13 @@ impl OpenFile {
             .schema()
             .fields()
             .iter()
-            .map(|f| match (f.name().as_str(), class_from) {
-                ("subtype" | "class", _) => dictionary(f, &[]),
-                (name, Some(p)) if name == p.root => dictionary(f, &p.tail),
-                _ => viewed(f),
+            .map(|f| {
+                let tails: Vec<&[String]> = key
+                    .iter()
+                    .filter(|p| p.root == *f.name())
+                    .map(|p| p.tail.as_slice())
+                    .collect();
+                dictionary(f, &tails)
             })
             .collect();
         let schema = Schema::new_with_metadata(fields, plain.schema().metadata().clone());
@@ -185,21 +188,23 @@ fn viewed(f: &Field) -> Field {
     f.clone().with_data_type(dt)
 }
 
-// The field viewed, with the Utf8 leaf at `path` read as a dictionary.
-fn dictionary(f: &Field, path: &[String]) -> Field {
-    let dt = match (path.split_first(), f.data_type()) {
-        (None, DataType::Utf8) => {
+// The field viewed, with the Utf8 leaves at `paths` below it read as dictionaries.
+fn dictionary(f: &Field, paths: &[&[String]]) -> Field {
+    let dt = match f.data_type() {
+        DataType::Utf8 if paths.iter().any(|p| p.is_empty()) => {
             DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8))
         }
-        (Some((name, rest)), DataType::Struct(fields)) => DataType::Struct(
+        DataType::Struct(fields) if !paths.is_empty() => DataType::Struct(
             fields
                 .iter()
                 .map(|c| {
-                    if c.name() == name {
-                        dictionary(c, rest)
-                    } else {
-                        viewed(c)
-                    }
+                    let below: Vec<&[String]> = paths
+                        .iter()
+                        .filter_map(|p| p.split_first())
+                        .filter(|(name, _)| *name == c.name())
+                        .map(|(_, rest)| rest)
+                        .collect();
+                    dictionary(c, &below)
                 })
                 .collect(),
         ),

@@ -1,78 +1,55 @@
-use kiln_core::{DatasetId, OvertureType};
-use kiln_expr::{LiteralSite, Program, Schema};
+use kiln_expr::{LiteralSite, Program};
 
-use crate::of;
+use crate::{LogicalSchema, TypeSpec};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClassField {
-    Subtype,
-    Class,
-}
-
-impl ClassField {
-    fn name(self) -> &'static str {
-        match self {
-            ClassField::Subtype => "subtype",
-            ClassField::Class => "class",
+// The known values of a string column and whether others may occur; None when the type has no such column.
+pub(crate) fn vocabulary(spec: &TypeSpec, path: &str) -> Option<(Vec<&'static str>, bool)> {
+    match path {
+        "subtype" => (!spec.subtypes.is_empty()).then(|| (spec.subtypes.to_vec(), false)),
+        "class" => (!spec.classes.is_empty()).then(|| {
+            let known = spec.classes.iter().flat_map(|set| set.classes).copied();
+            let open = spec.classes.iter().any(|set| set.classes.is_empty());
+            (known.collect(), open)
+        }),
+        _ => {
+            let column = spec.columns.iter().find(|c| c.path == path)?;
+            Some((column.values.to_vec(), column.values.is_empty()))
         }
     }
 }
 
-// Checks `value` against the type's vocabulary; a class vocabulary of any subtype is accepted.
-pub fn check_class(ty: OvertureType, field: ClassField, value: &str) -> Result<(), String> {
-    let spec = of(ty);
-    let (what, name) = (field.name(), ty.name());
-    let mut open = false;
-    let mut known: Vec<&str> = Vec::new();
-    match field {
-        ClassField::Subtype => known.extend(spec.subtypes),
-        ClassField::Class => {
-            for set in spec.classes {
-                open |= set.classes.is_empty();
-                known.extend(set.classes);
-            }
-        }
-    }
+// Checks `value` against the vocabulary of column `path`; a class vocabulary of any subtype is accepted.
+pub(crate) fn check_value(spec: &TypeSpec, path: &str, value: &str) -> Result<(), String> {
+    let name = spec.name;
+    let Some((known, open)) = vocabulary(spec, path) else {
+        return Err(format!("{name} has no {path}"));
+    };
     if open || known.contains(&value) {
         return Ok(());
     }
-    if known.is_empty() {
-        return Err(format!("{name} has no {what}"));
-    }
     Err(match nearest(known.iter().copied(), value) {
-        Some(k) => format!("unknown {name} {what} '{value}'; did you mean '{k}'?"),
+        Some(k) => format!("unknown {name} {path} '{value}'; did you mean '{k}'?"),
         None if known.len() <= 16 => {
             format!(
-                "unknown {name} {what} '{value}'; one of {}",
+                "unknown {name} {path} '{value}'; one of {}",
                 known.join(", ")
             )
         }
-        None => format!("unknown {name} {what} '{value}'"),
+        None => format!("unknown {name} {path} '{value}'"),
     })
 }
 
-const FIELDS: [(ClassField, &str); 2] = [
-    (ClassField::Class, "class"),
-    (ClassField::Subtype, "subtype"),
-];
-
-// The literals compared with `class` or `subtype` that the dataset's vocabulary rejects, with the reason.
-pub fn rejected_literals(
-    dataset: DatasetId,
-    schema: &dyn Schema,
-    program: &Program,
-) -> Vec<(LiteralSite, String)> {
+// The literals compared with a name that has a vocabulary (the key's roles and columns, and
+// columns with known values) that the vocabulary rejects, with the reason.
+pub fn rejected_literals(schema: &LogicalSchema, program: &Program) -> Vec<(LiteralSite, String)> {
     let mut out = Vec::new();
-    for (field, name) in FIELDS {
-        let Some((slot, ..)) = schema.slot(name) else {
-            continue;
-        };
+    for (slot, path) in schema.vocabularies() {
         for site in program.literals_for(slot) {
             // Table keys have no source to point at.
             if site.span.is_empty() {
                 continue;
             }
-            if let Err(message) = check_class(dataset.ty, field, &site.value) {
+            if let Err(message) = schema.check(path, &site.value) {
                 out.push((site, message));
             }
         }

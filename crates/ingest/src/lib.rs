@@ -28,7 +28,7 @@ use kiln_core::{
     BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GeomKind, OvertureType, Resources,
     WorldXY, thread_cpu_s, unproject, usage,
 };
-use kiln_settings::{IngestSettings, SettingsError};
+use kiln_settings::{IngestSettings, KeyColumns, SettingsError};
 use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
 };
@@ -100,13 +100,14 @@ pub type Result<T, E = IngestError> = std::result::Result<T, E>;
 // A written shard's counts, entry (None when it holds nothing) and check.
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
-// The ingest settings at `path` (None = the embedded default), every dataset's `where` compiled
-// against the Overture vocabulary.
+// The ingest settings at `path` (None = the embedded default), every dataset's key and `where`
+// checked against the Overture vocabulary.
 pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
     IngestSettings::load_with(path, |settings| {
         for (&id, ds) in &settings.datasets {
+            let schema = filter::keyed(id, ds)?;
             if let Some(source) = &ds.filter {
-                ClassFilter::compile(id, source)
+                ClassFilter::compile(schema, source)
                     .map_err(|e| format!("dataset.\"{id}\".where: {e}"))?;
             }
         }
@@ -176,9 +177,11 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                         .range_attributes
                         .iter()
                         .filter(|_| id.kind == GeomKind::Line);
+                    let [subtype, class] = plan.keys[&id.ty].map(|p| Some(p.to_owned()));
                     let d = DatasetManifest {
                         features: 0,
                         attributes: s.attributes.iter().chain(ranged).cloned().collect(),
+                        key: KeyColumns { subtype, class },
                         absent: absent.clone(),
                         base_root: 0,
                         keep_root: 0,

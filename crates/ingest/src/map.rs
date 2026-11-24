@@ -20,6 +20,7 @@ use kiln_settings::{AttrKind, Limits};
 use kiln_store::PartRole;
 use rayon::prelude::*;
 
+use crate::attrs::AttrPath;
 use crate::chunk::{
     AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
     WideDesc,
@@ -646,23 +647,22 @@ impl Mapper<'_> {
         let mut classes: [Option<Classes>; 3] = Default::default();
         let natives = file.mains.iter().filter(|ds| ds.id.role == Role::Native);
         for ds in natives.chain(file.line.as_ref().map(|l| &l.ds)) {
-            let class = match &ds.class_from {
-                Some(p) => batch
+            let [subtype, class] = ds.key.each_ref().map(|p| {
+                batch
                     .column_by_name(&p.root)
                     .and_then(|c| attrs::descend(c, &p.tail))
-                    .map(|(leaf, _)| leaf),
-                None => batch.column_by_name("class"),
-            };
+                    .map(|(leaf, _)| leaf)
+            });
             let kind = ds.id.kind as usize;
             classes[kind] = Some(
                 Classes::new(
-                    batch.column_by_name("subtype"),
+                    subtype,
                     class,
                     ds.filter.as_ref(),
                     &mut self.s.classes[kind],
                     &mut self.s.kept[kind],
                 )
-                .ok_or_else(|| bad("subtype or class"))?,
+                .ok_or_else(|| bad(&ds.key.each_ref().map(AttrPath::dotted).join(" or ")))?,
             );
         }
         let too_many = || IngestError::Source("more than 65535 classes in a row group".into());

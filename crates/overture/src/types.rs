@@ -2,6 +2,7 @@ use kiln_core::GeomKind::{self, Line, Point, Polygon};
 use kiln_expr::Type::{self, Bool, Float, Int, Str, StrList, StrMap};
 
 use crate::enums::*;
+use crate::taxonomy::{BASIC_CATEGORIES, TAXONOMY_PRIMARY};
 use crate::{ClassSet, Column, TypeSpec};
 
 const fn col(path: &'static str, ty: Type) -> Column {
@@ -9,6 +10,7 @@ const fn col(path: &'static str, ty: Type) -> Column {
         path,
         ty,
         per_range: false,
+        values: &[],
     }
 }
 
@@ -17,6 +19,16 @@ const fn range(path: &'static str, ty: Type) -> Column {
         path,
         ty,
         per_range: true,
+        values: &[],
+    }
+}
+
+const fn one_of(path: &'static str, values: &'static [&'static str]) -> Column {
+    Column {
+        path,
+        ty: Str,
+        per_range: false,
+        values,
     }
 }
 
@@ -48,12 +60,10 @@ const fn spec(
         geometry,
         subtypes,
         classes,
+        key: ["subtype", "class"],
         columns,
     }
 }
-
-// A class set without classes is an open vocabulary.
-const OPEN: &[ClassSet] = &[any(&[])];
 
 const BUILDING_COLUMNS: &[Column] = &[
     col("names.primary", Str),
@@ -215,8 +225,8 @@ const DIVISION_BOUNDARY_COLUMNS: &[Column] = &[
 const PLACE_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
-    col("basic_category", Str),
-    col("taxonomy.primary", Str),
+    one_of("basic_category", BASIC_CATEGORIES),
+    one_of("taxonomy.primary", TAXONOMY_PRIMARY),
     col("taxonomy.hierarchy", StrList),
     col("taxonomy.alternates", StrList),
     col("confidence", Float),
@@ -333,7 +343,10 @@ pub(crate) static TYPES: [TypeSpec; 15] = [
         &[any(LAND_USE_CLASSES)],
         LAND_COLUMNS,
     ),
-    spec("places", "place", &[Point], &[], OPEN, PLACE_COLUMNS),
+    TypeSpec {
+        key: ["basic_category", "taxonomy.primary"],
+        ..spec("places", "place", &[Point], &[], &[], PLACE_COLUMNS)
+    },
     spec(
         "transportation",
         "connector",

@@ -42,17 +42,15 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
             ));
         }
     }
-    // A type's files are read once for all its datasets, with one column read as the class.
-    let mut class_from = BTreeMap::new();
+    // A type's files are read once for all its datasets, with one pair of columns read as the key.
+    let mut keys = BTreeMap::new();
     for (id, ds) in &settings.datasets {
-        let Some(path) = ds.class_from.as_deref() else {
-            continue;
-        };
-        if let Some((other, first)) = class_from.insert(id.ty, (id, path))
-            && first != path
+        if let Some((other, first)) = keys.insert(id.ty, (id, &ds.key))
+            && *first != ds.key
         {
             return Err(format!(
-                "dataset.\"{id}\".class_from = {path:?} differs from dataset.\"{other}\".class_from = {first:?}"
+                "dataset.\"{id}\".key = {} differs from dataset.\"{other}\".key = {first}; datasets of one type share their key",
+                ds.key
             ));
         }
     }

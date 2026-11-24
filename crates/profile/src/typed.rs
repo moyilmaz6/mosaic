@@ -1,5 +1,5 @@
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, LiteralSite, Program, Registry, Schema};
+use kiln_expr::{ExprError, LiteralSite, Program, Registry};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Layer, Table, layer_unit, zoom_unit};
@@ -14,7 +14,7 @@ pub(crate) struct Compiled {
 }
 
 // Types every expression of the layer: the zoom-only numbers, then the unit once per dataset in
-// `from`, whose class and subtype literals must be in the Overture vocabulary.
+// `from`, whose literals compared with the key or another closed column must be in the Overture vocabulary.
 pub(crate) fn compile(
     tables: &[Table],
     shared: &[(String, String)],
@@ -52,12 +52,12 @@ pub(crate) fn compile(
     Ok(compiled)
 }
 
-// A literal compared with `class` or `subtype` that every dataset having that field rejects.
+// A literal compared with a name that has a vocabulary that every dataset having that name rejects.
 fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
     let same = |a: &LiteralSite, b: &LiteralSite| (&a.item, &a.span) == (&b.item, &b.span);
     let rejected: Vec<_> = compiled
         .iter()
-        .map(|c| rejected_literals(c.dataset, &c.schema, &c.program))
+        .map(|c| rejected_literals(&c.schema, &c.program))
         .collect();
     for (site, message) in rejected.iter().flatten() {
         let everywhere = compiled.iter().zip(&rejected).all(|(c, r)| {
@@ -74,12 +74,12 @@ fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
     Ok(())
 }
 
-// The literals compared with the dataset's own `class` and `subtype`.
+// The literals compared with the dataset's own names that have a vocabulary.
 fn checked(c: &Compiled) -> Vec<LiteralSite> {
-    ["class", "subtype"]
+    c.schema
+        .vocabularies()
         .into_iter()
-        .filter_map(|name| c.schema.slot(name))
-        .flat_map(|(slot, ..)| c.program.literals_for(slot))
+        .flat_map(|(slot, _)| c.program.literals_for(slot))
         .collect()
 }
 

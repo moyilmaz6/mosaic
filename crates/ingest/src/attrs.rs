@@ -27,6 +27,14 @@ impl AttrPath {
             kind,
         }
     }
+
+    pub fn dotted(&self) -> String {
+        std::iter::once(&self.root)
+            .chain(&self.tail)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(".")
+    }
 }
 
 // Appends the values of `rows` (rows[0] is chunk feature `first`); a missing path or a leaf of another type gives nulls.

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
@@ -69,10 +70,9 @@ pub struct DatasetSettings {
     // Line datasets only: values along the segment, tuple fields.
     #[serde(default)]
     pub range_attributes: Vec<AttributeSpec>,
-    // A string column read as the class in place of `class`, e.g. "taxonomy.primary".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub class_from: Option<String>,
-    // A kiln expression over `class` and `subtype`; only rows where it is true are ingested.
+    #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
+    pub key: KeyColumns,
+    // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
     // Polygon datasets only: also store one label point per feature, as dataset `<type>.polygon.label`.
@@ -91,6 +91,42 @@ impl DatasetSettings {
             .chain(&self.range_attributes)
             .map(|spec| (spec.path.clone(), spec.kind))
             .collect()
+    }
+}
+
+// The two columns a dataset's rows are keyed by, as dotted paths; an unset role reads the type's own column for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeyColumns {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+}
+
+impl KeyColumns {
+    pub fn is_unset(&self) -> bool {
+        self.subtype.is_none() && self.class.is_none()
+    }
+
+    // Subtype, then class.
+    pub fn roles(&self) -> [Option<&str>; 2] {
+        [self.subtype.as_deref(), self.class.as_deref()]
+    }
+}
+
+// As written in the settings: `{ subtype = "...", class = "..." }`, unset roles left out.
+impl fmt::Display for KeyColumns {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let set = ["subtype", "class"].into_iter().zip(self.roles());
+        let set: Vec<String> = set
+            .filter_map(|(role, path)| Some(format!("{role} = {:?}", path?)))
+            .collect();
+        if set.is_empty() {
+            f.write_str("{}")
+        } else {
+            write!(f, "{{ {} }}", set.join(", "))
+        }
     }
 }
 

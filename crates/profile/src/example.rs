@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use kiln_expr::{Frame, Row, Schema, Slot, Type, Value};
-use kiln_overture::{ClassField, check_class};
 
 use crate::gate::Check;
 use crate::profile::Layer;
@@ -130,6 +129,7 @@ fn mock<'c>(
     Err(first_error.unwrap_or_else(|| "the layer has no dataset".to_owned()))
 }
 
+#[derive(PartialEq)]
 enum Held {
     Bool(bool),
     Int(i64),
@@ -159,21 +159,24 @@ impl MockRow {
             }
             row.fill(c, key, value)?;
         }
-        for (field, name) in [
-            (ClassField::Class, "class"),
-            (ClassField::Subtype, "subtype"),
-        ] {
-            if let Some(toml::Value::String(value)) = example.feature.get(name) {
-                check_class(c.dataset.ty, field, value)
-                    .map_err(|e| format!("feature {name}: {e}"))?;
-            }
-        }
         Ok(row)
     }
 
     fn fill(&mut self, c: &Compiled, path: &str, value: &toml::Value) -> Result<(), String> {
         if let Some((slot, ty, _)) = c.schema.slot(path) {
             let held = hold(ty, value).map_err(|e| format!("feature {path}: {e}"))?;
+            if let Held::Str(text) = &held
+                && c.schema.vocabularies().iter().any(|(s, _)| *s == slot)
+            {
+                c.schema
+                    .check(path, text)
+                    .map_err(|e| format!("feature {path}: {e}"))?;
+            }
+            if self.held.get(&slot).is_some_and(|h| *h != held) {
+                return Err(format!(
+                    "feature {path}: another name for the same key column has another value"
+                ));
+            }
             self.held.insert(slot, held);
             return Ok(());
         }

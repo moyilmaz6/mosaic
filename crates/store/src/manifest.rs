@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kiln_core::{Bbox, DatasetId};
-use kiln_settings::{AttributeSpec, Limits};
+use kiln_settings::{AttributeSpec, KeyColumns, Limits};
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
@@ -48,6 +48,9 @@ pub struct SourceFile {
 pub struct DatasetManifest {
     pub features: u64,
     pub attributes: Vec<AttributeSpec>,
+    // The columns read as the subtype and the class; unset in stores written before keys were recorded.
+    #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
+    pub key: KeyColumns,
     // Listed paths missing from the source.
     #[serde(default)]
     pub absent: Vec<String>,

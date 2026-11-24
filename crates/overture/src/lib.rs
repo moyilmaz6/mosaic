@@ -1,12 +1,13 @@
 mod check;
 mod enums;
 mod schema;
+mod taxonomy;
 mod types;
 
 use kiln_core::{GeomKind, OvertureType};
 use kiln_expr::Type;
 
-pub use check::{ClassField, check_class, rejected_literals};
+pub use check::rejected_literals;
 pub use schema::{LogicalSchema, UnionSchema};
 
 // The release whose vocabulary (types, subtypes, classes) this crate holds.
@@ -19,6 +20,8 @@ pub struct TypeSpec {
     pub geometry: &'static [GeomKind],
     pub subtypes: &'static [&'static str],
     pub classes: &'static [ClassSet],
+    // The columns read as the subtype and the class: `subtype` and `class`, except where the type has none.
+    pub key: [&'static str; 2],
     pub columns: &'static [Column],
 }
 
@@ -34,6 +37,8 @@ pub struct Column {
     pub path: &'static str,
     pub ty: Type,
     pub per_range: bool,
+    // The values a string column holds; empty is open.
+    pub values: &'static [&'static str],
 }
 
 pub fn types() -> &'static [TypeSpec] {

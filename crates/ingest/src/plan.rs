@@ -8,7 +8,7 @@ use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
 use crate::attrs::AttrPath;
-use crate::filter::ClassFilter;
+use crate::filter::{self, ClassFilter};
 use crate::source::{OpenFile, SourceFile, list_files};
 use crate::{IngestCtx, IngestError, Result, Source};
 
@@ -19,6 +19,8 @@ pub(crate) struct IngestPlan {
     pub shards: Vec<PlannedShard>,
     // Per dataset, the listed attribute paths no file has.
     pub absent: BTreeMap<DatasetId, Vec<String>>,
+    // Per type, the columns read as the subtype and the class.
+    pub keys: BTreeMap<OvertureType, [&'static str; 2]>,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -56,8 +58,8 @@ pub(crate) struct PlannedShard {
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
     pub attrs: Vec<AttrPath>,
-    // Read as a string dictionary in place of the `class` column.
-    pub class_from: Option<AttrPath>,
+    // The subtype and class columns, read as string dictionaries.
+    pub key: [AttrPath; 2],
     pub filter: Option<ClassFilter>,
 }
 
@@ -79,13 +81,14 @@ impl LineDataset {
     }
 }
 
-const REQUIRED: [&str; 4] = ["id", "geometry", "subtype", "class"];
+const REQUIRED: [&str; 2] = ["id", "geometry"];
 
 // Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     let types: BTreeSet<OvertureType> = ctx.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
     let mut absent = BTreeMap::new();
+    let mut keys = BTreeMap::new();
     for ty in types {
         let datasets: Vec<DatasetId> = ctx
             .settings
@@ -96,6 +99,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .collect();
         let mapped = |id: DatasetId| -> Result<MappedDataset> {
             let settings = &ctx.settings.datasets[&id];
+            let schema = filter::keyed(id, settings).map_err(IngestError::Source)?;
             Ok(MappedDataset {
                 id,
                 attrs: settings
@@ -103,14 +107,11 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .iter()
                     .map(|a| AttrPath::new(&a.path, a.kind))
                     .collect(),
-                class_from: settings
-                    .class_from
-                    .as_deref()
-                    .map(|p| AttrPath::new(p, AttrKind::String)),
+                key: schema.key().map(|p| AttrPath::new(p, AttrKind::String)),
                 filter: settings
                     .filter
                     .as_deref()
-                    .map(|s| ClassFilter::compile(id, s))
+                    .map(|s| ClassFilter::compile(schema, s))
                     .transpose()
                     .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
             })
@@ -165,18 +166,20 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                 (id, paths)
             })
             .collect();
-        let class_path = datasets
-            .iter()
-            .find_map(|id| ctx.settings.datasets[id].class_from.as_deref());
-        let class_from = class_path.map(|p| AttrPath::new(p, AttrKind::String));
+        // The datasets of a type share their key.
+        let key = filter::keyed(datasets[0], &ctx.settings.datasets[&datasets[0]])
+            .map_err(IngestError::Source)?
+            .key();
+        keys.insert(ty, key);
+        let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
-            .chain(class_path)
+            .chain(key)
             .collect();
         let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
-            .map(|file| plan_file(ctx, file, &mains, &line, class_from.as_ref(), &paths))
+            .map(|file| plan_file(ctx, file, &mains, &line, &key_paths, &paths))
             .collect::<Result<Vec<_>>>()?;
         let listed: usize = lists.iter().map(|(_, p)| p.len()).sum();
         let mut present = vec![false; listed];
@@ -230,6 +233,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         files,
         shards,
         absent,
+        keys,
     })
 }
 
@@ -259,10 +263,10 @@ fn plan_file(
     file: SourceFile,
     mains: &[MappedDataset],
     line: &Option<LineDataset>,
-    class_from: Option<&AttrPath>,
+    key: &[AttrPath],
     paths: &[&str],
 ) -> Result<(PlannedFile, Vec<bool>)> {
-    let open = OpenFile::open(file, class_from)?;
+    let open = OpenFile::open(file, key)?;
     let row_groups = (0..open.row_groups().len())
         .filter(|&rg| ctx.opts.bbox.is_none_or(|b| open.overlaps(rg, &b)))
         .collect();

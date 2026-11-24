@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::fmt::{self, Display, Formatter};
 
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
@@ -9,6 +10,8 @@ use kiln_store::{Column, DatasetView, Value as Stored};
 pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
+// The key's roles, subtype then class, by name and slot.
+const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 pub(crate) const FACT: Slot = Slot(3);
 const PATHS: u32 = 4;
@@ -16,14 +19,15 @@ const PATHS: u32 = 4;
 pub(crate) const CLASS_LEVEL: Level = Level(1);
 pub(crate) const ROW_LEVEL: Level = Level(2);
 
-// The names a layer's expressions read: the union of its datasets' facts and stored paths, and
-// which of them the expressions do read.
+// The names a layer's expressions read: the union of its datasets' facts, key columns and stored
+// paths, and which of them the expressions do read. A key column reads as its role, at the class
+// level, and in its dataset hides an attribute of the same path.
 pub(crate) struct LayerSchema {
     kind: GeomKind,
     datasets: Vec<DatasetId>,
     // Per dataset, the listed attribute paths no file of the release had.
     absent: Vec<Vec<String>>,
-    // The fact names, then the paths.
+    // The fact names, then the key columns and the paths.
     names: Vec<Name>,
     facts: usize,
     used: Vec<Cell<bool>>,
@@ -31,16 +35,44 @@ pub(crate) struct LayerSchema {
 
 struct Name {
     name: String,
-    // Per dataset, its type there; None where the dataset lacks it.
-    held: Vec<Option<Type>>,
+    // Per dataset, how it holds the name; None where the dataset lacks it.
+    held: Vec<Option<Held>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    // A key column, read as the role's slot.
+    Key(Slot),
+    Value(Type),
+}
+
+impl Held {
+    fn ty(self) -> Type {
+        match self {
+            Held::Key(_) => Type::Str,
+            Held::Value(ty) => ty,
+        }
+    }
+}
+
+impl Display for Held {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Held::Key(slot) => {
+                let (role, _) = ROLES.iter().find(|(_, s)| s == slot).expect("a role slot");
+                write!(f, "the {role} key")
+            }
+            Held::Value(ty) => write!(f, "{ty}"),
+        }
+    }
 }
 
 impl Name {
-    // None when the datasets type it differently.
-    fn ty(&self) -> Option<Type> {
-        let mut types = self.held.iter().flatten();
-        let ty = *types.next()?;
-        types.all(|&t| t == ty).then_some(ty)
+    // None when the datasets hold it differently.
+    fn held(&self) -> Option<Held> {
+        let mut held = self.held.iter().flatten();
+        let first = *held.next()?;
+        held.all(|&h| h == first).then_some(first)
     }
 }
 
@@ -48,7 +80,7 @@ impl LayerSchema {
     pub fn new(kind: GeomKind, datasets: &[(DatasetId, DatasetView<'_>)]) -> LayerSchema {
         let n = datasets.len();
         let mut names: Vec<Name> = Vec::new();
-        let hold = |names: &mut Vec<Name>, start: usize, name: &str, d: usize, ty: Type| {
+        let hold = |names: &mut Vec<Name>, start: usize, name: &str, d: usize, held: Held| {
             let i = match names[start..].iter().position(|x| x.name == name) {
                 Some(i) => start + i,
                 None => {
@@ -59,19 +91,31 @@ impl LayerSchema {
                     names.len() - 1
                 }
             };
-            names[i].held[d] = Some(ty);
+            names[i].held[d] = Some(held);
         };
         for (d, (id, _)) in datasets.iter().enumerate() {
             if let Some(fact) = id.fact() {
-                hold(&mut names, 0, fact, d, Type::Float);
+                hold(&mut names, 0, fact, d, Held::Value(Type::Float));
             }
         }
         let facts = names.len();
         for (d, (_, view)) in datasets.iter().enumerate() {
             let m = view.manifest;
+            let key = m.key.roles();
+            for ((role, slot), path) in ROLES.into_iter().zip(key) {
+                if let Some(path) = path.filter(|&p| p != role) {
+                    hold(&mut names, facts, path, d, Held::Key(slot));
+                }
+            }
             for a in &m.attributes {
-                if !covers(&m.absent, &a.path) {
-                    hold(&mut names, facts, &a.path, d, expr_type(a.kind));
+                if !covers(&m.absent, &a.path) && !key.contains(&Some(a.path.as_str())) {
+                    hold(
+                        &mut names,
+                        facts,
+                        &a.path,
+                        d,
+                        Held::Value(expr_type(a.kind)),
+                    );
                 }
             }
         }
@@ -101,7 +145,10 @@ impl LayerSchema {
         self.names[self.facts..]
             .iter()
             .zip(&self.used[self.facts..])
-            .map(|(n, u)| u.get().then_some(n.name.as_str()))
+            .map(|(n, u)| {
+                let value = matches!(n.held(), Some(Held::Value(_)));
+                (u.get() && value).then_some(n.name.as_str())
+            })
     }
 
     // The names read that dataset `d` lacks, by index.
@@ -118,11 +165,15 @@ impl LayerSchema {
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
             _ => {
                 let i = self.names.iter().position(|n| n.name == name)?;
-                let ty = self.names[i].ty()?;
+                let held = self.names[i].held()?;
+                let ty = held.ty();
                 if at.is_some_and(|d| self.names[i].held[d].is_none()) {
                     return Some((Slot::NULL, ty, Level(0)));
                 }
                 self.used[i].set(true);
+                if let Held::Key(slot) = held {
+                    return Some((slot, ty, CLASS_LEVEL));
+                }
                 if i < self.facts {
                     return Some((FACT, ty, ROW_LEVEL));
                 }
@@ -167,10 +218,10 @@ impl LayerSchema {
             .datasets
             .iter()
             .zip(&n.held)
-            .filter_map(|(d, t)| Some((d, (*t)?)));
-        let (a, ta) = held.next()?;
-        let (b, tb) = held.find(|(_, t)| *t != ta)?;
-        Some(format!("`{name}` is {ta} in {a} but {tb} in {b}"))
+            .filter_map(|(d, h)| Some((d, (*h)?)));
+        let (a, ha) = held.next()?;
+        let (b, hb) = held.find(|(_, h)| *h != ha)?;
+        Some(format!("`{name}` is {ha} in {a} but {hb} in {b}"))
     }
 }
 
