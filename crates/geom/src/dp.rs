@@ -1,6 +1,6 @@
 use std::ops::Mul;
 
-use kiln_core::{KeepZoom, Pos, world_per_px};
+use kiln_core::{KeepZoom, Pos, math, world_per_px};
 
 // Pins (junctions, line ends, ring anchors) are present whenever their part is.
 const ANCHOR: KeepZoom = KeepZoom::MIN;
@@ -102,7 +102,10 @@ pub fn dp_keep(
                 (ANCHOR, f64::INFINITY)
             } else {
                 let importance = d.min(parent);
-                (KeepZoom::from_zoom((tol0 / importance).log2()), importance)
+                (
+                    KeepZoom::from_zoom(math::log2(tol0 / importance)),
+                    importance,
+                )
             };
             keep[s.seq[best as usize] as usize] = k;
             if k.present(store) {

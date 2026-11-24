@@ -2,7 +2,7 @@
 // ported to plain IEEE +, -, *, /, sqrt and bit operations, where the platform libm differs in the last ulps.
 // sin, cos and tan reduce their argument for |x| < 2^20 * pi/2 only.
 
-use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4, LN_2, LOG2_E, PI};
+use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4, LN_2, LOG2_E, PI, SQRT_2};
 
 pub fn sin(x: f64) -> f64 {
     if high(x) <= 0x3fe9_21fb {
@@ -156,6 +156,81 @@ pub fn asinh(x: f64) -> f64 {
         a
     };
     r.copysign(x)
+}
+
+pub fn log2(x: f64) -> f64 {
+    const IVLN2HI: f64 = 1.4426950407214463;
+    const IVLN2LO: f64 = 1.6751713164886512e-10;
+    const LG1: f64 = 0.6666666666666735;
+    const LG2: f64 = 0.3999999999940942;
+    const LG3: f64 = 0.2857142874366239;
+    const LG4: f64 = 0.22222198432149784;
+    const LG5: f64 = 0.1818357216161805;
+    const LG6: f64 = 0.15313837699209373;
+    const LG7: f64 = 0.14798198605116586;
+    let mut x = x;
+    let mut ui = x.to_bits();
+    let mut hx = (ui >> 32) as u32;
+    let mut k = 0;
+    if hx < 0x0010_0000 || hx >> 31 != 0 {
+        if ui << 1 == 0 {
+            return f64::NEG_INFINITY;
+        }
+        if hx >> 31 != 0 {
+            return f64::NAN;
+        }
+        k -= 54;
+        x *= f64::from_bits(0x4350_0000_0000_0000);
+        ui = x.to_bits();
+        hx = (ui >> 32) as u32;
+    } else if hx >= 0x7ff0_0000 {
+        return x;
+    } else if hx == 0x3ff0_0000 && ui << 32 == 0 {
+        return 0.0;
+    }
+    hx += 0x3ff0_0000 - 0x3fe6_a09e;
+    k += (hx >> 20) as i32 - 0x3ff;
+    hx = (hx & 0x000f_ffff) + 0x3fe6_a09e;
+    let f = f64::from_bits((u64::from(hx) << 32) | (ui & 0xffff_ffff)) - 1.0;
+    let hfsq = 0.5 * f * f;
+    let s = f / (2.0 + f);
+    let z = s * s;
+    let w = z * z;
+    let t1 = w * (LG2 + w * (LG4 + w * LG6));
+    let t2 = z * (LG1 + w * (LG3 + w * (LG5 + w * LG7)));
+    let r = t2 + t1;
+    let hi = zero_low_word(f - hfsq);
+    let lo = f - hi - hfsq + s * (hfsq + r);
+    let val_hi = hi * IVLN2HI;
+    let val_lo = (lo + hi) * IVLN2LO + lo * IVLN2HI;
+    let y = f64::from(k);
+    let w = y + val_hi;
+    (val_lo + ((y - w) + val_hi)) + w
+}
+
+// 2^(n/16), correctly rounded: a power of two times one of 16 correctly rounded constants.
+pub fn exp2_sixteenths(n: i32) -> f64 {
+    const FRAC: [f64; 16] = [
+        1.0,
+        1.0442737824274138,
+        1.0905077326652577,
+        1.1387886347566916,
+        1.189207115002721,
+        1.241857812073484,
+        1.2968395546510096,
+        1.3542555469368927,
+        SQRT_2,
+        1.4768261459394993,
+        1.5422108254079407,
+        1.6104903319492543,
+        1.681792830507429,
+        1.7562521603732995,
+        1.8340080864093424,
+        1.9152065613971474,
+    ];
+    let (q, r) = (n.div_euclid(16), n.rem_euclid(16));
+    let pow2 = |e: i32| f64::from_bits(((e.clamp(-1022, 1023) + 1023) as u64) << 52);
+    FRAC[r as usize] * pow2(q / 2) * pow2(q - q / 2)
 }
 
 fn high(x: f64) -> u32 {

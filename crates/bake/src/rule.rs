@@ -131,7 +131,7 @@ impl ShardRule<'_> {
 // The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
 // rounding), rounded up to whole grid steps, plus one step; in world units.
 pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
-    let effective = finest_tolerance_px * 2f64.powf(24.0 - f64::from(t.0) / 16.0);
+    let effective = finest_tolerance_px * kiln_core::math::exp2_sixteenths(384 - i32::from(t.0));
     let step = 1i64 << GRID_SHIFT;
     step * ((effective / step as f64).ceil().min(f64::from(1 << 30)) as i64 + 1)
 }
