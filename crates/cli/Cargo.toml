@@ -19,6 +19,7 @@ kiln_expr.workspace = true
 kiln_ingest.workspace = true
 kiln_profile.workspace = true
 kiln_settings.workspace = true
+kiln_store.workspace = true
 rayon.workspace = true
 
 [build-dependencies]

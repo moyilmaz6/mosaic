@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
 
-pub(crate) const FORMAT: u32 = 5;
+pub const FORMAT: u32 = 6;
 pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,7 +159,7 @@ pub(crate) fn read(dir: &Path) -> Result<Manifest> {
         .format;
     if format != FORMAT {
         return Err(bad(format!(
-            "store format {format}, but this engine reads format {FORMAT}; run `kiln ingest` again"
+            "store format {format}, but this engine reads format {FORMAT}; re-run `kiln run` with an `[ingest]` section to rebuild it"
         )));
     }
     toml::from_str(&text).map_err(|e| bad(e.to_string()))

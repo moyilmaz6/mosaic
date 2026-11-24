@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use kiln_core::{ClassKey, DatasetId, GeomKind};
+use kiln_core::{DatasetId, GeomKind};
 use serde::{Deserialize, Serialize};
 
 use crate::SettingsError;
@@ -25,6 +25,11 @@ impl IngestSettings {
         crate::parse(&origin, &text, crate::validate::ingest)
     }
 
+    // The settings as validated and serialized in field, dataset and attribute order, free of comments and layout.
+    pub fn canonical(&self) -> String {
+        toml::to_string(self).expect("ingest settings serialize to TOML")
+    }
+
     // The u8 code of a dataset: its rank among the enabled datasets, as in the manifest.
     pub fn dataset_code(&self, ds: DatasetId) -> Option<u8> {
         self.datasets
@@ -37,7 +42,6 @@ impl IngestSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StoreSettings {
-    pub low_levels: u8,
     // Compressed input bytes per store shard; a fixed setting, so store bytes never depend on resources.
     pub shard_bytes: u64,
 }
@@ -49,36 +53,9 @@ pub struct Limits {
     pub max_zoom: u8,
     pub finest_tolerance_px: f64,
     pub size_floor_px: f64,
-    pub point_quota: u32,
-    pub point_grid_px: f64,
-    pub thinning_ceiling: u8,
     pub stroke_join_level: u8,
     pub stroke_max_deflection_deg: f64,
     pub shared_stretches: Vec<DatasetId>,
-    // Key = dataset[.subtype[.class]].
-    #[serde(default)]
-    pub earliest_zoom: BTreeMap<String, u8>,
-    #[serde(default)]
-    pub point_rank: BTreeMap<DatasetId, Vec<String>>,
-}
-
-impl Limits {
-    // Most specific key wins; a missing key means 0.
-    pub fn earliest_zoom_for(&self, ds: DatasetId, class: &ClassKey) -> u8 {
-        let dataset = ds.to_string();
-        let mut keys = vec![dataset.clone()];
-        if let Some(subtype) = &class.subtype {
-            let with_subtype = format!("{dataset}.{subtype}");
-            if let Some(class) = &class.class {
-                keys.push(format!("{with_subtype}.{class}"));
-            }
-            keys.insert(1, with_subtype);
-        }
-        keys.iter()
-            .rev()
-            .find_map(|k| self.earliest_zoom.get(k).copied())
-            .unwrap_or(0)
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

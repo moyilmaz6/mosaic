@@ -2,44 +2,15 @@
 # A value marked `# ph` is a placeholder, to be set from measurement.
 
 [store]
-low_levels = 8                          # ph; P; speed only; derive re-run
 shard_bytes = 134217728                 # ph; compressed input bytes per store shard (128 MiB); re-ingest
 
 [limits]                                # part of the map; copied into the manifest
 max_zoom = 15                           # ph
 finest_tolerance_px = 0.0625            # ph; keep-zooms are computed with this; re-ingest to change
 size_floor_px = 0.25                    # ph; ring area >= s^2 px^2, stroke length >= s px; derive re-run
-point_quota = 16                        # ph; K per (dataset, subtype) per grid cell; derive re-run
-point_grid_px = 64.0                    # ph
-thinning_ceiling = 9                    # ph; T; from zoom T every point is present; must be > low_levels
 stroke_join_level = 8                   # decided; re-ingest
 stroke_max_deflection_deg = 60.0        # decided; re-ingest
 shared_stretches = ["water.polygon", "land.polygon", "land_use.polygon", "division_area.polygon"]
-
-[limits.earliest_zoom]                  # derive re-run; most specific key wins; a missing key means 0
-"segment.line" = 4                      # ph
-"segment.line.road" = 4                 # ph
-"segment.line.road.motorway" = 4        # ph
-"segment.line.road.trunk" = 5           # ph
-"segment.line.road.primary" = 7         # ph
-"segment.line.road.secondary" = 8       # ph
-"segment.line.road.tertiary" = 9        # ph
-"segment.line.road.residential" = 11    # ph
-"segment.line.road.service" = 12        # ph
-"segment.line.rail" = 8                 # ph
-"water.line" = 8                        # ph
-"water.polygon" = 0                     # ph
-"land.polygon" = 4                      # ph
-"land_use.polygon" = 8                  # ph
-"building.polygon" = 13                 # ph
-"division_area.polygon" = 0             # ph
-"division_boundary.line" = 0            # ph
-"division.point" = 0                    # ph
-"place.point" = 10                      # ph
-
-[limits.point_rank]                     # thinning order, descending, then GersId
-"division.point" = ["cartography.prominence", "population"]
-"place.point" = ["confidence"]
 
 # One table per enabled dataset; a dataset absent here is not ingested.
 # Attribute lists are wide: every non-geometry, non-bbox column except `sources`, `id`, `subtype` and

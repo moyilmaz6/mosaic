@@ -121,8 +121,9 @@ fn run(path: &Path) -> anyhow::Result<()> {
 // In the store directory; a dot name, so rewriting the store leaves it to us.
 const STAMP: &str = ".kiln-ingest";
 
-// Everything that decides the store's bytes: engine build, resolved source, bbox and settings text.
+// Everything that decides the store's bytes: store format, store-crate code, parsed settings, source and bbox.
 fn ingest_fingerprint(opts: &IngestOptions) -> anyhow::Result<blake3::Hash> {
+    // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {
         Source::Url(url) => url.clone(),
         Source::Dir(dir) => fs::canonicalize(dir)
@@ -130,16 +131,14 @@ fn ingest_fingerprint(opts: &IngestOptions) -> anyhow::Result<blake3::Hash> {
             .display()
             .to_string(),
     };
-    let settings = match &opts.settings {
-        Some(path) => fs::read(path).with_context(|| format!("reading {}", path.display()))?,
-        None => IngestSettings::DEFAULT_TOML.as_bytes().to_vec(),
-    };
+    let settings = IngestSettings::load(opts.settings.as_deref())?.canonical();
     let mut h = blake3::Hasher::new();
     for part in [
-        &BUILD_ID[..],
+        &kiln_store::FORMAT.to_le_bytes()[..],
+        &INGEST_CODE_ID[..],
+        settings.as_bytes(),
         source.as_bytes(),
         format!("{:?}", opts.bbox).as_bytes(),
-        &settings,
     ] {
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{ClassKey, DatasetId, GeomKind, KeepZoom, world_per_px};
+use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Unit, Value};
 use kiln_mlt::OutType;
 use kiln_profile::{Layer, Profile, Scalar, ZoomValue};
@@ -275,9 +275,6 @@ impl<'a, 's> Shape<'a, 's> {
                             },
                         )
                     });
-                    if p != NONE {
-                        self.earliest(*ds, key, z)?;
-                    }
                     class_program.push(p);
                 }
                 let line = layer.kind == GeomKind::Line;
@@ -346,26 +343,6 @@ impl<'a, 's> Shape<'a, 's> {
             stroke_rows: b.stroke_rows,
             grid,
         }))
-    }
-
-    fn earliest(&self, ds: DatasetId, key: [Option<&[u8]>; 2], z: u8) -> Result<(), BindError> {
-        if self.limits.earliest_zoom.is_empty() {
-            return Ok(());
-        }
-        let [subtype, class] = key.map(|v| v.map(|b| String::from_utf8_lossy(b).into_owned()));
-        let key = ClassKey { subtype, class };
-        if self.limits.earliest_zoom_for(ds, &key) <= z {
-            return Ok(());
-        }
-        let mut name = ds.to_string();
-        for part in [&key.subtype, &key.class].into_iter().flatten() {
-            name = format!("{name}.{part}");
-        }
-        Err(self.limit(
-            &format!("limits.earliest_zoom.\"{name}\""),
-            z.to_string(),
-            format!("class {name} shows from zoom {z}"),
-        ))
     }
 }
 
