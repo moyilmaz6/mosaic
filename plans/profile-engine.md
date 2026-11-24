@@ -391,3 +391,24 @@ Kept as is: a null `label_grid` knob turns the grid off at that zoom (the defaul
 unused shared lets are only syntax-checked; label datasets still copy the parent's columns (one
 write path; a per-label attribute subset is the option if store size matters at planet scale);
 the infrastructure `where` stays written out three times.
+
+## Phase 8: a two-column class key per dataset (option C)
+
+Goal: any dataset may key its rows by two columns, so filters on either are decided once per
+class group at bake and ingest. The tool stays general; places are only the first user
+(`basic_category` broad, `taxonomy.primary` detailed). In Paris (2026-11-18.0), all 1,500
+`taxonomy.primary` values map to exactly one of 266 `basic_category` values, so the key adds no
+groups there; if a release breaks that, groups multiply and output stays correct.
+
+1. **Settings.** `class_from` becomes a `key` table per dataset: `key = { subtype = "basic_category",
+   class = "taxonomy.primary" }`. Each role defaults to the Overture column of that name, so most
+   datasets set nothing. Datasets of one type must agree on `key` (as `class_from` did). `key` is in
+   `canonical()`, so it changes ingest identity.
+2. **Ingest.** Both key columns are read as dictionaries (as the class column is today) and form
+   the existing (subtype, class) code table. The ingest `where` sees both.
+3. **Names in expressions.** A key column is readable by its role (`subtype`, `class`) and by its
+   source path (`basic_category`, `taxonomy.primary`). Both resolve to the class level slot, so
+   neither costs per row. `kiln_overture` holds the vocabulary for each key column, so literals
+   compared with either name are checked with "did you mean".
+4. **Unchanged.** Store format (unless the manifest must record the key's source paths), Green Menu
+   output (tile for tile), the default profile's output.
