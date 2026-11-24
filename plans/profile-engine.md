@@ -451,3 +451,12 @@ attribute `split_zoom`, the dataset setting `centre`.
 Skipped for now; revisit if duplicates show up as a rendering issue. If built: conflation at
 ingest (shared identifier or same core name within a per-kind radius), one deterministic survivor
 per cluster carrying `cluster_size`, opt-in per dataset.
+
+## Phase 8 leftovers (close before phase 9)
+
+1. **Overridden keys at profile check.** Profile-stage literal checks use the keys of the run's
+   ingest settings when the job has them, else `kiln_overture`'s defaults; bind keeps using the
+   manifest. A typo is still caught before any ingest work.
+2. **Reproducible vocabularies.** `tools/vocab.sh` regenerates `crates/overture/src/taxonomy.rs`
+   for `kiln_overture::RELEASE` (duckdb over the release's places), so moving `RELEASE` is one
+   command.
