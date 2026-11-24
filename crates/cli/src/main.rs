@@ -6,7 +6,9 @@ use clap::{Args, Parser, Subcommand};
 use kiln_bake::BakeOptions;
 use kiln_core::report::Run;
 use kiln_core::{Bbox, Resources};
+use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Source};
+use kiln_profile::Profile;
 use kiln_settings::{IngestSettings, Job};
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
@@ -72,6 +74,7 @@ fn main() -> anyhow::Result<()> {
 
 fn run(path: &Path) -> anyhow::Result<()> {
     let job = Job::load(path)?;
+    let profile = Profile::load(job.bake.profile.as_deref())?;
     threads(&job.resources)?;
     if let Some(ingest) = &job.ingest {
         let source = if ingest.is_latest() {
@@ -105,12 +108,14 @@ fn run(path: &Path) -> anyhow::Result<()> {
     let bake = BakeOptions {
         store: job.store,
         out: job.bake.out,
-        profile: job.bake.profile,
         zooms: job.bake.zooms,
         bbox: job.bake.bbox,
         resources: job.resources,
     };
-    with_report(&bake.out, |run| Ok(kiln_bake::bake(&bake, run)?))
+    let registry = Registry::builtin();
+    with_report(&bake.out, |run| {
+        Ok(kiln_bake::bake(&bake, &profile, &registry, run)?)
+    })
 }
 
 // In the store directory; a dot name, so rewriting the store leaves it to us.

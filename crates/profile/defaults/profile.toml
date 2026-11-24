@@ -1,0 +1,289 @@
+# Kiln default profile (embedded default).
+# Every number marked `# ph` is a placeholder, to be set from measurement and by eye.
+# Tolerances and sizes must stay at or above the store limits; classes at or above earliest_zoom.
+
+name = "Kiln default"
+attribution = "© Overture Maps Foundation"
+extent = 4096
+max_zoom = 15                           # ph; <= limits.max_zoom
+
+[metadata]
+
+[tables.water_class]
+ocean = "ocean"
+lake = "lake"
+river = "river"
+reservoir = "reservoir"
+canal = "canal"
+pond = "pond"
+
+[tables.landcover_class]
+forest = "forest"
+wood = "forest"
+grass = "grass"
+scrub = "scrub"
+sand = "sand"
+wetland = "wetland"
+
+[tables.landuse_min_zoom]               # ph
+park = 10
+residential = 12
+education = 13
+
+# Roads: the kind, the first zoom and the drawing order.
+[tables.road_class]
+motorway = "motorway"
+trunk = "trunk"
+primary = "primary"
+secondary = "secondary"
+tertiary = "tertiary"
+residential = "minor"
+service = "service"
+
+[tables.road_min_zoom]                  # ph
+motorway = 4
+trunk = 5
+primary = 7
+secondary = 9
+tertiary = 10
+residential = 12
+service = 14
+
+[tables.road_order]
+motorway = 0
+trunk = 1
+primary = 2
+secondary = 3
+tertiary = 4
+residential = 5
+service = 6
+
+[tables.rail_class]
+standard_gauge = "rail"
+subway = "subway"
+tram = "tram"
+
+[tables.rail_min_zoom]                  # ph
+standard_gauge = 8
+subway = 12
+tram = 13
+
+[tables.waterway_min_zoom]              # ph
+river = 8
+canal = 11
+stream = 13
+
+[tables.border_min_zoom]                # ph
+country = 0
+region = 4
+
+[tables.place_min_zoom]                 # ph
+country = 2
+region = 5
+
+[tables.civic_kind]                     # ph
+museum = "civic"
+town_hall = "civic"
+library = "civic"
+hospital = "civic"
+university = "civic"
+
+[tables.station_kind]                   # ph
+train_station = "station"
+metro_station = "station"
+bus_station = "station"
+
+[[layer]]
+name = "earth"
+from = "division_area.polygon"
+min_zoom = 0
+max_zoom = 7                            # ph
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+merge = true
+where = "subtype == 'country' && is_land"
+
+  [layer.attributes]
+  class = "'earth'"
+
+[[layer]]
+name = "water"
+from = "water.polygon"
+min_zoom = 4                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"   # ph
+min_size_px = 1.0                       # ph
+merge = true
+where = "has(water_class[subtype])"
+
+  [layer.attributes]
+  class = "water_class[subtype]"
+  name = "zoom >= 9 && area_m2 >= 1000000.0 || zoom >= 12 && area_m2 >= 100000.0 || zoom >= 14 && area_m2 >= 10000.0 ? names.primary : null"   # ph
+
+[[layer]]
+name = "landcover"
+from = "land.polygon"
+min_zoom = 7                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+merge = true
+where = "has(landcover_class[class])"
+
+  [layer.attributes]
+  class = "landcover_class[class]"
+
+[[layer]]
+name = "landuse"
+from = "land_use.polygon"
+min_zoom = 8                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+merge = true
+where = "has(landuse_min_zoom[subtype])"
+feature_min_zoom = "landuse_min_zoom[subtype]"
+
+  [layer.attributes]
+  class = "subtype"
+
+[[layer]]
+name = "buildings"
+from = "building.polygon"
+min_zoom = 14                           # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"   # ph
+min_size_px = 1.0                       # ph
+feature_ids = true
+
+  [layer.attributes]
+  class = "'building'"
+  height = "height"
+  min_height = "min_height"
+
+[[layer]]
+name = "roads"
+from = "segment.line"
+min_zoom = 4                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+where = "subtype == 'road' && has(road_class[class])"
+feature_min_zoom = "road_min_zoom[class]"
+sort = "road_order[class]"
+
+  [layer.attributes]
+  class = "road_class[class]"
+  name = "zoom >= 12 ? squash_spaces(names.primary) : null"   # ph
+  structure = "zoom < 12 ? null : ('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"   # ph
+
+[[layer]]
+name = "transit"
+from = "segment.line"
+min_zoom = 8                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+where = "subtype == 'rail' && has(rail_class[class])"
+feature_min_zoom = "rail_min_zoom[class]"
+
+  [layer.attributes]
+  class = "rail_class[class]"
+  structure = "zoom < 12 ? null : ('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"   # ph
+
+[[layer]]
+name = "waterways"
+from = "water.line"
+min_zoom = 8                            # ph
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+where = "has(waterway_min_zoom[subtype])"
+feature_min_zoom = "waterway_min_zoom[subtype]"
+
+  [layer.attributes]
+  class = "subtype"
+  name = "zoom >= 12 ? names.primary : null"   # ph
+
+[[layer]]
+name = "borders"
+from = "division_boundary.line"
+min_zoom = 0
+max_zoom = 15
+buffer_px = 4.0                         # ph
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+where = "has(border_min_zoom[subtype])"
+feature_min_zoom = "border_min_zoom[subtype]"
+
+  [layer.attributes]
+  class = "subtype"
+  disputed = "is_disputed"
+  maritime = "is_territorial"
+
+[[layer]]
+name = "place_labels"
+from = "division.point"
+min_zoom = 2                            # ph
+max_zoom = 15
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+feature_ids = true
+where = "(subtype == 'locality' || has(place_min_zoom[subtype])) && has(name)"
+feature_min_zoom = "subtype == 'locality' ? (cartography.prominence >= 90 ? 4 : cartography.prominence >= 70 ? 7 : cartography.prominence >= 50 ? 10 : null) : place_min_zoom[subtype]"   # ph
+sort = "rank"
+label_grid = { size_px = 64, limit = "zoom <= 13 ? 4 : null" }   # ph
+
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+  rank = "subtype == 'country' ? 0 : subtype == 'region' ? 1 : 102 - clamp(cartography.prominence ?? 0, 0, 100)"
+
+  [layer.attributes]
+  class = "subtype"
+  name = "name"
+  capital = "has(capital_of_divisions.division_id) ? 1 : null"
+  rank = "rank"
+
+[[layer]]
+name = "civic_landmarks"
+from = "place.point"
+min_zoom = 12                           # ph
+max_zoom = 15
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+feature_ids = true
+where = "has(civic_kind[class]) && has(name)"
+label_grid = { size_px = 64, limit = 4 }   # ph
+
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+
+  [layer.attributes]
+  class = "civic_kind[class]"
+  name = "name"
+
+[[layer]]
+name = "transit_stations"
+from = "place.point"
+min_zoom = 12                           # ph
+max_zoom = 15
+tolerance_px = 0.1                      # ph
+min_size_px = 1.0                       # ph
+feature_ids = true
+where = "has(station_kind[class]) && has(name)"
+label_grid = { size_px = 64, limit = 4 }   # ph
+
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+
+  [layer.attributes]
+  class = "station_kind[class]"
+  name = "name"

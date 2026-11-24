@@ -43,6 +43,11 @@ pub enum Value<'a> {
     Str(&'a [u8]),
 }
 
+// Parses `source` without resolving names or types, as a loader does before any schema is known.
+pub fn check_syntax(source: &str) -> Result<(), ExprError> {
+    parse::parse(source).map(drop)
+}
+
 pub trait Schema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)>;
 }

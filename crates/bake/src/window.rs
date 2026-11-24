@@ -4,7 +4,8 @@ use kiln_core::{BASE_LEVEL, DatasetId, Node, WorldRect};
 use kiln_store::{CellView, InteriorRow, ShardView};
 use rayon::prelude::*;
 
-use crate::rule::{Rule, Rules, Source};
+use crate::bind::BoundProfile;
+use crate::rule::{Rule, Source};
 
 // World units per base cell side, and base cells across the world.
 pub(crate) const CELL_SHIFT: u32 = 32 - BASE_LEVEL as u32;
@@ -109,7 +110,7 @@ struct ShardIndex {
 
 impl Interiors {
     // Shard indexes are positions in `Source::shards`, which every rule lists in store order.
-    pub fn new(rules: &Rules<'_>) -> Interiors {
+    pub fn new(rules: &BoundProfile<'_>) -> Interiors {
         let mut sources: Vec<&Source<'_>> = Vec::new();
         for src in rules.zooms.iter().flatten().flat_map(|r| &r.sources) {
             match sources.iter().find(|s| s.ds == src.ds) {

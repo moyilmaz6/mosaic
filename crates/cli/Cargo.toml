@@ -15,7 +15,9 @@ blake3.workspace = true
 clap.workspace = true
 kiln_bake.workspace = true
 kiln_core.workspace = true
+kiln_expr.workspace = true
 kiln_ingest.workspace = true
+kiln_profile.workspace = true
 kiln_settings.workspace = true
 rayon.workspace = true
 

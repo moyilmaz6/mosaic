@@ -1,15 +1,11 @@
 mod ingest;
 mod job;
-mod profile;
 mod validate;
 
 use std::path::{Path, PathBuf};
 
 pub use ingest::{AttrKind, AttributeSpec, DatasetSettings, IngestSettings, Limits, StoreSettings};
 pub use job::{Job, JobBake, JobIngest};
-pub use profile::{
-    AttrMatch, AttributeRule, ClassRule, LabelGrid, Layer, Profile, Scalar, ZoomBy, ZoomSteps,
-};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {

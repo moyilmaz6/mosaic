@@ -54,7 +54,7 @@ pub(crate) fn unit(
         return Unit::Empty;
     }
     s.clock.to(Phase::Attributes);
-    s.cols.fill(rule, &s.feats, false);
+    s.fill(rule);
     s.feature_ids(rule);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
@@ -72,7 +72,7 @@ pub(crate) fn unit(
         let p = &mut s.points[f as usize];
         *p = grid.point(*p);
     }
-    let attrs = s.cols.views(rule, layer);
+    let attrs = s.cols.views(layer);
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -142,14 +142,14 @@ fn scan_cell(
                 continue;
             }
             tested += 1;
-            let Some(class) = rule.evaluate(shard, p.feature) else {
+            let Some(prog) = rule.select(shard, p.feature, &mut s.frame) else {
                 continue;
             };
             let f = shard.view.feature(p.feature);
             s.feats.push(OutFeat {
                 tiebreak: f.tiebreak,
                 id: f.id().0,
-                class,
+                prog,
                 src: si as u8,
                 shard: wc.shard,
                 row: p.feature,

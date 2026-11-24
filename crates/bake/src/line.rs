@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use kiln_core::{Counter, Counts, Frame, GridRect, GridXY, Node};
+use kiln_expr::Frame as ExprFrame;
 use kiln_geom::{Chains, Lines, TileGrid, clip_lines, snap_lines};
 use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
@@ -8,6 +9,7 @@ use kiln_store::BLOCK;
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::order::layer_order;
+use crate::row::StoreRow;
 use crate::rule::{LayerOut, Rule, ShardRule};
 use crate::unit::{
     OutFeat, Probe, Unit, UnitScratch, cell_offset, clip_rect, read_region, scan_blocks,
@@ -26,9 +28,8 @@ pub(crate) struct LineScratch {
     index: Vec<u32>,
     metas: Vec<ChainMeta>,
     bounds: Vec<Bound>,
-    // (source, shard, tuple) keys of the ranges the chains show; sorted and distinct once gathered.
-    tuples: Vec<u64>,
-    tuple_feats: Vec<OutFeat>,
+    // `row_key`s of the ranges the chains show; sorted and distinct once gathered.
+    tuples: Vec<u128>,
     span: Vec<GridXY>,
     out: Lines,
     // Per output feature: its key in `tuples`.
@@ -57,7 +58,7 @@ struct ChainMeta {
     src: u8,
     shard: u16,
     row: u32,
-    class: u16,
+    prog: u32,
     xy: Range<u32>,
     bounds: Range<u32>,
     // The stroke's range in effect at the chain's start.
@@ -104,8 +105,13 @@ impl<'s> Scan<'_, 's> {
     }
 }
 
-fn tuple_key(src: u8, shard: u16, tuple: u32) -> u64 {
-    u64::from(src) << 48 | u64::from(shard) << 32 | u64::from(tuple)
+// One projected row: a class program over a range tuple, and the stroke when the rule reads it.
+fn row_key(prog: u32, src: u8, shard: u16, stroke: u32, tuple: u32) -> u128 {
+    u128::from(prog) << 96
+        | u128::from(src) << 88
+        | u128::from(shard) << 72
+        | u128::from(stroke) << 32
+        | u128::from(tuple)
 }
 
 // One line layer of one tile: the kept chains of the strokes whose pieces meet the clip square, one
@@ -144,12 +150,12 @@ pub(crate) fn unit(
         };
         for y in cells.y0..=cells.y1 {
             for (wi, wc) in dw.row(y, cells.x0, cells.x1) {
-                scan_cell(&sc, wi, wc, l, &mut s.clock, counts);
+                scan_cell(&sc, wi, wc, l, &mut s.clock, &mut s.frame, counts);
             }
         }
         if !l.hits.is_empty() {
             s.clock.to(Phase::Lines);
-            strokes(&sc, l, counts);
+            strokes(&sc, l, &mut s.frame, counts);
             s.clock.to(Phase::Find);
         }
     }
@@ -165,12 +171,12 @@ pub(crate) fn unit(
         return Unit::Empty;
     }
     s.clock.to(Phase::Attributes);
-    s.cols.expand(rule, &s.feats, &s.line.rows);
+    s.cols.expand(&s.line.rows);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     s.clock.to(Phase::Encode);
     let out = &s.line.out;
-    let attrs = s.cols.views(rule, layer);
+    let attrs = s.cols.views(layer);
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -215,6 +221,7 @@ fn scan_cell(
     wc: &WinCell<'_>,
     l: &mut LineScratch,
     clock: &mut Clock,
+    frame: &mut ExprFrame,
     counts: &mut Counts,
 ) {
     let rule = sc.rule;
@@ -260,12 +267,12 @@ fn scan_cell(
             clock.to(Phase::Lines);
             for &k in &found {
                 let h = hit(k as usize);
-                let Some(class) = rule.evaluate(shard, h.row) else {
+                let Some(prog) = rule.select(shard, h.row, frame) else {
                     continue;
                 };
                 l.seq.clear();
                 l.seq.push(h);
-                stroke(sc, shard, class, l, counts);
+                stroke(sc, shard, prog, l, counts);
             }
             clock.to(Phase::Find);
         }
@@ -283,7 +290,7 @@ fn scan_cell(
 // The gathered pieces by stroke and world copy: a stroke whose hit pieces skip pieces of it reads
 // every piece of it in the read cells between its first and last hit, so that its chains are those
 // of the read cells.
-fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, counts: &mut Counts) {
+fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, frame: &mut ExprFrame, counts: &mut Counts) {
     let mut hits = std::mem::take(&mut l.hits);
     hits.sort_unstable();
     let same =
@@ -291,7 +298,7 @@ fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, counts: &mut Counts) {
     for group in hits.chunk_by(same) {
         let h = group[0];
         let shard = &sc.rule.sources[sc.si].shards[usize::from(h.shard)];
-        let Some(class) = sc.rule.evaluate(shard, h.row) else {
+        let Some(prog) = sc.rule.select(shard, h.row, frame) else {
             continue;
         };
         if group
@@ -305,7 +312,7 @@ fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, counts: &mut Counts) {
             l.seq.clear();
             l.seq.extend_from_slice(group);
         }
-        stroke(sc, shard, class, l, counts);
+        stroke(sc, shard, prog, l, counts);
     }
     hits.clear();
     l.hits = hits;
@@ -358,7 +365,7 @@ fn look_up(sc: &Scan<'_, '_>, group: &[Hit], class: u16, seq: &mut Vec<Hit>) {
 fn stroke(
     sc: &Scan<'_, '_>,
     shard: &ShardRule<'_>,
-    class: u16,
+    prog: u32,
     l: &mut LineScratch,
     counts: &mut Counts,
 ) {
@@ -374,6 +381,8 @@ fn stroke(
     } = l;
     let h0 = seq[0];
     let ranges = shard.view.ranges(h0.row);
+    let stroke = if sc.rule.stroke_rows { h0.row } else { 0 };
+    let key = |tuple: u32| row_key(prog, h0.src, h0.shard, stroke, tuple);
     if ranges.is_empty() {
         return;
     }
@@ -439,14 +448,14 @@ fn stroke(
                 p,
                 exact,
             });
-            tuples.push(tuple_key(h0.src, h0.shard, r.tuple));
+            tuples.push(key(r.tuple));
         }
-        tuples.push(tuple_key(h0.src, h0.shard, ranges[j0].tuple));
+        tuples.push(key(ranges[j0].tuple));
         metas.push(ChainMeta {
             src: h0.src,
             shard: h0.shard,
             row: h0.row,
-            class,
+            prog,
             xy: span,
             bounds: b0..bounds.len() as u32,
             first: j0 as u32,
@@ -470,31 +479,36 @@ fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> GridXY {
     }
 }
 
-// Each distinct tuple the chains show projected once to the output attributes of this zoom.
+// Each distinct row the chains show evaluated once: its gate on the range, then its columns.
 fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
-    let UnitScratch { line, cols, .. } = s;
-    let LineScratch {
-        tuples,
-        tuple_feats,
-        ..
-    } = line;
-    tuples.sort_unstable();
-    tuples.dedup();
-    counts[Counter::LineTuplesProjected] += tuples.len() as u64;
-    tuple_feats.clear();
-    tuple_feats.extend(tuples.iter().map(|&k| OutFeat {
-        tiebreak: 0,
-        id: 0,
-        class: 0,
-        src: (k >> 48) as u8,
-        shard: (k >> 32) as u16,
-        row: k as u32,
-    }));
-    cols.fill(rule, tuple_feats, true);
+    let UnitScratch {
+        line, cols, frame, ..
+    } = s;
+    let keys = &mut line.tuples;
+    keys.sort_unstable();
+    keys.dedup();
+    counts[Counter::LineTuplesProjected] += keys.len() as u64;
+    let keys = &*keys;
+    cols.fill(rule, frame, keys.len(), true, |i| {
+        let k = keys[i];
+        let (prog, src, shard) = ((k >> 96) as u32, (k >> 88) as u8, (k >> 72) as u16);
+        let (stroke, tuple) = ((k >> 32) as u32, k as u32);
+        let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
+        let fact = if rule.stroke_rows {
+            shard.view.feature(stroke).fact
+        } else {
+            0.0
+        };
+        let row = StoreRow {
+            columns: &shard.columns,
+            row: tuple,
+            fact,
+        };
+        (prog, row)
+    });
 }
 
-// One feature per run of a chain's ranges with equal projected rows, its vertices from the span's start to its
-// end clipped to the square, then snapped; what snaps to nothing is dropped.
+// One feature per run of a chain's ranges with equal shown rows, clipped then snapped; a hidden run is a gap.
 fn spans(
     rule: &Rule<'_>,
     square: GridRect,
@@ -518,8 +532,9 @@ fn spans(
     for m in metas.iter() {
         let view = &rule.sources[usize::from(m.src)].shards[usize::from(m.shard)].view;
         let ranges = view.ranges(m.row);
+        let stroke = if rule.stroke_rows { m.row } else { 0 };
         let key = |j: u32| {
-            let t = tuple_key(m.src, m.shard, ranges[j as usize].tuple);
+            let t = row_key(m.prog, m.src, m.shard, stroke, ranges[j as usize].tuple);
             tuples.binary_search(&t).unwrap_or(0) as u32
         };
         let xy = &chains.xy[m.xy.start as usize..m.xy.end as usize];
@@ -527,7 +542,7 @@ fn spans(
         let feat = OutFeat {
             tiebreak: feature.tiebreak,
             id: feature.id().0,
-            class: m.class,
+            prog: m.prog,
             src: m.src,
             shard: m.shard,
             row: m.row,
@@ -560,10 +575,12 @@ fn spans(
         let mut t = key(m.first);
         for &b in &bounds[m.bounds.start as usize..m.bounds.end as usize] {
             let next = key(b.range);
-            if cols.same_row(next, t) {
+            if cols.same_span(next, t) {
                 continue;
             }
-            emit(start, b, t);
+            if cols.shown(t) {
+                emit(start, b, t);
+            }
             (start, t) = (b, next);
         }
         let k = xy.len() as u32 - 1;
@@ -573,7 +590,9 @@ fn spans(
             p: xy[k as usize],
             exact: true,
         };
-        emit(start, end, t);
+        if cols.shown(t) {
+            emit(start, end, t);
+        }
     }
     snap_lines(out, grid);
     let mut w = 0;

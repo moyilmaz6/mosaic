@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
+use kiln_expr::Frame as ExprFrame;
 use kiln_geom::{
     Chains, ClipScratch, RingGroups, Rings, TileGrid, UnionScratch, ValidScratch, clip_close,
     feature_valid, reduce_ring, snap, union,
@@ -13,6 +14,7 @@ use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
+use crate::row::StoreRow;
 use crate::rule::{LayerOut, Rule, ShardRule};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
@@ -33,8 +35,8 @@ pub(crate) enum Unit {
 pub(crate) struct OutFeat {
     pub tiebreak: u64,
     pub id: u128,
-    // Index of the matched [[layer.class]] rule.
-    pub class: u16,
+    // The feature's class program in `Rule::programs`.
+    pub prog: u32,
     pub src: u8,
     pub shard: u16,
     pub row: u32,
@@ -76,6 +78,7 @@ pub(crate) struct UnitScratch {
     // One tile feature id per feature in `feats`, when the layer shows ids.
     pub(crate) ids: Vec<u64>,
     pub(crate) clock: Clock,
+    pub(crate) frame: ExprFrame,
 }
 
 impl UnitScratch {
@@ -86,15 +89,31 @@ impl UnitScratch {
             self.ids.extend(self.feats.iter().map(|f| feature_id(f.id)));
         }
     }
+
+    // The attribute and sort columns of `feats`, each evaluated over its feature row.
+    pub(crate) fn fill(&mut self, rule: &Rule<'_>) {
+        let feats = &self.feats;
+        self.cols
+            .fill(rule, &mut self.frame, feats.len(), false, |i| {
+                let f = &feats[i];
+                let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
+                let row = StoreRow {
+                    columns: &shard.columns,
+                    row: f.row,
+                    fact: shard.view.feature(f.row).fact,
+                };
+                (f.prog, row)
+            });
+    }
 }
 
-// A selected feature: where it is stored and the class rule it takes.
+// A selected feature: where it is stored and its class program.
 #[derive(Clone, Copy)]
 struct Found {
     src: u8,
     shard: u16,
     row: u32,
-    class: u16,
+    prog: u32,
 }
 
 // One window cell as the scan reads it.
@@ -368,7 +387,7 @@ pub(crate) fn unit(
         return Unit::Empty;
     }
     s.clock.to(Phase::Attributes);
-    s.cols.fill(rule, &s.feats, false);
+    s.fill(rule);
     s.feature_ids(rule);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
@@ -382,7 +401,7 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Encode);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
-    let attrs = s.cols.views(rule, layer);
+    let attrs = s.cols.views(layer);
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -603,14 +622,14 @@ fn local_feature(
     let (shard, probe) = (c.shard, &c.probe);
     let cell = &c.wc.view;
     let row = cell.pieces[g.start].feature;
-    let Some(class) = rule.evaluate(shard, row) else {
+    let Some(prog) = rule.select(shard, row, &mut s.frame) else {
         return;
     };
     let found = Found {
         src: c.src,
         shard: c.wc.shard,
         row,
-        class,
+        prog,
     };
     let f = s.out.features.len();
     if g.len() == 1 && probe.inside(cell.bbox[g.start]) {
@@ -852,14 +871,14 @@ fn finish(
         src,
         shard,
         row,
-        class,
+        prog,
     } = found;
     let view = &rule.sources[usize::from(src)].shards[usize::from(shard)].view;
     let feature = view.feature(row);
     s.feats.push(OutFeat {
         tiebreak: feature.tiebreak,
         id: feature.id().0,
-        class,
+        prog,
         src,
         shard,
         row,
@@ -1146,7 +1165,7 @@ fn general(
             counts[Counter::DroppedEmptyAfterClip] += 1;
             continue;
         }
-        let Some(class) = rule.evaluate(shard, row) else {
+        let Some(prog) = rule.select(shard, row, &mut s.frame) else {
             continue;
         };
         let in_tile = |e: &Gathered| {
@@ -1227,7 +1246,7 @@ fn general(
             src: si as u8,
             shard: shard_index,
             row,
-            class,
+            prog,
         };
         finish(rule, found, f, false, at, s, counts);
     }

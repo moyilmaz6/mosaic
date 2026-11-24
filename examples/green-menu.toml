@@ -10,623 +10,551 @@ max_zoom = 15
 [metadata]
 "gm:tilesetSchema" = "3"
 
+[tables.water_class]
+ocean = "ocean"
+sea = "ocean"
+river = "river"
+stream = "stream"
+lake = "lake"
+reservoir = "reservoir"
+canal = "canal"
+pond = "pond"
+spring = "water"
+water = "water"
+wastewater = "water"
+
+[tables.landuse_class]
+park = "park"
+cemetery = "cemetery"
+recreation = "recreation"
+winter_sports = "recreation"
+golf = "golf"
+pedestrian = "pedestrian"
+protected = "protected"
+
+[tables.road_class]
+motorway = "motorway"
+trunk = "trunk"
+primary = "primary"
+secondary = "secondary"
+tertiary = "tertiary"
+residential = "residential"
+unclassified = "residential"
+living_street = "living_street"
+pedestrian = "pedestrian"
+service = "service"
+steps = "steps"
+footway = "footway"
+
+[tables.road_min_zoom]
+motorway = 6
+trunk = 6
+primary = 9
+secondary = 12
+tertiary = 12
+residential = 14
+unclassified = 14
+living_street = 14
+pedestrian = 14
+service = 15
+steps = 15
+footway = 15
+
+[tables.waterway_min_zoom]
+river = 8
+canal = 11
+stream = 13
+
+[tables.border_min_zoom]
+country = 0
+region = 4
+
+[tables.place_min_zoom]
+country = 2
+region = 5
+neighborhood = 13
+
+# Civic landmarks by category: the kind, and the label priority (lower first) from Planetiler's civicRank.
+[tables.civic_kind]
+hospital = "health_care"
+childrens_hospital = "health_care"
+emergency_department = "health_care"
+college_university = "education"
+historic_site = "cultural_and_historic"
+monument = "cultural_and_historic"
+castle = "cultural_and_historic"
+palace = "cultural_and_historic"
+fort = "cultural_and_historic"
+museum = "arts_and_entertainment"
+town_hall = "community_and_government"
+courthouse = "community_and_government"
+library = "education"
+park = "sports_and_recreation"
+national_park = "sports_and_recreation"
+public_plaza = "community_and_government"
+stadium_arena = "arts_and_entertainment"
+beach = "geographic_entities"
+mountain = "geographic_entities"
+lake = "geographic_entities"
+outpatient_care_facility = "health_care"
+urgent_care_clinic = "health_care"
+walk_in_clinic = "health_care"
+public_health_clinic = "health_care"
+emergency_or_urgent_care_facility = "health_care"
+community_health_center = "health_care"
+rehabilitation_center = "health_care"
+maternity_center = "health_care"
+cancer_treatment_center = "health_care"
+dialysis_clinic = "health_care"
+school = "education"
+public_school = "education"
+private_school = "education"
+charter_school = "education"
+elementary_school = "education"
+high_school = "education"
+middle_school = "education"
+montessori_school = "education"
+preschool = "education"
+religious_school = "education"
+vocational_and_technical_school = "education"
+muslim_place_of_worship = "cultural_and_historic"
+christian_place_of_worship = "cultural_and_historic"
+roman_catholic_place_of_worship = "cultural_and_historic"
+anglican_or_episcopal_place_of_worship = "cultural_and_historic"
+baptist_place_of_worship = "cultural_and_historic"
+protestant_place_of_worship = "cultural_and_historic"
+pentecostal_place_of_worship = "cultural_and_historic"
+jehovahs_witness_place_of_worship = "cultural_and_historic"
+buddhist_place_of_worship = "cultural_and_historic"
+hindu_place_of_worship = "cultural_and_historic"
+jewish_place_of_worship = "cultural_and_historic"
+sikh_place_of_worship = "cultural_and_historic"
+place_of_worship = "cultural_and_historic"
+religious_organization = "cultural_and_historic"
+historic_mission = "cultural_and_historic"
+memorial_park = "cultural_and_historic"
+historic_tower = "cultural_and_historic"
+cultural_center = "cultural_and_historic"
+lighthouse = "cultural_and_historic"
+cemetery = "cultural_and_historic"
+art_museum = "arts_and_entertainment"
+asian_art_museum = "arts_and_entertainment"
+contemporary_art_museum = "arts_and_entertainment"
+childrens_museum = "arts_and_entertainment"
+decorative_arts_museum = "arts_and_entertainment"
+design_museum = "arts_and_entertainment"
+modern_art_museum = "arts_and_entertainment"
+photography_museum = "arts_and_entertainment"
+textile_museum = "arts_and_entertainment"
+history_museum = "arts_and_entertainment"
+civilization_museum = "arts_and_entertainment"
+community_museum = "arts_and_entertainment"
+military_museum = "arts_and_entertainment"
+science_museum = "arts_and_entertainment"
+computer_museum = "arts_and_entertainment"
+state_museum = "arts_and_entertainment"
+aviation_museum = "arts_and_entertainment"
+sports_museum = "arts_and_entertainment"
+cartooning_museum = "arts_and_entertainment"
+costume_museum = "arts_and_entertainment"
+theatre_venue = "arts_and_entertainment"
+soccer_stadium = "arts_and_entertainment"
+football_stadium = "arts_and_entertainment"
+basketball_stadium = "arts_and_entertainment"
+baseball_stadium = "arts_and_entertainment"
+tennis_stadium = "arts_and_entertainment"
+track_stadium = "arts_and_entertainment"
+rugby_stadium = "arts_and_entertainment"
+hockey_arena = "arts_and_entertainment"
+cricket_ground = "arts_and_entertainment"
+amusement_park = "arts_and_entertainment"
+auditorium = "arts_and_entertainment"
+performing_arts_venue = "arts_and_entertainment"
+opera_and_ballet = "arts_and_entertainment"
+aquarium = "arts_and_entertainment"
+zoo = "arts_and_entertainment"
+sculpture_statue = "arts_and_entertainment"
+fairgrounds = "arts_and_entertainment"
+planetarium = "arts_and_entertainment"
+observatory = "arts_and_entertainment"
+wildlife_sanctuary = "arts_and_entertainment"
+bridge = "geographic_entities"
+river = "geographic_entities"
+forest = "geographic_entities"
+botanical_garden = "geographic_entities"
+nature_reserve = "geographic_entities"
+pier = "geographic_entities"
+marina = "geographic_entities"
+hot_springs = "geographic_entities"
+waterfall = "geographic_entities"
+canal = "geographic_entities"
+cave = "geographic_entities"
+island = "geographic_entities"
+quay = "geographic_entities"
+state_park = "sports_and_recreation"
+playground = "sports_and_recreation"
+dog_park = "sports_and_recreation"
+golf_course = "sports_and_recreation"
+hiking_trail = "sports_and_recreation"
+skate_park = "sports_and_recreation"
+community_center = "community_and_government"
+police_station = "community_and_government"
+fire_station = "community_and_government"
+embassy = "community_and_government"
+public_fountain = "community_and_government"
+civic_center = "community_and_government"
+military_site = "community_and_government"
+ferry_service = "travel_and_transportation"
+heliport = "travel_and_transportation"
+taxi_stand = "travel_and_transportation"
+visitor_center = "travel_and_transportation"
+rest_stop = "travel_and_transportation"
+public_transit_facility_or_service = "travel_and_transportation"
+parking = "travel_and_transportation"
+
+[tables.civic_rank]
+hospital = 0
+childrens_hospital = 0
+emergency_department = 0
+college_university = 1
+historic_site = 2
+monument = 2
+castle = 2
+palace = 2
+fort = 2
+museum = 3
+town_hall = 4
+courthouse = 4
+library = 5
+park = 6
+national_park = 6
+public_plaza = 7
+stadium_arena = 8
+beach = 9
+mountain = 9
+lake = 9
+outpatient_care_facility = 10
+urgent_care_clinic = 10
+walk_in_clinic = 10
+public_health_clinic = 10
+emergency_or_urgent_care_facility = 10
+community_health_center = 10
+rehabilitation_center = 10
+maternity_center = 10
+cancer_treatment_center = 10
+dialysis_clinic = 10
+school = 11
+public_school = 11
+private_school = 11
+charter_school = 11
+elementary_school = 11
+high_school = 11
+middle_school = 11
+montessori_school = 11
+preschool = 11
+religious_school = 11
+vocational_and_technical_school = 11
+muslim_place_of_worship = 12
+christian_place_of_worship = 12
+roman_catholic_place_of_worship = 12
+anglican_or_episcopal_place_of_worship = 12
+baptist_place_of_worship = 12
+protestant_place_of_worship = 12
+pentecostal_place_of_worship = 12
+jehovahs_witness_place_of_worship = 12
+buddhist_place_of_worship = 12
+hindu_place_of_worship = 12
+jewish_place_of_worship = 12
+sikh_place_of_worship = 12
+place_of_worship = 12
+religious_organization = 12
+historic_mission = 12
+memorial_park = 12
+historic_tower = 12
+cultural_center = 12
+lighthouse = 12
+cemetery = 12
+art_museum = 13
+asian_art_museum = 13
+contemporary_art_museum = 13
+childrens_museum = 13
+decorative_arts_museum = 13
+design_museum = 13
+modern_art_museum = 13
+photography_museum = 13
+textile_museum = 13
+history_museum = 13
+civilization_museum = 13
+community_museum = 13
+military_museum = 13
+science_museum = 13
+computer_museum = 13
+state_museum = 13
+aviation_museum = 13
+sports_museum = 13
+cartooning_museum = 13
+costume_museum = 13
+theatre_venue = 13
+soccer_stadium = 13
+football_stadium = 13
+basketball_stadium = 13
+baseball_stadium = 13
+tennis_stadium = 13
+track_stadium = 13
+rugby_stadium = 13
+hockey_arena = 13
+cricket_ground = 13
+amusement_park = 13
+auditorium = 13
+performing_arts_venue = 13
+opera_and_ballet = 13
+aquarium = 13
+zoo = 13
+sculpture_statue = 13
+fairgrounds = 13
+planetarium = 13
+observatory = 13
+wildlife_sanctuary = 13
+bridge = 14
+river = 14
+forest = 14
+botanical_garden = 14
+nature_reserve = 14
+pier = 14
+marina = 14
+hot_springs = 14
+waterfall = 14
+canal = 14
+cave = 14
+island = 14
+quay = 14
+state_park = 15
+playground = 15
+dog_park = 15
+golf_course = 15
+hiking_trail = 15
+skate_park = 15
+community_center = 16
+police_station = 16
+fire_station = 16
+embassy = 16
+public_fountain = 16
+civic_center = 16
+military_site = 16
+ferry_service = 17
+heliport = 17
+taxi_stand = 17
+visitor_center = 17
+rest_stop = 17
+public_transit_facility_or_service = 17
+parking = 17
+
+[tables.station_kind]
+train_station = "train"
+train = "train"
+metro_station = "subway"
+light_rail_and_subway_station = "subway"
+bus_station = "bus"
+airport_terminal = "airport"
+airport = "airport"
+
 # Planetiler reads Natural Earth land here (110m z0-4, 50m z5-7); kiln unions Overture country areas.
 [[layer]]
 name = "earth"
-datasets = ["division_area.polygon"]
+from = "division_area.polygon"
 min_zoom = 0
 max_zoom = 7
 buffer_px = 8.0
 tolerance_px = 0.1
 min_size_px = 1.0
 merge = true
+where = "subtype == 'country' && is_land"
 
-  [[layer.class]]
-  subtype = "country"
-  match = { attr = "is_land", in = [true] }
-  out = "land"
+  [layer.attributes]
+  class = "'land'"
 
 [[layer]]
 name = "water"
-datasets = ["water.polygon"]
+from = "water.polygon"
 min_zoom = 4
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
+where = "has(water_class[subtype])"
 
-  [[layer.class]]
-  subtype = "ocean"
-  out = "ocean"
-
-  [[layer.class]]
-  subtype = "sea"
-  out = "ocean"
-
-  [[layer.class]]
-  subtype = "river"
-  out = "river"
-
-  [[layer.class]]
-  subtype = "stream"
-  out = "stream"
-
-  [[layer.class]]
-  subtype = "lake"
-  out = "lake"
-
-  [[layer.class]]
-  subtype = "reservoir"
-  out = "reservoir"
-
-  [[layer.class]]
-  subtype = "canal"
-  out = "canal"
-
-  [[layer.class]]
-  subtype = "pond"
-  out = "pond"
-
-  [[layer.class]]
-  subtype = "spring"
-  out = "water"
-
-  [[layer.class]]
-  subtype = "water"
-  out = "water"
-
-  [[layer.class]]
-  subtype = "wastewater"
-  out = "water"
-
-  [[layer.attribute]]
-  name = "name"
-  from = "fn:clean_name"
-  min_zoom_by_area = [[1000000.0, 9], [100000.0, 12], [10000.0, 14]]
+  [layer.attributes]
+  class = "water_class[subtype]"
+  name = "zoom >= 9 && area_m2 >= 1000000.0 || zoom >= 12 && area_m2 >= 100000.0 || zoom >= 14 && area_m2 >= 10000.0 ? squash_spaces(names.primary) : null"
 
 [[layer]]
 name = "landcover"
-datasets = ["land.polygon"]
+from = "land.polygon"
 min_zoom = 7
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
+where = "subtype in ['forest', 'grass', 'wetland', 'sand', 'shrub']"
 
-  [[layer.class]]
-  subtype = "forest"
-  out = "forest"
-
-  [[layer.class]]
-  subtype = "grass"
-  out = "grass"
-
-  [[layer.class]]
-  subtype = "wetland"
-  out = "wetland"
-
-  [[layer.class]]
-  subtype = "sand"
-  out = "sand"
-
-  [[layer.class]]
-  subtype = "shrub"
-  out = "shrub"
+  [layer.attributes]
+  class = "subtype"
 
 [[layer]]
 name = "landuse"
-datasets = ["land_use.polygon"]
+from = "land_use.polygon"
 min_zoom = 10
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
+where = "has(kind)"
 
-  [[layer.class]]
-  subtype = "park"
-  out = "park"
+  [layer.let]
+  kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
 
-  [[layer.class]]
-  subtype = "cemetery"
-  out = "cemetery"
-
-  [[layer.class]]
-  subtype = "recreation"
-  out = "recreation"
-
-  [[layer.class]]
-  subtype = "winter_sports"
-  out = "recreation"
-
-  [[layer.class]]
-  subtype = "golf"
-  out = "golf"
-
-  [[layer.class]]
-  subtype = "pedestrian"
-  out = "pedestrian"
-
-  [[layer.class]]
-  subtype = "protected"
-  out = "protected"
-
-  [[layer.class]]
-  subtype = "managed"
-  class = "grass"
-  out = "park"
-
-  [[layer.class]]
-  subtype = "horticulture"
-  class = "garden"
-  out = "park"
-
-  [[layer.attribute]]
-  name = "name"
-  from = "fn:clean_name"
-  min_zoom_by_area = [[250000.0, 11], [50000.0, 13], [10000.0, 14], [0.0, 15]]
+  [layer.attributes]
+  class = "kind"
+  name = "zoom >= 11 && area_m2 >= 250000.0 || zoom >= 13 && area_m2 >= 50000.0 || zoom >= 14 && area_m2 >= 10000.0 || zoom >= 15 && area_m2 >= 0.0 ? squash_spaces(names.primary) : null"
 
 [[layer]]
 name = "buildings"
-datasets = ["building.polygon"]
+from = "building.polygon"
 min_zoom = 14
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 0.6
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 0.6"
+where = "area_m2 >= 2.0 && area_m2 <= 300000.0"
+feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
 
-  # Planetiler passes the Overture building class through; kiln's class is a fixed `out` per rule.
-  [[layer.class]]
-  out = "building"
-  area_m2 = [2.0, 300000.0]
-  min_zoom_by_area = [[400.0, 14], [2.0, 15]]
-
-  [[layer.attribute]]
-  name = "height"
-  from = "height"
+  # Planetiler passes the Overture building class through; here every building is `building`.
+  [layer.attributes]
+  class = "'building'"
+  height = "height"
 
 [[layer]]
 name = "roads"
-datasets = ["segment.line"]
+from = "segment.line"
 min_zoom = 6
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "subtype == 'road' && has(road_class[class])"
+feature_min_zoom = "road_min_zoom[class]"
 
-  [[layer.class]]
-  subtype = "road"
-  class = "motorway"
-  out = "motorway"
-  min_zoom = 6
-
-  [[layer.class]]
-  subtype = "road"
-  class = "trunk"
-  out = "trunk"
-  min_zoom = 6
-
-  [[layer.class]]
-  subtype = "road"
-  class = "primary"
-  out = "primary"
-  min_zoom = 9
-
-  [[layer.class]]
-  subtype = "road"
-  class = "secondary"
-  out = "secondary"
-  min_zoom = 12
-
-  [[layer.class]]
-  subtype = "road"
-  class = "tertiary"
-  out = "tertiary"
-  min_zoom = 12
-
-  [[layer.class]]
-  subtype = "road"
-  class = "residential"
-  out = "residential"
-  min_zoom = 14
-
-  [[layer.class]]
-  subtype = "road"
-  class = "unclassified"
-  out = "residential"
-  min_zoom = 14
-
-  [[layer.class]]
-  subtype = "road"
-  class = "living_street"
-  out = "living_street"
-  min_zoom = 14
-
-  [[layer.class]]
-  subtype = "road"
-  class = "pedestrian"
-  out = "pedestrian"
-  min_zoom = 14
-
-  [[layer.class]]
-  subtype = "road"
-  class = "service"
-  out = "service"
-  min_zoom = 15
-
-  [[layer.class]]
-  subtype = "road"
-  class = "steps"
-  out = "steps"
-  min_zoom = 15
-
-  [[layer.class]]
-  subtype = "road"
-  class = "footway"
-  out = "footway"
-  min_zoom = 15
-
-  [[layer.attribute]]
-  name = "name"
-  from = "fn:clean_name"
-  min_zoom = 14
-
-  [[layer.attribute]]
-  name = "structure"
-  from = "fn:structure"
-
-  [[layer.attribute]]
-  name = "subclass"
-  from = "subclass"
+  [layer.attributes]
+  class = "road_class[class]"
+  name = "zoom >= 14 ? squash_spaces(names.primary) : null"
+  structure = "('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"
+  subclass = "subclass"
 
 [[layer]]
 name = "transit"
-datasets = ["segment.line"]
+from = "segment.line"
 min_zoom = 11
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "subtype == 'rail'"
 
-  [[layer.class]]
-  subtype = "rail"
-  class = "subway"
-  out = "subway"
-
-  [[layer.class]]
-  subtype = "rail"
-  class = "tram"
-  out = "tram"
-
-  [[layer.class]]
-  subtype = "rail"
-  class = "light_rail"
-  out = "light_rail"
-
-  [[layer.class]]
-  subtype = "rail"
-  class = "monorail"
-  out = "monorail"
-
-  [[layer.class]]
-  subtype = "rail"
-  class = "funicular"
-  out = "funicular"
-
-  [[layer.class]]
-  subtype = "rail"
-  out = "rail"
-
-  [[layer.attribute]]
-  name = "name"
-  from = "fn:clean_name"
-
-  [[layer.attribute]]
-  name = "structure"
-  from = "fn:structure"
+  [layer.attributes]
+  class = "class in ['subway', 'tram', 'light_rail', 'monorail', 'funicular'] ? class : 'rail'"
+  name = "squash_spaces(names.primary)"
+  structure = "('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"
 
 [[layer]]
 name = "waterways"
-datasets = ["water.line"]
+from = "water.line"
 min_zoom = 8
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "has(waterway_min_zoom[subtype])"
+feature_min_zoom = "waterway_min_zoom[subtype]"
 
-  [[layer.class]]
-  subtype = "river"
-  out = "river"
-  min_zoom = 8
-
-  [[layer.class]]
-  subtype = "canal"
-  out = "canal"
-  min_zoom = 11
-
-  [[layer.class]]
-  subtype = "stream"
-  out = "stream"
-  min_zoom = 13
-
-  [[layer.attribute]]
-  name = "name"
-  from = "fn:clean_name"
+  [layer.attributes]
+  class = "subtype"
+  name = "squash_spaces(names.primary)"
 
 # Planetiler writes the level as `admin_level`; here it is `class`.
 [[layer]]
 name = "borders"
-datasets = ["division_boundary.line"]
+from = "division_boundary.line"
 min_zoom = 0
 max_zoom = 15
 buffer_px = 4.0
-tolerance_px = 0.1
-tolerance_px_at = { "15" = 0.0625 }
-min_size_px = 1.0
-min_size_px_at = { "15" = 0.25 }
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "has(border_min_zoom[subtype])"
+feature_min_zoom = "border_min_zoom[subtype]"
 
-  [[layer.class]]
-  subtype = "country"
-  out = "country"
-  min_zoom = 0
-
-  [[layer.class]]
-  subtype = "region"
-  out = "region"
-  min_zoom = 4
+  [layer.attributes]
+  class = "subtype"
 
 # Planetiler writes the division subtype as `subtype`; here it is `class`.
 [[layer]]
 name = "place_labels"
-datasets = ["division.point"]
+from = "division.point"
 min_zoom = 2
 max_zoom = 15
-buffer_px = 64.0
 tolerance_px = 0.1
 min_size_px = 1.0
-sort_by = ["rank"]
-label_grid = { size_px = 64.0, limit = 4, max_zoom = 14 }
+where = "(subtype == 'locality' || has(place_min_zoom[subtype])) && has(name)"
+feature_min_zoom = "subtype == 'locality' ? (cartography.prominence >= 90 ? 4 : cartography.prominence >= 80 ? 6 : cartography.prominence >= 70 ? 7 : cartography.prominence >= 55 ? 8 : cartography.prominence >= 40 ? 9 : cartography.prominence >= 25 ? 10 : cartography.prominence >= 0 ? 12 : null) : place_min_zoom[subtype]"
+sort = "rank"
+label_grid = { size_px = 64, limit = "zoom <= 14 ? 4 : null" }
 
-  [[layer.class]]
-  subtype = "country"
-  out = "country"
-  min_zoom = 2
-  require = ["name"]
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+  rank = "subtype == 'country' ? 0 : subtype == 'region' ? 1 : 102 - clamp(cartography.prominence ?? 0, 0, 100)"
 
-  [[layer.class]]
-  subtype = "region"
-  out = "region"
-  min_zoom = 5
-  require = ["name"]
-
-  [[layer.class]]
-  subtype = "neighborhood"
-  out = "neighborhood"
-  min_zoom = 13
-  require = ["name"]
-
-  [[layer.class]]
-  subtype = "locality"
-  out = "locality"
-  min_zoom_by = { attr = "cartography.prominence", steps = [[90.0, 4], [80.0, 6], [70.0, 7], [55.0, 8], [40.0, 9], [25.0, 10], [0.0, 12]] }
-  require = ["name"]
-
-  [[layer.attribute]]
+  [layer.attributes]
+  class = "subtype"
   name = "name"
-  from = "fn:clean_name"
+  prominence = "cartography.prominence"
+  population = "population"
+  capital = "has(capital_of_divisions.division_id) ? 1 : null"
+  rank = "rank"
 
-  [[layer.attribute]]
-  name = "prominence"
-  from = "cartography.prominence"
-
-  [[layer.attribute]]
-  name = "population"
-  from = "population"
-
-  [[layer.attribute]]
-  name = "capital"
-  from = "fn:capital"
-
-  [[layer.attribute]]
-  name = "rank"
-  from = "fn:place_rank"
-
-# Rule order is the label priority: the leaf tiers of Planetiler's civicRank first, then the groups.
 [[layer]]
 name = "civic_landmarks"
-datasets = ["place.point"]
+from = "place.point"
 min_zoom = 13
 max_zoom = 15
-buffer_px = 64.0
 tolerance_px = 0.1
 min_size_px = 1.0
-sort_by = ["$class_order"]
-label_grid = { size_px = 64.0, limit = 6, max_zoom = 15 }
+where = "has(civic_kind[class]) && has(name)"
+sort = "civic_rank[class]"
+label_grid = { size_px = 64, limit = 6 }
 
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["hospital", "childrens_hospital", "emergency_department"] }
-  out = "health_care"
-  require = ["name"]
+  [layer.let]
+  name = "squash_spaces(names.primary)"
 
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["college_university"] }
-  out = "education"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["historic_site", "monument", "castle", "palace", "fort"] }
-  out = "cultural_and_historic"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["museum"] }
-  out = "arts_and_entertainment"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["town_hall", "courthouse"] }
-  out = "community_and_government"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["library"] }
-  out = "education"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["park", "national_park"] }
-  out = "sports_and_recreation"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["public_plaza"] }
-  out = "community_and_government"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["stadium_arena"] }
-  out = "arts_and_entertainment"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["beach", "mountain", "lake"] }
-  out = "geographic_entities"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "outpatient_care_facility", "urgent_care_clinic", "walk_in_clinic", "public_health_clinic",
-    "emergency_or_urgent_care_facility", "community_health_center", "rehabilitation_center",
-    "maternity_center", "cancer_treatment_center", "dialysis_clinic",
-  ] }
-  out = "health_care"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "school", "public_school", "private_school", "charter_school", "elementary_school",
-    "high_school", "middle_school", "montessori_school", "preschool", "religious_school",
-    "vocational_and_technical_school",
-  ] }
-  out = "education"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "muslim_place_of_worship", "christian_place_of_worship", "roman_catholic_place_of_worship",
-    "anglican_or_episcopal_place_of_worship", "baptist_place_of_worship",
-    "protestant_place_of_worship", "pentecostal_place_of_worship",
-    "jehovahs_witness_place_of_worship", "buddhist_place_of_worship", "hindu_place_of_worship",
-    "jewish_place_of_worship", "sikh_place_of_worship", "place_of_worship",
-    "religious_organization", "historic_mission", "memorial_park", "historic_tower",
-    "cultural_center", "lighthouse", "cemetery",
-  ] }
-  out = "cultural_and_historic"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "art_museum", "asian_art_museum", "contemporary_art_museum", "childrens_museum",
-    "decorative_arts_museum", "design_museum", "modern_art_museum", "photography_museum",
-    "textile_museum", "history_museum", "civilization_museum", "community_museum",
-    "military_museum", "science_museum", "computer_museum", "state_museum", "aviation_museum",
-    "sports_museum", "cartooning_museum", "costume_museum", "theatre_venue", "soccer_stadium",
-    "football_stadium", "basketball_stadium", "baseball_stadium", "tennis_stadium",
-    "track_stadium", "rugby_stadium", "hockey_arena", "cricket_ground", "amusement_park",
-    "auditorium", "performing_arts_venue", "opera_and_ballet", "aquarium", "zoo",
-    "sculpture_statue", "fairgrounds", "planetarium", "observatory", "wildlife_sanctuary",
-  ] }
-  out = "arts_and_entertainment"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "bridge", "river", "forest", "botanical_garden", "nature_reserve", "pier", "marina",
-    "hot_springs", "waterfall", "canal", "cave", "island", "quay",
-  ] }
-  out = "geographic_entities"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "state_park", "playground", "dog_park", "golf_course", "hiking_trail", "skate_park",
-  ] }
-  out = "sports_and_recreation"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "community_center", "police_station", "fire_station", "embassy", "public_fountain",
-    "civic_center", "military_site",
-  ] }
-  out = "community_and_government"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = [
-    "ferry_service", "heliport", "taxi_stand", "visitor_center", "rest_stop",
-    "public_transit_facility_or_service", "parking",
-  ] }
-  out = "travel_and_transportation"
-  require = ["name"]
-
-  [[layer.attribute]]
-  name = "category"
-  from = "taxonomy.primary"
-
-  [[layer.attribute]]
+  [layer.attributes]
+  class = "civic_kind[class]"
+  category = "taxonomy.primary"
   name = "name"
-  from = "fn:clean_name"
 
 [[layer]]
 name = "transit_stations"
-datasets = ["place.point"]
+from = "place.point"
 min_zoom = 12
 max_zoom = 15
-buffer_px = 4.0
 tolerance_px = 0.1
 min_size_px = 1.0
+where = "has(station_kind[class]) && has(name)"
 
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["train_station", "train"] }
-  out = "train"
-  require = ["name"]
+  [layer.let]
+  name = "squash_spaces(names.primary)"
 
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["metro_station", "light_rail_and_subway_station"] }
-  out = "subway"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["bus_station"] }
-  out = "bus"
-  require = ["name"]
-
-  [[layer.class]]
-  match = { attr = "taxonomy.primary", in = ["airport_terminal", "airport"] }
-  out = "airport"
-  require = ["name"]
-
-  [[layer.attribute]]
-  name = "category"
-  from = "taxonomy.primary"
-
-  [[layer.attribute]]
+  [layer.attributes]
+  class = "station_kind[class]"
+  category = "taxonomy.primary"
   name = "name"
-  from = "fn:clean_name"

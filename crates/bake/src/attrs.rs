@@ -1,12 +1,11 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::ops::Range;
 
+use kiln_expr::{Frame, Value};
 use kiln_mlt::{AttrView, OutType};
-use kiln_store::{StrList, Value};
 
-use crate::rule::{AttrSource, LayerOut, Rule};
-use crate::unit::OutFeat;
+use crate::row::StoreRow;
+use crate::rule::{LayerOut, Rule};
 
 // The splitmix64 finalizer: every input bit moves every output bit.
 #[inline]
@@ -26,19 +25,23 @@ pub(crate) fn feature_id(gers: u128) -> u64 {
     mix64(lo ^ mix64(hi)) >> 11
 }
 
-// The output attribute columns of one unit: per attribute a present bit and a value word per feature;
-// a string is a code into the unit's dictionary, whose codes follow byte order.
+// One unit's attribute and sort columns: a present bit and a value word per row; strings are byte-ordered dictionary codes.
 #[derive(Default)]
 pub(crate) struct Columns {
     n: usize,
+    // Attributes, and all columns with the sort key.
     count: usize,
+    width: usize,
     words: usize,
     present: Vec<u64>,
     values: Vec<u64>,
-    // Strings of the unit, one span per (string attribute, feature) before coding.
+    // Rows that passed the per-range gate; every row when filled without it.
+    shown: Vec<bool>,
+    // Before coding, a string row holds its index in its column's `strings`; a repeat of the last value is not stored again.
     arena: Vec<u8>,
-    spans: Vec<Range<u32>>,
-    // Per attribute: its range of `dict`.
+    strings: Vec<Vec<Range<u32>>>,
+    remap: Vec<u32>,
+    // Per column: its range of `dict`.
     dict_at: Vec<Range<u32>>,
     dict: Vec<Range<u32>>,
     sort: Vec<u32>,
@@ -48,111 +51,97 @@ pub(crate) struct Columns {
 }
 
 impl Columns {
-    // Fills every column for the unit's features; with `tuples`, `row` is a range tuple row and a
-    // feature has no area.
-    pub fn fill(&mut self, rule: &Rule<'_>, feats: &[OutFeat], tuples: bool) {
-        let n = feats.len();
-        let words = n.div_ceil(64);
-        let count = rule.attrs.len();
+    // Row i is evaluated over `at(i)`; with `gate`, a row failing its per-range gate is left empty and not shown.
+    pub fn fill<'r, 's: 'r>(
+        &mut self,
+        rule: &'r Rule<'s>,
+        frame: &mut Frame,
+        n: usize,
+        gate: bool,
+        at: impl Fn(usize) -> (u32, StoreRow<'r, 's>),
+    ) {
+        let columns = &rule.outputs.columns;
+        let (width, words) = (columns.len(), n.div_ceil(64));
         self.n = n;
-        self.count = count;
+        self.count = rule.outputs.attrs;
+        self.width = width;
         self.words = words;
         self.present.clear();
-        self.present.resize(count * words, 0);
+        self.present.resize(width * words, 0);
         self.values.clear();
-        self.values.resize(count * n, 0);
+        self.values.resize(width * n, 0);
+        self.shown.clear();
         self.arena.clear();
+        self.strings
+            .resize_with(width.max(self.strings.len()), Vec::new);
+        self.strings.iter_mut().for_each(Vec::clear);
         self.dict.clear();
         self.dict_at.clear();
-        for (ai, a) in rule.attrs.iter().enumerate() {
+        for fi in 0..n {
+            let (p, row) = at(fi);
+            let cp = &rule.programs[p as usize];
+            let mut e = cp.program.row(&row, frame);
+            let on = !gate || !cp.gate.per_range() || rule.passes(cp, &mut e);
+            self.shown.push(on);
+            if !on {
+                continue;
+            }
+            for (ci, &(out, _)) in columns.iter().enumerate() {
+                let word = match e.eval(out) {
+                    Value::Null => continue,
+                    Value::Bool(b) => u64::from(b),
+                    Value::Int(i) => i as u64,
+                    Value::Float(x) => x.to_bits(),
+                    Value::Str(s) => self.intern(ci, s),
+                };
+                self.set(ci, fi, word);
+            }
+        }
+        for (ci, &(_, ty)) in columns.iter().enumerate() {
             let at = self.dict.len() as u32;
-            if a.ty == OutType::Str && a.source != AttrSource::Class {
-                self.spans.clear();
-                self.spans.resize(n, 0..0);
-            }
-            for (fi, f) in feats.iter().enumerate() {
-                let src = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
-                let area = if tuples {
-                    0.0
-                } else {
-                    src.view.feature(f.row).fact
-                };
-                let value = match a.source {
-                    AttrSource::Class => {
-                        let code = rule.classes[usize::from(f.class)].out;
-                        self.set(ai, fi, u64::from(code));
-                        continue;
-                    }
-                    AttrSource::Path(p) => {
-                        if !rule.attr_active(a, area) {
-                            continue;
-                        }
-                        src.columns[p].get(f.row)
-                    }
-                    AttrSource::Fn(func, p) => {
-                        if !rule.attr_active(a, area) {
-                            continue;
-                        }
-                        let start = self.arena.len() as u32;
-                        let Some(word) = func.word(src, p, f.row, &mut self.arena) else {
-                            continue;
-                        };
-                        if a.ty == OutType::Str {
-                            self.spans[fi] = start..self.arena.len() as u32;
-                        }
-                        self.set(ai, fi, word);
-                        continue;
-                    }
-                };
-                let word = match (a.ty, value) {
-                    (OutType::Bool, Some(Value::Bool(b))) => u64::from(b),
-                    (OutType::I64, Some(Value::Int(i))) => i as u64,
-                    (OutType::F64, Some(Value::Float(x))) => x.to_bits(),
-                    (OutType::Str, Some(v @ (Value::Str(_) | Value::List(_) | Value::Map(_)))) => {
-                        let start = self.arena.len() as u32;
-                        write_str(&mut self.arena, v);
-                        self.spans[fi] = start..self.arena.len() as u32;
-                        0
-                    }
-                    _ => continue,
-                };
-                self.set(ai, fi, word);
-            }
-            if a.ty == OutType::Str && a.source != AttrSource::Class {
-                self.code(ai, at);
+            if ty == OutType::Str {
+                self.code(ci, at);
             }
             self.dict_at.push(at..self.dict.len() as u32);
         }
     }
 
-    // Line units: the rows filled for range tuples become one row per output feature, `rows[i]`
-    // being feature i's; "class" comes from the feature. Dictionaries stay as they are.
-    pub fn expand(&mut self, rule: &Rule<'_>, feats: &[OutFeat], rows: &[u32]) {
+    // Line units: the range tuple rows become one row per output feature, `rows[i]` being feature i's.
+    pub fn expand(&mut self, rows: &[u32]) {
         let (old_n, old_words) = (self.n, self.words);
         std::mem::swap(&mut self.present, &mut self.spare_present);
         std::mem::swap(&mut self.values, &mut self.spare_values);
-        let n = feats.len();
+        let n = rows.len();
         self.n = n;
         self.words = n.div_ceil(64);
         self.present.clear();
-        self.present.resize(self.count * self.words, 0);
+        self.present.resize(self.width * self.words, 0);
         self.values.clear();
-        self.values.resize(self.count * n, 0);
-        for (ai, a) in rule.attrs.iter().enumerate() {
-            let class = a.source == AttrSource::Class;
-            for (fi, (f, &r)) in feats.iter().zip(rows).enumerate() {
-                let word = if class {
-                    Some(u64::from(rule.classes[usize::from(f.class)].out))
-                } else {
-                    let r = r as usize;
-                    let on = self.spare_present[ai * old_words + r / 64] >> (r % 64) & 1 != 0;
-                    on.then(|| self.spare_values[ai * old_n + r])
-                };
-                if let Some(word) = word {
-                    self.set(ai, fi, word);
+        self.values.resize(self.width * n, 0);
+        for ci in 0..self.width {
+            for (fi, &r) in rows.iter().enumerate() {
+                let r = r as usize;
+                if self.spare_present[ci * old_words + r / 64] >> (r % 64) & 1 != 0 {
+                    let word = self.spare_values[ci * old_n + r];
+                    self.set(ci, fi, word);
                 }
             }
         }
+    }
+
+    #[inline]
+    fn intern(&mut self, column: usize, s: &[u8]) -> u64 {
+        let strings = &mut self.strings[column];
+        let arena = &mut self.arena;
+        if strings
+            .last()
+            .is_none_or(|r| &arena[r.start as usize..r.end as usize] != s)
+        {
+            let start = arena.len() as u32;
+            arena.extend_from_slice(s);
+            strings.push(start..arena.len() as u32);
+        }
+        strings.len() as u64 - 1
     }
 
     #[inline]
@@ -168,10 +157,28 @@ impl Columns {
         on.then(|| self.values[a * self.n + f])
     }
 
+    // The sort key's column.
+    #[inline]
+    pub fn sort_column(&self) -> usize {
+        self.count
+    }
+
+    #[inline]
+    pub fn shown(&self, f: u32) -> bool {
+        self.shown[f as usize]
+    }
+
     // Two features' rows are equal in every attribute.
     #[inline]
     pub fn same_row(&self, a: u32, b: u32) -> bool {
         (0..self.count).all(|i| self.get(i, a) == self.get(i, b))
+    }
+
+    // Two filled rows continue one line span: both hidden, or both shown with equal attributes.
+    #[inline]
+    pub fn same_span(&self, a: u32, b: u32) -> bool {
+        let shown = self.shown(a);
+        shown == self.shown(b) && (!shown || self.same_row(a, b))
     }
 
     // Two features' rows of value words, attribute by attribute, a null first.
@@ -182,7 +189,7 @@ impl Columns {
             .unwrap_or(Ordering::Equal)
     }
 
-    // Codes attribute `a`'s strings: features sorted by bytes, equal neighbours one entry.
+    // Codes column `a`'s strings: distinct strings sorted by bytes, equal ones one entry.
     fn code(&mut self, a: usize, at: u32) {
         let Columns {
             n,
@@ -190,84 +197,54 @@ impl Columns {
             present,
             values,
             arena,
-            spans,
+            strings,
+            remap,
             dict,
             sort,
             ..
         } = self;
-        let n = *n;
-        sort.clear();
-        let bits = &present[a * *words..(a + 1) * *words];
-        sort.extend((0..n as u32).filter(|&f| bits[f as usize / 64] >> (f % 64) & 1 != 0));
+        let strings = &strings[a];
         let bytes =
-            |f: u32| &arena[spans[f as usize].start as usize..spans[f as usize].end as usize];
+            |i: u32| &arena[strings[i as usize].start as usize..strings[i as usize].end as usize];
+        sort.clear();
+        sort.extend(0..strings.len() as u32);
         sort.sort_unstable_by(|&x, &y| bytes(x).cmp(bytes(y)).then(x.cmp(&y)));
+        remap.clear();
+        remap.resize(strings.len(), 0);
         let mut last: Option<u32> = None;
-        for &f in sort.iter() {
-            if last.is_none_or(|l| bytes(l) != bytes(f)) {
-                dict.push(spans[f as usize].clone());
-                last = Some(f);
+        for &i in sort.iter() {
+            if last.is_none_or(|l| bytes(l) != bytes(i)) {
+                dict.push(strings[i as usize].clone());
+                last = Some(i);
             }
-            values[a * n + f as usize] = u64::from(dict.len() as u32 - 1 - at);
+            remap[i as usize] = dict.len() as u32 - 1 - at;
+        }
+        let n = *n;
+        let bits = &present[a * *words..(a + 1) * *words];
+        for (f, v) in values[a * n..(a + 1) * n].iter_mut().enumerate() {
+            if bits[f / 64] >> (f % 64) & 1 != 0 {
+                *v = u64::from(remap[*v as usize]);
+            }
         }
     }
 
     // The attribute columns as the encoder reads them.
-    pub fn views<'a>(&'a self, rule: &'a Rule<'_>, layer: &'a LayerOut) -> Vec<AttrView<'a>> {
-        rule.attrs
+    pub fn views<'a>(&'a self, layer: &'a LayerOut) -> Vec<AttrView<'a>> {
+        layer
+            .fields
             .iter()
             .enumerate()
-            .map(|(ai, a)| {
-                let (dict, bytes) = match a.source {
-                    AttrSource::Class => (&layer.class_dict[..], &layer.class_bytes[..]),
-                    AttrSource::Path(_) | AttrSource::Fn(..) => {
-                        let r = &self.dict_at[ai];
-                        (
-                            &self.dict[r.start as usize..r.end as usize],
-                            &self.arena[..],
-                        )
-                    }
-                };
+            .map(|(ai, (name, ty))| {
+                let r = &self.dict_at[ai];
                 AttrView {
-                    name: &a.name,
-                    ty: a.ty,
+                    name,
+                    ty: *ty,
                     present: &self.present[ai * self.words..(ai + 1) * self.words],
                     values: &self.values[ai * self.n..(ai + 1) * self.n],
-                    dict,
-                    bytes,
+                    dict: &self.dict[r.start as usize..r.end as usize],
+                    bytes: &self.arena[..],
                 }
             })
             .collect()
-    }
-}
-
-// A stored string as it goes into a tile: a list becomes a JSON array of its strings, a map a JSON
-// object in stored order.
-fn write_str(out: &mut Vec<u8>, v: Value<'_>) {
-    let json = |out: &mut Vec<u8>, s: &[u8]| {
-        let s: Cow<'_, str> = String::from_utf8_lossy(s);
-        _ = serde_json::to_writer(&mut *out, s.as_ref());
-    };
-    let items = |out: &mut Vec<u8>, l: StrList<'_>, map: bool| {
-        for (i, item) in l.enumerate() {
-            if i > 0 {
-                out.push(if map && i % 2 == 1 { b':' } else { b',' });
-            }
-            json(out, item);
-        }
-    };
-    match v {
-        Value::Str(s) => out.extend_from_slice(s),
-        Value::List(l) => {
-            out.push(b'[');
-            items(out, l, false);
-            out.push(b']');
-        }
-        Value::Map(l) => {
-            out.push(b'{');
-            items(out, l, true);
-            out.push(b'}');
-        }
-        _ => {}
     }
 }

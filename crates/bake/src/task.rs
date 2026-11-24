@@ -4,9 +4,10 @@ use std::time::Instant;
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, PmtilesError, TaskOut};
 
+use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
 use crate::plan::{Task, contains, overlaps};
-use crate::rule::{Rule, Rules};
+use crate::rule::Rule;
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
 use crate::{line, points};
@@ -82,7 +83,7 @@ thread_local! {
 // The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
 // node with no piece in it and its margin is one run computed from its first tile.
 pub(crate) fn run_task(
-    rules: &Rules<'_>,
+    rules: &BoundProfile<'_>,
     interiors: &Interiors,
     task: Task,
     bound: Option<WorldRect>,
@@ -127,7 +128,7 @@ fn reach_of(node: Node, reach: i64) -> WorldRect {
 }
 
 struct Walk<'a, 's> {
-    rules: &'a Rules<'s>,
+    rules: &'a BoundProfile<'s>,
     zr: &'a [Rule<'s>],
     zoom: u8,
     bound: Option<WorldRect>,

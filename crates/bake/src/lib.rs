@@ -1,11 +1,12 @@
 mod attrs;
+mod bind;
 mod chain;
 mod clock;
-mod functions;
 mod line;
 mod order;
 mod plan;
 mod points;
+mod row;
 mod rule;
 mod task;
 mod unit;
@@ -17,15 +18,15 @@ use std::path::PathBuf;
 
 use kiln_core::report::{LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{Bbox, Budget, Counter, Counts, Resources, ZoomRange, project};
+use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError, VectorLayer};
-use kiln_settings::{Profile, SettingsError};
+use kiln_profile::Profile;
 use kiln_store::{Extent, Store, StoreError};
 
-pub use rule::LimitError;
+pub use bind::{BindError, BoundProfile, bind};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, zoom_range};
-use crate::rule::Rules;
 use crate::task::{SizeStats, run_task};
 use crate::window::Interiors;
 
@@ -33,8 +34,6 @@ use crate::window::Interiors;
 pub struct BakeOptions {
     pub store: PathBuf,
     pub out: PathBuf,
-    // None = the embedded default profile.
-    pub profile: Option<PathBuf>,
     // None = 0..profile max_zoom.
     pub zooms: Option<ZoomRange>,
     // None = the store's extent.
@@ -45,9 +44,7 @@ pub struct BakeOptions {
 #[derive(Debug, thiserror::Error)]
 pub enum BakeError {
     #[error(transparent)]
-    Settings(#[from] SettingsError),
-    #[error(transparent)]
-    Limit(#[from] LimitError),
+    Bind(#[from] BindError),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error(transparent)]
@@ -61,12 +58,16 @@ pub enum BakeError {
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
 
-// Rules, plan, then every task in parallel under the memory budget, each writing its tiles when done; every bake is full.
-pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
+// Bind, plan, then every task in parallel under the memory budget, each writing its tiles when done; every bake is full.
+pub fn bake(
+    opts: &BakeOptions,
+    profile: &Profile,
+    registry: &Registry,
+    run: &mut Run,
+) -> Result<()> {
     let stage = run.stage("bake.rules");
-    let profile = Profile::load(opts.profile.as_deref())?;
     let store = Store::open(&opts.store)?;
-    let rules = Rules::build(&profile, &store)?;
+    let rules = bind(profile, &store, registry)?;
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
@@ -122,7 +123,7 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
          the quiet-node tests of the descent."
     ));
 
-    let meta = archive_meta(&profile, &store, &rules, zooms, opts.bbox, run.build());
+    let meta = archive_meta(profile, &store, &rules, zooms, opts.bbox, run.build());
     writer.finish(&meta, run)?;
     Ok(())
 }
@@ -130,7 +131,7 @@ pub fn bake(opts: &BakeOptions, run: &mut Run) -> Result<()> {
 fn archive_meta(
     profile: &Profile,
     store: &Store,
-    rules: &Rules<'_>,
+    rules: &BoundProfile<'_>,
     zooms: ZoomRange,
     bbox: Option<Bbox>,
     build: [u8; 32],
@@ -237,7 +238,7 @@ fn zoom_reports(per: &BTreeMap<u8, Counts>) -> Vec<ZoomReport> {
 }
 
 // Phase times per (zoom, layer) that timed a unit, every phase listed.
-fn phase_reports(rules: &Rules<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<PhaseReport> {
+fn phase_reports(rules: &BoundProfile<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<PhaseReport> {
     timed
         .iter()
         .map(|(&(zoom, layer), t)| PhaseReport {
@@ -254,7 +255,10 @@ fn phase_reports(rules: &Rules<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<P
 }
 
 // Data unit sizes per (layer, zoom).
-fn layer_reports(rules: &Rules<'_>, sizes: BTreeMap<(u16, u8), SizeStats>) -> Vec<LayerReport> {
+fn layer_reports(
+    rules: &BoundProfile<'_>,
+    sizes: BTreeMap<(u16, u8), SizeStats>,
+) -> Vec<LayerReport> {
     sizes
         .into_iter()
         .map(|((layer, zoom), s)| LayerReport {

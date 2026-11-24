@@ -4,7 +4,7 @@ use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, Node, WorldRect, ZoomRange, p
 use kiln_store::{Extent, Store};
 
 use crate::BakeOptions;
-use crate::rule::Rules;
+use crate::bind::BoundProfile;
 use crate::window::WinCell;
 
 // A task's estimated work, in pieces under its node, stays under this.
@@ -26,7 +26,11 @@ pub(crate) struct Task {
 
 // The tasks of every zoom in TileID order: per zoom the quadtree is split until a node holds few
 // enough pieces or is a tile.
-pub(crate) fn plan(rules: &Rules<'_>, zooms: ZoomRange, bound: Option<WorldRect>) -> Vec<Task> {
+pub(crate) fn plan(
+    rules: &BoundProfile<'_>,
+    zooms: ZoomRange,
+    bound: Option<WorldRect>,
+) -> Vec<Task> {
     let index = PieceIndex::new(rules);
     let mut tasks = Vec::new();
     for zoom in zooms.min..=zooms.max {
@@ -63,7 +67,7 @@ struct PieceIndex {
 }
 
 impl PieceIndex {
-    fn new(rules: &Rules<'_>) -> PieceIndex {
+    fn new(rules: &BoundProfile<'_>) -> PieceIndex {
         let mut seen: Vec<DatasetId> = Vec::new();
         let mut cells: Vec<(u64, u64)> = Vec::new();
         for src in rules.zooms.iter().flatten().flat_map(|r| &r.sources) {
@@ -117,7 +121,7 @@ impl PieceIndex {
 }
 
 // The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at.
-pub(crate) fn zoom_range(opts: &BakeOptions, rules: &Rules<'_>) -> ZoomRange {
+pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRange {
     opts.zooms.unwrap_or_else(|| ZoomRange {
         min: 0,
         max: (0..rules.zooms.len())

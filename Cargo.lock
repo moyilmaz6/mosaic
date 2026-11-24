@@ -927,7 +927,9 @@ dependencies = [
  "clap",
  "kiln_bake",
  "kiln_core",
+ "kiln_expr",
  "kiln_ingest",
+ "kiln_profile",
  "kiln_settings",
  "rayon",
 ]
@@ -937,9 +939,11 @@ name = "kiln_bake"
 version = "0.1.0"
 dependencies = [
  "kiln_core",
+ "kiln_expr",
  "kiln_geom",
  "kiln_mlt",
  "kiln_pmtiles",
+ "kiln_profile",
  "kiln_settings",
  "kiln_store",
  "rayon",
@@ -1018,6 +1022,17 @@ dependencies = [
  "memmap2",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "kiln_profile"
+version = "0.1.0"
+dependencies = [
+ "kiln_core",
+ "kiln_expr",
+ "serde",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]
