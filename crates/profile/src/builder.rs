@@ -1,14 +1,14 @@
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
-use crate::source::{ExampleSource, LabelGrid, LayerSource, Scalar, Source, ZoomValue};
+use crate::source::{ExampleSource, LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
 use crate::{Profile, ProfileError};
 
 impl Profile {
-    // A Rust front end for the same `Source` the TOML loader produces.
+    // A Rust front end for the same `ProfileSource` the TOML loader produces.
     pub fn builder(name: impl Into<String>) -> Builder {
         Builder {
-            source: Source {
+            source: ProfileSource {
                 name: name.into(),
                 attribution: "© Overture Maps Foundation".to_owned(),
                 extent: 4096,
@@ -24,7 +24,7 @@ impl Profile {
 
 #[derive(Clone, Debug)]
 pub struct Builder {
-    source: Source,
+    source: ProfileSource,
 }
 
 impl Builder {
@@ -72,7 +72,7 @@ impl Builder {
         self
     }
 
-    pub fn build(self) -> Source {
+    pub fn build(self) -> ProfileSource {
         self.source
     }
 

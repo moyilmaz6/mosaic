@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 // `Profile::compile`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Source {
+pub struct ProfileSource {
     pub name: String,
     pub attribution: String,
     pub extent: u32,
@@ -35,8 +35,8 @@ pub struct Source {
     pub layers: Vec<LayerSource>,
 }
 
-impl Source {
-    // The canonical TOML: it loads back to an equal `Source`.
+impl ProfileSource {
+    // The canonical TOML: it loads back to an equal `ProfileSource`.
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string(self)
     }

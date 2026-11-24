@@ -3,7 +3,7 @@ use std::path::Path;
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{ExprError, Registry, Type, Unit, Value, check_syntax};
 
-use crate::source::{LabelGrid, LayerSource, Scalar, Source, ZoomValue};
+use crate::source::{LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
 use crate::{ProfileError, example, typed};
 
 const MAX_ZOOM: u8 = 30;
@@ -96,20 +96,21 @@ impl Profile {
                     source,
                 })?,
         };
-        let source: Source = toml::from_str(&text).map_err(|source| ProfileError::Parse {
-            origin: origin.clone(),
-            source,
-        })?;
+        let source: ProfileSource =
+            toml::from_str(&text).map_err(|source| ProfileError::Parse {
+                origin: origin.clone(),
+                source,
+            })?;
         Profile::compile_with(source, &origin, registry)
     }
 
     // `origin` names the source in errors: a path, or how the source was built.
-    pub fn compile(source: Source, origin: &str) -> Result<Profile, ProfileError> {
+    pub fn compile(source: ProfileSource, origin: &str) -> Result<Profile, ProfileError> {
         Self::compile_with(source, origin, &Registry::builtin())
     }
 
     pub fn compile_with(
-        source: Source,
+        source: ProfileSource,
         origin: &str,
         registry: &Registry,
     ) -> Result<Profile, ProfileError> {

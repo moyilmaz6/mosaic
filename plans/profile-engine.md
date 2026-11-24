@@ -67,7 +67,7 @@ kiln_core ─┬─ kiln_settings (ingest settings + persisted Limits; profile c
 - **`Job`** moves from `kiln_settings` to `kiln`.
 - **Public types:**
   - `kiln_expr`: `Expr`, `Type`, `Value<'a>`, `Schema`, `Row`, `Function`, `Registry`, `Program`, `ExprError`
-  - `kiln_profile`: `Source`, `Profile`, `Layer`, `Table`, `Builder`
+  - `kiln_profile`: `ProfileSource`, `Profile`, `Layer`, `Table`, `Builder`
   - `kiln_bake`: `BoundProfile`, `bind`
   - `kiln`: `Job`, `run`
 - **Static layer envelope.** A layer's `min_zoom`/`max_zoom` keys are constants and feed task
@@ -224,8 +224,8 @@ name = "name"
 
 ### Rust front end
 
-`Builder` produces the same `Source` model as the TOML loader, and the same compiler runs after it.
-Canonical TOML is printed from `Source`; `kiln explain` prints the `BoundProfile` (hoisted class
+`Builder` produces the same `ProfileSource` model as the TOML loader, and the same compiler runs after it.
+Canonical TOML is printed from `ProfileSource`; `kiln explain` prints the `BoundProfile` (hoisted class
 sets, dependency classes, column types). Custom functions are added to the `Registry` that is passed
 to `bind`.
 
@@ -288,7 +288,7 @@ library caller can run it more than once (`cli/src/main.rs:145`).
 | # | Work | Depends on |
 |---|---|---|
 | 0 | **Oracle.** Freeze the current Paris store, archive, report and resolved release URL into `work/baseline/`, and pin the release in a baseline job file. Repair `crates/check`: workspace inheritance (`check/Cargo.toml:3`) and the missing `Archive::units()` (`same.rs:119`). Add a logical compare (per tile id: ordered layers, features, geometry, ids, properties, metadata) and a payload compare (per tile id, for runs at 1 and N threads). | none |
-| 1 | **Vertical slice.** A minimal `kiln_expr` with the full semantics above, a minimal `kiln_profile` `Source` → `Profile`, and `kiln_bake::bind`, all against the existing store. Port `examples/green-menu.toml` as a compatibility profile: `squash_spaces` naming, rule priority as a `sort` table, the same grid cutoff and tie order. It must cover one civic point filter, one polygon area gate and one range-filtered line. Gate: a logical compare against the phase 0 baseline is identical, and bake CPU on the warm frozen store stays within +10%. | 0 |
+| 1 | **Vertical slice.** A minimal `kiln_expr` with the full semantics above, a minimal `kiln_profile` `ProfileSource` → `Profile`, and `kiln_bake::bind`, all against the existing store. Port `examples/green-menu.toml` as a compatibility profile: `squash_spaces` naming, rule priority as a `sort` table, the same grid cutoff and tie order. It must cover one civic point filter, one polygon area gate and one range-filtered line. Gate: a logical compare against the phase 0 baseline is identical, and bake CPU on the warm frozen store stays within +10%. | 0 |
 | 2 | **Broaden.** Full function set, `kiln_overture` vocabulary validation, `Builder`, `explain`, canonical TOML printing, examples, drop tallies. | 1 |
 | 3 | **Identity and format.** Ingest identity, removal of dead `Limits` fields, a store format bump, and point `buffer_px` validation. | 1 |
 | 4 | **Library.** The `kiln` facade with a scoped thread pool, and a thin CLI. | 2 |

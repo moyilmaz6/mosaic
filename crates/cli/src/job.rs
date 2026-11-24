@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use kiln_core::{Bbox, Resources, ZoomRange};
-use kiln_profile::{Profile, Source};
+use kiln_profile::{Profile, ProfileSource};
 use serde::{Deserialize, Deserializer};
 
 use crate::{Error, Result};
@@ -54,7 +54,7 @@ pub enum BakeProfile {
     Default,
     Path(PathBuf),
     // Compiled against the registry the run binds with.
-    Source(Source),
+    Source(ProfileSource),
     // Already compiled; its functions must exist in the run's registry.
     Compiled(Profile),
 }
