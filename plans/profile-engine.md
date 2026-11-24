@@ -445,3 +445,9 @@ attribute `split_zoom`, the dataset setting `centre`.
 6. **Verification.** Paris and Istanbul re-ingests; pairs matched per class; a sample of matches
    and non-matches checked in the viewer at z10–14 (Istanbul E-5, D-100, coastal roads; Paris
    Périphérique, A1, A86); Green Menu output unchanged; bake CPU and archive size; 1 vs N threads.
+
+## Deferred: duplicate places
+
+Skipped for now; revisit if duplicates show up as a rendering issue. If built: conflation at
+ingest (shared identifier or same core name within a per-kind radius), one deterministic survivor
+per cluster carrying `cluster_size`, opt-in per dataset.
