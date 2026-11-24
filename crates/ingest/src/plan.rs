@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use kiln_core::report::Run;
 use kiln_core::{DatasetId, GeomKind, OvertureType};
-use kiln_settings::AttrKind;
+use kiln_settings::{AttrKind, CentreSettings};
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
@@ -63,20 +63,33 @@ pub(crate) struct MappedDataset {
     pub filter: Option<ClassFilter>,
 }
 
-// A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn.
+// A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn,
+// then with centre lines the split zoom.
 #[derive(Clone, Debug)]
 pub(crate) struct LineDataset {
     pub ds: MappedDataset,
     pub ranged: Vec<AttrPath>,
+    pub centre: Option<CentrePlan>,
+}
+
+// The centre line dataset of a line dataset, its settings, and the columns its matching reads per row.
+#[derive(Clone, Debug)]
+pub(crate) struct CentrePlan {
+    pub id: DatasetId,
+    pub settings: CentreSettings,
+    pub rules: AttrPath,
+    pub name: AttrPath,
 }
 
 impl LineDataset {
     pub fn fields(&self) -> Vec<AttrKind> {
+        let split = self.centre.as_ref().map(|_| AttrKind::Int);
         self.ds
             .attrs
             .iter()
             .chain(&self.ranged)
             .map(|a| a.kind)
+            .chain(split)
             .collect()
     }
 }
@@ -138,16 +151,28 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .iter()
             .find(|ds| ds.kind == GeomKind::Line)
             .map(|&id| -> Result<LineDataset> {
+                let settings = &ctx.settings.datasets[&id];
+                let centre = settings.centre.as_ref().and_then(|centre| {
+                    let oneway = kiln_overture::of(ty).oneway?;
+                    Some(CentrePlan {
+                        id: id.centre()?,
+                        settings: centre.clone(),
+                        rules: AttrPath::new(oneway.rules, AttrKind::String),
+                        name: AttrPath::new(oneway.name, AttrKind::String),
+                    })
+                });
                 Ok(LineDataset {
                     ds: mapped(id)?,
-                    ranged: ctx.settings.datasets[&id]
+                    ranged: settings
                         .range_attributes
                         .iter()
                         .map(|a| AttrPath::new(&a.path, a.kind))
                         .collect(),
+                    centre,
                 })
             })
             .transpose()?;
+        let centre = line.as_ref().and_then(|l| l.centre.as_ref());
         // Listed paths per dataset: a point or polygon dataset's attributes, a line dataset's tuple fields.
         let lists: Vec<(DatasetId, Vec<&str>)> = datasets
             .iter()
@@ -172,10 +197,12 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .key();
         keys.insert(ty, key);
         let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
+        let matched = centre.map(|c| [c.rules.dotted(), c.name.dotted()]);
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
             .chain(key)
+            .chain(matched.iter().flatten().map(String::as_str))
             .collect();
         let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
@@ -202,6 +229,9 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             }
             if let Some(label) = id.label().filter(|_| ctx.settings.datasets[&id].label) {
                 absent.insert(label, missing.clone());
+            }
+            if let Some(c) = centre.filter(|c| c.id.source() == id) {
+                absent.insert(c.id, missing.clone());
             }
             absent.insert(id, missing);
         }

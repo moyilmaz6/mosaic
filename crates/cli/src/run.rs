@@ -3,13 +3,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use kiln_bake::BakeOptions;
+use kiln_core::DatasetId;
 use kiln_core::Pool;
 use kiln_core::report::Run;
 use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
-use kiln_profile::Profile;
-use kiln_settings::IngestSettings;
-use kiln_store::Store;
+use kiln_profile::{Keys, Profile};
+use kiln_settings::{IngestSettings, KeyColumns};
+use kiln_store::{Manifest, Store};
 
 use crate::job::{BakeProfile, Job};
 use crate::{Error, Result};
@@ -50,28 +51,68 @@ pub fn explain(job: &Job) -> Result<String> {
 }
 
 pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
-    let profile = resolve(&job.bake.profile, registry)?;
+    let settings = settings(job)?;
+    let profile = resolve(job, settings.as_ref(), registry)?;
     let store = Store::open(&job.store)?;
     Ok(kiln_bake::explain(&profile, &store, registry)?)
 }
 
-fn resolve<'a>(profile: &'a BakeProfile, registry: &Registry) -> Result<Cow<'a, Profile>> {
-    Ok(match profile {
-        BakeProfile::Default => Cow::Owned(Profile::load_with(None, registry)?),
-        BakeProfile::Path(path) => Cow::Owned(Profile::load_with(Some(path), registry)?),
+// The job's ingest settings, loaded and checked; None when it has no [ingest].
+fn settings(job: &Job) -> Result<Option<IngestSettings>> {
+    let ingest = job.ingest.as_ref();
+    Ok(ingest
+        .map(|i| kiln_ingest::load_settings(i.settings.as_deref()))
+        .transpose()?)
+}
+
+// Compiles the job's profile with the keys its store will have: the ingest settings' when the job
+// ingests, else the store's.
+fn resolve<'a>(
+    job: &'a Job,
+    settings: Option<&IngestSettings>,
+    registry: &Registry,
+) -> Result<Cow<'a, Profile>> {
+    let store_keys = || -> Result<Keys> {
+        Ok(match settings {
+            Some(s) => keys(s.datasets.iter().map(|(id, d)| (id, &d.key))),
+            None => keys(
+                Manifest::read(&job.store)?
+                    .datasets
+                    .iter()
+                    .map(|(id, d)| (id, &d.key)),
+            ),
+        })
+    };
+    Ok(match &job.bake.profile {
+        BakeProfile::Default => Cow::Owned(Profile::load_with(None, registry, &store_keys()?)?),
+        BakeProfile::Path(path) => {
+            Cow::Owned(Profile::load_with(Some(path), registry, &store_keys()?)?)
+        }
         BakeProfile::Source(source) => {
             let origin = format!("<source {}>", source.name);
-            Cow::Owned(Profile::compile_with(source.clone(), &origin, registry)?)
+            Cow::Owned(Profile::compile_with(
+                source.clone(),
+                &origin,
+                registry,
+                &store_keys()?,
+            )?)
         }
         BakeProfile::Compiled(profile) => Cow::Borrowed(profile),
     })
 }
 
+fn keys<'k>(datasets: impl Iterator<Item = (&'k DatasetId, &'k KeyColumns)>) -> Keys {
+    datasets
+        .filter(|(_, key)| !key.is_unset())
+        .map(|(&id, key)| (id, key.roles().map(|r| r.map(str::to_owned))))
+        .collect()
+}
+
 fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
-    let profile = resolve(&job.bake.profile, registry)?;
+    let settings = settings(job)?;
+    let profile = resolve(job, settings.as_ref(), registry)?;
     let mut ingest_report = None;
-    if let Some(ingest) = &job.ingest {
-        let settings = kiln_ingest::load_settings(ingest.settings.as_deref())?;
+    if let (Some(ingest), Some(settings)) = (&job.ingest, &settings) {
         let source = if ingest.is_latest() {
             Source::Url(kiln_ingest::latest_release()?.base_url)
         } else {
@@ -89,7 +130,7 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             resources: job.resources.clone(),
         };
         let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest, &settings)?;
+        let fingerprint = ingest_fingerprint(&ingest, settings)?;
         if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
             eprintln!("ingest skipped: {} is current", ingest.store.display());
         } else {

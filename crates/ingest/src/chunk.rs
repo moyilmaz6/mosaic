@@ -287,7 +287,18 @@ pub(crate) struct RangedRec {
     pub whole: u16,
 }
 
-// One row group's lines for one line dataset, flat; per source row the tuple head (its `attributes` field bytes) and its ranged values.
+// What centre matching reads of a line row: its travel direction (1 along its vertices, -1 against, 0 either or
+// none) and its name's hash (0 when it has none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct Way {
+    pub name: u64,
+    pub oneway: i8,
+    pub _0: [u8; 7],
+}
+
+// One row group's lines for one line dataset, flat; per source row the tuple head (its `attributes` field bytes) and its ranged values,
+// and with centre lines its way.
 #[derive(Debug, Default)]
 pub(crate) struct LineChunk {
     pub lines: Vec<LineRec>,
@@ -297,6 +308,7 @@ pub(crate) struct LineChunk {
     pub ranged: Vec<RangedRec>,
     pub ranged_ends: Vec<u32>,
     pub values: Vec<u8>,
+    pub ways: Vec<Way>,
     pub classes: ClassDict,
     pub counts: Counts,
 }
@@ -304,6 +316,7 @@ pub(crate) struct LineChunk {
 impl LineChunk {
     pub fn bytes(&self) -> u64 {
         (size_of_val(self.lines.as_slice())
+            + size_of_val(self.ways.as_slice())
             + size_of_val(self.xy.as_slice())
             + self.head.len()
             + size_of_val(self.head_ends.as_slice())
@@ -539,6 +552,7 @@ impl LineChunk {
         put(out, &self.ranged);
         put(out, &self.ranged_ends);
         put(out, &self.values);
+        put(out, &self.ways);
         self.classes.encode(out);
         put_counts(out, &self.counts);
     }
@@ -553,6 +567,7 @@ impl LineChunk {
             ranged: r.vec(),
             ranged_ends: r.vec(),
             values: r.vec(),
+            ways: r.vec(),
             classes: r.classes(),
             counts: r.counts(),
         };

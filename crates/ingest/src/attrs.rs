@@ -8,8 +8,10 @@ use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::DataType;
 use kiln_settings::AttrKind;
 
-use crate::chunk::{AttrColumn, AttrValues, RangedRec};
-use crate::tuple::put_str;
+use std::sync::Arc;
+
+use crate::chunk::{AttrColumn, AttrValues, RangedRec, Way};
+use crate::tuple::{self, put_str};
 
 #[derive(Clone, Debug)]
 pub(crate) struct AttrPath {
@@ -412,4 +414,86 @@ fn int_at(a: &ArrayRef, i: usize) -> Option<i64> {
         Int64Type, Int32Type, Int16Type, Int8Type, UInt64Type, UInt32Type, UInt16Type, UInt8Type
     );
     None
+}
+
+// Appends one way per row of `rows`: its travel direction from `rules`, where a whole-row denial
+// whose condition is a heading alone closes that heading, and the hash of its `name`.
+pub(crate) fn gather_ways(
+    batch: &RecordBatch,
+    rules: &AttrPath,
+    name: &AttrPath,
+    rows: &[u32],
+    out: &mut Vec<Way>,
+) {
+    let leaf = |path: &AttrPath| {
+        let root = batch.column_by_name(&path.root)?;
+        descend(root, &path.tail)
+    };
+    let names = leaf(name);
+    let rules = leaf(rules).and_then(|(list, valid)| {
+        let list = list.as_list_opt::<i32>()?;
+        let items = list.values().as_struct_opt()?;
+        let access = items.column_by_name("access_type")?;
+        let when = items.column_by_name("when")?.as_struct_opt()?;
+        let heading = when.column_by_name("heading")?;
+        Some((list, valid, items, access, when, heading))
+    });
+    for &r in rows {
+        let r = r as usize;
+        let name = names
+            .as_ref()
+            .filter(|(_, valid)| valid.as_ref().is_none_or(|v| v.is_valid(r)))
+            .and_then(|(leaf, _)| text(leaf, r))
+            .map_or(0, |n| tuple::hash(n).max(1));
+        let mut closed = [false; 2];
+        if let Some((list, valid, items, access, when, heading)) = &rules
+            && valid.as_ref().is_none_or(|v| v.is_valid(r))
+            && list.is_valid(r)
+        {
+            let o = list.value_offsets();
+            for i in o[r] as usize..o[r + 1] as usize {
+                let whole = items.column_by_name("between").is_none_or(|b| b.is_null(i));
+                let alone = when.is_valid(i)
+                    && when
+                        .columns()
+                        .iter()
+                        .all(|c| Arc::ptr_eq(c, heading) || c.is_null(i));
+                if !(items.is_valid(i) && whole && alone && text(access, i) == Some(b"denied")) {
+                    continue;
+                }
+                match text(heading, i) {
+                    Some(b"backward") => closed[1] = true,
+                    Some(b"forward") => closed[0] = true,
+                    _ => {}
+                }
+            }
+        }
+        let oneway = match closed {
+            [false, true] => 1,
+            [true, false] => -1,
+            _ => 0,
+        };
+        out.push(Way {
+            name,
+            oneway,
+            _0: [0; 7],
+        });
+    }
+}
+
+// The string at `i`, from a string view, string or string dictionary array.
+fn text(a: &ArrayRef, i: usize) -> Option<&[u8]> {
+    if a.is_null(i) {
+        return None;
+    }
+    if let Some(v) = a.as_string_view_opt() {
+        return Some(v.value(i).as_bytes());
+    }
+    if let Some(v) = a.as_string_opt::<i32>() {
+        return Some(v.value(i).as_bytes());
+    }
+    let d = a.as_dictionary_opt::<Int32Type>()?;
+    let k = d.keys().value(i) as usize;
+    let v = d.values().as_string_opt::<i32>()?;
+    v.is_valid(k).then(|| v.value(k).as_bytes())
 }

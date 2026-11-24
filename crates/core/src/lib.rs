@@ -11,7 +11,7 @@ mod world;
 
 pub use budget::{Budget, Permit, Pool};
 pub use counts::{Counter, Counts};
-pub use dataset::{DatasetId, GeomKind, GersId, OvertureType, ParseError, Role};
+pub use dataset::{DatasetId, GAP_M, GeomKind, GersId, OvertureType, ParseError, Role, SPLIT_ZOOM};
 pub use extent::{Bbox, ZoomRange};
 pub use keep::KeepZoom;
 pub use node::{BASE_LEVEL, Node};

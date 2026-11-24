@@ -1,6 +1,7 @@
 // The only crate that reads Parquet.
 
 mod attrs;
+mod centre;
 mod check;
 mod chunk;
 mod filter;
@@ -25,10 +26,10 @@ use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
 use kiln_core::{
-    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GeomKind, OvertureType, Resources,
-    WorldXY, thread_cpu_s, unproject, usage,
+    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType, Resources,
+    Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
-use kiln_settings::{IngestSettings, KeyColumns, SettingsError};
+use kiln_settings::{AttrKind, AttributeSpec, IngestSettings, KeyColumns, SettingsError};
 use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
 };
@@ -97,11 +98,15 @@ pub enum IngestError {
 
 pub type Result<T, E = IngestError> = std::result::Result<T, E>;
 
+// The tuple fields a centre line dataset derives, after its source's.
+const SPLIT: (&str, AttrKind) = (SPLIT_ZOOM, AttrKind::Int);
+const GAP: (&str, AttrKind) = (GAP_M, AttrKind::Float);
+
 // A written shard's counts, entry (None when it holds nothing) and check.
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
-// The ingest settings at `path` (None = the embedded default), every dataset's key and `where`
-// checked against the Overture vocabulary.
+// The ingest settings at `path` (None = the embedded default), every dataset's key, `where` and
+// centre classes checked against the Overture vocabulary.
 pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
     IngestSettings::load_with(path, |settings| {
         for (&id, ds) in &settings.datasets {
@@ -109,6 +114,29 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
             if let Some(source) = &ds.filter {
                 ClassFilter::compile(schema, source)
                     .map_err(|e| format!("dataset.\"{id}\".where: {e}"))?;
+            }
+            if let Some(centre) = &ds.centre {
+                let key = format!("dataset.\"{id}\".centre");
+                if schema.spec().oneway.is_none() {
+                    return Err(format!(
+                        "{key}: {} has no one-way rules to pair the sides of a road by",
+                        schema.spec().name
+                    ));
+                }
+                for class in centre.classes.keys() {
+                    schema
+                        .check("class", class)
+                        .map_err(|e| format!("{key}.classes: {e}"))?;
+                }
+                let listed = ds.attributes.iter().chain(&ds.range_attributes);
+                if let Some(a) = listed
+                    .map(|a| a.path.as_str())
+                    .find(|p| [SPLIT_ZOOM, GAP_M].contains(p))
+                {
+                    return Err(format!(
+                        "dataset.\"{id}\": `{a}` is derived for centre lines, not read from the source"
+                    ));
+                }
             }
         }
         Ok(())
@@ -172,15 +200,29 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                 .iter()
                 .map(|(&id, absent)| {
                     let s = &ctx.settings.datasets[&id.source()];
-                    // A line dataset's attributes are its tuple fields.
+                    // A line dataset's attributes are its tuple fields, with centre lines then the derived ones.
                     let ranged = s
                         .range_attributes
                         .iter()
                         .filter(|_| id.kind == GeomKind::Line);
+                    let derived = match (id.role, &s.centre) {
+                        (Role::Centre, _) => &[SPLIT, GAP][..],
+                        (Role::Native, Some(_)) if id.kind == GeomKind::Line => &[SPLIT][..],
+                        _ => &[],
+                    };
                     let [subtype, class] = plan.keys[&id.ty].map(|p| Some(p.to_owned()));
                     let d = DatasetManifest {
                         features: 0,
-                        attributes: s.attributes.iter().chain(ranged).cloned().collect(),
+                        attributes: s
+                            .attributes
+                            .iter()
+                            .chain(ranged)
+                            .cloned()
+                            .chain(derived.iter().map(|&(path, kind)| AttributeSpec {
+                                path: path.to_owned(),
+                                kind,
+                            }))
+                            .collect(),
                         key: KeyColumns { subtype, class },
                         absent: absent.clone(),
                         base_root: 0,
@@ -326,6 +368,8 @@ struct Held<'p> {
     lines_read: AtomicU64,
     // Points some ring of the main dataset passes more than once.
     touches: Mutex<Vec<u64>>,
+    // The line dataset's centre line matching, over all its shards.
+    centre: Mutex<centre::Tally>,
 }
 
 impl Held<'_> {
@@ -552,7 +596,8 @@ fn write_held_types(
                 &marks[group][shard],
                 shard,
                 main,
-            ),
+            )
+            .map(|w| vec![w]),
             WriteJob::Line { group, shard } => write_lines(
                 ctx,
                 builder,
@@ -563,7 +608,7 @@ fn write_held_types(
             ),
         },
     )?;
-    done.extend(written);
+    done.extend(written.into_iter().flatten());
 
     let verify_jobs: Vec<(usize, usize)> = (0..held.len())
         .filter(|&g| held[g].verify.is_some())
@@ -616,6 +661,21 @@ fn write_held_types(
             "{id}: line frames read {read} of {total} bytes ({:.2}x)",
             read as f64 / total.max(1) as f64
         ));
+        if let Some(plan) = &l.centre {
+            let tally = h.centre.lock().unwrap_or_else(PoisonError::into_inner);
+            for (class, t) in &tally.0 {
+                let zooms: Vec<String> = t.zooms.iter().map(|(z, n)| format!("z{z} {n}")).collect();
+                run.add_note(format!(
+                    "{}: {class}: {} stretches, {:.1} of {:.1} km one-way matched ({:.0}%); split zoom {}",
+                    plan.id,
+                    t.runs,
+                    t.matched_m / 1000.0,
+                    t.oneway_m / 1000.0,
+                    100.0 * t.matched_m / t.oneway_m.max(1.0),
+                    zooms.join(", ")
+                ));
+            }
+        }
     }
     done.extend(
         per_ds
@@ -697,6 +757,7 @@ fn held_groups<'p>(
                 segs: shared.map(|_| Buckets::create(&path("segs"))).transpose()?,
                 lines_read: AtomicU64::new(0),
                 touches: Mutex::default(),
+                centre: Mutex::default(),
                 verify: shared
                     .filter(|_| ctx.opts.verify)
                     .map(|_| Buckets::create(&path("verify")))
@@ -878,7 +939,7 @@ fn write_lines(
     h: &Held,
     rgs: &[HeldRg],
     s: &LineShard,
-) -> Result<(DatasetId, String, Shard)> {
+) -> Result<Vec<(DatasetId, String, Shard)>> {
     clock.write_start.get_or_init(Instant::now);
     let l = h.line.expect("a line shard has a line dataset");
     let chunks = s
@@ -890,8 +951,18 @@ fn write_lines(
             Ok(LineChunk::decode(&h.lines.read(f)?))
         })
         .collect::<Result<Vec<_>>>()?;
-    let w = strokes::run(ctx, l, chunks, s.joins.clone(), &s.name, builder, clock)?;
-    Ok((l.ds.id, s.name.clone(), w))
+    let strokes::Written { shards, tally } =
+        strokes::run(ctx, l, chunks, s.joins.clone(), &s.name, builder, clock)?;
+    if let Some(tally) = tally {
+        h.centre
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(&tally);
+    }
+    Ok(shards
+        .into_iter()
+        .map(|(id, w)| (id, s.name.clone(), w))
+        .collect())
 }
 
 // The per-dataset stages of the report: map, shared and strokes in thread CPU seconds of their

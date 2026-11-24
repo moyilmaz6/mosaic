@@ -115,6 +115,8 @@ pub enum Role {
     Native,
     // One anchor point per polygon feature, with its row and area.
     Label,
+    // One centre line per matched stretch of a divided road, with one side's row and the stretch's length.
+    Centre,
 }
 
 impl Role {
@@ -123,11 +125,17 @@ impl Role {
         match self {
             Role::Native => None,
             Role::Label => Some("label"),
+            Role::Centre => Some("centre"),
         }
     }
 }
 
-// Display/FromStr form: "segment.line", "water.polygon", "water.polygon.label".
+// The per-range columns ingest derives for a line dataset with centre lines: the zoom from which a
+// matched stretch draws its two sides, and on centre lines the mean gap between the sides.
+pub const SPLIT_ZOOM: &str = "split_zoom";
+pub const GAP_M: &str = "gap_m";
+
+// Display/FromStr form: "segment.line", "water.polygon", "water.polygon.label", "segment.line.centre".
 // `kind` is the source geometry; `geom()` is what the dataset stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -154,6 +162,14 @@ impl DatasetId {
         })
     }
 
+    // The centre line dataset derived from this line dataset; None for other kinds.
+    pub fn centre(self) -> Option<DatasetId> {
+        (self.kind == GeomKind::Line).then_some(DatasetId {
+            role: Role::Centre,
+            ..self.source()
+        })
+    }
+
     // The native dataset whose rows this one is made from.
     pub fn source(self) -> DatasetId {
         DatasetId::new(self.ty, self.kind)
@@ -161,17 +177,17 @@ impl DatasetId {
 
     pub fn geom(self) -> GeomKind {
         match self.role {
-            Role::Native => self.kind,
+            Role::Native | Role::Centre => self.kind,
             Role::Label => GeomKind::Point,
         }
     }
 
-    // The name of the stored per-feature number: a polygon's area, a line stroke's length.
+    // The name of the stored per-feature number: a polygon's area, a line stroke's or centre line's length.
     pub fn fact(self) -> Option<&'static str> {
-        match (self.kind, self.role) {
-            (GeomKind::Polygon, _) => Some("area_m2"),
-            (GeomKind::Line, Role::Native) => Some("length_m"),
-            _ => None,
+        match self.kind {
+            GeomKind::Polygon => Some("area_m2"),
+            GeomKind::Line => Some("length_m"),
+            GeomKind::Point => None,
         }
     }
 }
@@ -208,6 +224,7 @@ impl FromStr for DatasetId {
         match role {
             None => Ok(id),
             Some(r) if Role::Label.name() == Some(r) => id.label().ok_or_else(err),
+            Some(r) if Role::Centre.name() == Some(r) => id.centre().ok_or_else(err),
             Some(_) => Err(err()),
         }
     }

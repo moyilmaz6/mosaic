@@ -78,6 +78,19 @@ pub struct DatasetSettings {
     // Polygon datasets only: also store one label point per feature, as dataset `<type>.polygon.label`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
+    // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub centre: Option<CentreSettings>,
+}
+
+// Which strokes pair up as the two one-way sides of one road.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CentreSettings {
+    // Per class, the widest gap in metres between two sides that still pair.
+    pub classes: BTreeMap<String, f64>,
+    // The shortest stretch in metres along which two sides pair.
+    pub min_run_m: f64,
 }
 
 impl DatasetSettings {

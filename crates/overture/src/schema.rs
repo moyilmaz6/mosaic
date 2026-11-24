@@ -1,4 +1,4 @@
-use kiln_core::{DatasetId, GeomKind};
+use kiln_core::{DatasetId, GAP_M, GeomKind, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
@@ -25,20 +25,34 @@ pub struct LogicalSchema {
     // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
     fact: Option<&'static str>,
+    // Per-range columns ingest derives for the dataset, after the type's own.
+    derived: &'static [(&'static str, Type)],
     // The columns read as the subtype and the class; each reads by its role's name and by its own.
     key: [&'static str; 2],
 }
 
+// A line dataset of a type with one-way rules may have centre lines; its stretches carry the split
+// zoom, and centre lines also the gap.
+const SPLIT: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int)];
+const CENTRE: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int), (GAP_M, Type::Float)];
+
 impl LogicalSchema {
-    // None when Overture has no such geometry for the type. The key is the type's own.
+    // None when Overture has no such geometry for the type, or no one-way rules for centre lines. The key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
+        let derived = match (dataset.role, dataset.kind, spec.oneway) {
+            (Role::Centre, _, None) => return None,
+            (Role::Centre, ..) => CENTRE,
+            (Role::Native, GeomKind::Line, Some(_)) => SPLIT,
+            _ => &[],
+        };
         spec.geometry
             .contains(&dataset.kind)
             .then_some(LogicalSchema {
                 spec,
                 kind: dataset.geom(),
                 fact: dataset.fact(),
+                derived,
                 key: spec.key,
             })
     }
@@ -57,7 +71,8 @@ impl LogicalSchema {
                 .chain(strings.map(|c| c.path))
         };
         for ((role, path), own) in ROLES.into_iter().zip(key).zip(&mut schema.key) {
-            let Some(path) = path else {
+            // A role set to the type's own column is as if unset, also where the type has no such column.
+            let Some(path) = path.filter(|&p| p != *own) else {
                 continue;
             };
             *own = keyable().find(|&k| k == path).ok_or_else(|| {
@@ -125,6 +140,7 @@ impl LogicalSchema {
             .filter(|n| self.slot(n).is_some())
             .chain(self.fact)
             .chain(self.spec.columns.iter().map(|c| c.path))
+            .chain(self.derived.iter().map(|(name, _)| *name))
     }
 }
 
@@ -181,6 +197,10 @@ impl Schema for LogicalSchema {
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),
             _ if Some(name) == self.fact => Some((FACT, Type::Float, ROW_LEVEL)),
+            _ if let Some(i) = self.derived.iter().position(|(n, _)| *n == name) => {
+                let at = COLUMNS + (self.spec.columns.len() + i) as u32;
+                Some((Slot(at), self.derived[i].1, RANGE_LEVEL))
+            }
             _ => {
                 let i = self.spec.columns.iter().position(|c| c.path == name)?;
                 let column = &self.spec.columns[i];

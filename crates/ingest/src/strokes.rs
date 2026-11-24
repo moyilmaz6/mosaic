@@ -1,19 +1,22 @@
 // Line datasets: the line records of one shard's join cells joined into strokes per z8 join cell, tuples interned per
 // join cell, each stroke simplified once and cut into z13 pieces, written as one shard of whole join cells in Hilbert order.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s, unproject,
+    Counter, Counts, DatasetId, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s,
+    unproject,
 };
 use kiln_math as math;
 use kiln_settings::AttrKind;
 use kiln_store::{PartRole, RangeRow, StoreBuilder};
 use rayon::prelude::*;
 
+use crate::centre::{self, Matched, NO_TAG, Split, Tally};
 use crate::chunk::{
-    AttrColumn, Chunk, ClassDict, FeatDesc, LineChunk, PartDesc, RangedRec, Tuples,
+    AttrColumn, Chunk, ClassDict, FeatDesc, LineChunk, PartDesc, RangedRec, Tuples, Way,
 };
 use crate::map::{self, Shaper};
 use crate::plan::LineDataset;
@@ -21,7 +24,7 @@ use crate::tuple::{self, Interner, Table};
 use crate::write::{self, Classes};
 use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage};
 
-const EARTH_RADIUS_M: f64 = 6_371_008.8;
+pub(crate) const EARTH_RADIUS_M: f64 = 6_371_008.8;
 const NONE: u32 = u32::MAX;
 // Lines per prepared block, strokes per output chunk, ends per pairing or walking slice and tuple partitions per
 // join cell: fixed, so the store does not depend on the thread count.
@@ -173,7 +176,7 @@ struct PrepScratch {
 
 // The tuples of one join cell: every tuple of the blocks its lines are in, interned by bytes in PARTS partitions by
 // hash, and the cell id of each block tuple. Equal bytes have equal ids.
-struct CellTuples {
+pub(crate) struct CellTuples {
     first_block: usize,
     // Per block from `first_block`: where its tuples start in `ids`.
     base: Vec<u32>,
@@ -193,7 +196,7 @@ impl CellTuples {
         self.starts[PARTS] as usize
     }
 
-    fn get(&self, id: u32) -> &[u8] {
+    pub(crate) fn get(&self, id: u32) -> &[u8] {
         let p = self.starts.partition_point(|&s| s <= id) - 1;
         self.parts[p].get((id - self.starts[p]) as usize)
     }
@@ -201,7 +204,7 @@ impl CellTuples {
 
 // The strokes of one join cell: chains as (line << 1 | forward) with bounds per stroke.
 #[derive(Default)]
-struct Walked {
+pub(crate) struct Walked {
     entries: Vec<u32>,
     bounds: Vec<u32>,
 }
@@ -214,8 +217,12 @@ impl Walked {
         }
     }
 
-    fn strokes(&self) -> usize {
+    pub(crate) fn strokes(&self) -> usize {
         self.bounds.len() - 1
+    }
+
+    pub(crate) fn chain(&self, stroke: usize) -> &[u32] {
+        &self.entries[self.bounds[stroke] as usize..self.bounds[stroke + 1] as usize]
     }
 
     fn append(&mut self, other: &Walked) {
@@ -225,13 +232,41 @@ impl Walked {
     }
 }
 
-struct Ctx<'a> {
+pub(crate) struct Ctx<'a> {
     chunks: &'a [LineChunk],
     keys: &'a [LineKey],
     blocks: &'a [PrepBlock],
 }
 
 impl Ctx<'_> {
+    // The class code of a chain entry's line.
+    #[inline]
+    pub(crate) fn class(&self, entry: u32) -> u16 {
+        let (block, j) = self.prep((entry >> 1) as usize);
+        block.lines[j].class
+    }
+
+    // The way of a chain entry's line, and its travel along the entry: 1 with it, -1 against, 0 either.
+    #[inline]
+    pub(crate) fn way(&self, entry: u32) -> (Way, i8) {
+        let k = &self.keys[(entry >> 1) as usize];
+        let lc = &self.chunks[k.chunk as usize];
+        let way = lc.ways[lc.lines[k.index as usize].row as usize];
+        let travel = if entry & 1 == 1 {
+            way.oneway
+        } else {
+            -way.oneway
+        };
+        (way, travel)
+    }
+
+    // The id and source part of a chain entry's line, as (high word, low word, part).
+    #[inline]
+    pub(crate) fn line_key(&self, entry: u32) -> (u64, u64, u32) {
+        let k = &self.keys[(entry >> 1) as usize];
+        (k.id_hi, k.id_lo, k.part)
+    }
+
     #[inline]
     fn xy(&self, l: usize) -> &[Pos] {
         let k = &self.keys[l];
@@ -254,6 +289,12 @@ impl Ctx<'_> {
     }
 }
 
+// A line shard as written: the line dataset's shard, then with centre lines theirs, and the matching's tally.
+pub(crate) struct Written {
+    pub shards: Vec<(DatasetId, Shard)>,
+    pub tally: Option<Tally>,
+}
+
 // Joins, simplifies and writes the lines of join cells `joins` as shard `name`, from the row groups holding them, in order.
 pub(crate) fn run(
     ctx: &IngestCtx,
@@ -263,7 +304,7 @@ pub(crate) fn run(
     name: &str,
     builder: &StoreBuilder,
     clock: &Clock,
-) -> Result<Shard> {
+) -> Result<Written> {
     let limits = &ctx.settings.limits;
     if limits.stroke_join_level > 8 {
         return Err(IngestError::Source(
@@ -361,17 +402,23 @@ pub(crate) fn run(
     counts[Counter::LineBoundaries] = blocks.iter().map(|b| b.ins.len() as u64).sum();
     ends.par_sort_unstable();
 
-    // Per cell, its ends paired and its strokes walked, side by side with its tuples interned.
+    // Per cell, its ends paired and its strokes walked, side by side with its tuples interned; then
+    // with centre lines, the two sides of its divided roads matched.
     let cos_limit = math::cos(limits.stroke_max_deflection_deg.to_radians());
     let c = Ctx {
         chunks: &chunks,
         keys: &keys,
         blocks: &blocks,
     };
-    let per_cell: Vec<(Walked, CellTuples)> = cells
+    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
+    let rules = ds
+        .centre
+        .as_ref()
+        .map(|plan| centre::Rules::new(&plan.settings, &dict, limits, store));
+    let per_cell: Vec<(Walked, CellTuples, Option<Matched>)> = cells
         .par_iter()
         .map(|cell| {
-            rayon::join(
+            let (w, ct) = rayon::join(
                 || {
                     let ends = &ends[2 * cell.start..2 * cell.end];
                     let partner = pair_ends(&c, ends, cell.start as u32, cos_limit, &timed);
@@ -381,76 +428,191 @@ pub(crate) fn run(
                     let blocks = cell.start / PREP..(cell.end - 1) / PREP + 1;
                     cell_tuples(&c.blocks[blocks.clone()], blocks.start, &timed)
                 },
-            )
+            );
+            let matched = rules.as_ref().map(|rules| {
+                let cpu = thread_cpu_s();
+                let join = (limits.stroke_join_level, keys[cell.start].join);
+                let m = centre::match_cell(&c, &w, &ct, rules, join);
+                timed(cpu);
+                m
+            });
+            (w, ct, matched)
         })
         .collect();
     drop(ends);
 
     // Strokes in batches of BATCH per cell, each an output chunk; the cell's ranges are then numbered in order.
-    let units: Vec<(usize, Range<usize>)> = per_cell
-        .iter()
-        .enumerate()
-        .flat_map(|(cell, (w, _))| {
-            let strokes = w.strokes();
-            (0..strokes)
-                .step_by(BATCH)
-                .map(move |s| (cell, s..(s + BATCH).min(strokes)))
-        })
-        .collect();
-    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
-    let mut out: Vec<Chunk> = units
+    let units = batches(per_cell.iter().map(|(w, ..)| w.strokes()));
+    let tagged = rules.is_some();
+    let mut out: Vec<(Chunk, Vec<u32>)> = units
         .par_iter()
         .map_init(Assembly::default, |a, (cell, strokes)| {
             let cpu = thread_cpu_s();
-            let (w, ct) = &per_cell[*cell];
+            let (w, ct, matched) = &per_cell[*cell];
             let mut chunk = Chunk::new(&[], strokes.len(), 0);
             chunk.classes = dict.clone();
+            let mut tags = Vec::new();
             for st in strokes.clone() {
-                let chain = &w.entries[w.bounds[st] as usize..w.bounds[st + 1] as usize];
-                a.stroke(&c, ct, chain, limits, store, &mut chunk);
+                let splits = matched.as_ref().map_or(&[][..], |m| m.splits(st as u32));
+                let chain = w.chain(st);
+                let tags = tagged.then_some(&mut tags);
+                a.stroke(&c, ct, chain, splits, limits, store, &mut chunk, tags);
             }
             chunk.counts[Counter::ChunkBytes] = chunk.bytes();
             timed(cpu);
-            chunk
+            (chunk, tags)
+        })
+        .collect();
+    // Centre lines likewise, each range tagged with its line's index in the cell.
+    let centre_units = batches(
+        per_cell
+            .iter()
+            .map(|(.., m)| m.as_ref().map_or(0, |m| m.centres.len())),
+    );
+    let mut centre_out: Vec<(Chunk, Vec<u32>)> = centre_units
+        .par_iter()
+        .map_init(Assembly::default, |a, (cell, lines)| {
+            let cpu = thread_cpu_s();
+            let m = per_cell[*cell]
+                .2
+                .as_ref()
+                .expect("a cell with centre lines matched");
+            let mut chunk = Chunk::new(&[], lines.len(), 0);
+            chunk.classes = dict.clone();
+            let mut tags = Vec::new();
+            for i in lines.clone() {
+                let line = &m.centres[i];
+                a.xy.clone_from(&line.xy);
+                a.ranges.clone_from(&line.ranges);
+                a.tags.clear();
+                a.tags.resize(line.ranges.len(), i as u32);
+                a.put(
+                    line.key,
+                    line.class,
+                    limits,
+                    store,
+                    &mut chunk,
+                    Some(&mut tags),
+                );
+            }
+            chunk.counts[Counter::ChunkBytes] = chunk.bytes();
+            timed(cpu);
+            (chunk, tags)
         })
         .collect();
     drop(blocks);
     drop(chunks);
 
-    let per_cell_chunks: Vec<usize> = per_cell
-        .iter()
-        .map(|(w, _)| w.strokes().div_ceil(BATCH))
-        .collect();
-    let mut cell_chunks: Vec<(&mut [Chunk], &CellTuples)> = Vec::with_capacity(cells.len());
-    let mut rest = &mut out[..];
-    for (&n, (_, ct)) in per_cell_chunks.iter().zip(&per_cell) {
-        let (head, tail) = rest.split_at_mut(n);
-        cell_chunks.push((head, ct));
-        rest = tail;
-    }
-    let distinct: u64 = cell_chunks
-        .into_par_iter()
-        .map(|(cell, ct)| number(cell, ct, &fields, &timed))
-        .sum();
+    let base = ds.ds.attrs.len() + ds.ranged.len();
+    let split = |tag: u32, out: &mut Vec<u8>| put_int(out, (tag != NO_TAG).then_some(tag));
+    let distinct = number_cells(
+        &mut out,
+        &per_cell,
+        |w, _| w.strokes(),
+        &fields,
+        base,
+        &|_, t, o| split(t, o),
+        &timed,
+    );
     counts[Counter::TuplesDistinct] = distinct;
+    let centre_fields: Vec<AttrKind> = fields.iter().copied().chain([AttrKind::Float]).collect();
+    let centre_suffix = |cell: usize, tag: u32, out: &mut Vec<u8>| {
+        let line = &per_cell[cell].2.as_ref().expect("matched").centres[tag as usize];
+        put_int(out, Some(u32::from(line.zoom)));
+        out.push(1);
+        out.extend_from_slice(&line.gap_m.to_bits().to_le_bytes());
+    };
+    number_cells(
+        &mut centre_out,
+        &per_cell,
+        |_, m| m.as_ref().map_or(0, |m| m.centres.len()),
+        &centre_fields,
+        base,
+        &centre_suffix,
+        &timed,
+    );
+    let tally = rules.as_ref().map(|_| {
+        let mut tally = Tally::default();
+        per_cell
+            .iter()
+            .filter_map(|(.., m)| m.as_ref())
+            .for_each(|m| tally.add(&m.tally));
+        tally
+    });
     drop(per_cell);
     drop(keys);
 
-    let chunks = out;
-    let w = clock.write(ds.ds.id, || {
-        write::write_shard(
-            builder,
-            ds.ds.id,
-            &[],
-            &fields,
-            name,
-            &chunks,
-            ctx.opts.verify,
-        )
-    })?;
-    counts += &w.counts;
-    chunks.iter().for_each(|chunk| counts += &chunk.counts);
-    Ok((counts, w.entry, w.check))
+    let write = |id: DatasetId,
+                 fields: &[AttrKind],
+                 out: Vec<(Chunk, Vec<u32>)>,
+                 mut counts: Counts|
+     -> Result<(DatasetId, Shard)> {
+        let chunks: Vec<Chunk> = out.into_iter().map(|(chunk, _)| chunk).collect();
+        let w = clock.write(id, || {
+            write::write_shard(builder, id, &[], fields, name, &chunks, ctx.opts.verify)
+        })?;
+        counts += &w.counts;
+        chunks.iter().for_each(|chunk| counts += &chunk.counts);
+        Ok((id, (counts, w.entry, w.check)))
+    };
+    let mut shards = vec![write(ds.ds.id, &fields, out, counts)?];
+    if let Some(plan) = &ds.centre {
+        shards.push(write(
+            plan.id,
+            &centre_fields,
+            centre_out,
+            Counts::default(),
+        )?);
+    }
+    Ok(Written { shards, tally })
+}
+
+// (cell, range of items) per cell in batches of BATCH, from each cell's item count.
+fn batches(counts: impl Iterator<Item = usize>) -> Vec<(usize, Range<usize>)> {
+    counts
+        .enumerate()
+        .flat_map(|(cell, n)| {
+            (0..n)
+                .step_by(BATCH)
+                .map(move |s| (cell, s..(s + BATCH).min(n)))
+        })
+        .collect()
+}
+
+// An Int tuple field: null, or a value.
+fn put_int(out: &mut Vec<u8>, v: Option<u32>) {
+    match v {
+        None => out.push(0),
+        Some(v) => {
+            out.push(1);
+            out.extend_from_slice(&i64::from(v).to_le_bytes());
+        }
+    }
+}
+
+// Each cell's output chunks numbered, from the cell's item count (`items`, batched as `batches` does).
+fn number_cells(
+    out: &mut [(Chunk, Vec<u32>)],
+    per_cell: &[(Walked, CellTuples, Option<Matched>)],
+    items: impl Fn(&Walked, &Option<Matched>) -> usize,
+    fields: &[AttrKind],
+    base: usize,
+    suffix: &(dyn Fn(usize, u32, &mut Vec<u8>) + Sync),
+    timed: &(impl Fn(f64) + Sync),
+) -> u64 {
+    let mut cell_chunks = Vec::with_capacity(per_cell.len());
+    let mut rest = out;
+    for (cell, (w, ct, m)) in per_cell.iter().enumerate() {
+        let (head, tail) = rest.split_at_mut(items(w, m).div_ceil(BATCH));
+        cell_chunks.push((cell, head, ct));
+        rest = tail;
+    }
+    cell_chunks
+        .into_par_iter()
+        .map(|(cell, chunks, ct)| {
+            number(chunks, ct, fields, base, &|t, o| suffix(cell, t, o), timed)
+        })
+        .sum()
 }
 
 // Every tuple of the cell's blocks interned by bytes; partition p takes the tuples whose hash starts with p, in
@@ -508,35 +670,61 @@ fn cell_tuples(
     }
 }
 
-// The cell's ranges get tuple rows in order of first use; the cell's first chunk holds the tuple table.
+// The cell's ranges get tuple rows in order of first use, past `base` fields one per distinct (tuple, tag) with the
+// fields after `base` written by `suffix` from the tag; the cell's first chunk holds the tuple table.
 fn number(
-    cell: &mut [Chunk],
+    cell: &mut [(Chunk, Vec<u32>)],
     ct: &CellTuples,
     fields: &[AttrKind],
+    base: usize,
+    suffix: &(dyn Fn(u32, &mut Vec<u8>) + Sync),
     timed: &(impl Fn(f64) + Sync),
 ) -> u64 {
     let cpu = thread_cpu_s();
-    let mut row = vec![NONE; ct.len()];
-    let mut order: Vec<u32> = Vec::new();
-    for chunk in cell.iter_mut() {
-        for r in &mut chunk.ranges {
-            let k = &mut row[r.tuple as usize];
-            if *k == NONE {
-                *k = order.len() as u32;
-                order.push(r.tuple);
+    let mut order: Vec<(u32, u32)> = Vec::new();
+    if base == fields.len() {
+        let mut row = vec![NONE; ct.len()];
+        for (chunk, _) in cell.iter_mut() {
+            for r in &mut chunk.ranges {
+                let k = &mut row[r.tuple as usize];
+                if *k == NONE {
+                    *k = order.len() as u32;
+                    order.push((r.tuple, NO_TAG));
+                }
+                r.tuple = *k;
             }
-            r.tuple = *k;
+        }
+    } else {
+        let mut row: HashMap<(u32, u32), u32> = HashMap::new();
+        for (chunk, tags) in cell.iter_mut() {
+            for (r, &tag) in chunk.ranges.iter_mut().zip(tags.iter()) {
+                let next = order.len() as u32;
+                let k = *row.entry((r.tuple, tag)).or_insert_with(|| {
+                    order.push((r.tuple, tag));
+                    next
+                });
+                r.tuple = k;
+            }
         }
     }
     let mut columns: Vec<AttrColumn> = fields.iter().map(|&k| AttrColumn::new(k, 0)).collect();
-    for (i, &id) in order.iter().enumerate() {
+    let mut extra = Vec::new();
+    for (i, &(id, tag)) in order.iter().enumerate() {
         let mut b = ct.get(id);
-        for (col, &kind) in columns.iter_mut().zip(fields) {
+        for (col, &kind) in columns[..base].iter_mut().zip(fields) {
             tuple::push_field(col, kind, i, &mut b);
+        }
+        if base < fields.len() {
+            extra.clear();
+            suffix(tag, &mut extra);
+            let mut b = &extra[..];
+            for (col, &kind) in columns[base..].iter_mut().zip(&fields[base..]) {
+                tuple::push_field(col, kind, i, &mut b);
+            }
         }
     }
     let len = order.len() as u32;
-    if let Some(first) = cell.first_mut() {
+    if let Some((first, _)) = cell.first_mut() {
         first.tuples = Some(Tuples { columns, len });
         first.counts[Counter::ChunkBytes] = first.bytes();
     }
@@ -894,27 +1082,25 @@ fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> 
 
 // One worker's stroke buffers, reused across strokes.
 #[derive(Default)]
-struct Assembly {
-    xy: Vec<Pos>,
+pub(crate) struct Assembly {
+    pub xy: Vec<Pos>,
     // (start in stroke numbering, cell tuple id).
-    ranges: Vec<(u32, u32)>,
+    pub ranges: Vec<(u32, u32)>,
+    // Where each chain entry's vertices start in `xy`.
+    pub entries: Vec<u32>,
+    // Per range, the tag `number` adds fields by: a split zoom on strokes, a centre line's index on centre lines.
+    pub tags: Vec<u32>,
+    cuts: Vec<u32>,
     starts: Vec<u32>,
     shaper: Shaper,
 }
 
 impl Assembly {
-    // One stroke copied once into stroke order, its ranges coalesced, simplified and cut into `chunk`.
-    fn stroke(
-        &mut self,
-        c: &Ctx,
-        ct: &CellTuples,
-        chain: &[u32],
-        limits: &kiln_settings::Limits,
-        store: KeepZoom,
-        chunk: &mut Chunk,
-    ) {
+    // One stroke copied once into stroke order, its ranges coalesced.
+    pub(crate) fn gather(&mut self, c: &Ctx, ct: &CellTuples, chain: &[u32]) {
         self.xy.clear();
         self.ranges.clear();
+        self.entries.clear();
         let push = |ranges: &mut Vec<(u32, u32)>, start: usize, b: usize, k: usize| {
             let tuple = ct.id(b, c.blocks[b].tuples[k]);
             if ranges.last().is_none_or(|r| r.1 != tuple) {
@@ -928,6 +1114,7 @@ impl Assembly {
             let xy = c.xy(l);
             let ins = block.ins(j);
             let offset = self.xy.len().saturating_sub(1);
+            self.entries.push(offset as u32);
             let skip = !self.xy.is_empty();
             let last = block.lines[j].n as usize - 1;
             let at = self.xy.len();
@@ -946,16 +1133,68 @@ impl Assembly {
                 }
             }
         }
-        let key = chain
-            .iter()
-            .map(|e| {
-                let k = &c.keys[(e >> 1) as usize];
-                (k.id_hi, k.id_lo, k.part)
-            })
-            .min()
-            .expect("a chain has a line");
-        let (block, j) = c.prep((chain[0] >> 1) as usize);
-        let class = block.lines[j].class;
+    }
+
+    // One stroke gathered, its ranges cut where `splits` (ascending, disjoint) give them a split
+    // zoom, simplified and cut into `chunk`; with `tags`, each range's split zoom or NO_TAG.
+    #[expect(clippy::too_many_arguments)]
+    fn stroke(
+        &mut self,
+        c: &Ctx,
+        ct: &CellTuples,
+        chain: &[u32],
+        splits: &[Split],
+        limits: &kiln_settings::Limits,
+        store: KeepZoom,
+        chunk: &mut Chunk,
+        tags: Option<&mut Vec<u32>>,
+    ) {
+        self.gather(c, ct, chain);
+        self.split(splits);
+        let key = stroke_key(c, chain);
+        let class = c.class(chain[0]);
+        self.put(key, class, limits, store, chunk, tags);
+    }
+
+    // Tags every range with the zoom of the split covering it, cutting ranges at split ends.
+    fn split(&mut self, splits: &[Split]) {
+        self.tags.clear();
+        if splits.is_empty() {
+            self.tags.resize(self.ranges.len(), NO_TAG);
+            return;
+        }
+        self.cuts.clear();
+        self.cuts.extend(self.ranges.iter().map(|r| r.0));
+        self.cuts.extend(splits.iter().flat_map(|s| [s.from, s.to]));
+        self.cuts.sort_unstable();
+        self.cuts.dedup();
+        let last = self.xy.len() as u32 - 1;
+        let ranges = std::mem::take(&mut self.ranges);
+        for &at in self.cuts.iter().filter(|&&at| at < last) {
+            let tuple = ranges[ranges.partition_point(|r| r.0 <= at) - 1].1;
+            let tag = splits
+                .iter()
+                .find(|s| s.from <= at && at < s.to)
+                .map_or(NO_TAG, |s| u32::from(s.zoom));
+            let same =
+                self.ranges.last().map(|r| r.1) == Some(tuple) && self.tags.last() == Some(&tag);
+            if !same {
+                self.ranges.push((at, tuple));
+                self.tags.push(tag);
+            }
+        }
+    }
+
+    // The line in `xy` with its ranges and tags, simplified and cut into `chunk` as one feature.
+    pub(crate) fn put(
+        &mut self,
+        key: (u64, u64, u32),
+        class: u16,
+        limits: &kiln_settings::Limits,
+        store: KeepZoom,
+        chunk: &mut Chunk,
+        tags: Option<&mut Vec<u32>>,
+    ) {
         let xy = &self.xy;
         let length_m = length_m(xy);
         let size: f64 = xy
@@ -987,6 +1226,9 @@ impl Assembly {
                 .zip(&self.ranges)
                 .map(|(&start, &(_, tuple))| RangeRow { start, tuple }),
         );
+        if let Some(tags) = tags {
+            tags.extend_from_slice(&self.tags);
+        }
         chunk.parts.push(PartDesc {
             size,
             polygon: 0,
@@ -1015,6 +1257,18 @@ impl Assembly {
         counts[Counter::FeaturesMapped] += 1;
         counts[Counter::PartsMapped] += 1;
     }
+}
+
+// The smallest (id, source part) of a chain's lines, as (high word, low word, part).
+pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32) {
+    chain
+        .iter()
+        .map(|e| {
+            let k = &c.keys[(e >> 1) as usize];
+            (k.id_hi, k.id_lo, k.part)
+        })
+        .min()
+        .expect("a chain has a line")
 }
 
 // A line's vertices with its boundaries inserted, in source direction, less the first or last.

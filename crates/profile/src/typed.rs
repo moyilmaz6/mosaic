@@ -2,7 +2,7 @@ use kiln_core::DatasetId;
 use kiln_expr::{ExprError, LiteralSite, Program, Registry};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
-use crate::profile::{Layer, Table, layer_unit, zoom_unit};
+use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
 use crate::zoom::ZoomSchema;
 
 // A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
@@ -20,6 +20,7 @@ pub(crate) fn compile(
     shared: &[(String, String)],
     layer: &Layer,
     registry: &Registry,
+    keys: &Keys,
 ) -> Result<Vec<Compiled>, String> {
     let blame = |e: ExprError| render(layer, shared, &e);
     let knobs = zoom_unit(tables, shared, layer);
@@ -31,9 +32,14 @@ pub(crate) fn compile(
     let members = datasets
         .into_iter()
         .map(|d| {
-            LogicalSchema::new(d)
-                .map(|s| (d, s))
-                .ok_or_else(|| format!("{d} is not an Overture dataset"))
+            let schema = match keys.get(&d.source()) {
+                None => {
+                    LogicalSchema::new(d).ok_or_else(|| format!("{d} is not an Overture dataset"))
+                }
+                Some([s, c]) => LogicalSchema::keyed(d, [s.as_deref(), c.as_deref()])
+                    .map_err(|e| format!("dataset.\"{}\".{e}", d.source())),
+            };
+            schema.map(|s| (d, s))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let compiled = (0..members.len())

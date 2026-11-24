@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use kiln_core::Role;
+use kiln_core::{DatasetId, Role};
 
-use crate::IngestSettings;
+use crate::{CentreSettings, IngestSettings};
 
 const MAX_ZOOM: u8 = 30;
 
@@ -33,13 +33,16 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     for (id, ds) in &settings.datasets {
         if id.role != Role::Native {
             return Err(format!(
-                "dataset.\"{id}\": a derived dataset is enabled by `label = true` on its source"
+                "dataset.\"{id}\": a derived dataset is enabled by `label` or `centre` on its source"
             ));
         }
         if ds.label && id.label().is_none() {
             return Err(format!(
                 "dataset.\"{id}\".label: only polygon datasets have label points"
             ));
+        }
+        if let Some(centre) = &ds.centre {
+            centre_lines(id, centre)?;
         }
     }
     // A type's files are read once for all its datasets, with one pair of columns read as the key.
@@ -55,4 +58,27 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn centre_lines(id: &DatasetId, centre: &CentreSettings) -> Result<(), String> {
+    let key = format!("dataset.\"{id}\".centre");
+    if id.centre().is_none() {
+        return Err(format!("{key}: only line datasets have centre lines"));
+    }
+    if centre.classes.is_empty() {
+        return Err(format!("{key}.classes: name at least one class"));
+    }
+    let positive = |name: &str, m: f64| {
+        if m.is_finite() && m > 0.0 {
+            Ok(())
+        } else {
+            Err(format!(
+                "{key}.{name} = {m} must be a positive number of metres"
+            ))
+        }
+    };
+    for (class, &gap) in &centre.classes {
+        positive(&format!("classes.{class}"), gap)?;
+    }
+    positive("min_run_m", centre.min_run_m)
 }

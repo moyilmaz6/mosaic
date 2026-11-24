@@ -114,6 +114,11 @@ fn root(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> u128 {
 }
 
 impl Manifest {
+    // The manifest of the store at `dir`, without opening its shards.
+    pub fn read(dir: &Path) -> Result<Manifest> {
+        read(dir)
+    }
+
     pub(crate) fn seal(&mut self) {
         self.format = FORMAT;
         for d in self.datasets.values_mut() {

@@ -2,7 +2,7 @@ use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
 use crate::source::{ExampleSource, LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
-use crate::{Profile, ProfileError};
+use crate::{Keys, Profile, ProfileError};
 
 impl Profile {
     // A Rust front end for the same `ProfileSource` the TOML loader produces.
@@ -79,7 +79,7 @@ impl Builder {
     // Builds and compiles in one step, with `registry` for the functions the expressions call.
     pub fn compile(self, registry: &Registry) -> Result<Profile, ProfileError> {
         let origin = format!("<builder {}>", self.source.name);
-        Profile::compile_with(self.source, &origin, registry)
+        Profile::compile_with(self.source, &origin, registry, &Keys::new())
     }
 }
 

@@ -33,6 +33,11 @@ shared_stretches = [
 # Only rows where it is true are ingested; a change re-ingests. The datasets below that set it drop what a
 # minimal visual basemap neither draws nor labels (planet-scale, trees and street furniture are millions of rows).
 # Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
+# `centre` (line datasets of a type with one-way rules) also stores dataset `<type>.line.centre`: strokes of a listed
+# class pair where their one-way stretches run side by side in opposite directions, named alike when both are named,
+# within the class's gap (metres) over at least `min_run_m`. Each paired stretch gets one centre line with the class,
+# the tuple fields of the side with the lower id, `length_m`, `split_zoom` and `gap_m`; both sides' stretches carry
+# `split_zoom`, the first zoom at which the mean gap is 1.5 px. One-way rules are read for matching only. A change re-ingests.
 # `label = true` (polygon datasets only) also stores dataset `<type>.polygon.label`: one point per feature inside its
 # largest polygon, with the feature's id, class, attributes and `area_m2`. Set where features are named areas a minimal
 # visual map labels; a change re-ingests.
@@ -212,6 +217,8 @@ range_attributes = [
   { path = "level_rules", kind = "rules_int" },
   { path = "names.rules", kind = "rules_string" },
 ]
+# Gaps stay below interchange ramp pairs (40-55 m apart in Istanbul) and runs above junction-length pieces.
+centre = { classes = { motorway = 40.0, trunk = 40.0, primary = 40.0, secondary = 30.0 }, min_run_m = 300.0 }
 
 [dataset."division.point"]
 attributes = [

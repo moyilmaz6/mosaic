@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
@@ -7,6 +8,10 @@ use crate::source::{LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
 use crate::{ProfileError, example, typed};
 
 const MAX_ZOOM: u8 = 30;
+
+// The columns that key a native dataset's rows, subtype then class, where they are not its type's own;
+// a derived dataset reads its source's.
+pub type Keys = BTreeMap<DatasetId, [Option<String>; 2]>;
 
 // A checked profile: shapes valid, every expression typed against the Overture schema of the
 // layer's datasets, every example passing; names and types are bound per store.
@@ -79,11 +84,16 @@ impl Profile {
 
     // The file at `path` replaces the embedded default as a whole.
     pub fn load(path: Option<&Path>) -> Result<Profile, ProfileError> {
-        Self::load_with(path, &Registry::builtin())
+        Self::load_with(path, &Registry::builtin(), &Keys::new())
     }
 
-    // As `load`, with `registry` for the functions the expressions may call.
-    pub fn load_with(path: Option<&Path>, registry: &Registry) -> Result<Profile, ProfileError> {
+    // As `load`, with `registry` for the functions the expressions may call and `keys` for the
+    // columns literals compared with `subtype` and `class` are checked against.
+    pub fn load_with(
+        path: Option<&Path>,
+        registry: &Registry,
+        keys: &Keys,
+    ) -> Result<Profile, ProfileError> {
         let (origin, text) = match path {
             None => (
                 "<embedded default>".to_owned(),
@@ -101,18 +111,20 @@ impl Profile {
                 origin: origin.clone(),
                 source,
             })?;
-        Profile::compile_with(source, &origin, registry)
+        Profile::compile_with(source, &origin, registry, keys)
     }
 
     // `origin` names the source in errors: a path, or how the source was built.
     pub fn compile(source: ProfileSource, origin: &str) -> Result<Profile, ProfileError> {
-        Self::compile_with(source, origin, &Registry::builtin())
+        Self::compile_with(source, origin, &Registry::builtin(), &Keys::new())
     }
 
+    // As `compile`, with the registry and keys of `load_with`.
     pub fn compile_with(
         source: ProfileSource,
         origin: &str,
         registry: &Registry,
+        keys: &Keys,
     ) -> Result<Profile, ProfileError> {
         let invalid = |message: String| ProfileError::Invalid {
             origin: origin.to_owned(),
@@ -151,7 +163,7 @@ impl Profile {
                 let examples = l.examples.clone();
                 layer(l, &shared)
                     .and_then(|layer| {
-                        let compiled = typed::compile(&tables, &shared, &layer, registry)?;
+                        let compiled = typed::compile(&tables, &shared, &layer, registry, keys)?;
                         example::check(&layer, &compiled, &examples)?;
                         Ok(layer)
                     })

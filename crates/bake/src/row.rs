@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::fmt::{self, Display, Formatter};
 
-use kiln_core::{DatasetId, GeomKind};
+use kiln_core::{DatasetId, GAP_M, GeomKind, SPLIT_ZOOM};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_profile::ZoomSchema;
 use kiln_settings::AttrKind;
@@ -197,11 +197,15 @@ impl LayerSchema {
                 .filter(|(_, a)| covers(a, name))
                 .map(|(d, _)| d)
                 .collect();
-            if absent.is_empty() {
-                let was = if self.datasets.len() == 1 { "was" } else { "were" };
+            let was = if self.datasets.len() == 1 { "was" } else { "were" };
+            let ingested = list(self.datasets.iter().collect());
+            if [SPLIT_ZOOM, GAP_M].contains(&name) {
                 format!(
-                    "`{name}` is not in the store: {} {was} ingested without it; add it to the attributes in the ingest settings",
-                    list(self.datasets.iter().collect())
+                    "`{name}` is not in the store: {ingested} {was} ingested without centre lines; set `centre` on the line dataset in the ingest settings"
+                )
+            } else if absent.is_empty() {
+                format!(
+                    "`{name}` is not in the store: {ingested} {was} ingested without it; add it to the attributes in the ingest settings"
                 )
             } else {
                 format!(
