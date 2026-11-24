@@ -14,7 +14,7 @@ use kiln_core::{
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
 };
-use kiln_settings::{AttrKind, Limits};
+use kiln_settings::{AttrKind, ClassFilter, Limits};
 use kiln_store::PartRole;
 use rayon::prelude::*;
 
@@ -95,6 +95,8 @@ pub(crate) struct Scratch {
     // By geometry kind: a batch's rows mapped to its dataset, and its class code table.
     rows: [Vec<u32>; 3],
     classes: [Vec<u16>; 3],
+    // By geometry kind, parallel to `classes`: whether the dataset's filter keeps a class key, once known.
+    kept: [Vec<Option<bool>>; 3],
     value: Vec<u8>,
     shape: Shaper,
 }
@@ -617,16 +619,21 @@ impl Mapper<'_> {
                 None => batch.column_by_name("class"),
             };
             let kind = ds.id.kind as usize;
-            let table = &mut self.s.classes[kind];
             classes[kind] = Some(
-                Classes::new(batch.column_by_name("subtype"), class, table)
-                    .ok_or_else(|| bad("subtype or class"))?,
+                Classes::new(
+                    batch.column_by_name("subtype"),
+                    class,
+                    ds.filter.as_ref(),
+                    &mut self.s.classes[kind],
+                    &mut self.s.kept[kind],
+                )
+                .ok_or_else(|| bad("subtype or class"))?,
             );
         }
         let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
         self.s.rows.iter_mut().for_each(Vec::clear);
         for row in 0..batch.num_rows() {
-            let read = match self.feature(row, ids, geometry) {
+            let read = match self.feature(row, ids, geometry, &classes) {
                 Ok((id, kind)) => {
                     let k = kind as usize;
                     let classes = classes[k]
@@ -726,6 +733,7 @@ impl Mapper<'_> {
         row: usize,
         ids: &StringViewArray,
         geometry: &BinaryViewArray,
+        classes: &[Option<Classes>; 3],
     ) -> Result<(GersId, GeomKind), (Counter, Option<GeomKind>)> {
         let wkb = geometry
             .is_valid(row)
@@ -739,6 +747,13 @@ impl Mapper<'_> {
         };
         if !mapped {
             return Err(drop(Counter::DroppedOtherKind));
+        }
+        let k = kind as usize;
+        let classes = classes[k]
+            .as_ref()
+            .expect("rows are routed to a mapped kind");
+        if !classes.keeps(row, &mut self.s.kept[k]) {
+            return Err(drop(Counter::DroppedFiltered));
         }
         let id = ids
             .is_valid(row)
@@ -1114,6 +1129,7 @@ struct Classes<'a> {
     subtype: Option<Dict<'a>>,
     class: Option<Dict<'a>>,
     width: usize,
+    filter: Option<&'a ClassFilter>,
 }
 
 struct Dict<'a> {
@@ -1147,21 +1163,42 @@ impl<'a> Dict<'a> {
 }
 
 impl<'a> Classes<'a> {
-    // Clears `table` for this batch; None when a column is not a string dictionary.
+    // Clears `table` and `kept` for this batch; None when a column is not a string dictionary.
     fn new(
         subtype: Option<&'a ArrayRef>,
         class: Option<&'a ArrayRef>,
+        filter: Option<&'a ClassFilter>,
         table: &mut Vec<u16>,
+        kept: &mut Vec<Option<bool>>,
     ) -> Option<Classes<'a>> {
         let (subtype, class) = (Dict::new(subtype)?, Dict::new(class)?);
         let size = |d: &Option<Dict>| d.as_ref().map_or(1, |d| d.values.len() + 1);
         let width = size(&class);
         table.clear();
         table.resize(size(&subtype) * width, u16::MAX);
+        kept.clear();
+        if filter.is_some() {
+            kept.resize(table.len(), None);
+        }
         Some(Classes {
             subtype,
             class,
             width,
+            filter,
+        })
+    }
+
+    // Whether the filter keeps the row's class key; evaluated once per key pair.
+    #[inline]
+    fn keeps(&self, row: usize, kept: &mut [Option<bool>]) -> bool {
+        let Some(filter) = self.filter else {
+            return true;
+        };
+        let slot = |d: &Option<Dict>| d.as_ref().map_or(0, |d| d.slot(row));
+        let (s, c) = (slot(&self.subtype), slot(&self.class));
+        *kept[s * self.width + c].get_or_insert_with(|| {
+            let value = |d: &Option<Dict<'a>>, slot| d.as_ref().and_then(|d| d.value(slot));
+            filter.keep(value(&self.class, c), value(&self.subtype, s))
         })
     }
 

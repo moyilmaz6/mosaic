@@ -28,6 +28,9 @@ shared_stretches = [
 # `prohibited_transitions`, `routes`, `destinations`; `names.rules` outside line datasets.
 # The lists added for the visual basemap (land_cover, bathymetry, land and water points and lines,
 # infrastructure, building_part) are lean: only the columns a style paints by.
+# `where` is optional: a kiln expression over `class` and `subtype` only, checked against the Overture vocabulary.
+# Only rows where it is true are ingested; a change re-ingests. The datasets below that set it drop what a
+# minimal visual basemap neither draws nor labels (planet-scale, trees and street furniture are millions of rows).
 # Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
 
 [dataset."building.polygon"]
@@ -108,6 +111,8 @@ attributes = [
 ]
 
 [dataset."land.point"]                  # peaks, volcanoes, saddles, islands
+# Named natural features to label; drops trees, which are 99.7% of the rows.
+where = "class in ['peak', 'volcano', 'saddle', 'hill', 'island', 'islet', 'archipelago', 'peninsula', 'mountain_range', 'plateau']"
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -115,6 +120,8 @@ attributes = [
 ]
 
 [dataset."land.line"]                   # ridges, cliffs, valleys
+# Relief lines a style draws or labels; drops tree rows.
+where = "class in ['cliff', 'ridge', 'valley']"
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -147,6 +154,11 @@ attributes = [
 ]
 
 [dataset."infrastructure.point"]
+# Airports, aerialways, bridges, piers and quays (minus airport gates and aerialway pylons), dams, breakwaters, notable towers and
+# transit stations or platforms; drops street furniture, barriers, utilities, power, parking, crossings, kerbs, lamps and benches.
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -154,6 +166,11 @@ attributes = [
 ]
 
 [dataset."infrastructure.line"]
+# Airports, aerialways, bridges, piers and quays (minus airport gates and aerialway pylons), dams, breakwaters, notable towers and
+# transit stations or platforms; drops street furniture, barriers, utilities, power, parking, crossings, kerbs, lamps and benches.
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -161,6 +178,11 @@ attributes = [
 ]
 
 [dataset."infrastructure.polygon"]
+# Airports, aerialways, bridges, piers and quays (minus airport gates and aerialway pylons), dams, breakwaters, notable towers and
+# transit stations or platforms; drops street furniture, barriers, utilities, power, parking, crossings, kerbs, lamps and benches.
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },

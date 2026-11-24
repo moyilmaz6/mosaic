@@ -1,8 +1,10 @@
+mod filter;
 mod ingest;
 mod validate;
 
 use std::path::{Path, PathBuf};
 
+pub use filter::ClassFilter;
 pub use ingest::{AttrKind, AttributeSpec, DatasetSettings, IngestSettings, Limits, StoreSettings};
 
 #[derive(Debug, thiserror::Error)]

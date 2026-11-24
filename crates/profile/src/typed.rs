@@ -1,8 +1,6 @@
-use std::ops::Range;
-
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, LiteralSite, Program, Registry, Schema};
-use kiln_overture::{ClassField, LogicalSchema, check_class};
+use kiln_expr::{ExprError, LiteralSite, Program, Registry, caret};
+use kiln_overture::{LogicalSchema, rejected_literals};
 
 use crate::profile::{Layer, Table, layer_unit, zoom_unit};
 use crate::zoom::ZoomSchema;
@@ -13,11 +11,6 @@ pub(crate) struct Compiled {
     pub schema: LogicalSchema,
     pub program: Program,
 }
-
-const FIELDS: [(ClassField, &str); 2] = [
-    (ClassField::Class, "class"),
-    (ClassField::Subtype, "subtype"),
-];
 
 // Types every expression of the layer: the zoom-only numbers, then the unit once per dataset in
 // `from`, whose class and subtype literals must be in the Overture vocabulary.
@@ -103,22 +96,7 @@ fn vocabulary(layer: &Layer, compiled: &[Compiled]) -> Result<(), String> {
 }
 
 fn rejections(c: &Compiled) -> Vec<(LiteralSite, String)> {
-    let mut out = Vec::new();
-    for (field, name) in FIELDS {
-        let Some((slot, ..)) = c.schema.slot(name) else {
-            continue;
-        };
-        for site in c.program.literals_for(slot) {
-            // Table keys have no source to point at.
-            if site.span.is_empty() {
-                continue;
-            }
-            if let Err(message) = check_class(c.dataset.ty, field, &site.value) {
-                out.push((site, message));
-            }
-        }
-    }
-    out
+    rejected_literals(c.dataset, &c.schema, &c.program)
 }
 
 // The unit item of an error as the profile key it came from, and the source text under it.
@@ -171,27 +149,4 @@ fn blame(layer: &Layer, e: &ExprError, dataset: Option<DatasetId>) -> String {
         out.push_str(&lines);
     }
     out
-}
-
-// The line of `source` holding the span's start, and a caret line under the part of the span on it.
-pub(crate) fn caret(source: &str, span: &Range<usize>) -> Option<String> {
-    if span.is_empty() || !source.is_char_boundary(span.start) || span.start > source.len() {
-        return None;
-    }
-    let start = source[..span.start].rfind('\n').map_or(0, |i| i + 1);
-    let end = source[span.start..]
-        .find('\n')
-        .map_or(source.len(), |i| span.start + i);
-    let stop = span.end.min(end);
-    if !source.is_char_boundary(stop) {
-        return None;
-    }
-    let column = source[start..span.start].chars().count();
-    let width = source[span.start..stop].chars().count().max(1);
-    Some(format!(
-        "    {}\n    {}{}",
-        &source[start..end],
-        " ".repeat(column),
-        "^".repeat(width)
-    ))
 }

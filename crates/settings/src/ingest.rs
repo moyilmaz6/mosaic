@@ -4,7 +4,7 @@ use std::path::Path;
 use kiln_core::{DatasetId, GeomKind};
 use serde::{Deserialize, Serialize};
 
-use crate::SettingsError;
+use crate::{ClassFilter, SettingsError};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +28,12 @@ impl IngestSettings {
     // The settings as validated and serialized in field, dataset and attribute order, free of comments and layout.
     pub fn canonical(&self) -> String {
         toml::to_string(self).expect("ingest settings serialize to TOML")
+    }
+
+    // The compiled `where` of a dataset; None when it has none.
+    pub fn class_filter(&self, ds: DatasetId) -> Result<Option<ClassFilter>, String> {
+        let source = self.datasets.get(&ds).and_then(|d| d.filter.as_deref());
+        source.map(|s| ClassFilter::compile(ds, s)).transpose()
     }
 
     // The u8 code of a dataset: its rank among the enabled datasets, as in the manifest.
@@ -69,6 +75,9 @@ pub struct DatasetSettings {
     // A string column read as the class in place of `class`, e.g. "taxonomy.primary".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class_from: Option<String>,
+    // A kiln expression over `class` and `subtype`; only rows where it is true are ingested.
+    #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 impl DatasetSettings {

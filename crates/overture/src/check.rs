@@ -1,4 +1,5 @@
-use kiln_core::OvertureType;
+use kiln_core::{DatasetId, OvertureType};
+use kiln_expr::{LiteralSite, Program, Schema};
 
 use crate::of;
 
@@ -53,6 +54,35 @@ pub fn check_class(ty: OvertureType, field: ClassField, value: &str) -> Result<(
         }
         None => format!("unknown {name} {what} '{value}'"),
     })
+}
+
+const FIELDS: [(ClassField, &str); 2] = [
+    (ClassField::Class, "class"),
+    (ClassField::Subtype, "subtype"),
+];
+
+// The literals compared with `class` or `subtype` that the dataset's vocabulary rejects, with the reason.
+pub fn rejected_literals(
+    dataset: DatasetId,
+    schema: &dyn Schema,
+    program: &Program,
+) -> Vec<(LiteralSite, String)> {
+    let mut out = Vec::new();
+    for (field, name) in FIELDS {
+        let Some((slot, ..)) = schema.slot(name) else {
+            continue;
+        };
+        for site in program.literals_for(slot) {
+            // Table keys have no source to point at.
+            if site.span.is_empty() {
+                continue;
+            }
+            if let Err(message) = check_class(dataset.ty, field, &site.value) {
+                out.push((site, message));
+            }
+        }
+    }
+    out
 }
 
 fn distance(a: &str, b: &str) -> usize {

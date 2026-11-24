@@ -48,6 +48,29 @@ pub fn check_syntax(source: &str) -> Result<(), ExprError> {
     parse::parse(source).map(drop)
 }
 
+// The line of `source` holding the span's start, and a caret line under the part of the span on it.
+pub fn caret(source: &str, span: &Range<usize>) -> Option<String> {
+    if span.is_empty() || !source.is_char_boundary(span.start) || span.start > source.len() {
+        return None;
+    }
+    let start = source[..span.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[span.start..]
+        .find('\n')
+        .map_or(source.len(), |i| span.start + i);
+    let stop = span.end.min(end);
+    if !source.is_char_boundary(stop) {
+        return None;
+    }
+    let column = source[start..span.start].chars().count();
+    let width = source[span.start..stop].chars().count().max(1);
+    Some(format!(
+        "    {}\n    {}{}",
+        &source[start..end],
+        " ".repeat(column),
+        "^".repeat(width)
+    ))
+}
+
 pub trait Schema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)>;
 }

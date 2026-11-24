@@ -53,6 +53,7 @@ counters! {
     DroppedOtherKind => "dropped.other_kind",
     DroppedOutsideExtent => "dropped.outside_extent",
     DroppedDegenerate => "dropped.degenerate",
+    DroppedFiltered => "dropped.filtered",
     DroppedDuplicateId => "dropped.duplicate_id",
     ShardsWritten => "shards.written",
     FeaturesWritten => "features.written",

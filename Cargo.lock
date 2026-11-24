@@ -1053,6 +1053,8 @@ name = "kiln_settings"
 version = "0.1.0"
 dependencies = [
  "kiln_core",
+ "kiln_expr",
+ "kiln_overture",
  "serde",
  "thiserror",
  "toml",

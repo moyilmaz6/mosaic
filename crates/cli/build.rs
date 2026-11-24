@@ -6,8 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-// The crates whose code shapes the store; `overture` joins when it exists.
-const STORE_CRATES: [&str; 5] = ["core", "geom", "store", "ingest", "settings"];
+// The crates whose code shapes the store.
+const STORE_CRATES: [&str; 7] = [
+    "core", "geom", "store", "ingest", "settings", "overture", "expr",
+];
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

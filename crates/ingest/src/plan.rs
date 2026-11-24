@@ -3,13 +3,13 @@ use std::ops::Range;
 
 use kiln_core::report::Run;
 use kiln_core::{DatasetId, GeomKind, OvertureType};
-use kiln_settings::AttrKind;
+use kiln_settings::{AttrKind, ClassFilter};
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
 use crate::attrs::AttrPath;
 use crate::source::{OpenFile, SourceFile, list_files};
-use crate::{IngestCtx, Result, Source};
+use crate::{IngestCtx, IngestError, Result, Source};
 
 // The files and row groups map reads and the shards they make, fixed before map.
 pub(crate) struct IngestPlan {
@@ -57,6 +57,7 @@ pub(crate) struct MappedDataset {
     pub attrs: Vec<AttrPath>,
     // Read as a string dictionary in place of the `class` column.
     pub class_from: Option<AttrPath>,
+    pub filter: Option<ClassFilter>,
 }
 
 // A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn.
@@ -92,9 +93,9 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .copied()
             .filter(|ds| ds.ty == ty)
             .collect();
-        let mapped = |id: DatasetId| {
+        let mapped = |id: DatasetId| -> Result<MappedDataset> {
             let settings = &ctx.settings.datasets[&id];
-            MappedDataset {
+            Ok(MappedDataset {
                 id,
                 attrs: settings
                     .attributes
@@ -105,7 +106,11 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .class_from
                     .as_deref()
                     .map(|p| AttrPath::new(p, AttrKind::String)),
-            }
+                filter: ctx
+                    .settings
+                    .class_filter(id)
+                    .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
+            })
         };
         // Point sorts before polygon, so reversed the polygon comes first.
         let mains: Vec<MappedDataset> = datasets
@@ -113,18 +118,21 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .rev()
             .filter(|ds| ds.kind != GeomKind::Line)
             .map(|&id| mapped(id))
-            .collect();
+            .collect::<Result<_>>()?;
         let line = datasets
             .iter()
             .find(|ds| ds.kind == GeomKind::Line)
-            .map(|&id| LineDataset {
-                ds: mapped(id),
-                ranged: ctx.settings.datasets[&id]
-                    .range_attributes
-                    .iter()
-                    .map(|a| AttrPath::new(&a.path, a.kind))
-                    .collect(),
-            });
+            .map(|&id| -> Result<LineDataset> {
+                Ok(LineDataset {
+                    ds: mapped(id)?,
+                    ranged: ctx.settings.datasets[&id]
+                        .range_attributes
+                        .iter()
+                        .map(|a| AttrPath::new(&a.path, a.kind))
+                        .collect(),
+                })
+            })
+            .transpose()?;
         // Listed paths per dataset: a point or polygon dataset's attributes, a line dataset's tuple fields.
         let lists: Vec<(DatasetId, Vec<&str>)> = datasets
             .iter()
