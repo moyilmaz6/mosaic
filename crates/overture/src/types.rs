@@ -75,6 +75,7 @@ const BUILDING_COLUMNS: &[Column] = &[
     col("roof_color", Str),
     col("roof_height", Float),
     col("version", Int),
+    col("sources.dataset", StrList),
 ];
 
 const BUILDING_PART_COLUMNS: &[Column] = &[

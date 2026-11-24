@@ -8,8 +8,8 @@ use arrow_array::{
 };
 use bytemuck::Zeroable;
 use kiln_core::{
-    BASE_LEVEL, Counter, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom, Node, Pos, WorldXY,
-    thread_cpu_s, unproject,
+    BASE_LEVEL, Counter, Counts, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom, Node, Pos,
+    WorldXY, thread_cpu_s, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
@@ -22,7 +22,7 @@ use crate::chunk::{
     AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
     WideDesc,
 };
-use crate::plan::{LineDataset, PlannedFile};
+use crate::plan::{LineDataset, MappedDataset, PlannedFile};
 use crate::wkb::Wkb;
 use crate::{Clock, IngestCtx, IngestError, Result, attrs, tuple};
 
@@ -34,21 +34,31 @@ const AREA_LOG_ERROR: f64 = 9.999_500_033_330_834e-5;
 // A z13 cell is 2^CELL_SHIFT steps wide.
 const CELL_SHIFT: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
 
-// The chunks of row groups `rgs` of one file, in that order, mapped in parallel.
+// Per main dataset of a file, the chunks of row groups `rgs` in that order, mapped in parallel.
 pub(crate) fn map_row_groups(
     ctx: &IngestCtx,
     file: &PlannedFile,
     rgs: &[usize],
     clock: &Clock,
-) -> Result<Vec<Chunk>> {
-    rgs.par_iter()
+) -> Result<Vec<Vec<Chunk>>> {
+    let mapped = rgs
+        .par_iter()
         .map_init(Scratch::default, |s, &rg| {
             let cpu = thread_cpu_s();
             let mapped = map_row_group(ctx, file, rg, s, false);
-            clock.mapped(file.main().id, thread_cpu_s() - cpu);
-            mapped.map(|m| m.chunk)
+            clock.mapped(file.lead(), thread_cpu_s() - cpu);
+            mapped.map(|m| m.chunks)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    let mut per: Vec<Vec<Chunk>> = file
+        .mains
+        .iter()
+        .map(|_| Vec::with_capacity(rgs.len()))
+        .collect();
+    for chunks in mapped {
+        per.iter_mut().zip(chunks).for_each(|(p, c)| p.push(c));
+    }
+    Ok(per)
 }
 
 // Vertices of a row group, estimated from its uncompressed WKB bytes at 16 per coordinate.
@@ -60,9 +70,9 @@ pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
         .map_or(0, |c| c.uncompressed_size().max(0) as u64 / 16)
 }
 
-// One row group read once: the main dataset's chunk (rings left in `raw` when asked), and its line records when the file has a line dataset.
+// One row group read once: a chunk per main dataset (the polygon's rings left in `raw` when asked), and its line records when the file has a line dataset.
 pub(crate) struct Mapped {
-    pub chunk: Chunk,
+    pub chunks: Vec<Chunk>,
     pub raw: Raw,
     pub lines: Option<LineChunk>,
 }
@@ -82,12 +92,17 @@ pub(crate) struct Scratch {
     wkb: Wkb,
     rings: Vec<Ring>,
     polygons: Vec<Polygon>,
-    rows: Vec<u32>,
-    line_rows: Vec<u32>,
-    classes: Vec<u16>,
-    line_classes: Vec<u16>,
+    // By geometry kind: a batch's rows mapped to its dataset, and its class code table.
+    rows: [Vec<u32>; 3],
+    classes: [Vec<u16>; 3],
     value: Vec<u8>,
     shape: Shaper,
+}
+
+// A row group's chunk of one point or polygon dataset being mapped.
+struct Main<'a> {
+    ds: &'a MappedDataset,
+    chunk: Chunk,
 }
 
 // A row group's line records being mapped: columns of `attributes` and of whole-value range attributes, by line row.
@@ -444,11 +459,23 @@ fn map_row_group(
     let mut m = Mapper {
         ctx,
         file,
-        chunk: Chunk::new(
-            file.dataset.as_ref().map_or(&[], |d| &d.attrs),
-            rows,
-            if raw { 0 } else { vertices },
-        ),
+        mains: file
+            .mains
+            .iter()
+            .enumerate()
+            .map(|(i, ds)| {
+                // The lead reserves for the whole row group; another main grows with its rows.
+                let (rows, vertices) = match i {
+                    0 if raw => (rows, 0),
+                    0 => (rows, vertices),
+                    _ => (0, 0),
+                };
+                Main {
+                    ds,
+                    chunk: Chunk::new(&ds.attrs, rows, vertices),
+                }
+            })
+            .collect(),
         store: KeepZoom::threshold(ctx.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
@@ -480,10 +507,16 @@ fn map_row_group(
         local += batch.num_rows() as u32;
     }
     let lines = m.line.map(|l| l.finish(&mut m.s.value));
-    let mut chunk = m.chunk;
-    chunk.counts[Counter::ChunkBytes] = chunk.bytes();
+    let chunks = m
+        .mains
+        .into_iter()
+        .map(|Main { mut chunk, .. }| {
+            chunk.counts[Counter::ChunkBytes] = chunk.bytes();
+            chunk
+        })
+        .collect();
     Ok(Mapped {
-        chunk,
+        chunks,
         raw: m.raw.unwrap_or_default(),
         lines,
     })
@@ -548,7 +581,7 @@ impl LineState<'_> {
 struct Mapper<'a> {
     ctx: &'a IngestCtx,
     file: &'a PlannedFile,
-    chunk: Chunk,
+    mains: Vec<Main<'a>>,
     store: KeepZoom,
     raw: Option<Raw>,
     line: Option<LineState<'a>>,
@@ -573,86 +606,89 @@ impl Mapper<'_> {
         let geometry = column("geometry")?
             .as_binary_view_opt()
             .ok_or_else(|| bad("geometry"))?;
-        let classes_of = |class_from: &Option<attrs::AttrPath>, table: &mut Vec<u16>| {
-            let class = match class_from {
+        let file = self.file;
+        let mut classes: [Option<Classes>; 3] = Default::default();
+        for ds in file.mains.iter().chain(file.line.as_ref().map(|l| &l.ds)) {
+            let class = match &ds.class_from {
                 Some(p) => batch
                     .column_by_name(&p.root)
                     .and_then(|c| attrs::descend(c, &p.tail))
                     .map(|(leaf, _)| leaf),
                 None => batch.column_by_name("class"),
             };
-            Classes::new(batch.column_by_name("subtype"), class, table)
-                .ok_or_else(|| bad("subtype or class"))
-        };
-        let file = self.file;
-        let main = file.dataset.as_ref();
-        let classes = main
-            .map(|d| classes_of(&d.class_from, &mut self.s.classes))
-            .transpose()?;
-        let line_classes = file
-            .line
-            .as_ref()
-            .map(|l| classes_of(&l.ds.class_from, &mut self.s.line_classes))
-            .transpose()?;
+            let kind = ds.id.kind as usize;
+            let table = &mut self.s.classes[kind];
+            classes[kind] = Some(
+                Classes::new(batch.column_by_name("subtype"), class, table)
+                    .ok_or_else(|| bad("subtype or class"))?,
+            );
+        }
         let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
-        let first = self.chunk.features.len();
-        let first_line = self.line.as_ref().map_or(0, |l| l.rows as usize);
-        self.s.rows.clear();
-        self.s.line_rows.clear();
+        self.s.rows.iter_mut().for_each(Vec::clear);
         for row in 0..batch.num_rows() {
-            let drop = match self.feature(row, ids, geometry) {
-                Ok((id, GeomKind::Line)) => {
-                    let (Some(classes), Some(line)) = (&line_classes, self.line.as_mut()) else {
-                        unreachable!("lines are routed only to a line dataset")
-                    };
-                    let class = classes
-                        .code(row, &mut self.s.line_classes, &mut line.chunk.classes)
-                        .ok_or_else(too_many)?;
-                    let join = self.ctx.settings.limits.stroke_join_level;
-                    line.feature(&self.s.wkb, id, class, join);
-                    self.s.line_rows.push(row as u32);
-                    None
-                }
+            let read = match self.feature(row, ids, geometry) {
                 Ok((id, kind)) => {
-                    let class = classes
+                    let k = kind as usize;
+                    let classes = classes[k]
                         .as_ref()
-                        .expect("rows are routed to a main dataset only when there is one")
-                        .code(row, &mut self.s.classes, &mut self.chunk.classes)
-                        .ok_or_else(too_many)?;
+                        .expect("rows are routed to a mapped kind");
+                    let local = local + row as u32;
                     match kind {
-                        GeomKind::Point => self.point_feature(local + row as u32, id, class),
-                        _ => self.polygon_feature(local + row as u32, id, class),
+                        GeomKind::Line => {
+                            let line = self.line.as_mut().expect("a line row has a line dataset");
+                            let class = classes
+                                .code(row, &mut self.s.classes[k], &mut line.chunk.classes)
+                                .ok_or_else(too_many)?;
+                            let join = self.ctx.settings.limits.stroke_join_level;
+                            line.feature(&self.s.wkb, id, class, join);
+                        }
+                        _ => {
+                            let m = self.main(kind).expect("a mapped row has a dataset");
+                            let class = classes
+                                .code(
+                                    row,
+                                    &mut self.s.classes[k],
+                                    &mut self.mains[m].chunk.classes,
+                                )
+                                .ok_or_else(too_many)?;
+                            match kind {
+                                GeomKind::Point => self.point_feature(m, local, id, class),
+                                _ => self.polygon_feature(m, local, id, class),
+                            }
+                        }
                     }
-                    self.s.rows.push(row as u32);
-                    None
+                    self.s.rows[k].push(row as u32);
+                    Some(kind)
                 }
-                Err(reason) => Some(reason),
+                Err((reason, kind)) => {
+                    self.counts(kind)[reason] += 1;
+                    kind
+                }
             };
-            self.chunk.counts[Counter::FeaturesRead] += 1;
-            if let Some(reason) = drop {
-                self.chunk.counts[reason] += 1;
+            self.counts(read)[Counter::FeaturesRead] += 1;
+        }
+        // Each mapped row added one feature or line row, so a column's first new row is its count less the batch's.
+        for main in &mut self.mains {
+            let rows = &self.s.rows[main.ds.id.kind as usize];
+            let first = main.chunk.features.len() - rows.len();
+            for (path, col) in main.ds.attrs.iter().zip(&mut main.chunk.attrs) {
+                attrs::gather(batch, path, rows, first, col);
             }
         }
-        for (path, col) in main
-            .iter()
-            .flat_map(|d| &d.attrs)
-            .zip(&mut self.chunk.attrs)
-        {
-            attrs::gather(batch, path, &self.s.rows, first, col);
-        }
         if let Some(line) = self.line.as_mut() {
-            let rows = &self.s.line_rows;
+            let rows = &self.s.rows[GeomKind::Line as usize];
+            let first = line.rows as usize - rows.len();
             for (path, col) in line.ds.ds.attrs.iter().zip(&mut line.attrs) {
-                attrs::gather(batch, path, rows, first_line, col);
+                attrs::gather(batch, path, rows, first, col);
             }
             for ((attr, path), whole) in (0u16..).zip(&line.ds.ranged).zip(&mut line.whole) {
                 match whole {
-                    Some(col) => attrs::gather(batch, path, rows, first_line, col),
+                    Some(col) => attrs::gather(batch, path, rows, first, col),
                     None => attrs::gather_rules(
                         batch,
                         path,
                         rows,
-                        first_line,
+                        first,
                         attr,
                         &mut line.chunk.ranged,
                         &mut line.chunk.values,
@@ -663,38 +699,62 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    // The feature's id and the kind it is routed by: the main dataset's kind, or a line for the line dataset.
+    // The index of the main dataset of a point or polygon kind.
+    fn main(&self, kind: GeomKind) -> Option<usize> {
+        self.mains.iter().position(|m| m.ds.id.kind == kind)
+    }
+
+    // The counts a row of `kind` is read into: its dataset's, else the file's lead.
+    fn counts(&mut self, kind: Option<GeomKind>) -> &mut Counts {
+        let main = match kind {
+            Some(GeomKind::Line) if self.line.is_some() => None,
+            _ if self.mains.is_empty() => None,
+            kind => Some(kind.and_then(|k| self.main(k)).unwrap_or(0)),
+        };
+        match main {
+            Some(m) => &mut self.mains[m].chunk.counts,
+            None => {
+                let line = self.line.as_mut().expect("a planned file maps a dataset");
+                &mut line.chunk.counts
+            }
+        }
+    }
+
+    // The feature's id and geometry kind, or why it is dropped with its kind when known.
     fn feature(
         &mut self,
         row: usize,
         ids: &StringViewArray,
         geometry: &BinaryViewArray,
-    ) -> Result<(GersId, GeomKind), Counter> {
+    ) -> Result<(GersId, GeomKind), (Counter, Option<GeomKind>)> {
+        let wkb = geometry
+            .is_valid(row)
+            .then(|| geometry.value(row))
+            .ok_or((Counter::DroppedBadGeometry, None))?;
+        let kind = Wkb::kind(wkb).ok_or((Counter::DroppedBadGeometry, None))?;
+        let drop = |reason| (reason, Some(kind));
+        let mapped = match kind {
+            GeomKind::Line => self.line.is_some(),
+            _ => self.main(kind).is_some(),
+        };
+        if !mapped {
+            return Err(drop(Counter::DroppedOtherKind));
+        }
         let id = ids
             .is_valid(row)
             .then(|| GersId::parse(ids.value(row).as_bytes()))
             .flatten()
-            .ok_or(Counter::DroppedBadId)?;
-        let wkb = geometry
-            .is_valid(row)
-            .then(|| geometry.value(row))
-            .ok_or(Counter::DroppedBadGeometry)?;
-        let main = self.file.dataset.as_ref().map(|d| d.id.kind);
-        match Wkb::kind(wkb) {
-            None => return Err(Counter::DroppedBadGeometry),
-            Some(kind) if Some(kind) != main && (kind != GeomKind::Line || self.line.is_none()) => {
-                return Err(Counter::DroppedOtherKind);
-            }
-            Some(_) => {}
+            .ok_or(drop(Counter::DroppedBadId))?;
+        if self.s.wkb.decode(wkb).is_none() {
+            return Err(drop(Counter::DroppedBadGeometry));
         }
-        let kind = self.s.wkb.decode(wkb).ok_or(Counter::DroppedBadGeometry)?;
         if self
             .ctx
             .opts
             .bbox
             .is_some_and(|b| !self.s.wkb.intersects(&b))
         {
-            return Err(Counter::DroppedOutsideExtent);
+            return Err(drop(Counter::DroppedOutsideExtent));
         }
         let kept = match kind {
             GeomKind::Point => !self.s.wkb.xy.is_empty(),
@@ -705,7 +765,7 @@ impl Mapper<'_> {
             GeomKind::Polygon => self.clean(),
         };
         if !kept {
-            return Err(Counter::DroppedDegenerate);
+            return Err(drop(Counter::DroppedDegenerate));
         }
         Ok((id, kind))
     }
@@ -755,10 +815,11 @@ impl Mapper<'_> {
         !rings.is_empty()
     }
 
-    fn polygon_feature(&mut self, local: u32, id: GersId, class: u16) {
+    fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
         let limits = &self.ctx.settings.limits;
         let store = self.store;
-        let Mapper { chunk, s, raw, .. } = self;
+        let Mapper { mains, s, raw, .. } = self;
+        let chunk = &mut mains[main].chunk;
         let Scratch {
             wkb,
             rings: all,
@@ -838,8 +899,9 @@ impl Mapper<'_> {
     }
 
     // One part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
-    fn point_feature(&mut self, local: u32, id: GersId, class: u16) {
-        let Mapper { chunk, s, .. } = self;
+    fn point_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
+        let Mapper { mains, s, .. } = self;
+        let chunk = &mut mains[main].chunk;
         let first_part = chunk.parts.len() as u32;
         let first_piece = chunk.pieces.len();
         for (part, &[x, y]) in (0u32..).zip(&s.wkb.xy) {

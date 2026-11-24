@@ -10,14 +10,24 @@ finest_tolerance_px = 0.0625            # ph; keep-zooms are computed with this;
 size_floor_px = 0.25                    # ph; ring area >= s^2 px^2, stroke length >= s px; derive re-run
 stroke_join_level = 8                   # decided; re-ingest
 stroke_max_deflection_deg = 60.0        # decided; re-ingest
-shared_stretches = ["water.polygon", "land.polygon", "land_use.polygon", "division_area.polygon"]
+shared_stretches = [
+  "water.polygon",
+  "land.polygon",
+  "land_use.polygon",
+  "land_cover.polygon",
+  "bathymetry.polygon",
+  "division_area.polygon",
+]
 
-# One table per enabled dataset; a dataset absent here is not ingested.
-# Attribute lists are wide: every non-geometry, non-bbox column except `sources`, `id`, `subtype` and
-# `class` (the last three are stored as the feature id and class), as far as an attribute kind holds
-# it: a list of structs by its string fields, a struct by its leaves. Left out: segment
+# One table per enabled dataset; a dataset absent here is not ingested. Each geometry kind of a type
+# is its own dataset, and every row goes to the dataset of its kind.
+# `id`, `subtype` and `class` are always stored, as the feature id and class. An attribute kind holds
+# a list of structs by its string fields, a struct by its leaves.
+# The original lists are wide: every non-geometry, non-bbox column except `sources`. Left out: segment
 # `connectors`, `width_rules` (no float rules kind), `access_restrictions`, `speed_limits`,
 # `prohibited_transitions`, `routes`, `destinations`; `names.rules` outside line datasets.
+# The lists added for the visual basemap (land_cover, bathymetry, land and water points and lines,
+# infrastructure, building_part) are lean: only the columns a style paints by.
 # Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
 
 [dataset."building.polygon"]
@@ -41,6 +51,18 @@ attributes = [
   { path = "roof_color", kind = "string" },
   { path = "roof_height", kind = "float" },
   { path = "version", kind = "int" },
+  { path = "sources.dataset", kind = "string_list" }, # provenance: OSM or an ML footprint
+]
+
+[dataset."building_part.polygon"]
+attributes = [
+  { path = "height", kind = "float" },
+  { path = "min_height", kind = "float" },
+  { path = "num_floors", kind = "int" },
+  { path = "min_floor", kind = "int" },
+  { path = "building_id", kind = "string" },
+  { path = "roof_shape", kind = "string" },
+  { path = "roof_height", kind = "float" },
 ]
 
 [dataset."water.polygon"]
@@ -67,6 +89,12 @@ attributes = [
   { path = "version", kind = "int" },
 ]
 
+[dataset."water.point"]                 # physical names: sea, bay, strait, cape; waterfalls
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+]
+
 [dataset."land.polygon"]
 attributes = [
   { path = "names.primary", kind = "string" },
@@ -79,6 +107,33 @@ attributes = [
   { path = "version", kind = "int" },
 ]
 
+[dataset."land.point"]                  # peaks, volcanoes, saddles, islands
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+]
+
+[dataset."land.line"]                   # ridges, cliffs, valleys
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+]
+
+[dataset."land_cover.polygon"]          # two level-of-detail tiers: z0-7 and z8-15
+attributes = [
+  { path = "cartography.min_zoom", kind = "int" },
+  { path = "cartography.max_zoom", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+]
+
+[dataset."bathymetry.polygon"]          # nested deeper-than tiers; sort_key grows with depth
+attributes = [
+  { path = "depth", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+]
+
 [dataset."land_use.polygon"]
 attributes = [
   { path = "names.primary", kind = "string" },
@@ -89,6 +144,27 @@ attributes = [
   { path = "wikidata", kind = "string" },
   { path = "source_tags", kind = "string_map" },
   { path = "version", kind = "int" },
+]
+
+[dataset."infrastructure.point"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+]
+
+[dataset."infrastructure.line"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+]
+
+[dataset."infrastructure.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
 ]
 
 [dataset."segment.line"]

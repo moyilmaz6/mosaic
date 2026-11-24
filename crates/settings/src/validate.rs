@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::IngestSettings;
 
 const MAX_ZOOM: u8 = 30;
@@ -16,6 +18,20 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     zoom("limits.stroke_join_level", limits.stroke_join_level)?;
     if settings.store.shard_bytes == 0 {
         return Err("store.shard_bytes must be above 0".to_owned());
+    }
+    // A type's files are read once for all its datasets, with one column read as the class.
+    let mut class_from = BTreeMap::new();
+    for (id, ds) in &settings.datasets {
+        let Some(path) = ds.class_from.as_deref() else {
+            continue;
+        };
+        if let Some((other, first)) = class_from.insert(id.ty, (id, path))
+            && first != path
+        {
+            return Err(format!(
+                "dataset.\"{id}\".class_from = {path:?} differs from dataset.\"{other}\".class_from = {first:?}"
+            ));
+        }
     }
     Ok(())
 }

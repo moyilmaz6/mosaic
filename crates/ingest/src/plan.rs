@@ -20,21 +20,24 @@ pub(crate) struct IngestPlan {
     pub absent: BTreeMap<DatasetId, Vec<String>>,
 }
 
-// A file is read once for its type's point or polygon dataset and its line dataset; map routes rows by geometry kind.
+// A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
 pub(crate) struct PlannedFile {
     pub open: OpenFile,
-    pub dataset: Option<MappedDataset>,
+    // The point and polygon datasets, polygon first.
+    pub mains: Vec<MappedDataset>,
     pub line: Option<LineDataset>,
     pub row_groups: Vec<usize>,
     pub mask: ProjectionMask,
 }
 
 impl PlannedFile {
-    // The point or polygon dataset of a file that has shards.
-    pub fn main(&self) -> &MappedDataset {
-        self.dataset
-            .as_ref()
-            .expect("a file with shards maps a point or polygon dataset")
+    // The dataset that takes the file's map time and the rows no dataset maps: the first main, else the line.
+    pub fn lead(&self) -> DatasetId {
+        self.mains
+            .first()
+            .or(self.line.as_ref().map(|l| &l.ds))
+            .expect("a planned file maps at least one dataset")
+            .id
     }
 }
 
@@ -47,7 +50,7 @@ pub(crate) struct PlannedShard {
     pub name: String,
 }
 
-// The one dataset a file is mapped for, with its listed attributes.
+// A dataset a file is mapped for, with its listed attributes.
 #[derive(Clone, Debug)]
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
@@ -76,7 +79,7 @@ impl LineDataset {
 
 const REQUIRED: [&str; 4] = ["id", "geometry", "subtype", "class"];
 
-// Files, footers, row groups by bbox statistics, attribute paths; a dataset not built yet is skipped and noted.
+// Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     let types: BTreeSet<OvertureType> = ctx.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
@@ -89,21 +92,6 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .copied()
             .filter(|ds| ds.ty == ty)
             .collect();
-        // A file feeds its first point or polygon dataset and its line dataset.
-        let main = datasets
-            .iter()
-            .copied()
-            .find(|ds| ds.kind != GeomKind::Line);
-        let line = datasets
-            .iter()
-            .copied()
-            .find(|ds| ds.kind == GeomKind::Line);
-        for ds in datasets
-            .iter()
-            .filter(|&&ds| Some(ds) != main && Some(ds) != line)
-        {
-            run.add_note(format!("{ds}: not built yet"));
-        }
         let mapped = |id: DatasetId| {
             let settings = &ctx.settings.datasets[&id];
             MappedDataset {
@@ -119,34 +107,45 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .map(|p| AttrPath::new(p, AttrKind::String)),
             }
         };
-        let dataset = main.map(mapped);
-        let line = line.map(|id| LineDataset {
-            ds: mapped(id),
-            ranged: ctx.settings.datasets[&id]
-                .range_attributes
-                .iter()
-                .map(|a| AttrPath::new(&a.path, a.kind))
-                .collect(),
-        });
-        // Listed paths per dataset: the main's attributes, then the line's tuple fields.
-        let lists: Vec<(DatasetId, Vec<&str>)> = main
+        // Point sorts before polygon, so reversed the polygon comes first.
+        let mains: Vec<MappedDataset> = datasets
             .iter()
-            .chain(line.as_ref().map(|l| &l.ds.id))
+            .rev()
+            .filter(|ds| ds.kind != GeomKind::Line)
+            .map(|&id| mapped(id))
+            .collect();
+        let line = datasets
+            .iter()
+            .find(|ds| ds.kind == GeomKind::Line)
+            .map(|&id| LineDataset {
+                ds: mapped(id),
+                ranged: ctx.settings.datasets[&id]
+                    .range_attributes
+                    .iter()
+                    .map(|a| AttrPath::new(&a.path, a.kind))
+                    .collect(),
+            });
+        // Listed paths per dataset: a point or polygon dataset's attributes, a line dataset's tuple fields.
+        let lists: Vec<(DatasetId, Vec<&str>)> = datasets
+            .iter()
             .map(|&id| {
                 let s = &ctx.settings.datasets[&id];
-                let tuple = id.kind == GeomKind::Line;
+                let ranged = s
+                    .range_attributes
+                    .iter()
+                    .filter(|_| id.kind == GeomKind::Line);
                 let paths = s
                     .attributes
                     .iter()
-                    .chain(s.range_attributes.iter().filter(|_| tuple))
+                    .chain(ranged)
                     .map(|a| a.path.as_str())
                     .collect();
                 (id, paths)
             })
             .collect();
-        let class_path = lists
+        let class_path = datasets
             .iter()
-            .find_map(|(id, _)| ctx.settings.datasets[id].class_from.as_deref());
+            .find_map(|id| ctx.settings.datasets[id].class_from.as_deref());
         let class_from = class_path.map(|p| AttrPath::new(p, AttrKind::String));
         let paths: Vec<&str> = REQUIRED
             .into_iter()
@@ -155,7 +154,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .collect();
         let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
-            .map(|file| plan_file(ctx, file, &dataset, &line, class_from.as_ref(), &paths))
+            .map(|file| plan_file(ctx, file, &mains, &line, class_from.as_ref(), &paths))
             .collect::<Result<Vec<_>>>()?;
         let listed: usize = lists.iter().map(|(_, p)| p.len()).sum();
         let mut present = vec![false; listed];
@@ -184,7 +183,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     for (f, file) in files
         .iter()
         .enumerate()
-        .filter(|(_, f)| f.dataset.is_some())
+        .filter(|(_, f)| !f.mains.is_empty())
     {
         let groups = file.open.row_groups();
         let mut start = 0;
@@ -233,7 +232,7 @@ fn is_release(name: &str) -> bool {
 fn plan_file(
     ctx: &IngestCtx,
     file: SourceFile,
-    dataset: &Option<MappedDataset>,
+    mains: &[MappedDataset],
     line: &Option<LineDataset>,
     class_from: Option<&AttrPath>,
     paths: &[&str],
@@ -247,7 +246,7 @@ fn plan_file(
     Ok((
         PlannedFile {
             open,
-            dataset: dataset.clone(),
+            mains: mains.to_vec(),
             line: line.clone(),
             row_groups,
             mask,
