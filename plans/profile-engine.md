@@ -460,3 +460,21 @@ per cluster carrying `cluster_size`, opt-in per dataset.
 2. **Reproducible vocabularies.** `tools/vocab.sh` regenerates `crates/overture/src/taxonomy.rs`
    for `kiln_overture::RELEASE` (duckdb over the release's places), so moving `RELEASE` is one
    command.
+
+## Phase 9b: finish road generalisation (decided)
+
+Phase 9 collapses divided roads and ranks strokes, but the default network is still gappy at
+z8–10 and the Périphérique stays doubled. Three changes close it:
+
+1. **Route refs pair named sides.** Two named sides are compatible when their names are equal or
+   they share a route ref (Overture `routes`), so "Périphérique Intérieur/Extérieur" (BP) and
+   "1. Çevre Yolu / 1. İstanbul Çevre Yolu" (O-1) match without dropping the name test.
+2. **Links never pair.** Strokes of subclass `link` are left out of matching, instead of relying
+   on the gap limit to keep interchange ramps apart.
+3. **Merge, then filter.** Per-stroke selection drops short connectors between longer roads, so
+   the network breaks. A line layer may set `merge = { min_length_px = N }`: in each tile, lines
+   with identical output attributes that touch end to end are joined (deterministically, within
+   the tile and its buffer), and only then are joined lines shorter than N px dropped. Short
+   connectors survive as part of long chains; isolated stubs go. Selection by rank stays for
+   zoom placement but can be looser. This is the "merge parameters" the plan deferred until a
+   default layer needed them.
