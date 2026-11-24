@@ -10,7 +10,9 @@ use crate::SettingsError;
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Job {
-    pub ingest: JobIngest,
+    pub store: PathBuf,
+    // None = bake the existing store as it is, with no ingest and no fingerprint check.
+    pub ingest: Option<JobIngest>,
     pub bake: JobBake,
     #[serde(default)]
     pub resources: Resources,
@@ -24,7 +26,6 @@ pub struct JobIngest {
     // None = the whole source.
     #[serde(default, deserialize_with = "parsed")]
     pub bbox: Option<Bbox>,
-    pub store: PathBuf,
     // None = the embedded default settings.
     pub settings: Option<PathBuf>,
     #[serde(default)]
@@ -51,12 +52,15 @@ impl Job {
         let (origin, text) = crate::read_text(Some(path), "")?;
         let mut job: Job = crate::parse(&origin, &text, validate)?;
         let base = path.parent().unwrap_or(Path::new(""));
-        if !job.ingest.is_latest() && !job.ingest.source.contains("://") {
-            job.ingest.source = base.join(&job.ingest.source).display().to_string();
+        if let Some(ingest) = &mut job.ingest
+            && !ingest.is_latest()
+            && !ingest.source.contains("://")
+        {
+            ingest.source = base.join(&ingest.source).display().to_string();
         }
-        let paths = [&mut job.ingest.store, &mut job.bake.out]
+        let paths = [&mut job.store, &mut job.bake.out]
             .into_iter()
-            .chain(job.ingest.settings.as_mut())
+            .chain(job.ingest.as_mut().and_then(|i| i.settings.as_mut()))
             .chain(job.bake.profile.as_mut())
             .chain(job.resources.work_dir.as_mut());
         for p in paths {

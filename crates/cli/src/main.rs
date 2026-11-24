@@ -24,7 +24,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run a job file: ingest the source into the store, then bake the store into an archive
+    /// Run a job file: ingest the source into the store when it has [ingest], then bake the store into an archive
     Run {
         /// The job TOML
         job: PathBuf,
@@ -73,35 +73,37 @@ fn main() -> anyhow::Result<()> {
 fn run(path: &Path) -> anyhow::Result<()> {
     let job = Job::load(path)?;
     threads(&job.resources)?;
-    let source = if job.ingest.is_latest() {
-        Source::Url(kiln_ingest::latest_release()?.base_url)
-    } else {
-        job.ingest.source.parse()?
-    };
-    let ingest = IngestOptions {
-        source,
-        store: job.ingest.store.clone(),
-        bbox: job.ingest.bbox,
-        settings: job.ingest.settings.clone(),
-        verify: job.ingest.verify,
-        resources: job.resources.clone(),
-    };
-    let stamp = ingest.store.join(STAMP);
-    let fingerprint = ingest_fingerprint(&ingest)?;
-    if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
-        eprintln!("ingest skipped: {} is current", ingest.store.display());
-    } else {
-        if let Err(e) = fs::remove_file(&stamp)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e).with_context(|| format!("removing {}", stamp.display()));
+    if let Some(ingest) = &job.ingest {
+        let source = if ingest.is_latest() {
+            Source::Url(kiln_ingest::latest_release()?.base_url)
+        } else {
+            ingest.source.parse()?
+        };
+        let ingest = IngestOptions {
+            source,
+            store: job.store.clone(),
+            bbox: ingest.bbox,
+            settings: ingest.settings.clone(),
+            verify: ingest.verify,
+            resources: job.resources.clone(),
+        };
+        let stamp = ingest.store.join(STAMP);
+        let fingerprint = ingest_fingerprint(&ingest)?;
+        if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
+            eprintln!("ingest skipped: {} is current", ingest.store.display());
+        } else {
+            if let Err(e) = fs::remove_file(&stamp)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e).with_context(|| format!("removing {}", stamp.display()));
+            }
+            with_report(&ingest.store, |run| Ok(kiln_ingest::run(&ingest, run)?))?;
+            fs::write(&stamp, fingerprint.as_bytes())
+                .with_context(|| format!("writing {}", stamp.display()))?;
         }
-        with_report(&ingest.store, |run| Ok(kiln_ingest::run(&ingest, run)?))?;
-        fs::write(&stamp, fingerprint.as_bytes())
-            .with_context(|| format!("writing {}", stamp.display()))?;
     }
     let bake = BakeOptions {
-        store: job.ingest.store,
+        store: job.store,
         out: job.bake.out,
         profile: job.bake.profile,
         zooms: job.bake.zooms,

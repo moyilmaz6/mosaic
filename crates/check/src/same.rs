@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -6,6 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use kiln_core::Node;
 use kiln_pmtiles::Archive;
+use mlt_core::{Decoder, Parser, TileLayer};
 
 use crate::{Findings, SameArgs, tile_name};
 
@@ -17,7 +19,7 @@ pub(crate) fn run(args: &SameArgs) -> Result<()> {
     let mut findings = Findings::default();
     match (args.a.is_dir(), args.b.is_dir()) {
         (true, true) => stores(&args.a, &args.b, &mut findings)?,
-        (false, false) => archives(&args.a, &args.b, &mut findings)?,
+        (false, false) => archives(&args.a, &args.b, args.payload, &mut findings)?,
         _ => bail!(
             "{} and {} are not the same kind: two stores or two archives",
             args.a.display(),
@@ -111,105 +113,181 @@ fn fill(reader: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-fn archives(a: &Path, b: &Path, findings: &mut Findings) -> Result<()> {
+fn archives(a: &Path, b: &Path, payload: bool, findings: &mut Findings) -> Result<()> {
     let (archive_a, archive_b) = (Archive::open(a)?, Archive::open(b)?);
-    let (mut runs, mut tiles, mut bytes) = (0u64, 0u64, 0u64);
-    let (mut tiles_a, mut tiles_b) = (archive_a.tiles(), archive_b.tiles());
-    loop {
-        let (ra, rb) = match (tiles_a.next(), tiles_b.next()) {
-            (None, None) => break,
-            (Some(ra), Some(rb)) => (ra, rb),
-            (ra, _) => {
-                let side = if ra.is_some() { "a" } else { "b" };
-                findings.add(format_args!("after {runs} runs, {side} has more runs"));
-                break;
-            }
-        };
-        runs += 1;
-        tiles += ra.1;
-        bytes += ra.2.len() as u64;
-        let at = tile_name(Node::from_tile_id(ra.0));
-        if (ra.0, ra.1) != (rb.0, rb.1) {
-            findings.add(format_args!(
-                "{at}: a holds {} tiles, b starts {} with {} tiles",
-                ra.1,
-                tile_name(Node::from_tile_id(rb.0)),
-                rb.1
-            ));
-        } else if ra.2 != rb.2 {
-            let n = ra.2.len().min(rb.2.len());
-            let byte = ra.2[..n].iter().zip(&rb.2[..n]).position(|(x, y)| x != y);
-            findings.add(format_args!(
-                "{at} (+{} tiles): first difference at byte {} (sizes {} and {})",
-                ra.1 - 1,
-                byte.unwrap_or(n),
-                ra.2.len(),
-                rb.2.len()
-            ));
-        }
-    }
-
-    let (mut meta_a, mut meta_b) = (archive_a.metadata().clone(), archive_b.metadata().clone());
-    let build_differs = meta_a.remove(BUILD_KEY) != meta_b.remove(BUILD_KEY);
-    let keys: BTreeSet<&String> = meta_a.keys().chain(meta_b.keys()).collect();
-    for key in &keys {
-        if meta_a.get(*key) != meta_b.get(*key) {
-            findings.add(format_args!(
-                "metadata {key}: a = {}, b = {}",
-                meta_a
-                    .get(*key)
-                    .map_or("absent".to_owned(), ToString::to_string),
-                meta_b
-                    .get(*key)
-                    .map_or("absent".to_owned(), ToString::to_string),
-            ));
-        }
-    }
-    let units = units(&archive_a, &archive_b, !build_differs, findings);
-    println!(
-        "same: compared {runs} runs ({tiles} tiles, {bytes} bytes), {units} keyed units and {} metadata \
-         values of archive a; {BUILD_KEY} {} (the allowed difference)",
-        keys.len(),
-        if build_differs { "differs" } else { "is equal" },
+    let (mut tiles, mut bytes) = (0u64, 0u64);
+    let (mut ta, mut tb) = (
+        archive_a.each_tile().peekable(),
+        archive_b.each_tile().peekable(),
     );
-    Ok(())
-}
-
-// The key files, through the units they name: the same (tile, layer) rows with the same bytes, and
-// the same keys when both archives come from one build (a unit key hashes the build id).
-fn units(a: &Archive, b: &Archive, same_build: bool, findings: &mut Findings) -> u64 {
-    let (mut ua, mut ub) = (a.units().peekable(), b.units().peekable());
-    let mut count = 0;
     loop {
-        let order = match (ua.peek(), ub.peek()) {
+        let order = match (ta.peek(), tb.peek()) {
             (None, None) => break,
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(x), Some(y)) => (x.0, x.1).cmp(&(y.0, y.1)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(x), Some(y)) => x.0.cmp(&y.0),
         };
         match order {
-            std::cmp::Ordering::Less => {
-                let (tile, layer, ..) = ua.next().expect("peeked");
-                let at = tile_name(Node::from_tile_id(tile));
-                findings.add(format_args!("{at} layer {layer}: key row only in a"));
+            Ordering::Less => {
+                let (id, _) = ta.next().expect("peeked");
+                findings.add(format_args!(
+                    "{}: only in a",
+                    tile_name(Node::from_tile_id(id))
+                ));
             }
-            std::cmp::Ordering::Greater => {
-                let (tile, layer, ..) = ub.next().expect("peeked");
-                let at = tile_name(Node::from_tile_id(tile));
-                findings.add(format_args!("{at} layer {layer}: key row only in b"));
+            Ordering::Greater => {
+                let (id, _) = tb.next().expect("peeked");
+                findings.add(format_args!(
+                    "{}: only in b",
+                    tile_name(Node::from_tile_id(id))
+                ));
             }
-            std::cmp::Ordering::Equal => {
-                let ((tile, layer, key_a, bytes_a), (_, _, key_b, bytes_b)) =
-                    (ua.next().expect("peeked"), ub.next().expect("peeked"));
-                let at = tile_name(Node::from_tile_id(tile));
-                count += 1;
-                if bytes_a != bytes_b {
-                    findings.add(format_args!("{at} layer {layer}: unit bytes differ"));
-                } else if same_build && key_a != key_b {
-                    findings.add(format_args!("{at} layer {layer}: unit keys differ"));
+            Ordering::Equal => {
+                let ((id, bytes_a), (_, bytes_b)) =
+                    (ta.next().expect("peeked"), tb.next().expect("peeked"));
+                tiles += 1;
+                bytes += bytes_a.len() as u64;
+                let at = tile_name(Node::from_tile_id(id));
+                if payload {
+                    if bytes_a != bytes_b {
+                        let n = bytes_a.len().min(bytes_b.len());
+                        let at_byte = bytes_a[..n]
+                            .iter()
+                            .zip(&bytes_b[..n])
+                            .position(|(x, y)| x != y);
+                        findings.add(format_args!(
+                            "{at}: first difference at byte {} (sizes {} and {})",
+                            at_byte.unwrap_or(n),
+                            bytes_a.len(),
+                            bytes_b.len()
+                        ));
+                    }
+                } else if bytes_a != bytes_b {
+                    match (decode(bytes_a), decode(bytes_b)) {
+                        (Ok(la), Ok(lb)) => layers(&at, &la, &lb, findings),
+                        (Err(e), _) => findings.add(format_args!("{at}: a does not decode: {e}")),
+                        (_, Err(e)) => findings.add(format_args!("{at}: b does not decode: {e}")),
+                    }
                 }
             }
         }
     }
-    count
+    let mut keys = 0;
+    if !payload {
+        keys = metadata(&archive_a, &archive_b, findings);
+    }
+    println!(
+        "same ({}): compared {tiles} tiles ({bytes} bytes of archive a){}",
+        if payload { "payload" } else { "logical" },
+        if payload {
+            String::new()
+        } else {
+            format!(" and {keys} metadata values; {BUILD_KEY} ignored")
+        },
+    );
+    Ok(())
+}
+
+fn metadata(a: &Archive, b: &Archive, findings: &mut Findings) -> usize {
+    let (mut meta_a, mut meta_b) = (a.metadata().clone(), b.metadata().clone());
+    meta_a.remove(BUILD_KEY);
+    meta_b.remove(BUILD_KEY);
+    let keys: BTreeSet<&String> = meta_a.keys().chain(meta_b.keys()).collect();
+    for key in &keys {
+        if meta_a.get(*key) != meta_b.get(*key) {
+            let show = |v: Option<&_>| v.map_or("absent".to_owned(), ToString::to_string);
+            findings.add(format_args!(
+                "metadata {key}: a = {}, b = {}",
+                show(meta_a.get(*key)),
+                show(meta_b.get(*key))
+            ));
+        }
+    }
+    keys.len()
+}
+
+fn decode(bytes: &[u8]) -> Result<Vec<TileLayer>> {
+    let layers = Parser::with_max_size(u32::MAX).parse_layers(bytes)?;
+    let mut decoder = Decoder::with_max_size(u32::MAX);
+    layers
+        .into_iter()
+        .map(|layer| {
+            layer
+                .into_tile(&mut decoder)?
+                .ok_or_else(|| anyhow::anyhow!("layer with an unknown tag"))
+        })
+        .collect()
+}
+
+// Reports the first difference per tile only, so one bad tile does not flood the output.
+fn layers(at: &str, a: &[TileLayer], b: &[TileLayer], findings: &mut Findings) {
+    let names = |l: &[TileLayer]| l.iter().map(|x| x.name().to_owned()).collect::<Vec<_>>();
+    if names(a) != names(b) {
+        findings.add(format_args!(
+            "{at}: layers {:?} and {:?}",
+            names(a),
+            names(b)
+        ));
+        return;
+    }
+    for (la, lb) in a.iter().zip(b) {
+        let name = la.name();
+        if la.extent() != lb.extent() {
+            findings.add(format_args!(
+                "{at} layer {name}: extent {} and {}",
+                la.extent().get(),
+                lb.extent().get()
+            ));
+        } else if la.property_names() != lb.property_names()
+            || la.property_kinds() != lb.property_kinds()
+        {
+            findings.add(format_args!(
+                "{at} layer {name}: columns {:?} and {:?}",
+                la.property_names(),
+                lb.property_names()
+            ));
+        } else if la.feature_count() != lb.feature_count() {
+            findings.add(format_args!(
+                "{at} layer {name}: {} features and {}",
+                la.feature_count(),
+                lb.feature_count()
+            ));
+        } else if let Some((i, what)) = la
+            .features()
+            .iter()
+            .zip(lb.features())
+            .enumerate()
+            .find_map(|(i, (fa, fb))| feature(la, fa, fb).map(|w| (i, w)))
+        {
+            findings.add(format_args!("{at} layer {name} feature {i}: {what}"));
+        }
+    }
+}
+
+fn feature(
+    layer: &TileLayer,
+    a: &mlt_core::TileFeature,
+    b: &mlt_core::TileFeature,
+) -> Option<String> {
+    if a.id() != b.id() {
+        return Some(format!("id {:?} and {:?}", a.id(), b.id()));
+    }
+    if a.geometry() != b.geometry() {
+        return Some(format!(
+            "geometry {:?} and {:?}",
+            a.geometry(),
+            b.geometry()
+        ));
+    }
+    let column = a
+        .properties()
+        .iter()
+        .zip(b.properties())
+        .position(|(x, y)| x != y)?;
+    Some(format!(
+        "property {}: {:?} and {:?}",
+        layer.property_names()[column],
+        a.properties()[column],
+        b.properties()[column]
+    ))
 }

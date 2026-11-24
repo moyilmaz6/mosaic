@@ -49,6 +49,12 @@ impl Archive {
             .filter_map(|e| Some((e.tile_id, u64::from(e.run), self.bytes(&e)?)))
     }
 
+    // Every stored tile as (tile id, bytes), in TileID order, runs expanded.
+    pub fn each_tile(&self) -> impl Iterator<Item = (u64, &[u8])> + '_ {
+        self.tiles()
+            .flat_map(|(first, run, bytes)| (first..first + run).map(move |id| (id, bytes)))
+    }
+
     pub fn tile(&self, tile_id: u64) -> Option<&[u8]> {
         let mut e = find(&self.root, tile_id)?;
         if e.run == 0 {

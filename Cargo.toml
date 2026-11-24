@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["crates/check"]
 
 [workspace.package]
 version = "0.1.0"
@@ -42,7 +41,6 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 libc = "0.2.191"
 ureq = "3.5.2"
-i_overlay = "9.2.0"
 mlt-core = "0.22.2"
 
 [profile.release]

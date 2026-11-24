@@ -1,9 +1,10 @@
 # One country: `kiln run examples/turkey.toml`. Relative paths resolve against this file's directory.
 
+store = "../work/turkey"
+
 [ingest]
 source = "latest"
 bbox = "25.60,35.80,44.90,42.20"
-store = "../work/turkey"
 
 [bake]
 out = "../tools/viewer/tiles/turkey.pmtiles"

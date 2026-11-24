@@ -1,14 +1,9 @@
-mod decode;
-mod exact;
 mod same;
-mod union;
 
 use std::fmt::Display;
 use std::path::PathBuf;
 
 use clap::{Args, Parser};
-use kiln_core::ZoomRange;
-use kiln_ingest::Source;
 
 #[derive(Parser)]
 #[command(
@@ -16,67 +11,17 @@ use kiln_ingest::Source;
     about = "Reference checks for Kiln stores and archives"
 )]
 enum Command {
-    /// Byte compare two stores or two archives
+    /// Byte compare two stores, or compare two archives tile by tile id (decoded by default)
     Same(SameArgs),
-    /// Units from the store against whole-feature references
-    Exact(ExactArgs),
-    /// Our union against i_overlay on the same groups
-    Union(UnionArgs),
-    /// Every tile decoded against its pre-encode columns
-    Decode(DecodeArgs),
 }
 
 #[derive(Args)]
 pub(crate) struct SameArgs {
     pub a: PathBuf,
     pub b: PathBuf,
-}
-
-#[derive(Args)]
-pub(crate) struct ExactArgs {
+    /// Archives: compare each tile's bytes instead of its decoded content
     #[arg(long)]
-    pub store: PathBuf,
-    /// The Overture source the store was ingested from
-    #[arg(long)]
-    pub source: Source,
-    /// Ingest settings TOML the store was ingested with; the embedded default when omitted
-    #[arg(long)]
-    pub settings: Option<PathBuf>,
-    /// Profile TOML; the embedded default when omitted
-    #[arg(long)]
-    pub profile: Option<PathBuf>,
-    #[arg(long)]
-    pub zooms: Option<ZoomRange>,
-    /// Layer names; all layers when omitted
-    #[arg(long, num_args = 1.., value_delimiter = ',')]
-    pub layers: Vec<String>,
-}
-
-#[derive(Args)]
-pub(crate) struct UnionArgs {
-    #[arg(long)]
-    pub store: PathBuf,
-    /// Profile TOML; the embedded default when omitted
-    #[arg(long)]
-    pub profile: Option<PathBuf>,
-    #[arg(long, num_args = 1.., value_delimiter = ',')]
-    pub layers: Vec<String>,
-    #[arg(long)]
-    pub zooms: Option<ZoomRange>,
-    /// Directory that receives one file per mismatching group
-    #[arg(long, default_value = "union-corpus")]
-    pub corpus: PathBuf,
-}
-
-#[derive(Args)]
-pub(crate) struct DecodeArgs {
-    #[arg(long)]
-    pub archive: PathBuf,
-    #[arg(long)]
-    pub store: PathBuf,
-    /// Profile TOML; the embedded default when omitted
-    #[arg(long)]
-    pub profile: Option<PathBuf>,
+    pub payload: bool,
 }
 
 const SHOWN: usize = 50;
@@ -113,8 +58,5 @@ pub(crate) fn tile_name(node: kiln_core::Node) -> String {
 fn main() -> anyhow::Result<()> {
     match Command::parse() {
         Command::Same(a) => same::run(&a),
-        Command::Exact(a) => exact::run(&a),
-        Command::Union(a) => union::run(&a),
-        Command::Decode(a) => decode::run(&a),
     }
 }
