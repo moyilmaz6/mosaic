@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s, unproject,
+    Counter, Counts, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, math, thread_cpu_s, unproject,
 };
 use kiln_settings::AttrKind;
 use kiln_store::{PartRole, RangeRow, StoreBuilder};
@@ -361,7 +361,7 @@ pub(crate) fn run(
     ends.par_sort_unstable();
 
     // Per cell, its ends paired and its strokes walked, side by side with its tuples interned.
-    let cos_limit = limits.stroke_max_deflection_deg.to_radians().cos();
+    let cos_limit = math::cos(limits.stroke_max_deflection_deg.to_radians());
     let c = Ctx {
         chunks: &chunks,
         keys: &keys,
@@ -712,7 +712,7 @@ fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usi
             x: a.x,
             y: ((u64::from(a.y) + u64::from(b.y)) / 2) as u32,
         };
-        dx.hypot(dy) * unproject(mid).1.to_radians().cos()
+        (dx * dx + dy * dy).sqrt() * math::cos(unproject(mid).1.to_radians())
     }));
     let total: f64 = s.lengths.iter().sum();
     let mut next = 0;
@@ -961,7 +961,7 @@ impl Assembly {
             .windows(2)
             .map(|w| {
                 let (dx, dy) = delta(world(w[0]), world(w[1]));
-                dx.hypot(dy)
+                (dx * dx + dy * dy).sqrt()
             })
             .sum();
         self.starts.clear();
@@ -1036,7 +1036,7 @@ fn length_m(xy: &[Pos]) -> f64 {
     let at = |p: Pos| {
         let (lon, lat) = unproject(world(p));
         let lat = lat.to_radians();
-        (lon, lat, lat.cos())
+        (lon, lat, math::cos(lat))
     };
     let mut prev = at(xy[0]);
     xy[1..]
@@ -1044,9 +1044,9 @@ fn length_m(xy: &[Pos]) -> f64 {
         .map(|&p| {
             let ((lon1, p1, c1), (lon2, p2, c2)) = (prev, at(p));
             prev = (lon2, p2, c2);
-            let h = ((p2 - p1) / 2.0).sin().powi(2)
-                + c1 * c2 * ((lon2 - lon1).to_radians() / 2.0).sin().powi(2);
-            2.0 * EARTH_RADIUS_M * h.sqrt().min(1.0).asin()
+            let h = math::sin((p2 - p1) / 2.0).powi(2)
+                + c1 * c2 * math::sin((lon2 - lon1).to_radians() / 2.0).powi(2);
+            2.0 * EARTH_RADIUS_M * math::asin(h.sqrt().min(1.0))
         })
         .sum()
 }

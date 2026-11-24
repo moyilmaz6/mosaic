@@ -3,6 +3,7 @@ mod counts;
 mod dataset;
 mod extent;
 mod keep;
+pub mod math;
 mod node;
 pub mod report;
 mod resources;
