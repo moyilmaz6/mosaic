@@ -246,18 +246,28 @@ impl Ctx<'_> {
         block.lines[j].class
     }
 
-    // The way of a chain entry's line, and its travel along the entry: 1 with it, -1 against, 0 either.
+    // The way of a chain entry's line, and its travel along the entry as matching sees it: 1 with it,
+    // -1 against, 0 either way or on a ramp.
     #[inline]
     pub(crate) fn way(&self, entry: u32) -> (Way, i8) {
         let k = &self.keys[(entry >> 1) as usize];
         let lc = &self.chunks[k.chunk as usize];
         let way = lc.ways[lc.lines[k.index as usize].row as usize];
-        let travel = if entry & 1 == 1 {
-            way.oneway
-        } else {
-            -way.oneway
+        let travel = match (way.link, entry & 1) {
+            (0, 1) => way.oneway,
+            (0, _) => -way.oneway,
+            _ => 0,
         };
         (way, travel)
+    }
+
+    // The route ref hashes of a chain entry's line, sorted.
+    #[inline]
+    pub(crate) fn refs(&self, entry: u32) -> &[u64] {
+        let k = &self.keys[(entry >> 1) as usize];
+        let lc = &self.chunks[k.chunk as usize];
+        let way = &lc.ways[lc.lines[k.index as usize].row as usize];
+        &lc.refs[way.refs as usize..way.refs as usize + usize::from(way.n_refs)]
     }
 
     // The id and source part of a chain entry's line, as (high word, low word, part).

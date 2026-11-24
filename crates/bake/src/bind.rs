@@ -340,6 +340,18 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .transpose()?;
 
+        let min_length = self
+            .knobs
+            .at(MIN_LENGTH, z, frame)
+            .map(|px| {
+                (px.is_finite() && px >= 0.0).then_some(px).ok_or_else(|| {
+                    self.profile_err(format!(
+                        "merge.min_length_px = {px} at zoom {z} must be a length of 0 px or more"
+                    ))
+                })
+            })
+            .transpose()?;
+
         let zoom_row = KnownRow {
             zoom: z,
             key: [None; 2],
@@ -426,6 +438,16 @@ impl<'a, 's> Shape<'a, 's> {
                 min_size,
                 buffer: (!point).then_some(buffer_px),
                 grid: grid_values,
+                merge: if layer.merge.union() {
+                    Some("union of equal attributes".to_owned())
+                } else {
+                    min_length.map(|px| match px {
+                        0.0 => "lines joined end to end".to_owned(),
+                        px => format!(
+                            "lines joined end to end; spurs and lone pieces under {px} px dropped"
+                        ),
+                    })
+                },
                 classes: &classes,
                 at_zoom: union_at_zoom,
                 outputs: &b.outputs,
@@ -461,8 +483,10 @@ impl<'a, 's> Shape<'a, 's> {
             margin,
             part_t,
             vertex_t,
-            merge: layer.merge && layer.kind == GeomKind::Polygon,
-            ids: layer.feature_ids && !layer.merge && layer.kind != GeomKind::Line,
+            tolerance_px: tolerance,
+            merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
+            min_length: min_length.filter(|_| line),
+            ids: layer.feature_ids && !layer.merge.union() && layer.kind != GeomKind::Line,
             sources,
             programs,
             outputs: b.outputs.clone(),
@@ -580,11 +604,12 @@ const TOLERANCE: usize = 1;
 const MIN_SIZE: usize = 2;
 const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
+const MIN_LENGTH: usize = 5;
 
 // A layer's zoom-only numbers: constants, or outputs of one program over `zoom` and the tables.
 struct Knobs {
     program: Program,
-    values: [Option<Knob>; 5],
+    values: [Option<Knob>; 6],
 }
 
 #[derive(Clone, Copy)]
@@ -596,7 +621,7 @@ enum Knob {
 impl Knobs {
     fn compile(profile: &Profile, layer: &Layer, registry: &Registry) -> Result<Knobs, ExprError> {
         let program = Program::compile(&profile.zoom_unit(layer), &ZoomSchema, registry)?;
-        let mut values = [None; 5];
+        let mut values = [None; 6];
         for ((value, key), slot) in layer.knobs().into_iter().zip(Layer::KNOBS).zip(&mut values) {
             *slot = value.map(|v| match v {
                 ZoomValue::Number(x) => Knob::Const(*x),

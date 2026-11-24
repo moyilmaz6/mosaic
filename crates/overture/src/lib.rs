@@ -23,16 +23,20 @@ pub struct TypeSpec {
     // The columns read as the subtype and the class: `subtype` and `class`, except where the type has none.
     pub key: [&'static str; 2],
     pub columns: &'static [Column],
-    // Where a line row's travel direction is read, for centre lines only; None when the type has none.
-    pub oneway: Option<Oneway>,
+    // What centre matching reads of a line row; None when the type has no one-way rules.
+    pub divided: Option<Divided>,
 }
 
-// A list column of access rules, of which a whole-row denial by `when.heading` alone makes a row
-// one-way, and the name two sides of one road share.
+// The columns that tell the two one-way sides of a divided road, read for matching only: `rules`, access
+// rules of which a whole-row denial by `when.heading` alone makes a row one-way; `name`, which both sides
+// share when named alike; `routes`, a list of routes whose `network` and `ref` both sides share
+// otherwise; and `link`, a column and the value that marks a ramp, which never pairs.
 #[derive(Clone, Copy, Debug)]
-pub struct Oneway {
+pub struct Divided {
     pub rules: &'static str,
     pub name: &'static str,
+    pub routes: &'static str,
+    pub link: (&'static str, &'static str),
 }
 
 // The classes of one subtype, or of any subtype when `subtype` is None; no classes means open.

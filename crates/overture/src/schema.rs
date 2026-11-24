@@ -40,7 +40,7 @@ impl LogicalSchema {
     // None when Overture has no such geometry for the type, or no one-way rules for centre lines. The key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
-        let derived = match (dataset.role, dataset.kind, spec.oneway) {
+        let derived = match (dataset.role, dataset.kind, spec.divided) {
             (Role::Centre, _, None) => return None,
             (Role::Centre, ..) => CENTRE,
             (Role::Native, GeomKind::Line, Some(_)) => SPLIT,

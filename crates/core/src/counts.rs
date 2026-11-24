@@ -104,6 +104,8 @@ counters! {
     LineTuplesProjected => "lines.tuples_projected",
     LineVerticesOut => "lines.vertices_out",
     LinesDroppedSnap => "lines.dropped_snap",
+    LinesJoined => "lines.joined",
+    LinesDroppedShort => "lines.dropped_short",
     FeaturesOut => "features.out",
     VerticesOut => "vertices.out",
     FeaturesRepaired => "features.repaired",

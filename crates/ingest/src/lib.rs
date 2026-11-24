@@ -117,7 +117,7 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
             }
             if let Some(centre) = &ds.centre {
                 let key = format!("dataset.\"{id}\".centre");
-                if schema.spec().oneway.is_none() {
+                if schema.spec().divided.is_none() {
                     return Err(format!(
                         "{key}: {} has no one-way rules to pair the sides of a road by",
                         schema.spec().name

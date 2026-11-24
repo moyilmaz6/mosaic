@@ -13,7 +13,7 @@ pub(crate) enum Phase {
     Polygons,
     // Every union, in repair and in merge.
     Union,
-    // Merge groups, boxes and pass-through, without the union.
+    // Merge groups, boxes and pass-through, without the union; line joins.
     Merge,
     // Line features: class rules, strokes, chains, spans, clip, snap.
     Lines,

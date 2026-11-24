@@ -8,6 +8,7 @@ use kiln_store::BLOCK;
 
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
+use crate::join::{JoinScratch, join};
 use crate::order::layer_order;
 use crate::row::StoreRow;
 use crate::rule::{LayerOut, NONE, Rule, ShardRule};
@@ -34,6 +35,7 @@ pub(crate) struct LineScratch {
     out: Lines,
     // Per output feature: its key in `tuples`.
     rows: Vec<u32>,
+    join: JoinScratch,
 }
 
 // A piece of a stroke the unit reads, sorted so that a stroke's pieces of one world copy follow the
@@ -167,6 +169,33 @@ pub(crate) fn unit(
     s.clock.to(Phase::Lines);
     let grid = TileGrid::new(tile, frame, rule.extent);
     spans(rule, square, &grid, s, counts);
+    if let Some(min_px) = rule.min_length {
+        s.clock.to(Phase::Merge);
+        let corner = |x, y| grid.point(GridXY { x, y });
+        let (lo, hi) = (
+            corner(square.min_x, square.min_y),
+            corner(square.max_x, square.max_y),
+        );
+        let edge = GridRect {
+            min_x: lo.x,
+            min_y: lo.y,
+            max_x: hi.x,
+            max_y: hi.y,
+        };
+        let l = &mut s.line;
+        join(
+            min_px,
+            rule.tolerance_px,
+            rule.extent,
+            edge,
+            &s.cols,
+            &mut l.out,
+            &mut s.feats,
+            &mut l.rows,
+            &mut l.join,
+            counts,
+        );
+    }
     if s.feats.is_empty() {
         return Unit::Empty;
     }

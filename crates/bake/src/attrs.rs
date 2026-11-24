@@ -195,6 +195,14 @@ impl Columns {
             .unwrap_or(Ordering::Equal)
     }
 
+    // Two rows of value words in every column, the sort key included, a null first.
+    pub fn cmp_all(&self, a: u32, b: u32) -> Ordering {
+        (0..self.width)
+            .map(|i| self.get(i, a).cmp(&self.get(i, b)))
+            .find(|o| o.is_ne())
+            .unwrap_or(Ordering::Equal)
+    }
+
     // Codes column `a`'s strings: distinct strings sorted by bytes, equal ones one entry.
     fn code(&mut self, a: usize, at: u32) {
         let Columns {

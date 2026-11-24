@@ -472,9 +472,10 @@ z8–10 and the Périphérique stays doubled. Three changes close it:
 2. **Links never pair.** Strokes of subclass `link` are left out of matching, instead of relying
    on the gap limit to keep interchange ramps apart.
 3. **Merge, then filter.** Per-stroke selection drops short connectors between longer roads, so
-   the network breaks. A line layer may set `merge = { min_length_px = N }`: in each tile, lines
-   with identical output attributes that touch end to end are joined (deterministically, within
-   the tile and its buffer), and only then are joined lines shorter than N px dropped. Short
-   connectors survive as part of long chains; isolated stubs go. Selection by rank stays for
-   zoom placement but can be looser. This is the "merge parameters" the plan deferred until a
-   default layer needed them.
+   the network breaks. A line layer may set `merge = { min_length_px = N }`. In each tile, lines
+   with identical output rows whose ends coincide on the tile grid are joined (deterministically,
+   within the tile and its buffer). Then a joined line shorter than N px is dropped unless it ties
+   the network together: both ends meet other lines or the tile edge, and its touching group
+   reaches the edge or is at least N px long. Short connectors stay; spurs and lone pieces go.
+   At 0 px only the join runs. This is the "merge parameters" the plan deferred until a default
+   layer needed them; the default uses 8 px below z12 and join only from z12.

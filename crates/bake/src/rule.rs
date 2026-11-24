@@ -27,8 +27,12 @@ pub(crate) struct Rule<'s> {
     pub margin: i64,
     pub part_t: KeepZoom,
     pub vertex_t: KeepZoom,
+    // The simplification tolerance in px: kept vertices stay within it of the full line.
+    pub tolerance_px: f64,
     // Polygon features with equal output attributes are unioned.
     pub merge: bool,
+    // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
+    pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; never on merge or line layers.
     pub ids: bool,
     pub sources: Vec<Source<'s>>,

@@ -65,8 +65,8 @@ pub struct LayerSource {
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub merge: bool,
+    #[serde(default, skip_serializing_if = "Merge::is_off")]
+    pub merge: Merge,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub feature_ids: bool,
     #[serde(
@@ -94,6 +94,45 @@ pub struct LayerSource {
 pub struct LabelGrid {
     pub size_px: ZoomValue,
     pub limit: ZoomValue,
+}
+
+// `merge = true` in a polygon layer unions the features of equal attributes; `merge = { min_length_px = N }`
+// in a line layer joins the lines of equal attributes and sort key that meet end to end, within the tile
+// and its buffer, then drops joined lines shorter than N px that are spurs or stand apart from the network.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Merge {
+    Union(bool),
+    Lines(LineMerge),
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineMerge {
+    pub min_length_px: ZoomValue,
+}
+
+impl Merge {
+    pub fn is_off(&self) -> bool {
+        *self == Merge::Union(false)
+    }
+
+    pub fn union(&self) -> bool {
+        *self == Merge::Union(true)
+    }
+
+    pub fn lines(&self) -> Option<&LineMerge> {
+        match self {
+            Merge::Lines(m) => Some(m),
+            Merge::Union(_) => None,
+        }
+    }
+}
+
+impl Default for Merge {
+    fn default() -> Merge {
+        Merge::Union(false)
+    }
 }
 
 // A number fixed for the layer, or an expression over `zoom` and the tables.

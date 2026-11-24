@@ -148,19 +148,19 @@ pedestrian = 14
 footway = 15
 path = 15
 
-# log2 of the px a stroke is long when it first shows, in tenths.
+# log2 of the px a stroke is long when it first shows, in tenths: loose, as the layer's merge drops the spurs.
 [tables.road_weight]
-motorway = 0
-trunk = 0
-primary = 10
-secondary = 20
-tertiary = 30
-residential = 40
-unclassified = 40
-living_street = 40
-pedestrian = 40
-footway = 40
-path = 40
+motorway = -10
+trunk = -10
+primary = 0
+secondary = 10
+tertiary = 20
+residential = 30
+unclassified = 30
+living_street = 30
+pedestrian = 30
+footway = 30
+path = 30
 
 # Drawn bottom to top.
 [tables.road_order]
@@ -637,6 +637,8 @@ max_zoom = 15
 buffer_px = 4.0
 tolerance_px = "detail_tolerance"
 min_size_px = "detail_min_size"
+# Equal lines join end to end; below z12 joined lines under 8 px that are spurs or stand alone go.
+merge = { min_length_px = "zoom >= 12 ? 0.0 : 8.0" }
 # Footways mapped as sidewalks or crossings double the streets; park and plaza paths stay. Ramps and
 # slip roads (subclass `link`) wait for z12, when the network around them is drawn. A divided road
 # draws as its centre line until its two sides are 1.5 px apart (`split_zoom`), then as both sides.
@@ -670,7 +672,7 @@ sort = "road_order[class]"
   expect = { kind = "street", name = "Rue de Rivoli", structure = "tunnel" }
 
   [[layer.example]]
-  zoom = 9
+  zoom = 8
   feature = { subtype = "road", class = "primary", length_m = 300.0 }
   drop = true
 

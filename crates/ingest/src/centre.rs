@@ -122,7 +122,7 @@ impl Tally {
 }
 
 // A stroke that may pair: gathered as the strokes are written, with per segment its travel along
-// the stroke (1, -1, or 0 both ways) and name hash.
+// the stroke (1, -1, or 0 both ways or a ramp) and its line among the stroke's.
 struct Cand {
     stroke: u32,
     key: (u64, u64, u32),
@@ -135,7 +135,37 @@ struct Cand {
     ranges: Vec<(u32, u32)>,
     entries: Vec<u32>,
     sign: Vec<i8>,
-    name: Vec<u64>,
+    line: Vec<u32>,
+    // Per line of the stroke: its name hash and the end of its route refs in `refs`.
+    names: Vec<u64>,
+    ref_ends: Vec<u32>,
+    refs: Vec<u64>,
+}
+
+// What tells two sides of one road apart from two roads: a line's name hash (0 when unnamed) and its
+// route refs, sorted.
+#[derive(Clone, Copy)]
+struct Label<'a> {
+    name: u64,
+    refs: &'a [u64],
+}
+
+impl Label<'_> {
+    // Named alike: equal names, either unnamed, or a route ref in common.
+    fn alike(&self, other: &Label<'_>) -> bool {
+        if self.name == 0 || other.name == 0 || self.name == other.name {
+            return true;
+        }
+        let (mut a, mut b) = (self.refs.iter().peekable(), other.refs.iter().peekable());
+        while let (Some(x), Some(y)) = (a.peek(), b.peek()) {
+            match x.cmp(y) {
+                std::cmp::Ordering::Less => _ = a.next(),
+                std::cmp::Ordering::Greater => _ = b.next(),
+                std::cmp::Ordering::Equal => return true,
+            }
+        }
+        false
+    }
 }
 
 impl Cand {
@@ -160,6 +190,19 @@ impl Cand {
             0.0
         };
         lerp(self.at(i), self.at(i + 1), t)
+    }
+
+    fn label(&self, seg: usize) -> Label<'_> {
+        let k = self.line[seg] as usize;
+        let start = if k == 0 {
+            0
+        } else {
+            self.ref_ends[k - 1] as usize
+        };
+        Label {
+            name: self.names[k],
+            refs: &self.refs[start..self.ref_ends[k] as usize],
+        }
     }
 
     // Segment i's direction of travel, scaled by its length; zero when it is two-way.
@@ -256,13 +299,13 @@ struct Matcher<'a> {
 
 impl Matcher<'_> {
     // The nearest one-way segment of another candidate of `class` within `gap` of `p`, travelling
-    // against `travel` and named alike when both are named; ties by distance, stroke id, segment.
+    // against `travel` and named alike (`Label::alike`); ties by distance, stroke id, segment.
     fn nearest(
         &mut self,
         p: [f64; 2],
         travel: [f64; 2],
         class: u16,
-        name: u64,
+        label: Label<'_>,
         not: u32,
         gap: f64,
     ) -> Option<Foot> {
@@ -276,8 +319,7 @@ impl Matcher<'_> {
         for &(ci, seg) in &self.near {
             let c = &cands[ci as usize];
             let i = seg as usize;
-            let names_differ = name != 0 && c.name[i] != 0 && c.name[i] != name;
-            if ci == not || c.class != class || names_differ {
+            if ci == not || c.class != class || !label.alike(&c.label(i)) {
                 continue;
             }
             let other = c.travel(i);
@@ -458,13 +500,17 @@ fn candidates(
         }
         a.gather(c, ct, chain);
         let n = a.xy.len();
-        let (mut travel, mut names) = (vec![0i8; n - 1], vec![0u64; n - 1]);
+        let (mut travel, mut line) = (vec![0i8; n - 1], vec![0u32; n - 1]);
+        let (mut names, mut ref_ends, mut refs) = (Vec::new(), Vec::new(), Vec::new());
         for (k, &e) in chain.iter().enumerate() {
             let from = a.entries[k] as usize;
             let to = a.entries.get(k + 1).map_or(n - 1, |&x| x as usize);
             let (way, t) = c.way(e);
             travel[from..to].fill(t);
-            names[from..to].fill(way.name);
+            line[from..to].fill(k as u32);
+            names.push(way.name);
+            refs.extend_from_slice(c.refs(e));
+            ref_ends.push(refs.len() as u32);
         }
         let mut cum = Vec::with_capacity(n);
         cum.push(0.0);
@@ -486,7 +532,10 @@ fn candidates(
             ranges: a.ranges.clone(),
             entries: a.entries.clone(),
             sign: travel,
-            name: names,
+            line,
+            names,
+            ref_ends,
+            refs,
         });
     }
     cands
@@ -510,13 +559,13 @@ fn stretches(m: &mut Matcher, ai: u32) -> Vec<Run> {
     for &s in &at {
         let i = a.segment(s);
         let hit = (a.sign[i] != 0)
-            .then(|| m.nearest(a.point(s), a.travel(i), a.class, a.name[i], ai, a.gap))
+            .then(|| m.nearest(a.point(s), a.travel(i), a.class, a.label(i), ai, a.gap))
             .flatten()
             .filter(|f| cands[f.cand as usize].key > a.key)
             .filter(|f| {
                 let b = &cands[f.cand as usize];
                 let j = f.seg as usize;
-                let back = m.nearest(f.at, b.travel(j), b.class, b.name[j], f.cand, a.gap);
+                let back = m.nearest(f.at, b.travel(j), b.class, b.label(j), f.cand, a.gap);
                 back.is_some_and(|back| back.cand == ai)
             });
         let Some(f) = hit else {

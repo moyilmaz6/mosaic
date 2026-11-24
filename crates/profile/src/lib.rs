@@ -11,7 +11,9 @@ use std::path::PathBuf;
 pub use builder::Builder;
 pub use gate::Check;
 pub use profile::{Keys, Layer, Profile, Table};
-pub use source::{ExampleSource, LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
+pub use source::{
+    ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource, Scalar, ZoomValue,
+};
 pub use zoom::ZoomSchema;
 
 #[derive(Debug, thiserror::Error)]

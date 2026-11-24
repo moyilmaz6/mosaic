@@ -72,13 +72,16 @@ pub(crate) struct LineDataset {
     pub centre: Option<CentrePlan>,
 }
 
-// The centre line dataset of a line dataset, its settings, and the columns its matching reads per row.
+// The centre line dataset of a line dataset, its settings, and the columns its matching reads per row:
+// see `kiln_overture::Divided`.
 #[derive(Clone, Debug)]
 pub(crate) struct CentrePlan {
     pub id: DatasetId,
     pub settings: CentreSettings,
     pub rules: AttrPath,
     pub name: AttrPath,
+    pub routes: AttrPath,
+    pub link: (AttrPath, &'static str),
 }
 
 impl LineDataset {
@@ -153,12 +156,15 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .map(|&id| -> Result<LineDataset> {
                 let settings = &ctx.settings.datasets[&id];
                 let centre = settings.centre.as_ref().and_then(|centre| {
-                    let oneway = kiln_overture::of(ty).oneway?;
+                    let divided = kiln_overture::of(ty).divided?;
+                    let (link, value) = divided.link;
                     Some(CentrePlan {
                         id: id.centre()?,
                         settings: centre.clone(),
-                        rules: AttrPath::new(oneway.rules, AttrKind::String),
-                        name: AttrPath::new(oneway.name, AttrKind::String),
+                        rules: AttrPath::new(divided.rules, AttrKind::String),
+                        name: AttrPath::new(divided.name, AttrKind::String),
+                        routes: AttrPath::new(divided.routes, AttrKind::String),
+                        link: (AttrPath::new(link, AttrKind::String), value),
                     })
                 });
                 Ok(LineDataset {
@@ -197,7 +203,8 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .key();
         keys.insert(ty, key);
         let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
-        let matched = centre.map(|c| [c.rules.dotted(), c.name.dotted()]);
+        let matched =
+            centre.map(|c| [&c.rules, &c.name, &c.routes, &c.link.0].map(AttrPath::dotted));
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))

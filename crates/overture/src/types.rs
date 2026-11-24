@@ -3,7 +3,7 @@ use kiln_expr::Type::{self, Bool, Float, Int, Str, StrList, StrMap};
 
 use crate::enums::*;
 use crate::taxonomy::{BASIC_CATEGORIES, TAXONOMY_PRIMARY};
-use crate::{ClassSet, Column, Oneway, TypeSpec};
+use crate::{ClassSet, Column, Divided, TypeSpec};
 
 const fn col(path: &'static str, ty: Type) -> Column {
     Column {
@@ -62,7 +62,7 @@ const fn spec(
         classes,
         key: ["subtype", "class"],
         columns,
-        oneway: None,
+        divided: None,
     }
 }
 
@@ -357,9 +357,11 @@ pub(crate) static TYPES: [TypeSpec; 15] = [
         VERSION_ONLY,
     ),
     TypeSpec {
-        oneway: Some(Oneway {
+        divided: Some(Divided {
             rules: "access_restrictions",
             name: "names.primary",
+            routes: "routes",
+            link: ("subclass", "link"),
         }),
         ..spec(
             "transportation",

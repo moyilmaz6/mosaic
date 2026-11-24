@@ -8,11 +8,12 @@ use crate::bind::BoundProfile;
 use crate::rule::{NONE, Outputs};
 
 // The per-zoom rows `explain` prints, in this order.
-const TRACKS: [&str; 9] = [
+const TRACKS: [&str; 10] = [
     "tolerance_px",
     "min_size_px",
     "buffer_px",
     "label_grid",
+    "merge",
     "classes",
     "where",
     "feature_min_zoom",
@@ -50,6 +51,7 @@ pub(crate) struct ZoomParts<'a> {
     pub min_size: f64,
     pub buffer: Option<f64>,
     pub grid: Option<(f64, f64)>,
+    pub merge: Option<String>,
     // The class keys of the store the layer reads, and their program: NONE when no row of it passes.
     pub classes: &'a BTreeMap<[Option<&'a [u8]>; 2], u32>,
     pub at_zoom: &'a Program,
@@ -68,8 +70,9 @@ impl ZoomNote {
         note[3] = p
             .grid
             .map(|(size, limit)| format!("{size} px cells, {limit} points each"));
-        note[4] = Some(classes_text(p.classes));
-        note[5] = p.outputs.filter.map(|_| {
+        note[4] = p.merge.clone();
+        note[5] = Some(classes_text(p.classes));
+        note[6] = p.outputs.filter.map(|_| {
             if p.residual.is_empty() {
                 "true".to_owned()
             } else {
@@ -80,9 +83,9 @@ impl ZoomNote {
                     .join(" && ")
             }
         });
-        note[6] = expr(p.outputs.min_zoom);
-        note[7] = expr(p.outputs.max_zoom);
-        note[8] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i));
+        note[7] = expr(p.outputs.min_zoom);
+        note[8] = expr(p.outputs.max_zoom);
+        note[9] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i));
         ZoomNote(note)
     }
 }

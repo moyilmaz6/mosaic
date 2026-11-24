@@ -3,6 +3,7 @@ mod bind;
 mod chain;
 mod clock;
 mod explain;
+mod join;
 mod line;
 mod order;
 mod plan;

@@ -609,7 +609,8 @@ impl LineState<'_> {
             + c.head.len()
             + size_of_val(c.ranged.as_slice())
             + c.values.len()
-            + size_of_val(c.ways.as_slice())) as u64;
+            + size_of_val(c.ways.as_slice())
+            + size_of_val(c.refs.as_slice())) as u64;
         self.chunk
     }
 }
@@ -729,8 +730,8 @@ impl Mapper<'_> {
                 attrs::gather(batch, path, rows, first, col);
             }
             if let Some(centre) = &line.ds.centre {
-                let ways = &mut line.chunk.ways;
-                attrs::gather_ways(batch, &centre.rules, &centre.name, rows, ways);
+                let chunk = &mut line.chunk;
+                attrs::gather_ways(batch, centre, rows, &mut chunk.ways, &mut chunk.refs);
             }
             for ((attr, path), whole) in (0u16..).zip(&line.ds.ranged).zip(&mut line.whole) {
                 match whole {

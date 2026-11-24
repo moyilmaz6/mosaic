@@ -11,6 +11,7 @@ use kiln_settings::AttrKind;
 use std::sync::Arc;
 
 use crate::chunk::{AttrColumn, AttrValues, RangedRec, Way};
+use crate::plan::CentrePlan;
 use crate::tuple::{self, put_str};
 
 #[derive(Clone, Debug)]
@@ -416,21 +417,25 @@ fn int_at(a: &ArrayRef, i: usize) -> Option<i64> {
     None
 }
 
-// Appends one way per row of `rows`: its travel direction from `rules`, where a whole-row denial
-// whose condition is a heading alone closes that heading, and the hash of its `name`.
+// Appends one way per row of `rows`: its travel direction from the access rules, where a whole-row
+// denial whose condition is a heading alone closes that heading; the hash of its name; the hashes of
+// the whole-row routes with a ref, by network and ref, appended to `refs`; and whether it is a ramp.
 pub(crate) fn gather_ways(
     batch: &RecordBatch,
-    rules: &AttrPath,
-    name: &AttrPath,
+    plan: &CentrePlan,
     rows: &[u32],
     out: &mut Vec<Way>,
+    refs: &mut Vec<u64>,
 ) {
     let leaf = |path: &AttrPath| {
         let root = batch.column_by_name(&path.root)?;
         descend(root, &path.tail)
     };
-    let names = leaf(name);
-    let rules = leaf(rules).and_then(|(list, valid)| {
+    let valid_at = |v: &Option<NullBuffer>, r: usize| v.as_ref().is_none_or(|v| v.is_valid(r));
+    let names = leaf(&plan.name);
+    let (link_path, link_value) = &plan.link;
+    let links = leaf(link_path);
+    let rules = leaf(&plan.rules).and_then(|(list, valid)| {
         let list = list.as_list_opt::<i32>()?;
         let items = list.values().as_struct_opt()?;
         let access = items.column_by_name("access_type")?;
@@ -438,16 +443,29 @@ pub(crate) fn gather_ways(
         let heading = when.column_by_name("heading")?;
         Some((list, valid, items, access, when, heading))
     });
+    let routes = leaf(&plan.routes).and_then(|(list, valid)| {
+        let list = list.as_list_opt::<i32>()?;
+        let items = list.values().as_struct_opt()?;
+        let network = items.column_by_name("network");
+        let reference = items.column_by_name("ref")?;
+        Some((list, valid, items, network, reference))
+    });
+    let mut key = Vec::new();
     for &r in rows {
         let r = r as usize;
         let name = names
             .as_ref()
-            .filter(|(_, valid)| valid.as_ref().is_none_or(|v| v.is_valid(r)))
+            .filter(|(_, valid)| valid_at(valid, r))
             .and_then(|(leaf, _)| text(leaf, r))
             .map_or(0, |n| tuple::hash(n).max(1));
+        let link = links
+            .as_ref()
+            .filter(|(_, valid)| valid_at(valid, r))
+            .and_then(|(leaf, _)| text(leaf, r))
+            .is_some_and(|v| v == link_value.as_bytes());
         let mut closed = [false; 2];
         if let Some((list, valid, items, access, when, heading)) = &rules
-            && valid.as_ref().is_none_or(|v| v.is_valid(r))
+            && valid_at(valid, r)
             && list.is_valid(r)
         {
             let o = list.value_offsets();
@@ -473,12 +491,48 @@ pub(crate) fn gather_ways(
             [true, false] => -1,
             _ => 0,
         };
+        let start = refs.len();
+        if let Some((list, valid, items, network, reference)) = &routes
+            && valid_at(valid, r)
+            && list.is_valid(r)
+        {
+            let o = list.value_offsets();
+            for i in o[r] as usize..o[r + 1] as usize {
+                let whole = items.column_by_name("between").is_none_or(|b| b.is_null(i));
+                let Some(reference) = text(reference, i).filter(|_| items.is_valid(i) && whole)
+                else {
+                    continue;
+                };
+                key.clear();
+                key.extend_from_slice(network.and_then(|n| text(n, i)).unwrap_or_default());
+                key.push(0);
+                key.extend_from_slice(reference);
+                refs.push(tuple::hash(&key));
+            }
+        }
+        refs[start..].sort_unstable();
+        let n_refs = dedup_tail(refs, start);
         out.push(Way {
             name,
+            refs: start as u32,
+            n_refs,
             oneway,
-            _0: [0; 7],
+            link: u8::from(link),
         });
     }
+}
+
+// Drops repeats from the sorted tail `v[start..]`; returns its length.
+fn dedup_tail(v: &mut Vec<u64>, start: usize) -> u16 {
+    let mut w = start;
+    for i in start..v.len() {
+        if w == start || v[w - 1] != v[i] {
+            v[w] = v[i];
+            w += 1;
+        }
+    }
+    v.truncate(w);
+    (w - start) as u16
 }
 
 // The string at `i`, from a string view, string or string dictionary array.

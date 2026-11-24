@@ -4,7 +4,7 @@ use std::path::Path;
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{ExprError, Registry, Type, Unit, Value, check_syntax};
 
-use crate::source::{LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
+use crate::source::{LabelGrid, LayerSource, Merge, ProfileSource, Scalar, ZoomValue};
 use crate::{ProfileError, example, typed};
 
 const MAX_ZOOM: u8 = 30;
@@ -51,7 +51,7 @@ pub struct Layer {
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
-    pub merge: bool,
+    pub merge: Merge,
     pub feature_ids: bool,
     pub lets: Vec<(String, String)>,
     pub attributes: Vec<(String, String)>,
@@ -59,15 +59,16 @@ pub struct Layer {
 
 impl Layer {
     // The zoom-only numbers, in the order of `knobs`.
-    pub const KNOBS: [&'static str; 5] = [
+    pub const KNOBS: [&'static str; 6] = [
         "buffer_px",
         "tolerance_px",
         "min_size_px",
         "label_grid.size_px",
         "label_grid.limit",
+        "merge.min_length_px",
     ];
 
-    pub fn knobs(&self) -> [Option<&ZoomValue>; 5] {
+    pub fn knobs(&self) -> [Option<&ZoomValue>; 6] {
         let grid = self.label_grid.as_ref();
         [
             self.buffer_px.as_ref(),
@@ -75,6 +76,7 @@ impl Layer {
             Some(&self.min_size_px),
             grid.map(|g| &g.size_px),
             grid.map(|g| &g.limit),
+            self.merge.lines().map(|m| &m.min_length_px),
         ]
     }
 }
@@ -287,10 +289,22 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
-    if l.merge && kind != GeomKind::Polygon {
-        return Err("merge is only for polygon layers".to_owned());
+    match (&l.merge, kind) {
+        (Merge::Union(true), GeomKind::Line) => {
+            return Err(
+                "merge = true is for polygon layers; a line layer merges with merge = { min_length_px = ... }"
+                    .to_owned(),
+            );
+        }
+        (Merge::Union(true), GeomKind::Point) => {
+            return Err("merge is not allowed in a point layer".to_owned());
+        }
+        (Merge::Lines(_), GeomKind::Polygon | GeomKind::Point) => {
+            return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
+        }
+        _ => {}
     }
-    if l.feature_ids && l.merge {
+    if l.feature_ids && l.merge.union() {
         return Err("feature_ids is not allowed on a merged layer: one tile feature there is the union of several source features".to_owned());
     }
     if l.feature_ids && kind == GeomKind::Line {

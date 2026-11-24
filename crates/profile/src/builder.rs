@@ -1,7 +1,9 @@
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
-use crate::source::{ExampleSource, LabelGrid, LayerSource, ProfileSource, Scalar, ZoomValue};
+use crate::source::{
+    ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource, Scalar, ZoomValue,
+};
 use crate::{Keys, Profile, ProfileError};
 
 impl Profile {
@@ -101,7 +103,7 @@ impl LayerSource {
             buffer_px: (!point).then_some(ZoomValue::Number(4.0)),
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
-            merge: false,
+            merge: Merge::default(),
             feature_ids: false,
             lets: Vec::new(),
             attributes: Vec::new(),
@@ -162,8 +164,17 @@ impl LayerSource {
         self
     }
 
+    // Polygon layers: unions the features of equal attributes.
     pub fn merge(mut self) -> Self {
-        self.merge = true;
+        self.merge = Merge::Union(true);
+        self
+    }
+
+    // Line layers: joins lines end to end, then drops joined lines shorter than `min_length_px`.
+    pub fn merge_lines(mut self, min_length_px: impl Into<ZoomValue>) -> Self {
+        self.merge = Merge::Lines(LineMerge {
+            min_length_px: min_length_px.into(),
+        });
         self
     }
 
