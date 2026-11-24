@@ -412,3 +412,36 @@ groups there; if a release breaks that, groups multiply and output stays correct
    compared with either name are checked with "did you mean".
 4. **Unchanged.** Store format (unless the manifest must record the key's source paths), Green Menu
    output (tile for tile), the default profile's output.
+
+## Phase 9: scale-aware road generalisation
+
+Goal: a calm road network at every zoom without fragments or doubled lines. Two parts that ship
+together: selection by stroke importance (profile) and collapse of divided roads (ingest).
+Starts after phase 8 lands (both touch ingest).
+
+Shared names (fixed): role `Centre`, id suffix `.centre` (e.g. `segment.line.centre`), the Int
+attribute `split_zoom`, the dataset setting `centre`.
+
+1. **Collapse at ingest.** For a line dataset with `centre` set, match strokes of the same class
+   that run anti-parallel, are both one-way, carry the same name when both are named, and stay
+   within the class's `max_gap_m` over a contiguous run of at least `min_run_m`. Matching works
+   on portions: a run starts and ends where the distance or direction test fails, so partial
+   overlaps match only their overlapping part. Anything uncertain stays unmatched (never worse
+   than today). One-way comes from Overture's access restrictions and is read for matching only,
+   never stored or output.
+2. **Centre lines.** Each matched run yields one centre line (midpoints of both sides resampled by
+   arc length) in the derived dataset `<type>.line.centre`, carrying the class and the attributes
+   of the side with the lower GERS id, `length_m`, and `split_zoom`. `split_zoom` is the first zoom
+   at which the run's mean gap is at least 1.5 px at its latitude. The matched ranges of both
+   originals carry the same `split_zoom` as a per-range attribute; unmatched ranges have none.
+3. **Settings.** `centre = { classes = { motorway = 80, trunk = 60, primary = 40, secondary = 30 },
+   min_run_m = 200 }` (gaps in metres), part of `canonical()`. On by default for `segment.line`.
+4. **Profile.** `roads` reads `["segment.line", "segment.line.centre"]`: centre lines below
+   `split_zoom`, originals from it (`split_zoom ?? 0`). Selection by stroke importance replaces
+   the 4 px gate: `rank` from a class weight and `log2(length_m)` sets each stroke's first zoom,
+   as for labels. The rest of the default stays.
+5. **Determinism.** Candidates in GERS id order; ties by id; integer arithmetic on grid
+   coordinates where possible; `kiln_math` for anything transcendental.
+6. **Verification.** Paris and Istanbul re-ingests; pairs matched per class; a sample of matches
+   and non-matches checked in the viewer at z10–14 (Istanbul E-5, D-100, coastal roads; Paris
+   Périphérique, A1, A86); Green Menu output unchanged; bake CPU and archive size; 1 vs N threads.
