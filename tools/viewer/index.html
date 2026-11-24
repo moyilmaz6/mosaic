@@ -24,10 +24,7 @@
 <body>
 <div id="map"></div>
 <div id="ctl">
-  <div class="row">
-    <label><input type="radio" name="a" value="paris"> Paris</label>
-    <label><input type="radio" name="a" value="turkey"> Turkey</label>
-  </div>
+  <div class="row" id="archives"></div>
   <div class="row">zoom <span id="zoom">-</span> &nbsp; <label style="display:inline"><input type="checkbox" id="tb"> tile boundaries</label></div>
   <div id="layers"></div>
 </div>
@@ -39,33 +36,45 @@ const protocol = new pmtiles.Protocol();
 maplibregl.addProtocol("pmtiles", protocol.tile);
 
 const ARCHIVES = {
-  paris:  { file: "tiles/paris.pmtiles",  center: [2.35, 48.86],  zoom: 11 },
-  turkey: { file: "tiles/turkey.pmtiles", center: [32.85, 39.93], zoom: 6 },
+  "paris":            { label: "Paris (Green Menu)", file: "tiles/paris.pmtiles",            center: [2.35, 48.86],  zoom: 11 },
+  "paris-default":    { label: "Paris (default)",    file: "tiles/paris-default.pmtiles",    center: [2.35, 48.86],  zoom: 11 },
+  "istanbul-default": { label: "Istanbul (default)", file: "tiles/istanbul-default.pmtiles", center: [29.01, 41.04], zoom: 11 },
+  "turkey":           { label: "Turkey",             file: "tiles/turkey.pmtiles",           center: [32.85, 39.93], zoom: 6 },
 };
-const arch = new URLSearchParams(location.search).get("a") === "turkey" ? "turkey" : "paris";
-for (const r of document.querySelectorAll('input[name=a]')) {
-  r.checked = r.value === arch;
-  r.onchange = () => { location.search = "?a=" + r.value; };
+const requested = new URLSearchParams(location.search).get("a");
+const arch = requested in ARCHIVES ? requested : "paris";
+const archBox = document.getElementById("archives");
+for (const [key, { label }] of Object.entries(ARCHIVES)) {
+  const l = document.createElement("label");
+  l.innerHTML = `<input type="radio" name="a" value="${key}"${key === arch ? " checked" : ""}> ${label}`;
+  l.firstChild.onchange = () => { location.search = "?a=" + key; };
+  archBox.append(l);
 }
 
-// [id, kind, colour, min data zoom, max data zoom]
-const LAYERS = [
-  ["earth",           "fill",   "#f2e8c9", 0, 7],
-  ["landcover",       "fill",   "#9fd39a", 7, 15],
-  ["landuse",         "fill",   "#c9b6e4", 8, 15],
-  ["water",           "fill",   "#6aaee8", 4, 15],
-  ["buildings",       "fill",   "#f0a35e", 14, 15],
-  ["borders",         "line",   "#d6249f", 0, 15],
-  ["waterways",       "line",   "#0b5fd6", 8, 15],
-  ["transit",         "line",   "#7a3cc2", 8, 15],
-  ["roads",           "line",   "#d62828", 4, 15],
-  ["place_labels",    "point",  "#111111", 2, 15],
-  ["civic_landmarks", "point",  "#0a8f3c", 12, 15],
-  ["transit_stations","point",  "#e6a700", 12, 15],
-];
-const LABELLED = new Set(["place_labels", "civic_landmarks", "transit_stations"]);
-const WIDTH = { borders: 1.5, waterways: 1.2, transit: 1.2, roads: 1.6 };
+// Drawing per layer name, for both profiles: [kind, colour]. Layers absent from the archive are skipped.
+const STYLE = {
+  earth: ["fill", "#f2e8c9"], landcover: ["fill", "#9fd39a"], landuse: ["fill", "#c9b6e4"],
+  water: ["fill", "#6aaee8"], bathymetry: ["fill", "#2f6fb5"], buildings: ["fill", "#f0a35e"],
+  building_parts: ["fill", "#c46a1c"],
+  borders: ["line", "#d6249f"], boundaries: ["line", "#d6249f"], waterways: ["line", "#0b5fd6"],
+  transit: ["line", "#7a3cc2"], rail: ["line", "#7a3cc2"], roads: ["line", "#d62828"],
+  place_labels: ["point", "#111111"], places: ["point", "#111111"],
+  civic_landmarks: ["point", "#0a8f3c"], pois: ["point", "#0a8f3c"],
+  transit_stations: ["point", "#e6a700"], stations: ["point", "#e6a700"],
+  water_labels: ["point", "#0b5fd6"], marine_labels: ["point", "#0b5fd6"],
+  natural_labels: ["point", "#6b4f1d"], peaks: ["point", "#6b4f1d"], landuse_labels: ["point", "#2e7d32"],
+};
+const WIDTH = { borders: 1.5, boundaries: 1.5, waterways: 1.2, transit: 1.2, rail: 1.2, roads: 1.6 };
+// Labels with a `rank` show from rank / 10, as a style using the default profile would. Integer columns
+// decode as BigInt, which only `to-number` turns into a number expressions can compare.
+const RANK = ["to-number", ["get", "rank"], 0];
+const REVEAL = ["<=", RANK, ["*", ["zoom"], 10]];
 const darker = (hex) => "#" + hex.slice(1).match(/../g).map(c => Math.round(parseInt(c, 16) * 0.55).toString(16).padStart(2, "0")).join("");
+
+const a = ARCHIVES[arch];
+const url = new URL(a.file, location.href).href;
+const meta = await new pmtiles.PMTiles(url).getMetadata();
+const LAYERS = (meta.vector_layers || []).filter((l) => l.id in STYLE).map((l) => [l.id, ...STYLE[l.id], l.minzoom, l.maxzoom]);
 
 const layers = [{ id: "bg", type: "background", paint: { "background-color": "#ffffff" } }];
 const ids = [];
@@ -80,17 +89,15 @@ for (const [id, kind, color, lo, hi] of LAYERS) {
     layers.push({ ...base, id, type: "line", layout: { "line-cap": "butt", "line-join": "round" },
       paint: { "line-color": color, "line-width": ["interpolate", ["linear"], ["zoom"], 0, w * 0.5, 8, w, 14, w * 2, 18, w * 6] } });
   } else {
-    layers.push({ ...base, id, type: "circle", paint: { "circle-color": color, "circle-radius": 3, "circle-stroke-color": "#fff", "circle-stroke-width": 1 } });
-    if (LABELLED.has(id)) {
-      layers.push({ ...base, id: id + ":label", type: "symbol",
-        layout: { "text-field": ["coalesce", ["get", "name"], ""], "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"], "text-size": 11, "text-offset": [0, 0.8], "text-anchor": "top", "text-optional": true },
-        paint: { "text-color": darker(color), "text-halo-color": "#fff", "text-halo-width": 1.2 } });
-    }
+    layers.push({ ...base, id, type: "circle", filter: REVEAL, paint: { "circle-color": color, "circle-radius": 3, "circle-stroke-color": "#fff", "circle-stroke-width": 1 } });
+    layers.push({ ...base, id: id + ":label", type: "symbol", filter: REVEAL,
+      layout: { "text-field": ["coalesce", ["get", "name"], ""], "text-font": ["Open Sans Regular", "Arial Unicode MS Regular"], "text-size": 11, "text-offset": [0, 0.8], "text-anchor": "top", "text-optional": true,
+        "symbol-sort-key": RANK },
+      paint: { "text-color": darker(color), "text-halo-color": "#fff", "text-halo-width": 1.2 } });
   }
   ids.push(id);
 }
 
-const a = ARCHIVES[arch];
 const map = new maplibregl.Map({
   container: "map",
   center: a.center,
@@ -100,7 +107,7 @@ const map = new maplibregl.Map({
   style: {
     version: 8,
     glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-    sources: { k: { type: "vector", url: "pmtiles://" + new URL(a.file, location.href).href, encoding: "mlt", minzoom: 0, maxzoom: 15 } },
+    sources: { k: { type: "vector", url: "pmtiles://" + url, encoding: "mlt", minzoom: 0, maxzoom: 15 } },
     layers,
   },
 });
