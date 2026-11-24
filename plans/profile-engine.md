@@ -73,6 +73,54 @@ kiln_core ─┬─ kiln_settings (ingest settings + persisted Limits; profile c
 - **Static layer envelope.** A layer's `min_zoom`/`max_zoom` keys are constants and feed task
   planning and TileJSON. Feature-level `min_zoom`/`max_zoom` expressions may only narrow them.
 
+### Job file (phase 0)
+
+`store` moves to the top level and `[ingest]` becomes optional. Without `[ingest]`, kiln bakes the
+existing store as it is, with no fingerprint check and no ingest. Baselines and bake-only loops use
+this.
+
+```toml
+store = "../work/paris"
+[ingest]          # omit to bake the existing store
+source = "latest"
+bbox = "..."
+[bake]
+out = "..."
+```
+
+### `kiln_expr` API (fixed; Build agents build to it)
+
+`kiln_expr` is std only and generic. It knows nothing about Overture, stores or tiles.
+
+- `Type { Bool, Int, Float, Str, StrList, StrMap }`. Every value is nullable.
+- `Level(u8)`: a dependency level whose order the schema defines. Kiln uses
+  0 = zoom, 1 = class key, 2 = stroke or feature row, 3 = tuple row. An expression's level is the
+  maximum of its inputs; literals and tables are level 0.
+- `trait Schema { fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> }`. `Slot` is an opaque
+  `u32` that the schema chooses. Paths and built-in variables (`zoom`, `class`, ...) are both slots.
+  A `StrMap` slot followed by one more path segment compiles to a map-key read.
+- `trait Row { fn get(&self, slot: Slot) -> Value<'_>; fn map_get(&self, slot: Slot, key: &[u8]) -> Value<'_>;
+  fn list_first(&self, slot: Slot) -> Value<'_>; fn list_contains(&self, slot: Slot, needle: &[u8]) -> Option<bool>; }`.
+  Collections are never materialized; the compiler emits these calls.
+- `Value<'a> { Null, Bool(bool), Int(i64), Float(f64), Str(&'a [u8]) }`.
+- `trait Function: Send + Sync { fn name(&self) -> &str; fn signature(&self) -> Signature;
+  fn call<'a>(&self, args: &[Value<'a>], scratch: &'a Scratch) -> Value<'a>; }`. This is the
+  boundary contract: the function is pure and deterministic. `Scratch` is an append-only byte
+  arena that is reset between rows.
+- `Registry`: functions by name; `Registry::builtin()`.
+- `Unit` is the compile input: tables, ordered `let`s and named outputs, each output with an
+  expected `Type`. Compiling a `Unit` against a `Schema` and a `Registry` gives a `Program`:
+  typed, with `let`s computed at most once per row.
+- `Program::specialize(&self, known: &dyn Row, upto: Level) -> Program`: partial evaluation. Every
+  node whose level is at most `upto` is folded using `known`. Bake uses it to fold per zoom, then
+  per class code.
+- `Program::conjuncts(output) -> Vec<(Level, Expr)>` splits a top-level `&&` for conservative
+  hoisting.
+- `Program::eval(&self, output, row: &dyn Row, frame: &mut Frame) -> Value<'_>`. `Frame` holds the
+  `Scratch` and the per-row `let` cache. There is no allocation per row after warm-up.
+- `ExprError` carries the byte span and a message. Parse, name, type and arity errors are all
+  reported at compile time.
+
 ### The expression language
 
 Grammar: a hand-written Pratt parser, no dependencies.

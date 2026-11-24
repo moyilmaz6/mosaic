@@ -23,6 +23,7 @@ kiln_ingest = { path = "crates/ingest" }
 kiln_mlt = { path = "crates/mlt" }
 kiln_pmtiles = { path = "crates/pmtiles" }
 kiln_bake = { path = "crates/bake" }
+kiln_expr = { path = "crates/expr" }
 
 parquet = { version = "60.1.0", default-features = false, features = ["arrow", "zstd", "snap"] }
 arrow-array = "60.1.0"
