@@ -1,0 +1,632 @@
+# Green Menu basemap profile, translated from the Planetiler profile `OvertureProfile.java`
+# (tileset schema 3). Planetiler defaults carried over: buffer 4 px, tolerance 0.1 px (0.0625 at
+# z15), min size 1 px. Kiln's store floor raises the z15 min size from 0.0625 to 0.25 px.
+
+name = "Map Lab Overture"
+attribution = "© Overture Maps Foundation"
+extent = 4096
+max_zoom = 15
+
+[metadata]
+"gm:tilesetSchema" = "3"
+
+# Planetiler reads Natural Earth land here (110m z0-4, 50m z5-7); kiln unions Overture country areas.
+[[layer]]
+name = "earth"
+datasets = ["division_area.polygon"]
+min_zoom = 0
+max_zoom = 7
+buffer_px = 8.0
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+
+  [[layer.class]]
+  subtype = "country"
+  match = { attr = "is_land", in = [true] }
+  out = "land"
+
+[[layer]]
+name = "water"
+datasets = ["water.polygon"]
+min_zoom = 4
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+merge = true
+
+  [[layer.class]]
+  subtype = "ocean"
+  out = "ocean"
+
+  [[layer.class]]
+  subtype = "sea"
+  out = "ocean"
+
+  [[layer.class]]
+  subtype = "river"
+  out = "river"
+
+  [[layer.class]]
+  subtype = "stream"
+  out = "stream"
+
+  [[layer.class]]
+  subtype = "lake"
+  out = "lake"
+
+  [[layer.class]]
+  subtype = "reservoir"
+  out = "reservoir"
+
+  [[layer.class]]
+  subtype = "canal"
+  out = "canal"
+
+  [[layer.class]]
+  subtype = "pond"
+  out = "pond"
+
+  [[layer.class]]
+  subtype = "spring"
+  out = "water"
+
+  [[layer.class]]
+  subtype = "water"
+  out = "water"
+
+  [[layer.class]]
+  subtype = "wastewater"
+  out = "water"
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+  min_zoom_by_area = [[1000000.0, 9], [100000.0, 12], [10000.0, 14]]
+
+[[layer]]
+name = "landcover"
+datasets = ["land.polygon"]
+min_zoom = 7
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+merge = true
+
+  [[layer.class]]
+  subtype = "forest"
+  out = "forest"
+
+  [[layer.class]]
+  subtype = "grass"
+  out = "grass"
+
+  [[layer.class]]
+  subtype = "wetland"
+  out = "wetland"
+
+  [[layer.class]]
+  subtype = "sand"
+  out = "sand"
+
+  [[layer.class]]
+  subtype = "shrub"
+  out = "shrub"
+
+[[layer]]
+name = "landuse"
+datasets = ["land_use.polygon"]
+min_zoom = 10
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+merge = true
+
+  [[layer.class]]
+  subtype = "park"
+  out = "park"
+
+  [[layer.class]]
+  subtype = "cemetery"
+  out = "cemetery"
+
+  [[layer.class]]
+  subtype = "recreation"
+  out = "recreation"
+
+  [[layer.class]]
+  subtype = "winter_sports"
+  out = "recreation"
+
+  [[layer.class]]
+  subtype = "golf"
+  out = "golf"
+
+  [[layer.class]]
+  subtype = "pedestrian"
+  out = "pedestrian"
+
+  [[layer.class]]
+  subtype = "protected"
+  out = "protected"
+
+  [[layer.class]]
+  subtype = "managed"
+  class = "grass"
+  out = "park"
+
+  [[layer.class]]
+  subtype = "horticulture"
+  class = "garden"
+  out = "park"
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+  min_zoom_by_area = [[250000.0, 11], [50000.0, 13], [10000.0, 14], [0.0, 15]]
+
+[[layer]]
+name = "buildings"
+datasets = ["building.polygon"]
+min_zoom = 14
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 0.6
+min_size_px_at = { "15" = 0.25 }
+
+  # Planetiler passes the Overture building class through; kiln's class is a fixed `out` per rule.
+  [[layer.class]]
+  out = "building"
+  area_m2 = [2.0, 300000.0]
+  min_zoom_by_area = [[400.0, 14], [2.0, 15]]
+
+  [[layer.attribute]]
+  name = "height"
+  from = "height"
+
+[[layer]]
+name = "roads"
+datasets = ["segment.line"]
+min_zoom = 6
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+
+  [[layer.class]]
+  subtype = "road"
+  class = "motorway"
+  out = "motorway"
+  min_zoom = 6
+
+  [[layer.class]]
+  subtype = "road"
+  class = "trunk"
+  out = "trunk"
+  min_zoom = 6
+
+  [[layer.class]]
+  subtype = "road"
+  class = "primary"
+  out = "primary"
+  min_zoom = 9
+
+  [[layer.class]]
+  subtype = "road"
+  class = "secondary"
+  out = "secondary"
+  min_zoom = 12
+
+  [[layer.class]]
+  subtype = "road"
+  class = "tertiary"
+  out = "tertiary"
+  min_zoom = 12
+
+  [[layer.class]]
+  subtype = "road"
+  class = "residential"
+  out = "residential"
+  min_zoom = 14
+
+  [[layer.class]]
+  subtype = "road"
+  class = "unclassified"
+  out = "residential"
+  min_zoom = 14
+
+  [[layer.class]]
+  subtype = "road"
+  class = "living_street"
+  out = "living_street"
+  min_zoom = 14
+
+  [[layer.class]]
+  subtype = "road"
+  class = "pedestrian"
+  out = "pedestrian"
+  min_zoom = 14
+
+  [[layer.class]]
+  subtype = "road"
+  class = "service"
+  out = "service"
+  min_zoom = 15
+
+  [[layer.class]]
+  subtype = "road"
+  class = "steps"
+  out = "steps"
+  min_zoom = 15
+
+  [[layer.class]]
+  subtype = "road"
+  class = "footway"
+  out = "footway"
+  min_zoom = 15
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+  min_zoom = 14
+
+  [[layer.attribute]]
+  name = "structure"
+  from = "fn:structure"
+
+  [[layer.attribute]]
+  name = "subclass"
+  from = "subclass"
+
+[[layer]]
+name = "transit"
+datasets = ["segment.line"]
+min_zoom = 11
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+
+  [[layer.class]]
+  subtype = "rail"
+  class = "subway"
+  out = "subway"
+
+  [[layer.class]]
+  subtype = "rail"
+  class = "tram"
+  out = "tram"
+
+  [[layer.class]]
+  subtype = "rail"
+  class = "light_rail"
+  out = "light_rail"
+
+  [[layer.class]]
+  subtype = "rail"
+  class = "monorail"
+  out = "monorail"
+
+  [[layer.class]]
+  subtype = "rail"
+  class = "funicular"
+  out = "funicular"
+
+  [[layer.class]]
+  subtype = "rail"
+  out = "rail"
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+
+  [[layer.attribute]]
+  name = "structure"
+  from = "fn:structure"
+
+[[layer]]
+name = "waterways"
+datasets = ["water.line"]
+min_zoom = 8
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+
+  [[layer.class]]
+  subtype = "river"
+  out = "river"
+  min_zoom = 8
+
+  [[layer.class]]
+  subtype = "canal"
+  out = "canal"
+  min_zoom = 11
+
+  [[layer.class]]
+  subtype = "stream"
+  out = "stream"
+  min_zoom = 13
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+
+# Planetiler writes the level as `admin_level`; here it is `class`.
+[[layer]]
+name = "borders"
+datasets = ["division_boundary.line"]
+min_zoom = 0
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+tolerance_px_at = { "15" = 0.0625 }
+min_size_px = 1.0
+min_size_px_at = { "15" = 0.25 }
+
+  [[layer.class]]
+  subtype = "country"
+  out = "country"
+  min_zoom = 0
+
+  [[layer.class]]
+  subtype = "region"
+  out = "region"
+  min_zoom = 4
+
+# Planetiler writes the division subtype as `subtype`; here it is `class`.
+[[layer]]
+name = "place_labels"
+datasets = ["division.point"]
+min_zoom = 2
+max_zoom = 15
+buffer_px = 64.0
+tolerance_px = 0.1
+min_size_px = 1.0
+sort_by = ["rank"]
+label_grid = { size_px = 64.0, limit = 4, max_zoom = 14 }
+
+  [[layer.class]]
+  subtype = "country"
+  out = "country"
+  min_zoom = 2
+  require = ["name"]
+
+  [[layer.class]]
+  subtype = "region"
+  out = "region"
+  min_zoom = 5
+  require = ["name"]
+
+  [[layer.class]]
+  subtype = "neighborhood"
+  out = "neighborhood"
+  min_zoom = 13
+  require = ["name"]
+
+  [[layer.class]]
+  subtype = "locality"
+  out = "locality"
+  min_zoom_by = { attr = "cartography.prominence", steps = [[90.0, 4], [80.0, 6], [70.0, 7], [55.0, 8], [40.0, 9], [25.0, 10], [0.0, 12]] }
+  require = ["name"]
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+
+  [[layer.attribute]]
+  name = "prominence"
+  from = "cartography.prominence"
+
+  [[layer.attribute]]
+  name = "population"
+  from = "population"
+
+  [[layer.attribute]]
+  name = "capital"
+  from = "fn:capital"
+
+  [[layer.attribute]]
+  name = "rank"
+  from = "fn:place_rank"
+
+# Rule order is the label priority: the leaf tiers of Planetiler's civicRank first, then the groups.
+[[layer]]
+name = "civic_landmarks"
+datasets = ["place.point"]
+min_zoom = 13
+max_zoom = 15
+buffer_px = 64.0
+tolerance_px = 0.1
+min_size_px = 1.0
+sort_by = ["$class_order"]
+label_grid = { size_px = 64.0, limit = 6, max_zoom = 15 }
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["hospital", "childrens_hospital", "emergency_department"] }
+  out = "health_care"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["college_university"] }
+  out = "education"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["historic_site", "monument", "castle", "palace", "fort"] }
+  out = "cultural_and_historic"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["museum"] }
+  out = "arts_and_entertainment"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["town_hall", "courthouse"] }
+  out = "community_and_government"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["library"] }
+  out = "education"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["park", "national_park"] }
+  out = "sports_and_recreation"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["public_plaza"] }
+  out = "community_and_government"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["stadium_arena"] }
+  out = "arts_and_entertainment"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["beach", "mountain", "lake"] }
+  out = "geographic_entities"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "outpatient_care_facility", "urgent_care_clinic", "walk_in_clinic", "public_health_clinic",
+    "emergency_or_urgent_care_facility", "community_health_center", "rehabilitation_center",
+    "maternity_center", "cancer_treatment_center", "dialysis_clinic",
+  ] }
+  out = "health_care"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "school", "public_school", "private_school", "charter_school", "elementary_school",
+    "high_school", "middle_school", "montessori_school", "preschool", "religious_school",
+    "vocational_and_technical_school",
+  ] }
+  out = "education"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "muslim_place_of_worship", "christian_place_of_worship", "roman_catholic_place_of_worship",
+    "anglican_or_episcopal_place_of_worship", "baptist_place_of_worship",
+    "protestant_place_of_worship", "pentecostal_place_of_worship",
+    "jehovahs_witness_place_of_worship", "buddhist_place_of_worship", "hindu_place_of_worship",
+    "jewish_place_of_worship", "sikh_place_of_worship", "place_of_worship",
+    "religious_organization", "historic_mission", "memorial_park", "historic_tower",
+    "cultural_center", "lighthouse", "cemetery",
+  ] }
+  out = "cultural_and_historic"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "art_museum", "asian_art_museum", "contemporary_art_museum", "childrens_museum",
+    "decorative_arts_museum", "design_museum", "modern_art_museum", "photography_museum",
+    "textile_museum", "history_museum", "civilization_museum", "community_museum",
+    "military_museum", "science_museum", "computer_museum", "state_museum", "aviation_museum",
+    "sports_museum", "cartooning_museum", "costume_museum", "theatre_venue", "soccer_stadium",
+    "football_stadium", "basketball_stadium", "baseball_stadium", "tennis_stadium",
+    "track_stadium", "rugby_stadium", "hockey_arena", "cricket_ground", "amusement_park",
+    "auditorium", "performing_arts_venue", "opera_and_ballet", "aquarium", "zoo",
+    "sculpture_statue", "fairgrounds", "planetarium", "observatory", "wildlife_sanctuary",
+  ] }
+  out = "arts_and_entertainment"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "bridge", "river", "forest", "botanical_garden", "nature_reserve", "pier", "marina",
+    "hot_springs", "waterfall", "canal", "cave", "island", "quay",
+  ] }
+  out = "geographic_entities"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "state_park", "playground", "dog_park", "golf_course", "hiking_trail", "skate_park",
+  ] }
+  out = "sports_and_recreation"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "community_center", "police_station", "fire_station", "embassy", "public_fountain",
+    "civic_center", "military_site",
+  ] }
+  out = "community_and_government"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = [
+    "ferry_service", "heliport", "taxi_stand", "visitor_center", "rest_stop",
+    "public_transit_facility_or_service", "parking",
+  ] }
+  out = "travel_and_transportation"
+  require = ["name"]
+
+  [[layer.attribute]]
+  name = "category"
+  from = "taxonomy.primary"
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"
+
+[[layer]]
+name = "transit_stations"
+datasets = ["place.point"]
+min_zoom = 12
+max_zoom = 15
+buffer_px = 4.0
+tolerance_px = 0.1
+min_size_px = 1.0
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["train_station", "train"] }
+  out = "train"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["metro_station", "light_rail_and_subway_station"] }
+  out = "subway"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["bus_station"] }
+  out = "bus"
+  require = ["name"]
+
+  [[layer.class]]
+  match = { attr = "taxonomy.primary", in = ["airport_terminal", "airport"] }
+  out = "airport"
+  require = ["name"]
+
+  [[layer.attribute]]
+  name = "category"
+  from = "taxonomy.primary"
+
+  [[layer.attribute]]
+  name = "name"
+  from = "fn:clean_name"

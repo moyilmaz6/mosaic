@@ -1,0 +1,14 @@
+# The whole planet: `kiln run examples/planet.toml`. Relative paths resolve against this file's directory.
+# Put the store and work_dir on fast local disk (NVMe); memory_mb bounds the engine's own buffers.
+
+[ingest]
+source = "latest"
+store = "../work/planet"
+
+[bake]
+out = "../work/planet.pmtiles"
+profile = "green-menu.toml"
+
+[resources]
+# memory_mb = 65536
+# work_dir = "/mnt/nvme/kiln-tmp"
