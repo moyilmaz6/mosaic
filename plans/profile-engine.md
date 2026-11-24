@@ -325,3 +325,29 @@ Phases 2 and 3 can run in parallel; they touch disjoint crates.
 4. Overture issue #698 may move `road_flags`, `rail_flags`, `level_rules` and some building and
    division columns, possibly in the 2026-12-16 or 2027-03-24 releases. Path names live only in
    `kiln_overture`, so a move is a one-file change.
+
+## Phase 7b: engine refinements found while building the default (decided overnight)
+
+Found while building and viewing the default profile (Paris, Istanbul). Each is small and keeps the
+existing model.
+
+1. **Integer columns decode as BigInt in GL JS 6.19's MLT decoder**, so `["get","rank"]` comparisons
+   silently fail. Decision: per tile, an `Int` output column is encoded as INT_32 when every value
+   in that tile fits, else INT_64. Styles then work with plain `get`; the rare tile with a huge value
+   still decodes exactly.
+2. **Profile-level shared lets.** A top-level `[let]` table of named expressions that any layer may
+   use. Each layer compiles only the shared lets it references (transitively), type-checked against
+   that layer's schema, so a shared let that reads a column some layer lacks is an error only where
+   it is used. A layer `let` of the same name shadows nothing: it is an error (one meaning per name).
+3. **A layer's schema is the union of its datasets' schemas.** A name present in at least one of the
+   layer's datasets reads as null on the others; a name in none is still an error, and a name with
+   conflicting types across datasets is an error. The per-feature fact (`area_m2`, `length_m`)
+   follows the same rule. This lets one label layer take polygon labels and native points (marine
+   names with water labels, peaks with natural labels) without per-dataset expressions.
+4. **Profile:** use 2 and 3 to drop the repeated formulas and merge layers where it reads better;
+   thin rail yards and short road pieces at low zooms with `length_m` gates; add ferry routes if
+   segments of subtype water are ingested.
+
+Not done, for the owner: everyday POIs need `class_from = "basic_category"` on places (cost model:
+only a class key skips runs), which changes the Green Menu keys. Dual-carriageway merging and
+duplicate-POI removal are engine features left for later.
