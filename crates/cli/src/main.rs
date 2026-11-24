@@ -1,11 +1,13 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
 use kiln_bake::BakeOptions;
 use kiln_core::report::Run;
-use kiln_core::{Bbox, Resources, ZoomRange};
+use kiln_core::{Bbox, Resources};
 use kiln_ingest::{IngestOptions, Source};
+use kiln_settings::{IngestSettings, Job};
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
 
@@ -22,12 +24,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Ingest an Overture release into a store
-    Ingest(IngestArgs),
+    /// Run a job file: ingest the source into the store, then bake the store into an archive
+    Run {
+        /// The job TOML
+        job: PathBuf,
+    },
     /// Cut a smaller store out of a planet store
     Cut(CutArgs),
-    /// Bake a store into a PMTiles archive
-    Bake(BakeArgs),
     /// Overture releases
     Release {
         #[command(subcommand)]
@@ -42,26 +45,6 @@ enum ReleaseCommand {
 }
 
 #[derive(Args)]
-struct IngestArgs {
-    /// Local hive directory (theme=*/type=*/*.parquet) or release base URL
-    #[arg(long)]
-    source: Source,
-    #[arg(long)]
-    store: PathBuf,
-    /// minlon,minlat,maxlon,maxlat; the whole source when omitted
-    #[arg(long)]
-    bbox: Option<Bbox>,
-    /// Ingest settings TOML; the embedded default when omitted
-    #[arg(long)]
-    settings: Option<PathBuf>,
-    /// Read the store back and check it holds what the map pass produced
-    #[arg(long)]
-    verify: bool,
-    #[command(flatten)]
-    resources: ResourceArgs,
-}
-
-#[derive(Args)]
 struct CutArgs {
     /// The planet store to cut from
     #[arg(long)]
@@ -73,76 +56,10 @@ struct CutArgs {
     out: PathBuf,
 }
 
-#[derive(Args)]
-struct BakeArgs {
-    #[arg(long)]
-    store: PathBuf,
-    /// The archive to write
-    #[arg(long)]
-    out: PathBuf,
-    /// Profile TOML; the embedded default when omitted
-    #[arg(long)]
-    profile: Option<PathBuf>,
-    /// Inclusive zoom range A..B
-    #[arg(long)]
-    zooms: Option<ZoomRange>,
-    /// minlon,minlat,maxlon,maxlat
-    #[arg(long)]
-    bbox: Option<Bbox>,
-    #[command(flatten)]
-    resources: ResourceArgs,
-}
-
-#[derive(Args)]
-struct ResourceArgs {
-    /// Worker threads; all cores when omitted
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-    threads: Option<u32>,
-    /// Memory budget in MB
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-    memory_mb: Option<u64>,
-    /// Directory for temporary work files
-    #[arg(long)]
-    work_dir: Option<PathBuf>,
-}
-
-impl From<ResourceArgs> for Resources {
-    fn from(a: ResourceArgs) -> Resources {
-        Resources {
-            threads: a.threads.map(|t| t as usize),
-            memory_mb: a.memory_mb,
-            work_dir: a.work_dir,
-        }
-    }
-}
-
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
-        Command::Ingest(a) => {
-            let opts = IngestOptions {
-                source: a.source,
-                store: a.store,
-                bbox: a.bbox,
-                settings: a.settings,
-                verify: a.verify,
-                resources: a.resources.into(),
-            };
-            threads(&opts.resources)?;
-            with_report(&opts.store, |run| Ok(kiln_ingest::run(&opts, run)?))
-        }
+        Command::Run { job } => run(&job),
         Command::Cut(_) => anyhow::bail!("kiln cut is not built yet on the new store"),
-        Command::Bake(a) => {
-            let opts = BakeOptions {
-                store: a.store,
-                out: a.out,
-                profile: a.profile,
-                zooms: a.zooms,
-                bbox: a.bbox,
-                resources: a.resources.into(),
-            };
-            threads(&opts.resources)?;
-            with_report(&opts.out, |run| Ok(kiln_bake::bake(&opts, run)?))
-        }
         Command::Release {
             command: ReleaseCommand::Latest,
         } => {
@@ -151,6 +68,76 @@ fn main() -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+fn run(path: &Path) -> anyhow::Result<()> {
+    let job = Job::load(path)?;
+    threads(&job.resources)?;
+    let source = if job.ingest.is_latest() {
+        Source::Url(kiln_ingest::latest_release()?.base_url)
+    } else {
+        job.ingest.source.parse()?
+    };
+    let ingest = IngestOptions {
+        source,
+        store: job.ingest.store.clone(),
+        bbox: job.ingest.bbox,
+        settings: job.ingest.settings.clone(),
+        verify: job.ingest.verify,
+        resources: job.resources.clone(),
+    };
+    let stamp = ingest.store.join(STAMP);
+    let fingerprint = ingest_fingerprint(&ingest)?;
+    if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
+        eprintln!("ingest skipped: {} is current", ingest.store.display());
+    } else {
+        if let Err(e) = fs::remove_file(&stamp)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(e).with_context(|| format!("removing {}", stamp.display()));
+        }
+        with_report(&ingest.store, |run| Ok(kiln_ingest::run(&ingest, run)?))?;
+        fs::write(&stamp, fingerprint.as_bytes())
+            .with_context(|| format!("writing {}", stamp.display()))?;
+    }
+    let bake = BakeOptions {
+        store: job.ingest.store,
+        out: job.bake.out,
+        profile: job.bake.profile,
+        zooms: job.bake.zooms,
+        bbox: job.bake.bbox,
+        resources: job.resources,
+    };
+    with_report(&bake.out, |run| Ok(kiln_bake::bake(&bake, run)?))
+}
+
+// In the store directory; a dot name, so rewriting the store leaves it to us.
+const STAMP: &str = ".kiln-ingest";
+
+// Everything that decides the store's bytes: engine build, resolved source, bbox and settings text.
+fn ingest_fingerprint(opts: &IngestOptions) -> anyhow::Result<blake3::Hash> {
+    let source = match &opts.source {
+        Source::Url(url) => url.clone(),
+        Source::Dir(dir) => fs::canonicalize(dir)
+            .with_context(|| format!("reading {}", dir.display()))?
+            .display()
+            .to_string(),
+    };
+    let settings = match &opts.settings {
+        Some(path) => fs::read(path).with_context(|| format!("reading {}", path.display()))?,
+        None => IngestSettings::DEFAULT_TOML.as_bytes().to_vec(),
+    };
+    let mut h = blake3::Hasher::new();
+    for part in [
+        &BUILD_ID[..],
+        source.as_bytes(),
+        format!("{:?}", opts.bbox).as_bytes(),
+        &settings,
+    ] {
+        h.update(&(part.len() as u64).to_le_bytes());
+        h.update(part);
+    }
+    Ok(h.finalize())
 }
 
 // Runs one command and writes its report to `<target>.report.json`.

@@ -11,10 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+blake3.workspace = true
 clap.workspace = true
 kiln_bake.workspace = true
 kiln_core.workspace = true
 kiln_ingest.workspace = true
+kiln_settings.workspace = true
 rayon.workspace = true
 
 [build-dependencies]

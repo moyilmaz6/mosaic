@@ -616,6 +616,7 @@ dependencies = [
  "kiln_bake",
  "kiln_core",
  "kiln_ingest",
+ "kiln_settings",
  "rayon",
 ]
 

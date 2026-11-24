@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
+use serde::Deserialize;
+
 // Resource flags; they never change output bytes. None = default.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Resources {
     pub threads: Option<usize>,
     pub memory_mb: Option<u64>,
