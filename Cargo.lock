@@ -931,6 +931,7 @@ dependencies = [
  "kiln_ingest",
  "kiln_profile",
  "kiln_settings",
+ "kiln_store",
  "rayon",
 ]
 
@@ -1011,6 +1012,14 @@ name = "kiln_mlt"
 version = "0.1.0"
 dependencies = [
  "kiln_core",
+]
+
+[[package]]
+name = "kiln_overture"
+version = "0.1.0"
+dependencies = [
+ "kiln_core",
+ "kiln_expr",
 ]
 
 [[package]]

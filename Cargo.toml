@@ -23,6 +23,7 @@ kiln_mlt = { path = "crates/mlt" }
 kiln_pmtiles = { path = "crates/pmtiles" }
 kiln_bake = { path = "crates/bake" }
 kiln_expr = { path = "crates/expr" }
+kiln_overture = { path = "crates/overture" }
 kiln_profile = { path = "crates/profile" }
 
 parquet = { version = "60.1.0", default-features = false, features = ["arrow", "zstd", "snap"] }

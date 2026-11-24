@@ -1,6 +1,6 @@
 use crate::eval::{Eval, Frame};
 use crate::node::{Const, Expr, Id, LetDef, Node, Op, Out, Program, Ty};
-use crate::{Level, Row, Value};
+use crate::{Level, Row, Type, Value};
 
 impl Program {
     // Partial evaluation: every node whose level is at most `upto` is folded using `known`.
@@ -13,6 +13,7 @@ impl Program {
             .iter()
             .map(|o| Out {
                 name: o.name.clone(),
+                ty: o.ty,
                 root: b.node(o.root),
             })
             .collect();
@@ -30,6 +31,7 @@ impl Program {
                 let root = b.node(id);
                 let expr = Expr(b.finish(vec![Out {
                     name: String::new(),
+                    ty: Type::Bool,
                     root,
                 }]));
                 (self.nodes[id as usize].level, expr)
@@ -69,6 +71,7 @@ impl<'a, 'e> Rebuild<'a, 'e> {
             labels: old.labels.clone(),
             lets: Vec::new(),
             outputs: Vec::new(),
+            literals: old.literals.clone(),
         };
         Self {
             old,

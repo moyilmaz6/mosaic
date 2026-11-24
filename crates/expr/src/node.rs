@@ -3,6 +3,8 @@ use std::sync::Arc;
 
 use crate::eval::Frame;
 use crate::func::Function;
+use std::ops::Range;
+
 use crate::{Level, Row, Slot, Type, Value};
 
 pub(crate) type Id = u32;
@@ -28,6 +30,21 @@ impl From<Type> for Ty {
             Type::Str => Ty::Str,
             Type::StrList => Ty::StrList,
             Type::StrMap => Ty::StrMap,
+        }
+    }
+}
+
+impl Ty {
+    // The output type of a node; None for the untyped `null`.
+    pub(crate) fn output(self) -> Option<Type> {
+        match self {
+            Ty::Null => None,
+            Ty::Bool => Some(Type::Bool),
+            Ty::Int => Some(Type::Int),
+            Ty::Float => Some(Type::Float),
+            Ty::Str => Some(Type::Str),
+            Ty::StrList => Some(Type::StrList),
+            Ty::StrMap => Some(Type::StrMap),
         }
     }
 }
@@ -143,8 +160,16 @@ pub(crate) struct LetDef {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct Literal {
+    pub slot: Slot,
+    pub value: String,
+    pub span: Range<usize>,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Out {
     pub name: String,
+    pub ty: Type,
     pub root: Id,
 }
 
@@ -161,12 +186,27 @@ pub struct Program {
     pub(crate) labels: Vec<String>,
     pub(crate) lets: Vec<LetDef>,
     pub(crate) outputs: Vec<Out>,
+    pub(crate) literals: Vec<Literal>,
 }
 
 impl Program {
     // The index of the named output, in the order the unit declared them.
     pub fn output(&self, name: &str) -> Option<usize> {
         self.outputs.iter().position(|o| o.name == name)
+    }
+
+    pub fn output_type(&self, output: usize) -> Type {
+        self.outputs[output].ty
+    }
+
+    // The string literals compared directly with `slot` (`==`, `!=`, `in [..]`), then the keys of
+    // tables indexed by it; table keys have no source and span 0..0.
+    pub fn literals_for(&self, slot: Slot) -> Vec<(String, Range<usize>)> {
+        self.literals
+            .iter()
+            .filter(|l| l.slot == slot)
+            .map(|l| (l.value.clone(), l.span.clone()))
+            .collect()
     }
 
     pub fn level(&self, output: usize) -> Level {

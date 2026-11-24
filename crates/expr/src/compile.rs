@@ -4,7 +4,7 @@ use std::mem;
 use crate::func::{Param, Registry};
 use crate::lex::is_ident;
 use crate::node::{
-    Arith, Bounds, Cmp, Const, Id, LetDef, Node, Op, Out, Path, Program, Set, Table, Ty,
+    Arith, Bounds, Cmp, Const, Id, LetDef, Literal, Node, Op, Out, Path, Program, Set, Table, Ty,
 };
 use crate::parse::{Ast, AstKind, BinOp, Span, UnOp, parse};
 use crate::{ExprError, Level, Schema, Type, Value};
@@ -36,7 +36,7 @@ impl From<Value<'_>> for Lit {
 pub struct Unit {
     tables: Vec<(String, Vec<(String, Lit)>)>,
     lets: Vec<(String, String)>,
-    outputs: Vec<(String, Type, String)>,
+    outputs: Vec<(String, Option<Type>, String)>,
 }
 
 impl Unit {
@@ -68,7 +68,13 @@ impl Unit {
         ty: Type,
         source: impl Into<String>,
     ) -> &mut Self {
-        self.outputs.push((name.into(), ty, source.into()));
+        self.outputs.push((name.into(), Some(ty), source.into()));
+        self
+    }
+
+    // An output whose type is inferred from its expression.
+    pub fn output_any(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
+        self.outputs.push((name.into(), None, source.into()));
         self
     }
 }
@@ -111,7 +117,7 @@ impl Program {
         for (name, ty, src) in &unit.outputs {
             c.item = format!("output {name}");
             let whole = 0..src.len();
-            if matches!(ty, Type::StrList | Type::StrMap) {
+            if matches!(ty, Some(Type::StrList | Type::StrMap)) {
                 return c.fail(&whole, "lists and maps cannot be output types");
             }
             if c.program.outputs.iter().any(|o| &o.name == name) {
@@ -119,9 +125,16 @@ impl Program {
             }
             let ast = c.parse(src)?;
             let root = c.lower(&ast)?;
-            let root = c.coerce(root, (*ty).into(), &ast.span, "this output")?;
+            let (root, ty) = match ty {
+                Some(ty) => (c.coerce(root, (*ty).into(), &ast.span, "this output")?, *ty),
+                None => match c.ty(root).output() {
+                    Some(ty) => (root, ty),
+                    None => return c.fail(&whole, "this output is only null, so it has no type"),
+                },
+            };
             c.program.outputs.push(Out {
                 name: name.clone(),
+                ty,
                 root,
             });
         }
@@ -369,6 +382,17 @@ impl<'u> Compiler<'u> {
             let k = self.lower(key)?;
             let k = self.coerce(k, Ty::Str, &key.span, "a table key")?;
             let ty = self.program.tables[t as usize].ty;
+            if let Op::Load(path) = self.program.nodes[k as usize].op {
+                for i in 0..self.program.tables[t as usize].keys.len() {
+                    let (o, l) = self.program.tables[t as usize].keys[i];
+                    let value = String::from_utf8_lossy(self.program.bytes(o, l)).into_owned();
+                    self.program.literals.push(Literal {
+                        slot: path.slot,
+                        value,
+                        span: 0..0,
+                    });
+                }
+            }
             return Ok(self.push(Op::Lookup(t, k), ty, self.lv(k)));
         }
         match self.lower_ref(base)? {
@@ -485,6 +509,17 @@ impl<'u> Compiler<'u> {
         })
     }
 
+    // Records `lit` when it is a string literal and `id` reads a schema slot directly.
+    fn note_literal(&mut self, id: Id, lit: &Ast) {
+        if let (Op::Load(path), AstKind::Str(s)) = (self.program.nodes[id as usize].op, &lit.kind) {
+            self.program.literals.push(Literal {
+                slot: path.slot,
+                value: String::from_utf8_lossy(s).into_owned(),
+                span: lit.span.clone(),
+            });
+        }
+    }
+
     fn binary(&mut self, op: BinOp, a: &Ast, b: &Ast, span: &Span) -> Result<Id, ExprError> {
         let sym = match op {
             BinOp::Add => "+",
@@ -549,7 +584,12 @@ impl<'u> Compiler<'u> {
                 if matches!(a.kind, AstKind::Null) || matches!(b.kind, AstKind::Null) {
                     return self.fail(span, "comparing with null always yields null; use has()");
                 }
-                let (a, b, ty) = self.unify(a, b, span, "the sides of a comparison")?;
+                let (ia, ib, ty) = self.unify(a, b, span, "the sides of a comparison")?;
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    self.note_literal(ia, b);
+                    self.note_literal(ib, a);
+                }
+                let (a, b) = (ia, ib);
                 let ordered = !matches!(op, BinOp::Eq | BinOp::Ne);
                 if ordered && ty == Ty::Bool {
                     return self.fail(span, format!("`{sym}` cannot order booleans"));
@@ -656,6 +696,9 @@ impl<'u> Compiler<'u> {
                 } else {
                     needle
                 };
+                for item in items {
+                    self.note_literal(needle, item);
+                }
                 let index = self.program.sets.len() as u32;
                 self.program.sets.push(set);
                 Ok(self.push(Op::InSet(needle, index), Ty::Bool, self.lv(needle)))
