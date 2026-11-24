@@ -91,10 +91,10 @@ impl UnitScratch {
     }
 
     // The attribute and sort columns of `feats`, each evaluated over its feature row.
-    pub(crate) fn fill(&mut self, rule: &Rule<'_>) {
+    pub(crate) fn fill(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
         let feats = &self.feats;
         self.cols
-            .fill(rule, &mut self.frame, feats.len(), false, |i| {
+            .fill(rule, &mut self.frame, counts, feats.len(), false, |i| {
                 let f = &feats[i];
                 let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
                 let row = StoreRow {
@@ -387,7 +387,7 @@ pub(crate) fn unit(
         return Unit::Empty;
     }
     s.clock.to(Phase::Attributes);
-    s.fill(rule);
+    s.fill(rule, counts);
     s.feature_ids(rule);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
@@ -447,6 +447,7 @@ fn scan_cell(
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
         if !shard.takes(run.class) {
+            counts[Counter::DropClassRuns] += 1;
             continue;
         }
         let rest = if at.single_copy {
@@ -622,7 +623,7 @@ fn local_feature(
     let (shard, probe) = (c.shard, &c.probe);
     let cell = &c.wc.view;
     let row = cell.pieces[g.start].feature;
-    let Some(prog) = rule.select(shard, row, &mut s.frame) else {
+    let Some(prog) = rule.select(shard, row, &mut s.frame, counts) else {
         return;
     };
     let found = Found {
@@ -1165,7 +1166,7 @@ fn general(
             counts[Counter::DroppedEmptyAfterClip] += 1;
             continue;
         }
-        let Some(prog) = rule.select(shard, row, &mut s.frame) else {
+        let Some(prog) = rule.select(shard, row, &mut s.frame, counts) else {
             continue;
         };
         let in_tile = |e: &Gathered| {

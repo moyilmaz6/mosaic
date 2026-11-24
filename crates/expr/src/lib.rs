@@ -16,7 +16,7 @@ use std::ops::Range;
 pub use compile::Unit;
 pub use eval::{Eval, Frame, Scratch};
 pub use func::{Function, Param, Registry, Signature};
-pub use node::{Expr, Program};
+pub use node::{Expr, LiteralSite, Program};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {

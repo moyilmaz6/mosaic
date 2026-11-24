@@ -250,6 +250,7 @@ fn scan_cell(
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
         if !shard.takes(run.class) {
+            counts[Counter::DropClassRuns] += 1;
             continue;
         }
         found.clear();
@@ -267,7 +268,7 @@ fn scan_cell(
             clock.to(Phase::Lines);
             for &k in &found {
                 let h = hit(k as usize);
-                let Some(prog) = rule.select(shard, h.row, frame) else {
+                let Some(prog) = rule.select(shard, h.row, frame, counts) else {
                     continue;
                 };
                 l.seq.clear();
@@ -298,7 +299,7 @@ fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, frame: &mut ExprFrame, counts
     for group in hits.chunk_by(same) {
         let h = group[0];
         let shard = &sc.rule.sources[sc.si].shards[usize::from(h.shard)];
-        let Some(prog) = sc.rule.select(shard, h.row, frame) else {
+        let Some(prog) = sc.rule.select(shard, h.row, frame, counts) else {
             continue;
         };
         if group
@@ -489,7 +490,7 @@ fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
     keys.dedup();
     counts[Counter::LineTuplesProjected] += keys.len() as u64;
     let keys = &*keys;
-    cols.fill(rule, frame, keys.len(), true, |i| {
+    cols.fill(rule, frame, counts, keys.len(), true, |i| {
         let k = keys[i];
         let (prog, src, shard) = ((k >> 96) as u32, (k >> 88) as u8, (k >> 72) as u16);
         let (stroke, tuple) = ((k >> 32) as u32, k as u32);

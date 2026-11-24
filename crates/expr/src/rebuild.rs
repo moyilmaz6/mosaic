@@ -39,6 +39,18 @@ impl Program {
             .collect()
     }
 
+    // The output as one expression.
+    pub fn output_expr(&self, output: usize) -> Expr {
+        let out = &self.outputs[output];
+        let mut b = Rebuild::new(self, None);
+        let root = b.node(out.root);
+        Expr(b.finish(vec![Out {
+            name: String::new(),
+            ty: out.ty,
+            root,
+        }]))
+    }
+
     fn split(&self, id: Id, out: &mut Vec<Id>) {
         match self.nodes[id as usize].op {
             Op::And(a, b) => {

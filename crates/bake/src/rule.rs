@@ -1,9 +1,10 @@
-use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
-use kiln_expr::{Eval, Frame, Level, Program, Value};
+use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
+use kiln_expr::{Eval, Frame, Level, Program};
 use kiln_mlt::OutType;
 use kiln_store::{Column, ShardView};
 
 use crate::row::{ROW_LEVEL, StoreRow};
+use kiln_profile::Check;
 
 // What a layer shows at every zoom.
 pub(crate) struct LayerOut {
@@ -138,7 +139,13 @@ pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
 impl Rule<'_> {
     // The row's class program when it passes the per-row gate; a per-range gate waits for the ranges.
     #[inline]
-    pub fn select(&self, shard: &ShardRule<'_>, row: u32, frame: &mut Frame) -> Option<u32> {
+    pub fn select(
+        &self,
+        shard: &ShardRule<'_>,
+        row: u32,
+        frame: &mut Frame,
+        counts: &mut Counts,
+    ) -> Option<u32> {
         let f = shard.view.feature(row);
         let p = shard.program(f.class)?;
         let cp = &self.programs[p as usize];
@@ -148,41 +155,30 @@ impl Rule<'_> {
                 row,
                 fact: f.fact,
             };
-            if !self.passes(cp, &mut cp.program.row(&r, frame)) {
+            if !self.passes(cp, &mut cp.program.row(&r, frame), counts) {
                 return None;
             }
         }
         Some(p)
     }
 
+    // A failing row is tallied as dropped by `where` or by a feature zoom.
     #[inline]
-    pub fn passes(&self, cp: &ClassProgram, e: &mut Eval<'_>) -> bool {
+    pub fn passes(&self, cp: &ClassProgram, e: &mut Eval<'_>, counts: &mut Counts) -> bool {
         let (o, g, z) = (&self.outputs, &cp.gate, self.zoom);
         let mut check = |on: bool, out: Option<usize>, c: Check| {
             !on || out.is_some_and(|i| c.pass(e.eval(i), z))
         };
-        check(g.filter, o.filter, Check::Filter)
-            && check(g.min_zoom, o.min_zoom, Check::MinZoom)
-            && check(g.max_zoom, o.max_zoom, Check::MaxZoom)
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Check {
-    Filter,
-    MinZoom,
-    MaxZoom,
-}
-
-impl Check {
-    // Only true passes `where`; a null feature zoom hides the row.
-    #[inline]
-    pub fn pass(self, v: Value<'_>, z: u8) -> bool {
-        let z = i64::from(z);
-        match self {
-            Check::Filter => v == Value::Bool(true),
-            Check::MinZoom => matches!(v, Value::Int(m) if m <= z),
-            Check::MaxZoom => matches!(v, Value::Int(m) if m >= z),
+        if !check(g.filter, o.filter, Check::Filter) {
+            counts[Counter::DropFilter] += 1;
+            return false;
         }
+        if !(check(g.min_zoom, o.min_zoom, Check::MinZoom)
+            && check(g.max_zoom, o.max_zoom, Check::MaxZoom))
+        {
+            counts[Counter::DropZoomGate] += 1;
+            return false;
+        }
+        true
     }
 }

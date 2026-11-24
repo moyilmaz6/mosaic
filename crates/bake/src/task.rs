@@ -22,6 +22,42 @@ pub(crate) struct TaskResult {
     pub sizes: Vec<SizeStats>,
     // Per layer.
     pub timed: Vec<Timed>,
+    pub drops: Vec<Drops>,
+}
+
+// What a layer's rules dropped, summed over units; read off the counters around each unit.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Drops {
+    pub class_runs: u64,
+    pub filter: u64,
+    pub feature_zoom: u64,
+    pub label_grid: u64,
+}
+
+impl Drops {
+    fn of(c: &Counts) -> Drops {
+        Drops {
+            class_runs: c[Counter::DropClassRuns],
+            filter: c[Counter::DropFilter],
+            feature_zoom: c[Counter::DropZoomGate],
+            label_grid: c[Counter::PointsDroppedGrid],
+        }
+    }
+
+    fn add_since(&mut self, then: Drops, c: &Counts) {
+        let now = Drops::of(c);
+        self.class_runs += now.class_runs - then.class_runs;
+        self.filter += now.filter - then.filter;
+        self.feature_zoom += now.feature_zoom - then.feature_zoom;
+        self.label_grid += now.label_grid - then.label_grid;
+    }
+
+    pub fn merge(&mut self, o: Drops) {
+        self.class_runs += o.class_runs;
+        self.filter += o.filter;
+        self.feature_zoom += o.feature_zoom;
+        self.label_grid += o.label_grid;
+    }
 }
 
 // Fixed-size summary of data unit sizes: count, total, max and a log2 histogram.
@@ -98,6 +134,7 @@ pub(crate) fn run_task(
         counts: Counts::default(),
         sizes: vec![SizeStats::default(); rules.layers.len()],
         timed: vec![Timed::default(); rules.layers.len()],
+        drops: vec![Drops::default(); rules.layers.len()],
     };
     res.counts[Counter::Tasks] = 1;
     res.counts[Counter::WindowShards] = window.shards;
@@ -181,9 +218,11 @@ impl Walk<'_, '_> {
                 GeomKind::Line => line::unit,
                 GeomKind::Polygon => unit,
             };
+            let then = Drops::of(c);
             s.clock.begin(timed);
             let done = unit(rule, layer, tile, self.window, s, c, &mut out.bytes);
             let ns = s.clock.end();
+            res.drops[usize::from(rule.layer)].add_since(then, c);
             if timed {
                 let t = &mut res.timed[usize::from(rule.layer)];
                 t.units += 1;

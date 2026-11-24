@@ -1,13 +1,15 @@
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
+use kiln_expr::{Registry, Type, Unit, Value};
 
-use crate::ProfileError;
 use crate::source::{LabelGrid, LayerSource, Scalar, Source, ZoomValue};
+use crate::{ProfileError, example, typed};
 
 const MAX_ZOOM: u8 = 30;
 
-// A checked profile: shapes valid and every expression parsed; names and types are bound per store.
+// A checked profile: shapes valid, every expression typed against the Overture schema of the
+// layer's datasets, every example passing; names and types are bound per store.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub name: String,
@@ -54,11 +56,38 @@ pub struct Sort {
     pub descending: bool,
 }
 
+impl Layer {
+    // The zoom-only numbers, in the order of `knobs`.
+    pub const KNOBS: [&'static str; 5] = [
+        "buffer_px",
+        "tolerance_px",
+        "min_size_px",
+        "label_grid.size_px",
+        "label_grid.limit",
+    ];
+
+    pub fn knobs(&self) -> [Option<&ZoomValue>; 5] {
+        let grid = self.label_grid.as_ref();
+        [
+            self.buffer_px.as_ref(),
+            Some(&self.tolerance_px),
+            Some(&self.min_size_px),
+            grid.map(|g| &g.size_px),
+            grid.map(|g| &g.limit),
+        ]
+    }
+}
+
 impl Profile {
     pub const DEFAULT_TOML: &'static str = include_str!("../defaults/profile.toml");
 
     // The file at `path` replaces the embedded default as a whole.
     pub fn load(path: Option<&Path>) -> Result<Profile, ProfileError> {
+        Self::load_with(path, &Registry::builtin())
+    }
+
+    // As `load`, with `registry` for the functions the expressions may call.
+    pub fn load_with(path: Option<&Path>, registry: &Registry) -> Result<Profile, ProfileError> {
         let (origin, text) = match path {
             None => (
                 "<embedded default>".to_owned(),
@@ -75,22 +104,45 @@ impl Profile {
             origin: origin.clone(),
             source,
         })?;
-        Profile::compile(source, &origin)
+        Profile::compile_with(source, &origin, registry)
     }
 
     // `origin` names the source in errors: a path, or how the source was built.
     pub fn compile(source: Source, origin: &str) -> Result<Profile, ProfileError> {
+        Self::compile_with(source, origin, &Registry::builtin())
+    }
+
+    pub fn compile_with(
+        source: Source,
+        origin: &str,
+        registry: &Registry,
+    ) -> Result<Profile, ProfileError> {
         let invalid = |message: String| ProfileError::Invalid {
             origin: origin.to_owned(),
             message,
         };
         zoom("max_zoom", source.max_zoom).map_err(invalid)?;
+        let tables: Vec<Table> = source
+            .tables
+            .into_iter()
+            .map(|(name, entries)| Table {
+                name,
+                entries: entries.into_iter().collect(),
+            })
+            .collect();
         let layers = source
             .layers
             .into_iter()
             .map(|l| {
                 let name = l.name.clone();
-                layer(l).map_err(|e| invalid(format!("layer {name:?}: {e}")))
+                let examples = l.examples.clone();
+                layer(l)
+                    .and_then(|layer| {
+                        let compiled = typed::compile(&tables, &layer, registry)?;
+                        example::check(&layer, &compiled, &examples)?;
+                        Ok(layer)
+                    })
+                    .map_err(|e| invalid(format!("layer {name:?}: {e}")))
             })
             .collect::<Result<_, _>>()?;
         Ok(Profile {
@@ -99,16 +151,74 @@ impl Profile {
             extent: source.extent,
             max_zoom: source.max_zoom,
             metadata: source.metadata,
-            tables: source
-                .tables
-                .into_iter()
-                .map(|(name, entries)| Table {
-                    name,
-                    entries: entries.into_iter().collect(),
-                })
-                .collect(),
+            tables,
             layers,
         })
+    }
+
+    // The layer's expressions as one unit: `where`, the feature zooms, the attributes, then the
+    // sort key, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`,
+    // `attributes.<name>` and `sort`.
+    pub fn unit(&self, layer: &Layer) -> Unit {
+        layer_unit(&self.tables, layer)
+    }
+
+    // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
+    pub fn zoom_unit(&self, layer: &Layer) -> Unit {
+        zoom_unit(&self.tables, layer)
+    }
+}
+
+pub(crate) fn layer_unit(tables: &[Table], layer: &Layer) -> Unit {
+    let mut unit = Unit::new();
+    add_tables(&mut unit, tables);
+    for (name, source) in &layer.lets {
+        unit.define(name, source);
+    }
+    let gates = [
+        ("where", Type::Bool, &layer.filter),
+        ("feature_min_zoom", Type::Int, &layer.feature_min_zoom),
+        ("feature_max_zoom", Type::Int, &layer.feature_max_zoom),
+    ];
+    for (name, ty, source) in gates {
+        if let Some(source) = source {
+            unit.output(name, ty, source);
+        }
+    }
+    for (name, source) in &layer.attributes {
+        unit.output_any(format!("attributes.{name}"), source);
+    }
+    if let Some(sort) = &layer.sort {
+        unit.output_any("sort", &sort.expr);
+    }
+    unit
+}
+
+pub(crate) fn zoom_unit(tables: &[Table], layer: &Layer) -> Unit {
+    let mut unit = Unit::new();
+    add_tables(&mut unit, tables);
+    for (key, value) in Layer::KNOBS.into_iter().zip(layer.knobs()) {
+        if let Some(ZoomValue::Expr(source)) = value {
+            unit.output(key, Type::Float, source);
+        }
+    }
+    unit
+}
+
+fn add_tables(unit: &mut Unit, tables: &[Table]) {
+    for t in tables {
+        unit.table(
+            &t.name,
+            t.entries.iter().map(|(k, v)| {
+                let v = match v {
+                    Scalar::Bool(b) => Value::Bool(*b),
+                    Scalar::Int(i) => Value::Int(*i),
+                    Scalar::Float(x) => Value::Float(*x),
+                    Scalar::Str(s) => Value::Str(s.as_bytes()),
+                };
+                (k.as_str(), v)
+            }),
+        );
     }
 }
 
@@ -119,17 +229,7 @@ fn zoom(key: &str, z: u8) -> Result<(), String> {
     Ok(())
 }
 
-fn syntax(key: &str, source: &str) -> Result<(), String> {
-    kiln_expr::check_syntax(source).map_err(|e| format!("{key}: {e}"))
-}
-
-fn zoom_value(key: &str, value: &ZoomValue) -> Result<(), String> {
-    match value {
-        ZoomValue::Number(_) => Ok(()),
-        ZoomValue::Expr(source) => syntax(key, source),
-    }
-}
-
+// The shape checks of one layer; expressions are checked by `typed::compile`.
 fn layer(l: LayerSource) -> Result<Layer, String> {
     zoom("min_zoom", l.min_zoom)?;
     zoom("max_zoom", l.max_zoom)?;
@@ -155,18 +255,16 @@ fn layer(l: LayerSource) -> Result<Layer, String> {
     if l.label_grid.is_some() && kind != GeomKind::Point {
         return Err("label_grid is only for point layers".to_owned());
     }
-    if l.buffer_px.is_none() && kind != GeomKind::Point {
-        return Err("buffer_px is required in line and polygon layers".to_owned());
-    }
-    let exprs = [
-        ("where", &l.filter),
-        ("feature_min_zoom", &l.feature_min_zoom),
-        ("feature_max_zoom", &l.feature_max_zoom),
-    ];
-    for (key, source) in exprs {
-        if let Some(source) = source {
-            syntax(key, source)?;
+    match (&l.buffer_px, kind) {
+        (None, GeomKind::Line | GeomKind::Polygon) => {
+            return Err("buffer_px is required in line and polygon layers".to_owned());
         }
+        (Some(_), GeomKind::Point) => {
+            return Err(
+                "buffer_px is not allowed in a point layer: points take no buffer".to_owned(),
+            );
+        }
+        _ => {}
     }
     let sort = l.sort.map(|s| match s.trim_start().strip_prefix('-') {
         Some(rest) => Sort {
@@ -178,24 +276,6 @@ fn layer(l: LayerSource) -> Result<Layer, String> {
             descending: false,
         },
     });
-    if let Some(s) = &sort {
-        syntax("sort", &s.expr)?;
-    }
-    if let Some(b) = &l.buffer_px {
-        zoom_value("buffer_px", b)?;
-    }
-    zoom_value("tolerance_px", &l.tolerance_px)?;
-    zoom_value("min_size_px", &l.min_size_px)?;
-    if let Some(g) = &l.label_grid {
-        zoom_value("label_grid.size_px", &g.size_px)?;
-        zoom_value("label_grid.limit", &g.limit)?;
-    }
-    for (name, source) in &l.lets {
-        syntax(&format!("let.{name}"), source)?;
-    }
-    for (name, source) in &l.attributes {
-        syntax(&format!("attributes.{name}"), source)?;
-    }
     Ok(Layer {
         name: l.name,
         from: l.from,

@@ -2,6 +2,7 @@ mod attrs;
 mod bind;
 mod chain;
 mod clock;
+mod explain;
 mod line;
 mod order;
 mod plan;
@@ -16,7 +17,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
-use kiln_core::report::{LayerReport, PhaseReport, Run, ZoomReport};
+use kiln_core::report::{DropReport, LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{Bbox, Budget, Counter, Counts, Resources, ZoomRange, project};
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError, VectorLayer};
@@ -27,7 +28,7 @@ pub use bind::{BindError, BoundProfile, bind};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, zoom_range};
-use crate::task::{SizeStats, run_task};
+use crate::task::{Drops, SizeStats, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,11 +96,15 @@ pub fn bake(
     let mut zoom_counts: BTreeMap<u8, Counts> = BTreeMap::new();
     let mut timed: BTreeMap<(u8, u16), Timed> = BTreeMap::new();
     let mut sizes: BTreeMap<(u16, u8), SizeStats> = BTreeMap::new();
+    let mut drops = vec![Drops::default(); rules.layers.len()];
     for r in results {
         counts += &r.counts;
         *zoom_counts.entry(r.zoom).or_default() += &r.counts;
         for (layer, t) in (0u16..).zip(&r.timed).filter(|(_, t)| t.units > 0) {
             *timed.entry((r.zoom, layer)).or_default() += t;
+        }
+        for (total, d) in drops.iter_mut().zip(&r.drops) {
+            total.merge(*d);
         }
         for (layer, stats) in (0u16..).zip(&r.sizes).filter(|(_, s)| s.units > 0) {
             sizes.entry((layer, r.zoom)).or_default().merge(stats);
@@ -107,6 +112,7 @@ pub fn bake(
     }
     run.add_counts(&counts);
     run.add_layers(layer_reports(&rules, sizes));
+    run.add_drops(drop_reports(&rules, &drops));
     run.add_zooms(zoom_reports(&zoom_counts));
     run.add_phases(phase_reports(&rules, &timed));
     run.add_note(format!(
@@ -268,6 +274,21 @@ fn layer_reports(
             bytes_total: s.total,
             bytes_max: s.max,
             bytes_p99: s.p99(),
+        })
+        .collect()
+}
+
+fn drop_reports(rules: &BoundProfile<'_>, drops: &[Drops]) -> Vec<DropReport> {
+    rules
+        .layers
+        .iter()
+        .zip(drops)
+        .map(|(l, d)| DropReport {
+            layer: l.name.clone(),
+            class_runs: d.class_runs,
+            filter: d.filter,
+            feature_zoom: d.feature_zoom,
+            label_grid: d.label_grid,
         })
         .collect()
 }

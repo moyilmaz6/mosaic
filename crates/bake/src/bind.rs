@@ -1,16 +1,17 @@
 use std::collections::BTreeMap;
 
 use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
-use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Unit, Value};
+use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
 use kiln_mlt::OutType;
-use kiln_profile::{Layer, Profile, Scalar, ZoomValue};
+use kiln_profile::{Check, Layer, Profile, ZoomSchema, ZoomValue};
 use kiln_settings::Limits;
 use kiln_store::{Column, DatasetManifest, DatasetView, Store};
 
-use crate::row::{CLASS_LEVEL, KnownRow, LayerSchema, ROW_LEVEL, ZoomSchema, expr_type};
+use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
+use crate::row::{CLASS_LEVEL, KnownRow, LayerSchema, ROW_LEVEL, expr_type};
 use crate::rule::{
-    Check, ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, SortKey,
-    Source, margin,
+    ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, SortKey, Source,
+    margin,
 };
 
 // A profile bound to one store: names resolved, class codes mapped, programs specialized per zoom.
@@ -18,6 +19,8 @@ pub struct BoundProfile<'s> {
     pub(crate) layers: Vec<LayerOut>,
     // zooms[z]: the rules of zoom z in layer order.
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
+    // Per layer, what `explain` prints.
+    pub(crate) notes: Vec<LayerNote>,
 }
 
 impl<'s> BoundProfile<'s> {
@@ -51,6 +54,7 @@ pub fn bind<'s>(
     let limits = &store.manifest().limits;
     let mut layers = Vec::with_capacity(profile.layers.len());
     let mut zooms: Vec<Vec<Rule<'s>>> = Vec::new();
+    let mut notes = Vec::with_capacity(profile.layers.len());
     let mut frame = Frame::new();
     for (index, layer) in profile.layers.iter().enumerate() {
         let shape = Shape::new(profile, layer, index, store, registry)?;
@@ -62,14 +66,30 @@ pub fn bind<'s>(
                 format!("the layer shows up to zoom {top}"),
             ));
         }
-        for z in layer.min_zoom..=top {
-            if let Some(rule) = shape.rule(z, &mut frame)? {
-                if zooms.len() <= usize::from(z) {
-                    zooms.resize_with(usize::from(z) + 1, Vec::new);
+        let mut zoom_notes = Vec::new();
+        if let Some(b) = &shape.bound {
+            for z in layer.min_zoom..=top {
+                let (rule, note) = shape.rule(b, z, &mut frame)?;
+                zoom_notes.push(note);
+                if let Some(rule) = rule {
+                    if zooms.len() <= usize::from(z) {
+                        zooms.resize_with(usize::from(z) + 1, Vec::new);
+                    }
+                    zooms[usize::from(z)].push(rule);
                 }
-                zooms[usize::from(z)].push(rule);
             }
         }
+        notes.push(LayerNote {
+            kind: layer.kind,
+            datasets: layer
+                .from
+                .iter()
+                .map(|&d| (d, shape.datasets.iter().any(|(id, _)| *id == d)))
+                .collect(),
+            min_zoom: layer.min_zoom,
+            zooms: zoom_notes,
+            columns: shape.columns,
+        });
         layers.push(LayerOut {
             name: layer.name.clone(),
             min_zoom: layer.min_zoom,
@@ -77,7 +97,11 @@ pub fn bind<'s>(
             fields: shape.fields,
         });
     }
-    Ok(BoundProfile { layers, zooms })
+    Ok(BoundProfile {
+        layers,
+        zooms,
+        notes,
+    })
 }
 
 // The zoom-independent part of a layer's rules, checked against the store.
@@ -89,6 +113,7 @@ struct Shape<'a, 's> {
     // The layer's datasets present in the store, in DatasetId order.
     datasets: Vec<(DatasetId, DatasetView<'s>)>,
     fields: Vec<(String, OutType)>,
+    columns: Vec<ColumnNote>,
     knobs: Knobs,
     // None when the store holds none of the layer's datasets.
     bound: Option<Bound>,
@@ -128,6 +153,7 @@ impl<'a, 's> Shape<'a, 's> {
             index: index as u16,
             limits: &store.manifest().limits,
             fields: Vec::new(),
+            columns: Vec::new(),
             knobs: Knobs::compile(profile, layer, registry).map_err(expr)?,
             bound: None,
             datasets,
@@ -158,6 +184,19 @@ impl<'a, 's> Shape<'a, 's> {
             .zip(&outputs.columns)
             .map(|((name, _), &(_, ty))| (name.clone(), ty))
             .collect();
+        shape.columns = layer
+            .attributes
+            .iter()
+            .map(|(name, _)| (name.as_str(), false))
+            .chain(layer.sort.iter().map(|_| ("sort", true)))
+            .zip(&outputs.columns)
+            .map(|((name, sort), &(i, _))| ColumnNote {
+                name: name.to_owned(),
+                ty: program.output_type(i),
+                level: program.level(i),
+                sort,
+            })
+            .collect();
         shape.bound = Some(Bound {
             program,
             outputs,
@@ -187,13 +226,15 @@ impl<'a, 's> Shape<'a, 's> {
     fn knob(&self, k: usize, z: u8, frame: &mut Frame) -> Result<f64, BindError> {
         self.knobs
             .at(k, z, frame)
-            .ok_or_else(|| self.profile_err(format!("{} is null at zoom {z}", KNOBS[k])))
+            .ok_or_else(|| self.profile_err(format!("{} is null at zoom {z}", Layer::KNOBS[k])))
     }
 
-    fn rule(&self, z: u8, frame: &mut Frame) -> Result<Option<Rule<'s>>, BindError> {
-        let Some(b) = &self.bound else {
-            return Ok(None);
-        };
+    fn rule(
+        &self,
+        b: &Bound,
+        z: u8,
+        frame: &mut Frame,
+    ) -> Result<(Option<Rule<'s>>, ZoomNote), BindError> {
         let (layer, limits) = (self.layer, self.limits);
         let point = layer.kind == GeomKind::Point;
         let tolerance = self.knob(TOLERANCE, z, frame)?;
@@ -226,19 +267,18 @@ impl<'a, 's> Shape<'a, 's> {
         if let Some((k, v, cap)) = caps.into_iter().find(|&(_, v, cap)| v > cap) {
             return Err(self.profile_err(format!(
                 "{} = {v} at zoom {z} must be at most {cap}",
-                KNOBS[k]
+                Layer::KNOBS[k]
             )));
         }
-        let grid = match (
-            self.knobs.at(GRID_SIZE, z, frame),
-            self.knobs.at(GRID_LIMIT, z, frame),
-        ) {
-            (Some(size), Some(limit)) => Some(
-                label_cells(size, limit)
-                    .map_err(|m| self.profile_err(format!("{m} at zoom {z}")))?,
-            ),
-            _ => None,
-        };
+        let grid_values = self
+            .knobs
+            .at(GRID_SIZE, z, frame)
+            .zip(self.knobs.at(GRID_LIMIT, z, frame));
+        let grid = grid_values
+            .map(|(size, limit)| {
+                label_cells(size, limit).map_err(|m| self.profile_err(format!("{m} at zoom {z}")))
+            })
+            .transpose()?;
 
         let at_zoom = b.program.specialize(
             &KnownRow {
@@ -247,14 +287,14 @@ impl<'a, 's> Shape<'a, 's> {
             },
             Level(0),
         );
-        let hoisted: Vec<Expr> = b.outputs.filter.map_or_else(Vec::new, |w| {
-            at_zoom
-                .conjuncts(w)
-                .into_iter()
-                .filter(|(level, _)| *level <= CLASS_LEVEL)
-                .map(|(_, e)| e)
-                .collect()
-        });
+        let (hoisted, residual): (Vec<_>, Vec<_>) = b
+            .outputs
+            .filter
+            .map_or_else(Vec::new, |w| at_zoom.conjuncts(w))
+            .into_iter()
+            .partition(|(level, _)| *level <= CLASS_LEVEL);
+        let hoisted: Vec<Expr> = hoisted.into_iter().map(|(_, e)| e).collect();
+        let residual: Vec<Expr> = residual.into_iter().map(|(_, e)| e).collect();
         let mut programs = Vec::new();
         let mut by_key: BTreeMap<[Option<&'s [u8]>; 2], u32> = BTreeMap::new();
         let mut sources = Vec::new();
@@ -306,8 +346,19 @@ impl<'a, 's> Shape<'a, 's> {
                 sources.push(Source { ds: *ds, shards });
             }
         }
+        let note = ZoomNote::new(&ZoomParts {
+            tolerance,
+            min_size,
+            buffer: (!point).then_some(buffer_px),
+            grid: grid_values,
+            classes: &by_key,
+            at_zoom: &at_zoom,
+            outputs: &b.outputs,
+            residual: &residual,
+            descending: self.layer.sort.as_ref().is_some_and(|s| s.descending),
+        });
         if sources.is_empty() {
-            return Ok(None);
+            return Ok((None, note));
         }
 
         let vertex_t = KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px);
@@ -325,7 +376,7 @@ impl<'a, 's> Shape<'a, 's> {
                 margin(limits.finest_tolerance_px, vertex_t),
             )
         };
-        Ok(Some(Rule {
+        let rule = Rule {
             layer: self.index,
             zoom: z,
             kind: layer.kind,
@@ -342,7 +393,8 @@ impl<'a, 's> Shape<'a, 's> {
             sort: b.sort,
             stroke_rows: b.stroke_rows,
             grid,
-        }))
+        };
+        Ok((Some(rule), note))
     }
 }
 
@@ -416,23 +468,6 @@ fn shared_paths(datasets: &[(DatasetId, DatasetView<'_>)]) -> Vec<(String, Type)
         .collect()
 }
 
-fn tables(unit: &mut Unit, profile: &Profile) {
-    for t in &profile.tables {
-        unit.table(
-            &t.name,
-            t.entries.iter().map(|(k, v)| {
-                let v = match v {
-                    Scalar::Bool(b) => Value::Bool(*b),
-                    Scalar::Int(i) => Value::Int(*i),
-                    Scalar::Float(x) => Value::Float(*x),
-                    Scalar::Str(s) => Value::Str(s.as_bytes()),
-                };
-                (k.as_str(), v)
-            }),
-        );
-    }
-}
-
 fn out_type(ty: Type) -> OutType {
     match ty {
         Type::Bool => OutType::Bool,
@@ -449,85 +484,30 @@ fn compile(
     schema: &dyn Schema,
     registry: &Registry,
 ) -> Result<(Program, Outputs, Option<SortKey>), ExprError> {
-    let mut base = Unit::new();
-    tables(&mut base, profile);
-    for (name, source) in &layer.lets {
-        base.define(name, source);
-    }
-    let mut unit = base.clone();
-    let mut count = 0;
-    let mut add = |unit: &mut Unit, name: &str, ty: Type, source: &str| {
-        unit.output(name, ty, source);
-        count += 1;
-        count - 1
+    let program = Program::compile(&profile.unit(layer), schema, registry)?;
+    let typed = |name: &str| {
+        let i = program.output(name).expect("the layer's unit declares it");
+        (i, out_type(program.output_type(i)))
     };
-    let mut outputs = Outputs {
-        filter: None,
-        min_zoom: None,
-        max_zoom: None,
-        columns: Vec::with_capacity(layer.attributes.len() + 1),
-        attrs: layer.attributes.len(),
-    };
-    let gates = [
-        (&mut outputs.filter, "where", &layer.filter, Type::Bool),
-        (
-            &mut outputs.min_zoom,
-            "feature_min_zoom",
-            &layer.feature_min_zoom,
-            Type::Int,
-        ),
-        (
-            &mut outputs.max_zoom,
-            "feature_max_zoom",
-            &layer.feature_max_zoom,
-            Type::Int,
-        ),
-    ];
-    for (slot, name, source, ty) in gates {
-        *slot = source.as_deref().map(|s| add(&mut unit, name, ty, s));
-    }
-    let typed = layer
+    let mut columns: Vec<_> = layer
         .attributes
         .iter()
-        .map(|(name, source)| (format!("attributes.{name}"), source.as_str()))
-        .chain(
-            layer
-                .sort
-                .iter()
-                .map(|s| ("sort".to_owned(), s.expr.as_str())),
-        );
-    for (name, source) in typed {
-        let ty = infer(&base, &name, source, schema, registry)?;
-        outputs
-            .columns
-            .push((add(&mut unit, &name, ty, source), out_type(ty)));
-    }
+        .map(|(name, _)| typed(&format!("attributes.{name}")))
+        .collect();
+    let attrs = columns.len();
+    columns.extend(layer.sort.iter().map(|_| typed("sort")));
     let sort = layer.sort.as_ref().map(|s| SortKey {
-        ty: outputs.columns[outputs.attrs].1,
+        ty: columns[attrs].1,
         descending: s.descending,
     });
-    Ok((Program::compile(&unit, schema, registry)?, outputs, sort))
-}
-
-// The first of str, int, float and bool the expression compiles to.
-fn infer(
-    base: &Unit,
-    name: &str,
-    source: &str,
-    schema: &dyn Schema,
-    registry: &Registry,
-) -> Result<Type, ExprError> {
-    let attempt = |ty: Type| {
-        let mut unit = base.clone();
-        unit.output(name, ty, source);
-        Program::compile(&unit, schema, registry).map(|_| ty)
+    let outputs = Outputs {
+        filter: program.output("where"),
+        min_zoom: program.output("feature_min_zoom"),
+        max_zoom: program.output("feature_max_zoom"),
+        columns,
+        attrs,
     };
-    attempt(Type::Str).or_else(|e| {
-        [Type::Int, Type::Float, Type::Bool]
-            .into_iter()
-            .find_map(|ty| attempt(ty).ok())
-            .ok_or(e)
-    })
+    Ok((program, outputs, sort))
 }
 
 const BUFFER: usize = 0;
@@ -535,13 +515,6 @@ const TOLERANCE: usize = 1;
 const MIN_SIZE: usize = 2;
 const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
-const KNOBS: [&str; 5] = [
-    "buffer_px",
-    "tolerance_px",
-    "min_size_px",
-    "label_grid.size_px",
-    "label_grid.limit",
-];
 
 // A layer's zoom-only numbers: constants, or outputs of one program over `zoom` and the tables.
 struct Knobs {
@@ -557,32 +530,15 @@ enum Knob {
 
 impl Knobs {
     fn compile(profile: &Profile, layer: &Layer, registry: &Registry) -> Result<Knobs, ExprError> {
-        let grid = layer.label_grid.as_ref();
-        let given = [
-            layer.buffer_px.as_ref(),
-            Some(&layer.tolerance_px),
-            Some(&layer.min_size_px),
-            grid.map(|g| &g.size_px),
-            grid.map(|g| &g.limit),
-        ];
-        let mut unit = Unit::new();
-        tables(&mut unit, profile);
-        let mut outputs = 0;
+        let program = Program::compile(&profile.zoom_unit(layer), &ZoomSchema, registry)?;
         let mut values = [None; 5];
-        for ((value, key), slot) in given.into_iter().zip(KNOBS).zip(&mut values) {
+        for ((value, key), slot) in layer.knobs().into_iter().zip(Layer::KNOBS).zip(&mut values) {
             *slot = value.map(|v| match v {
                 ZoomValue::Number(x) => Knob::Const(*x),
-                ZoomValue::Expr(source) => {
-                    unit.output(key, Type::Float, source);
-                    outputs += 1;
-                    Knob::Output(outputs - 1)
-                }
+                ZoomValue::Expr(_) => Knob::Output(program.output(key).expect("declared")),
             });
         }
-        Ok(Knobs {
-            program: Program::compile(&unit, &ZoomSchema, registry)?,
-            values,
-        })
+        Ok(Knobs { program, values })
     }
 
     fn at(&self, k: usize, z: u8, frame: &mut Frame) -> Option<f64> {

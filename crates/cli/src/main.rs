@@ -10,6 +10,7 @@ use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Source};
 use kiln_profile::Profile;
 use kiln_settings::{IngestSettings, Job};
+use kiln_store::Store;
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
 
@@ -28,6 +29,11 @@ struct Cli {
 enum Command {
     /// Run a job file: ingest the source into the store when it has [ingest], then bake the store into an archive
     Run {
+        /// The job TOML
+        job: PathBuf,
+    },
+    /// Print what a job's profile does to its store: per layer and zoom, the classes kept, the residual expressions and the output columns
+    Explain {
         /// The job TOML
         job: PathBuf,
     },
@@ -61,6 +67,7 @@ struct CutArgs {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Run { job } => run(&job),
+        Command::Explain { job } => explain(&job),
         Command::Cut(_) => anyhow::bail!("kiln cut is not built yet on the new store"),
         Command::Release {
             command: ReleaseCommand::Latest,
@@ -72,9 +79,21 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+fn explain(path: &Path) -> anyhow::Result<()> {
+    let job = Job::load(path)?;
+    let registry = Registry::builtin();
+    let profile = Profile::load_with(job.bake.profile.as_deref(), &registry)?;
+    let store =
+        Store::open(&job.store).with_context(|| format!("opening {}", job.store.display()))?;
+    let bound = kiln_bake::bind(&profile, &store, &registry)?;
+    print!("{}", bound.explain());
+    Ok(())
+}
+
 fn run(path: &Path) -> anyhow::Result<()> {
     let job = Job::load(path)?;
-    let profile = Profile::load(job.bake.profile.as_deref())?;
+    let registry = Registry::builtin();
+    let profile = Profile::load_with(job.bake.profile.as_deref(), &registry)?;
     threads(&job.resources)?;
     if let Some(ingest) = &job.ingest {
         let source = if ingest.is_latest() {
@@ -112,7 +131,6 @@ fn run(path: &Path) -> anyhow::Result<()> {
         bbox: job.bake.bbox,
         resources: job.resources,
     };
-    let registry = Registry::builtin();
     with_report(&bake.out, |run| {
         Ok(kiln_bake::bake(&bake, &profile, &registry, run)?)
     })

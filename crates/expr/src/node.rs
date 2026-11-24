@@ -162,7 +162,18 @@ pub(crate) struct LetDef {
 #[derive(Clone, Debug)]
 pub(crate) struct Literal {
     pub slot: Slot,
+    pub item: String,
     pub value: String,
+    pub span: Range<usize>,
+}
+
+// A string literal compared with a schema slot, and where it was written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiteralSite {
+    // The unit item holding it, as in `ExprError::item`.
+    pub item: String,
+    pub value: String,
+    // Byte span in the item's source; 0..0 for a table key.
     pub span: Range<usize>,
 }
 
@@ -201,11 +212,15 @@ impl Program {
 
     // The string literals compared directly with `slot` (`==`, `!=`, `in [..]`), then the keys of
     // tables indexed by it; table keys have no source and span 0..0.
-    pub fn literals_for(&self, slot: Slot) -> Vec<(String, Range<usize>)> {
+    pub fn literals_for(&self, slot: Slot) -> Vec<LiteralSite> {
         self.literals
             .iter()
             .filter(|l| l.slot == slot)
-            .map(|l| (l.value.clone(), l.span.clone()))
+            .map(|l| LiteralSite {
+                item: l.item.clone(),
+                value: l.value.clone(),
+                span: l.span.clone(),
+            })
             .collect()
     }
 

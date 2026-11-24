@@ -1,6 +1,6 @@
 # Kiln default profile (embedded default).
 # Every number marked `# ph` is a placeholder, to be set from measurement and by eye.
-# Tolerances and sizes must stay at or above the store limits; classes at or above earliest_zoom.
+# Tolerances and sizes must stay at or above the store limits.
 
 name = "Kiln default"
 attribution = "© Overture Maps Foundation"
@@ -166,6 +166,11 @@ feature_ids = true
   height = "height"
   min_height = "min_height"
 
+  [[layer.example]]
+  zoom = 14
+  feature = { height = 12.5 }
+  expect = { class = "building", height = 12.5 }
+
 [[layer]]
 name = "roads"
 from = "segment.line"
@@ -182,6 +187,11 @@ sort = "road_order[class]"
   class = "road_class[class]"
   name = "zoom >= 12 ? squash_spaces(names.primary) : null"   # ph
   structure = "zoom < 12 ? null : ('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"   # ph
+
+  [[layer.example]]
+  zoom = 15
+  feature = { subtype = "road", class = "footway" }
+  drop = true
 
 [[layer]]
 name = "transit"
@@ -269,6 +279,11 @@ label_grid = { size_px = 64, limit = 4 }   # ph
   [layer.attributes]
   class = "civic_kind[class]"
   name = "name"
+
+  [[layer.example]]
+  zoom = 13
+  feature = { class = "hospital", names = { primary = "Hôpital   Foch" } }
+  expect = { class = "civic", name = "Hôpital Foch" }
 
 [[layer]]
 name = "transit_stations"

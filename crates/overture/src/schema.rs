@@ -55,8 +55,9 @@ impl Schema for LogicalSchema {
             _ => {
                 let i = self.spec.columns.iter().position(|c| c.path == name)?;
                 let column = &self.spec.columns[i];
-                let level = match (self.kind, column.per_range) {
-                    (GeomKind::Line, true) => RANGE_LEVEL,
+                // A line's columns are all range tuple fields: a stroke keeps only dataset and class.
+                let level = match self.kind {
+                    GeomKind::Line => RANGE_LEVEL,
                     _ => ROW_LEVEL,
                 };
                 Some((Slot(COLUMNS + i as u32), column.ty, level))

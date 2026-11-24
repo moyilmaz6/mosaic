@@ -1,10 +1,18 @@
+mod builder;
+mod example;
+mod gate;
 mod profile;
 mod source;
+mod typed;
+mod zoom;
 
 use std::path::PathBuf;
 
+pub use builder::Builder;
+pub use gate::Check;
 pub use profile::{Layer, Profile, Sort, Table};
-pub use source::{LabelGrid, LayerSource, Scalar, Source, ZoomValue};
+pub use source::{ExampleSource, LabelGrid, LayerSource, Scalar, Source, ZoomValue};
+pub use zoom::ZoomSchema;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {

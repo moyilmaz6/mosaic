@@ -19,6 +19,7 @@ struct State {
     counters: BTreeMap<String, u64>,
     disk: BTreeMap<String, u64>,
     layers: Vec<LayerReport>,
+    drops: Vec<DropReport>,
     zooms: Vec<ZoomReport>,
     phases: Vec<PhaseReport>,
     datasets: Vec<DatasetReport>,
@@ -39,6 +40,7 @@ impl Run {
             counters: BTreeMap::new(),
             disk: BTreeMap::new(),
             layers: Vec::new(),
+            drops: Vec::new(),
             zooms: Vec::new(),
             phases: Vec::new(),
             datasets: Vec::new(),
@@ -89,6 +91,10 @@ impl Run {
         lock(&self.state).layers.extend(layers);
     }
 
+    pub fn add_drops(&self, drops: Vec<DropReport>) {
+        lock(&self.state).drops.extend(drops);
+    }
+
     pub fn add_zooms(&self, zooms: Vec<ZoomReport>) {
         lock(&self.state).zooms.extend(zooms);
     }
@@ -111,6 +117,7 @@ impl Run {
             counters: state.counters.clone(),
             disk: state.disk.clone(),
             layers: state.layers.clone(),
+            drops: state.drops.clone(),
             zooms: state.zooms.clone(),
             phases: state.phases.clone(),
             datasets: state.datasets.clone(),
@@ -165,6 +172,8 @@ pub struct RunReport {
     pub counters: BTreeMap<String, u64>,
     pub disk: BTreeMap<String, u64>,
     pub layers: Vec<LayerReport>,
+    #[serde(default)]
+    pub drops: Vec<DropReport>,
     #[serde(default)]
     pub zooms: Vec<ZoomReport>,
     #[serde(default)]
@@ -246,4 +255,15 @@ pub struct LayerReport {
     pub bytes_total: u64,
     pub bytes_max: u64,
     pub bytes_p99: u64,
+}
+
+// Bake only: per layer, summed over zooms and units, the candidates each profile stage dropped:
+// class runs skipped whole, rows failing `where`, rows failing a feature zoom, points over the label grid.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropReport {
+    pub layer: String,
+    pub class_runs: u64,
+    pub filter: u64,
+    pub feature_zoom: u64,
+    pub label_grid: u64,
 }

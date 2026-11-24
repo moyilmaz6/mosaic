@@ -436,6 +436,11 @@ feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
   class = "'building'"
   height = "height"
 
+  [[layer.example]]
+  zoom = 15
+  feature = { area_m2 = 1.5 }
+  drop = true
+
 [[layer]]
 name = "roads"
 from = "segment.line"
@@ -452,6 +457,11 @@ feature_min_zoom = "road_min_zoom[class]"
   name = "zoom >= 14 ? squash_spaces(names.primary) : null"
   structure = "('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"
   subclass = "subclass"
+
+  [[layer.example]]
+  zoom = 15
+  feature = { subtype = "road", class = "cycleway" }
+  drop = true
 
 [[layer]]
 name = "transit"
@@ -541,6 +551,11 @@ label_grid = { size_px = 64, limit = 6 }
   class = "civic_kind[class]"
   category = "taxonomy.primary"
   name = "name"
+
+  [[layer.example]]
+  zoom = 14
+  feature = { class = "hospital", names = { primary = "Hôpital   Foch" }, taxonomy = { primary = "hospital" } }
+  expect = { class = "health_care", name = "Hôpital Foch", category = "hospital" }
 
 [[layer]]
 name = "transit_stations"

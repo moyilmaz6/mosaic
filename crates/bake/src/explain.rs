@@ -1,0 +1,218 @@
+use std::collections::BTreeMap;
+use std::fmt::{self, Display, Formatter};
+
+use kiln_core::{DatasetId, GeomKind};
+use kiln_expr::{Expr, Level, Program, Type};
+
+use crate::bind::BoundProfile;
+use crate::rule::{NONE, Outputs};
+
+// The per-zoom rows `explain` prints, in this order.
+const TRACKS: [&str; 9] = [
+    "tolerance_px",
+    "min_size_px",
+    "buffer_px",
+    "label_grid",
+    "classes",
+    "where",
+    "feature_min_zoom",
+    "feature_max_zoom",
+    "sort",
+];
+
+const CLASSES_SHOWN: usize = 16;
+
+// What a layer's bind decided, kept for `explain`.
+pub(crate) struct LayerNote {
+    pub kind: GeomKind,
+    // The layer's datasets, and whether the store holds each.
+    pub datasets: Vec<(DatasetId, bool)>,
+    pub min_zoom: u8,
+    // One per zoom from `min_zoom`; empty when the store holds none of the datasets.
+    pub zooms: Vec<ZoomNote>,
+    pub columns: Vec<ColumnNote>,
+}
+
+pub(crate) struct ColumnNote {
+    pub name: String,
+    pub ty: Type,
+    pub level: Level,
+    pub sort: bool,
+}
+
+// Per track, its text at one zoom; None where the layer has no such setting.
+pub(crate) struct ZoomNote([Option<String>; TRACKS.len()]);
+
+pub(crate) struct ZoomParts<'a> {
+    pub tolerance: f64,
+    pub min_size: f64,
+    pub buffer: Option<f64>,
+    pub grid: Option<(f64, f64)>,
+    // The class keys of the store the layer reads, and their program: NONE when no row of it passes.
+    pub classes: &'a BTreeMap<[Option<&'a [u8]>; 2], u32>,
+    pub at_zoom: &'a Program,
+    pub outputs: &'a Outputs,
+    // The `where` conjuncts that need more than the class.
+    pub residual: &'a [Expr],
+    pub descending: bool,
+}
+
+impl ZoomNote {
+    pub fn new(p: &ZoomParts<'_>) -> ZoomNote {
+        let expr = |out: Option<usize>| out.map(|i| p.at_zoom.output_expr(i).to_string());
+        let mut note: [Option<String>; TRACKS.len()] = Default::default();
+        note[0] = Some(p.tolerance.to_string());
+        note[1] = Some(p.min_size.to_string());
+        note[2] = p.buffer.map(|b| b.to_string());
+        note[3] = p
+            .grid
+            .map(|(size, limit)| format!("{size} px cells, {limit} points each"));
+        note[4] = Some(classes_text(p.classes));
+        note[5] = p.outputs.filter.map(|_| {
+            if p.residual.is_empty() {
+                "true".to_owned()
+            } else {
+                p.residual
+                    .iter()
+                    .map(Expr::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" && ")
+            }
+        });
+        note[6] = expr(p.outputs.min_zoom);
+        note[7] = expr(p.outputs.max_zoom);
+        note[8] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i))
+            .map(|s| if p.descending { format!("-{s}") } else { s });
+        ZoomNote(note)
+    }
+}
+
+fn classes_text(classes: &BTreeMap<[Option<&[u8]>; 2], u32>) -> String {
+    let name = |key: &[Option<&[u8]>; 2]| {
+        let part = |b: Option<&[u8]>| b.map(|b| String::from_utf8_lossy(b).into_owned());
+        match (part(key[0]), part(key[1])) {
+            (Some(s), Some(c)) => format!("{s}/{c}"),
+            (Some(x), None) | (None, Some(x)) => x,
+            (None, None) => "(any)".to_owned(),
+        }
+    };
+    let mut kept: Vec<String> = classes
+        .iter()
+        .filter(|&(_, &p)| p != NONE)
+        .map(|(k, _)| name(k))
+        .collect();
+    kept.sort();
+    let total = classes.len();
+    match kept.len() {
+        0 => "none".to_owned(),
+        n if n == total => format!("all {total}"),
+        n if n <= CLASSES_SHOWN => format!("{n} of {total}: {}", kept.join(", ")),
+        n => format!(
+            "{n} of {total}: {}, and {} more",
+            kept[..CLASSES_SHOWN].join(", "),
+            n - CLASSES_SHOWN
+        ),
+    }
+}
+
+impl<'s> BoundProfile<'s> {
+    // Per layer: datasets, zooms, the settings and class set at each zoom, and the output columns.
+    pub fn explain(&self) -> impl Display + '_ {
+        Explain(self)
+    }
+}
+
+struct Explain<'a, 's>(&'a BoundProfile<'s>);
+
+impl Display for Explain<'_, '_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        for (i, (layer, note)) in self.0.layers.iter().zip(&self.0.notes).enumerate() {
+            if i > 0 {
+                writeln!(f)?;
+            }
+            let datasets: Vec<String> = note
+                .datasets
+                .iter()
+                .map(|(d, present)| match present {
+                    true => d.to_string(),
+                    false => format!("{d} (not in the store)"),
+                })
+                .collect();
+            writeln!(
+                f,
+                "{} ({}) from {}, zooms {}..={}",
+                layer.name,
+                note.kind.name(),
+                datasets.join(", "),
+                layer.min_zoom,
+                layer.max_zoom
+            )?;
+            if note.zooms.is_empty() {
+                writeln!(f, "  no data in the store")?;
+                continue;
+            }
+            for (t, track) in TRACKS.iter().enumerate() {
+                let runs = runs(note, t);
+                let last = note.min_zoom + (note.zooms.len() - 1) as u8;
+                match runs.as_slice() {
+                    [] => {}
+                    [(from, to, text)] if (*from, *to) == (note.min_zoom, last) => {
+                        writeln!(f, "  {track}: {text}")?
+                    }
+                    runs => {
+                        writeln!(f, "  {track}")?;
+                        for (from, to, text) in runs {
+                            let zooms = if from == to {
+                                format!("z{from}")
+                            } else {
+                                format!("z{from}-{to}")
+                            };
+                            writeln!(f, "    {zooms:<8} {text}")?;
+                        }
+                    }
+                }
+            }
+            writeln!(f, "  columns")?;
+            for c in &note.columns {
+                let name = if c.sort {
+                    "sort".to_owned()
+                } else {
+                    c.name.clone()
+                };
+                writeln!(
+                    f,
+                    "    {name:<16} {:<6} level {} ({})",
+                    c.ty.to_string(),
+                    c.level.0,
+                    level_name(note.kind, c.level)
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// The track's consecutive zooms with the same text, as (first zoom, last zoom, text).
+fn runs(note: &LayerNote, track: usize) -> Vec<(u8, u8, &str)> {
+    let mut runs: Vec<(u8, u8, &str)> = Vec::new();
+    for (z, zoom) in (note.min_zoom..).zip(&note.zooms) {
+        let Some(text) = zoom.0[track].as_deref() else {
+            continue;
+        };
+        match runs.last_mut() {
+            Some((_, to, last)) if *last == text && *to + 1 == z => *to = z,
+            _ => runs.push((z, z, text)),
+        }
+    }
+    runs
+}
+
+fn level_name(kind: GeomKind, level: Level) -> &'static str {
+    match (level.0, kind) {
+        (0, _) => "zoom",
+        (1, _) => "class",
+        (2, GeomKind::Line) => "stroke",
+        (2, _) => "feature",
+        _ => "range",
+    }
+}

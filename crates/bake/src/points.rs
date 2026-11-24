@@ -54,7 +54,7 @@ pub(crate) fn unit(
         return Unit::Empty;
     }
     s.clock.to(Phase::Attributes);
-    s.fill(rule);
+    s.fill(rule, counts);
     s.feature_ids(rule);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
@@ -109,6 +109,7 @@ fn scan_cell(
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
         if !shard.takes(run.class) {
+            counts[Counter::DropClassRuns] += 1;
             continue;
         }
         s.hits.clear();
@@ -142,7 +143,7 @@ fn scan_cell(
                 continue;
             }
             tested += 1;
-            let Some(prog) = rule.select(shard, p.feature, &mut s.frame) else {
+            let Some(prog) = rule.select(shard, p.feature, &mut s.frame, counts) else {
                 continue;
             };
             let f = shard.view.feature(p.feature);

@@ -75,15 +75,6 @@ impl Schema for LayerSchema {
     }
 }
 
-// Zoom-only expressions: geometry settings and the label grid.
-pub(crate) struct ZoomSchema;
-
-impl Schema for ZoomSchema {
-    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
-        (name == "zoom").then_some((ZOOM, Type::Int, Level(0)))
-    }
-}
-
 pub(crate) fn expr_type(kind: AttrKind) -> Type {
     match kind.stored() {
         AttrKind::Bool => Type::Bool,

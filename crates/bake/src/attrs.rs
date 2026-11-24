@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
+use kiln_core::Counts;
 use kiln_expr::{Frame, Value};
 use kiln_mlt::{AttrView, OutType};
 
@@ -56,6 +57,7 @@ impl Columns {
         &mut self,
         rule: &'r Rule<'s>,
         frame: &mut Frame,
+        counts: &mut Counts,
         n: usize,
         gate: bool,
         at: impl Fn(usize) -> (u32, StoreRow<'r, 's>),
@@ -81,7 +83,7 @@ impl Columns {
             let (p, row) = at(fi);
             let cp = &rule.programs[p as usize];
             let mut e = cp.program.row(&row, frame);
-            let on = !gate || !cp.gate.per_range() || rule.passes(cp, &mut e);
+            let on = !gate || !cp.gate.per_range() || rule.passes(cp, &mut e, counts);
             self.shown.push(on);
             if !on {
                 continue;

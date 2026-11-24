@@ -388,6 +388,7 @@ impl<'u> Compiler<'u> {
                     let value = String::from_utf8_lossy(self.program.bytes(o, l)).into_owned();
                     self.program.literals.push(Literal {
                         slot: path.slot,
+                        item: self.item.clone(),
                         value,
                         span: 0..0,
                     });
@@ -514,6 +515,7 @@ impl<'u> Compiler<'u> {
         if let (Op::Load(path), AstKind::Str(s)) = (self.program.nodes[id as usize].op, &lit.kind) {
             self.program.literals.push(Literal {
                 slot: path.slot,
+                item: self.item.clone(),
                 value: String::from_utf8_lossy(s).into_owned(),
                 span: lit.span.clone(),
             });
