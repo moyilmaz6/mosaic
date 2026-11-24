@@ -9,7 +9,7 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, WorldXY, thread_cpu_s, unproject,
+    Node, Pos, Role, WorldXY, math, thread_cpu_s, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
@@ -1124,7 +1124,7 @@ fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
     let sign = |r: &Ring| if r.outer { 1.0 } else { -1.0 };
     if (north - south) * north.abs().max(south.abs()).min(1.0) <= AREA_LOG_ERROR {
         let flat: f64 = rings.iter().map(|r| sign(r) * r.size).sum();
-        let c = ((north + south) / 2.0).cosh();
+        let c = math::cosh((north + south) / 2.0);
         return flat * (M_PER_UNIT * M_PER_UNIT) / (c * c);
     }
     rings
@@ -1137,7 +1137,7 @@ fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
 fn ring_area_m2(xy: &[Pos]) -> f64 {
     let ll = |p: Pos| {
         let (lon, lat) = unproject(p.into());
-        (lon.to_radians(), (lat.to_radians() / 2.0).tan())
+        (lon.to_radians(), math::tan(lat.to_radians() / 2.0))
     };
     let first = ll(xy[0]);
     let mut prev = first;
@@ -1151,7 +1151,7 @@ fn ring_area_m2(xy: &[Pos]) -> f64 {
         } else if d < -PI {
             d += TAU;
         }
-        excess += 2.0 * ((d / 2.0).tan() * (t1 + t2)).atan2(1.0 + t1 * t2);
+        excess += 2.0 * math::atan2(math::tan(d / 2.0) * (t1 + t2), 1.0 + t1 * t2);
         prev = next;
     }
     excess.abs() * EARTH_RADIUS_M * EARTH_RADIUS_M

@@ -1,5 +1,7 @@
 use std::f64::consts::PI;
 
+use crate::math;
+
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;
 pub const GRID_STEPS: u32 = 1 << (32 - GRID_SHIFT);
@@ -57,7 +59,7 @@ pub fn project_pos(lon: f64, lat: f64) -> Pos {
     const WORLD: f64 = 4_294_967_296.0;
     let lat = lat.clamp(-MAX_LAT, MAX_LAT).to_radians();
     let x = (lon + 180.0) / 360.0 * WORLD;
-    let y = (1.0 - lat.tan().asinh() / PI) / 2.0 * WORLD;
+    let y = (1.0 - math::asinh(math::tan(lat)) / PI) / 2.0 * WORLD;
     grid_steps(x, y)
 }
 
@@ -79,7 +81,7 @@ fn grid_steps(x: f64, y: f64) -> Pos {
 pub fn unproject(p: WorldXY) -> (f64, f64) {
     const WORLD: f64 = 4_294_967_296.0;
     let lon = p.x as f64 / WORLD * 360.0 - 180.0;
-    let lat = (PI * (1.0 - 2.0 * f64::from(p.y) / WORLD)).sinh().atan();
+    let lat = math::atan(math::sinh(PI * (1.0 - 2.0 * f64::from(p.y) / WORLD)));
     (lon, lat.to_degrees())
 }
 

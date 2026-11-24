@@ -193,7 +193,7 @@ fn center_zoom(b: &Bbox) -> u8 {
     let w = (bottom_right.x as f64 - top_left.x as f64) / WORLD;
     let h = (f64::from(bottom_right.y) - f64::from(top_left.y)) / WORLD;
     // The cast saturates: a point box gives 255, a box wider than the world 0.
-    (-w.max(h).log2()).floor() as u8
+    (-kiln_core::math::log2(w.max(h))).floor() as u8
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.

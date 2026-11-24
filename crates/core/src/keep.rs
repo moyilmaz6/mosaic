@@ -1,3 +1,5 @@
+use crate::math;
+
 // Zoom in 1/16 steps, signed: a part can be present from below zoom 0.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, bytemuck::Pod, bytemuck::Zeroable,
@@ -22,7 +24,7 @@ impl KeepZoom {
 
     // floor16(z - log2(factor)), may be negative; factor = profile value / limit value, >= 1.
     pub fn threshold(z: u8, factor: f64) -> KeepZoom {
-        let steps = ((f64::from(z) - factor.log2()) * 16.0)
+        let steps = ((f64::from(z) - math::log2(factor)) * 16.0)
             .floor()
             .clamp(f64::from(Self::MIN.0), f64::from(Self::MAX.0));
         KeepZoom(steps as i16)
@@ -33,7 +35,7 @@ impl KeepZoom {
         if area.is_nan() || area <= 0.0 {
             return KeepZoom::NEVER;
         }
-        Self::from_zoom(24.0 - (area.sqrt() / floor_px).log2())
+        Self::from_zoom(24.0 - math::log2(area.sqrt() / floor_px))
     }
 
     // First zoom at which a line of planar `length` (world units) reaches floor_px pixels.
@@ -41,7 +43,7 @@ impl KeepZoom {
         if length.is_nan() || length <= 0.0 {
             return KeepZoom::NEVER;
         }
-        Self::from_zoom(24.0 - (length / floor_px).log2())
+        Self::from_zoom(24.0 - math::log2(length / floor_px))
     }
 
     // The presence rule: present at threshold t when self <= t.
