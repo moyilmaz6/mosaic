@@ -6,7 +6,7 @@ use crate::{TypeSpec, of};
 const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
-// A polygon's area_m2 or a line's length_m.
+// The dataset's stored per-feature number (`DatasetId::fact`).
 const FACT: Slot = Slot(3);
 const COLUMNS: u32 = 4;
 
@@ -18,7 +18,9 @@ const RANGE_LEVEL: Level = Level(3);
 #[derive(Clone, Copy, Debug)]
 pub struct LogicalSchema {
     spec: &'static TypeSpec,
+    // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
+    fact: Option<&'static str>,
 }
 
 impl LogicalSchema {
@@ -29,7 +31,8 @@ impl LogicalSchema {
             .contains(&dataset.kind)
             .then_some(LogicalSchema {
                 spec,
-                kind: dataset.kind,
+                kind: dataset.geom(),
+                fact: dataset.fact(),
             })
     }
 
@@ -40,18 +43,13 @@ impl LogicalSchema {
 
 impl Schema for LogicalSchema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
-        let fact = match self.kind {
-            GeomKind::Polygon => "area_m2",
-            GeomKind::Line => "length_m",
-            GeomKind::Point => "",
-        };
         match name {
             "zoom" => Some((ZOOM, Type::Int, Level(0))),
             "class" => (!self.spec.classes.is_empty()).then_some((CLASS, Type::Str, CLASS_LEVEL)),
             "subtype" => {
                 (!self.spec.subtypes.is_empty()).then_some((SUBTYPE, Type::Str, CLASS_LEVEL))
             }
-            _ if name == fact => Some((FACT, Type::Float, ROW_LEVEL)),
+            _ if Some(name) == self.fact => Some((FACT, Type::Float, ROW_LEVEL)),
             _ => {
                 let i = self.spec.columns.iter().position(|c| c.path == name)?;
                 let column = &self.spec.columns[i];

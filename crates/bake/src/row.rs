@@ -8,7 +8,7 @@ use kiln_store::{Column, Value as Stored};
 pub(crate) const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
-// A polygon's area_m2 or a line stroke's length_m: the feature row's `fact`.
+// The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 const FACT: Slot = Slot(3);
 const PATHS: u32 = 4;
 
@@ -18,15 +18,21 @@ pub(crate) const ROW_LEVEL: Level = Level(2);
 // The names a layer's expressions read, and which of them they do read.
 pub(crate) struct LayerSchema {
     kind: GeomKind,
+    fact: Option<&'static str>,
     paths: Vec<(String, Type)>,
     used: Vec<Cell<bool>>,
     reads_fact: Cell<bool>,
 }
 
 impl LayerSchema {
-    pub fn new(kind: GeomKind, paths: Vec<(String, Type)>) -> LayerSchema {
+    pub fn new(
+        kind: GeomKind,
+        fact: Option<&'static str>,
+        paths: Vec<(String, Type)>,
+    ) -> LayerSchema {
         LayerSchema {
             kind,
+            fact,
             used: paths.iter().map(|_| Cell::new(false)).collect(),
             paths,
             reads_fact: Cell::new(false),
@@ -48,16 +54,11 @@ impl LayerSchema {
 
 impl Schema for LayerSchema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
-        let fact = match self.kind {
-            GeomKind::Polygon => "area_m2",
-            GeomKind::Line => "length_m",
-            GeomKind::Point => "",
-        };
         Some(match name {
             "zoom" => (ZOOM, Type::Int, Level(0)),
             "class" => (CLASS, Type::Str, CLASS_LEVEL),
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
-            _ if name == fact => {
+            _ if Some(name) == self.fact => {
                 self.reads_fact.set(true);
                 (FACT, Type::Float, ROW_LEVEL)
             }

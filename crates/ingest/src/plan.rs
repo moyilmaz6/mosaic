@@ -23,7 +23,7 @@ pub(crate) struct IngestPlan {
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
 pub(crate) struct PlannedFile {
     pub open: OpenFile,
-    // The point and polygon datasets, polygon first.
+    // The point and polygon datasets, polygon first, then the polygon's label dataset.
     pub mains: Vec<MappedDataset>,
     pub line: Option<LineDataset>,
     pub row_groups: Vec<usize>,
@@ -112,13 +112,24 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
             })
         };
-        // Point sorts before polygon, so reversed the polygon comes first.
-        let mains: Vec<MappedDataset> = datasets
+        // Point sorts before polygon, so reversed the polygon comes first; label datasets follow.
+        let mut mains: Vec<MappedDataset> = datasets
             .iter()
             .rev()
             .filter(|ds| ds.kind != GeomKind::Line)
             .map(|&id| mapped(id))
             .collect::<Result<_>>()?;
+        let labels: Vec<MappedDataset> = mains
+            .iter()
+            .filter(|ds| ctx.settings.datasets[&ds.id].label)
+            .filter_map(|ds| {
+                Some(MappedDataset {
+                    id: ds.id.label()?,
+                    ..ds.clone()
+                })
+            })
+            .collect();
+        mains.extend(labels);
         let line = datasets
             .iter()
             .find(|ds| ds.kind == GeomKind::Line)
@@ -182,6 +193,9 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                 .collect();
             for path in &missing {
                 run.add_note(format!("{id}: no source column for {path}"));
+            }
+            if let Some(label) = id.label().filter(|_| ctx.settings.datasets[&id].label) {
+                absent.insert(label, missing.clone());
             }
             absent.insert(id, missing);
         }

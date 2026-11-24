@@ -147,7 +147,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                 .absent
                 .iter()
                 .map(|(&id, absent)| {
-                    let s = &ctx.settings.datasets[&id];
+                    let s = &ctx.settings.datasets[&id.source()];
                     // A line dataset's attributes are its tuple fields.
                     let ranged = s
                         .range_attributes

@@ -109,17 +109,80 @@ impl GeomKind {
     }
 }
 
-// Display/FromStr form: "segment.line", "water.polygon".
+// What a dataset holds: the source rows, or one derived row per source feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Role {
+    Native,
+    // One anchor point per polygon feature, with its row and area.
+    Label,
+}
+
+impl Role {
+    // The id suffix; None for native rows.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Role::Native => None,
+            Role::Label => Some("label"),
+        }
+    }
+}
+
+// Display/FromStr form: "segment.line", "water.polygon", "water.polygon.label".
+// `kind` is the source geometry; `geom()` is what the dataset stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct DatasetId {
     pub ty: OvertureType,
     pub kind: GeomKind,
+    pub role: Role,
+}
+
+impl DatasetId {
+    pub const fn new(ty: OvertureType, kind: GeomKind) -> DatasetId {
+        DatasetId {
+            ty,
+            kind,
+            role: Role::Native,
+        }
+    }
+
+    // The label dataset derived from this polygon dataset; None for other kinds.
+    pub fn label(self) -> Option<DatasetId> {
+        (self.kind == GeomKind::Polygon).then_some(DatasetId {
+            role: Role::Label,
+            ..self.source()
+        })
+    }
+
+    // The native dataset whose rows this one is made from.
+    pub fn source(self) -> DatasetId {
+        DatasetId::new(self.ty, self.kind)
+    }
+
+    pub fn geom(self) -> GeomKind {
+        match self.role {
+            Role::Native => self.kind,
+            Role::Label => GeomKind::Point,
+        }
+    }
+
+    // The name of the stored per-feature number: a polygon's area, a line stroke's length.
+    pub fn fact(self) -> Option<&'static str> {
+        match (self.kind, self.role) {
+            (GeomKind::Polygon, _) => Some("area_m2"),
+            (GeomKind::Line, Role::Native) => Some("length_m"),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for DatasetId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.ty.name(), self.kind.name())
+        write!(f, "{}.{}", self.ty.name(), self.kind.name())?;
+        match self.role.name() {
+            Some(role) => write!(f, ".{role}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -128,16 +191,25 @@ impl FromStr for DatasetId {
 
     fn from_str(s: &str) -> Result<DatasetId, ParseError> {
         let err = || ParseError::Dataset(s.to_owned());
-        let (ty, kind) = s.split_once('.').ok_or_else(err)?;
+        let mut names = s.split('.');
+        let (ty, kind, role) = (names.next(), names.next(), names.next());
+        if names.next().is_some() {
+            return Err(err());
+        }
         let ty = OvertureType::ALL
             .into_iter()
-            .find(|t| t.name() == ty)
+            .find(|t| Some(t.name()) == ty)
             .ok_or_else(err)?;
         let kind = [GeomKind::Point, GeomKind::Line, GeomKind::Polygon]
             .into_iter()
-            .find(|k| k.name() == kind)
+            .find(|k| Some(k.name()) == kind)
             .ok_or_else(err)?;
-        Ok(DatasetId { ty, kind })
+        let id = DatasetId::new(ty, kind);
+        match role {
+            None => Ok(id),
+            Some(r) if Role::Label.name() == Some(r) => id.label().ok_or_else(err),
+            Some(_) => Err(err()),
+        }
     }
 }
 

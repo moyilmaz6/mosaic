@@ -32,6 +32,9 @@ shared_stretches = [
 # Only rows where it is true are ingested; a change re-ingests. The datasets below that set it drop what a
 # minimal visual basemap neither draws nor labels (planet-scale, trees and street furniture are millions of rows).
 # Line datasets: a stroke keeps only dataset and class; `attributes` and `range_attributes` become range tuples.
+# `label = true` (polygon datasets only) also stores dataset `<type>.polygon.label`: one point per feature inside its
+# largest polygon, with the feature's id, class, attributes and `area_m2`. Set where features are named areas a minimal
+# visual map labels; a change re-ingests.
 
 [dataset."building.polygon"]
 attributes = [
@@ -69,6 +72,7 @@ attributes = [
 ]
 
 [dataset."water.polygon"]
+label = true                            # lake, river and pond names
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -99,6 +103,7 @@ attributes = [
 ]
 
 [dataset."land.polygon"]
+label = true                            # island, islet and peninsula names
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -142,6 +147,7 @@ attributes = [
 ]
 
 [dataset."land_use.polygon"]
+label = true                            # park, cemetery, campus and stadium names
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -178,6 +184,7 @@ attributes = [
 ]
 
 [dataset."infrastructure.polygon"]
+label = true                            # airport, station, pier and bridge names; the filter leaves ~1.3k rows in Paris
 # Airports, aerialways, bridges, piers and quays (minus airport gates and aerialway pylons), dams, breakwaters, notable towers and
 # transit stations or platforms; drops street furniture, barriers, utilities, power, parking, crossings, kerbs, lamps and benches.
 where = """

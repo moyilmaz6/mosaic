@@ -109,7 +109,7 @@ pub(crate) struct WideDesc {
 }
 
 // Valid bits, one per feature, beside the packed values of the valid ones.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct AttrColumn {
     pub valid: Vec<u64>,
     pub len: u32,
@@ -117,7 +117,7 @@ pub(crate) struct AttrColumn {
 }
 
 // Lists hold item counts; a map is a list of key, value pairs (its count is the pair count).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum AttrValues {
     Bool(Vec<u64>),
     Int(Vec<i64>),

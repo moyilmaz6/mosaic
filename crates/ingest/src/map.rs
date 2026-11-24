@@ -8,11 +8,12 @@ use arrow_array::{
 };
 use bytemuck::Zeroable;
 use kiln_core::{
-    BASE_LEVEL, Counter, Counts, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom, Node, Pos,
-    WorldXY, thread_cpu_s, unproject,
+    BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
+    Node, Pos, Role, WorldXY, thread_cpu_s, unproject,
 };
 use kiln_geom::{
-    CutScratch, DpScratch, InteriorScratch, Part, cut, dp_keep, holds_cell, interior_nodes,
+    CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
+    interior_nodes, label_anchor,
 };
 use kiln_settings::{AttrKind, ClassFilter, Limits};
 use kiln_store::PartRole;
@@ -99,6 +100,37 @@ pub(crate) struct Scratch {
     kept: [Vec<Option<bool>>; 3],
     value: Vec<u8>,
     shape: Shaper,
+    label: Labeler,
+}
+
+// A polygon feature's label anchor: each polygon's area, and the largest one's rings gathered.
+#[derive(Default)]
+struct Labeler {
+    areas: Vec<f64>,
+    xy: Vec<Pos>,
+    ends: Vec<u32>,
+    scratch: LabelScratch,
+}
+
+impl Labeler {
+    // The anchor of the largest polygon by area, ties to the smaller Hilbert index of its first vertex.
+    fn anchor(&mut self, xy: &[Pos], rings: &[Ring], polygons: &[Polygon]) -> Pos {
+        let first = |p: &Polygon| tiebreak(xy[rings[p.rings.start].start as usize]);
+        let (_, largest) = self
+            .areas
+            .iter()
+            .zip(polygons)
+            .min_by(|(a, p), (b, q)| b.total_cmp(a).then_with(|| first(p).cmp(&first(q))))
+            .expect("a mapped polygon feature has a polygon");
+        self.xy.clear();
+        self.ends.clear();
+        for r in &rings[largest.rings.clone()] {
+            self.xy
+                .extend_from_slice(&xy[r.start as usize..r.end as usize]);
+            self.ends.push(self.xy.len() as u32);
+        }
+        label_anchor(&self.xy, &self.ends, &mut self.scratch)
+    }
 }
 
 // A row group's chunk of one point or polygon dataset being mapped.
@@ -478,6 +510,7 @@ fn map_row_group(
                 }
             })
             .collect(),
+        label: file.mains.iter().position(|ds| ds.id.role == Role::Label),
         store: KeepZoom::threshold(ctx.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
@@ -507,6 +540,13 @@ fn map_row_group(
             .map_err(|e| IngestError::Source(format!("{}: {e}", file.open.file.location.name())))?;
         m.batch(&batch, local)?;
         local += batch.num_rows() as u32;
+    }
+    // A label row is its polygon's row: the same features in order, so the same columns and class codes.
+    if let (Some(l), Some(p)) = (m.label, m.main(GeomKind::Polygon)) {
+        let polygon = &m.mains[p].chunk;
+        let (attrs, classes) = (polygon.attrs.clone(), polygon.classes.clone());
+        let label = &mut m.mains[l].chunk;
+        (label.attrs, label.classes) = (attrs, classes);
     }
     let lines = m.line.map(|l| l.finish(&mut m.s.value));
     let chunks = m
@@ -584,6 +624,8 @@ struct Mapper<'a> {
     ctx: &'a IngestCtx,
     file: &'a PlannedFile,
     mains: Vec<Main<'a>>,
+    // The main of the polygon's label dataset, whose chunk gets one point per polygon feature.
+    label: Option<usize>,
     store: KeepZoom,
     raw: Option<Raw>,
     line: Option<LineState<'a>>,
@@ -610,7 +652,8 @@ impl Mapper<'_> {
             .ok_or_else(|| bad("geometry"))?;
         let file = self.file;
         let mut classes: [Option<Classes>; 3] = Default::default();
-        for ds in file.mains.iter().chain(file.line.as_ref().map(|l| &l.ds)) {
+        let natives = file.mains.iter().filter(|ds| ds.id.role == Role::Native);
+        for ds in natives.chain(file.line.as_ref().map(|l| &l.ds)) {
             let class = match &ds.class_from {
                 Some(p) => batch
                     .column_by_name(&p.root)
@@ -675,7 +718,11 @@ impl Mapper<'_> {
             self.counts(read)[Counter::FeaturesRead] += 1;
         }
         // Each mapped row added one feature or line row, so a column's first new row is its count less the batch's.
-        for main in &mut self.mains {
+        for main in self
+            .mains
+            .iter_mut()
+            .filter(|m| m.ds.id.role == Role::Native)
+        {
             let rows = &self.s.rows[main.ds.id.kind as usize];
             let first = main.chunk.features.len() - rows.len();
             for (path, col) in main.ds.attrs.iter().zip(&mut main.chunk.attrs) {
@@ -706,9 +753,11 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    // The index of the main dataset of a point or polygon kind.
+    // The index of the native main dataset of a point or polygon kind.
     fn main(&self, kind: GeomKind) -> Option<usize> {
-        self.mains.iter().position(|m| m.ds.id.kind == kind)
+        self.mains
+            .iter()
+            .position(|m| m.ds.id == DatasetId::new(m.ds.id.ty, kind))
     }
 
     // The counts a row of `kind` is read into: its dataset's, else the file's lead.
@@ -833,22 +882,32 @@ impl Mapper<'_> {
     fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
         let limits = &self.ctx.settings.limits;
         let store = self.store;
-        let Mapper { mains, s, raw, .. } = self;
+        let Mapper {
+            mains,
+            s,
+            raw,
+            label,
+            ..
+        } = self;
         let chunk = &mut mains[main].chunk;
         let Scratch {
             wkb,
             rings: all,
             polygons,
             shape,
+            label: labeler,
             ..
         } = &mut **s;
+        labeler.areas.clear();
         let first_part = chunk.parts.len() as u32;
         let first_piece = chunk.pieces.len();
         let tiebreak = tiebreak(wkb.xy[all[0].start as usize]);
         let mut area = 0.0;
         for polygon in polygons.iter() {
             let rings = &all[polygon.rings.clone()];
-            area += polygon_area(&wkb.xy, rings, polygon);
+            let polygon_m2 = polygon_area(&wkb.xy, rings, polygon);
+            area += polygon_m2;
+            labeler.areas.push(polygon_m2);
             let interiors = holds_cell(polygon.lo, polygon.hi, BASE_LEVEL);
             shape.polygon_start();
             let outer_part = chunk.parts.len() as u32 - first_part;
@@ -911,67 +970,81 @@ impl Mapper<'_> {
             class,
             _0: [0; 3],
         });
+        if let Some(l) = *label {
+            let anchor = labeler.anchor(&wkb.xy, all, polygons);
+            push_points(
+                &mut mains[l].chunk,
+                &[anchor],
+                local,
+                id,
+                class,
+                area.max(0.0),
+            );
+        }
     }
 
-    // One part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
     fn point_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
-        let Mapper { mains, s, .. } = self;
-        let chunk = &mut mains[main].chunk;
-        let first_part = chunk.parts.len() as u32;
-        let first_piece = chunk.pieces.len();
-        for (part, &[x, y]) in (0u32..).zip(&s.wkb.xy) {
-            let p = [x % GRID_STEPS, y];
-            let cell = [p[0] >> CELL_SHIFT, p[1] >> CELL_SHIFT];
-            let vertex = chunk.xy.len() as u32;
-            chunk.xy.push(p);
-            chunk.keep.push(KeepZoom(0));
-            chunk.pieces.push(PieceDesc {
-                cell: cell_node(cell).hilbert() as u32,
-                local,
-                part,
-                offset: 0,
-                vertex,
-                count: 1,
-                left: 0,
-                right: 0,
-                class,
-                flags: PieceDesc::WHOLE,
-                bbox: piece_bbox(cell, &[p]),
-            });
-            chunk.parts.push(PartDesc {
-                size: 0.0,
-                polygon: part,
-                keep: KeepZoom(0),
-                role: PartRole::Point as u8,
-                _0: 0,
-            });
-        }
-        let pieces = &mut chunk.pieces[first_piece..];
-        if pieces.iter().all(|p| p.cell == pieces[0].cell) {
-            pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
-        }
-        let parts = chunk.parts.len() as u32 - first_part;
-        let counts = &mut chunk.counts;
-        counts[Counter::FeaturesMapped] += 1;
-        counts[Counter::PartsMapped] += u64::from(parts);
-        counts[Counter::PiecesMapped] += u64::from(parts);
-        counts[Counter::VerticesMapped] += u64::from(parts);
-        counts[Counter::VerticesStored] += u64::from(parts);
-        counts[Counter::VerticesRead] += s.wkb.coords;
-        chunk.features.push(FeatDesc {
-            id: [id.0 as u64, (id.0 >> 64) as u64],
-            tiebreak: tiebreak(s.wkb.xy[0]),
-            fact: 0.0,
+        let chunk = &mut self.mains[main].chunk;
+        push_points(chunk, &self.s.wkb.xy, local, id, class, 0.0);
+        chunk.counts[Counter::VerticesRead] += self.s.wkb.coords;
+    }
+}
+
+// One point feature: a part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
+fn push_points(chunk: &mut Chunk, xy: &[Pos], local: u32, id: GersId, class: u16, fact: f64) {
+    let first_part = chunk.parts.len() as u32;
+    let first_piece = chunk.pieces.len();
+    for (part, &[x, y]) in (0u32..).zip(xy) {
+        let p = [x % GRID_STEPS, y];
+        let cell = [p[0] >> CELL_SHIFT, p[1] >> CELL_SHIFT];
+        let vertex = chunk.xy.len() as u32;
+        chunk.xy.push(p);
+        chunk.keep.push(KeepZoom(0));
+        chunk.pieces.push(PieceDesc {
+            cell: cell_node(cell).hilbert() as u32,
             local,
-            part: first_part,
-            parts,
-            range: 0,
-            ranges: 0,
-            source_part: 0,
+            part,
+            offset: 0,
+            vertex,
+            count: 1,
+            left: 0,
+            right: 0,
             class,
-            _0: [0; 3],
+            flags: PieceDesc::WHOLE,
+            bbox: piece_bbox(cell, &[p]),
+        });
+        chunk.parts.push(PartDesc {
+            size: 0.0,
+            polygon: part,
+            keep: KeepZoom(0),
+            role: PartRole::Point as u8,
+            _0: 0,
         });
     }
+    let pieces = &mut chunk.pieces[first_piece..];
+    if pieces.iter().all(|p| p.cell == pieces[0].cell) {
+        pieces.iter_mut().for_each(|p| p.flags |= PieceDesc::LOCAL);
+    }
+    let parts = chunk.parts.len() as u32 - first_part;
+    let counts = &mut chunk.counts;
+    counts[Counter::FeaturesMapped] += 1;
+    counts[Counter::PartsMapped] += u64::from(parts);
+    counts[Counter::PiecesMapped] += u64::from(parts);
+    counts[Counter::VerticesMapped] += u64::from(parts);
+    counts[Counter::VerticesStored] += u64::from(parts);
+    chunk.features.push(FeatDesc {
+        id: [id.0 as u64, (id.0 >> 64) as u64],
+        tiebreak: tiebreak(xy[0]),
+        fact,
+        local,
+        part: first_part,
+        parts,
+        range: 0,
+        ranges: 0,
+        source_part: 0,
+        class,
+        _0: [0; 3],
+    });
 }
 
 impl LineState<'_> {

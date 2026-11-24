@@ -167,7 +167,11 @@ impl<'a, 's> Shape<'a, 's> {
                 .collect();
             return Ok(shape);
         }
-        let schema = LayerSchema::new(layer.kind, shared_paths(&shape.datasets));
+        let schema = LayerSchema::new(
+            layer.kind,
+            shared_fact(&shape.datasets),
+            shared_paths(&shape.datasets),
+        );
         let (program, outputs, sort) = compile(profile, layer, &schema, registry).map_err(expr)?;
         if layer.kind == GeomKind::Line
             && let Some(&(i, _)) = outputs.columns.get(outputs.attrs)
@@ -438,6 +442,12 @@ fn class_program_of(
             level,
         },
     })
+}
+
+// The per-feature number every dataset of the layer stores under one name.
+fn shared_fact(datasets: &[(DatasetId, DatasetView<'_>)]) -> Option<&'static str> {
+    let fact = datasets.first()?.0.fact();
+    fact.filter(|_| datasets.iter().all(|(d, _)| d.fact() == fact))
 }
 
 // The store paths readable in every dataset of the layer: present, not absent, of one type.

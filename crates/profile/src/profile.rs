@@ -239,8 +239,8 @@ fn layer(l: LayerSource) -> Result<Layer, String> {
             l.min_zoom, l.max_zoom
         ));
     }
-    let kind = l.from.first().map(|d| d.kind).ok_or("from is empty")?;
-    if l.from.iter().any(|d| d.kind != kind) {
+    let kind = l.from.first().map(|d| d.geom()).ok_or("from is empty")?;
+    if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
     if l.merge && kind != GeomKind::Polygon {

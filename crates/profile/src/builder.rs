@@ -80,7 +80,7 @@ impl LayerSource {
     // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px, and a 4 px buffer unless the layer is points.
     pub fn new(name: impl Into<String>, from: impl IntoIterator<Item = DatasetId>) -> Self {
         let from: Vec<DatasetId> = from.into_iter().collect();
-        let point = from.first().is_some_and(|d| d.kind == GeomKind::Point);
+        let point = from.first().is_some_and(|d| d.geom() == GeomKind::Point);
         LayerSource {
             name: name.into(),
             from,

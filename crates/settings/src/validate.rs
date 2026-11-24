@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use kiln_core::Role;
+
 use crate::{ClassFilter, IngestSettings};
 
 const MAX_ZOOM: u8 = 30;
@@ -19,7 +21,26 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     if settings.store.shard_bytes == 0 {
         return Err("store.shard_bytes must be above 0".to_owned());
     }
+    if let Some(id) = limits
+        .shared_stretches
+        .iter()
+        .find(|id| id.role != Role::Native)
+    {
+        return Err(format!(
+            "limits.shared_stretches: {id} is derived, not a source dataset"
+        ));
+    }
     for (id, ds) in &settings.datasets {
+        if id.role != Role::Native {
+            return Err(format!(
+                "dataset.\"{id}\": a derived dataset is enabled by `label = true` on its source"
+            ));
+        }
+        if ds.label && id.label().is_none() {
+            return Err(format!(
+                "dataset.\"{id}\".label: only polygon datasets have label points"
+            ));
+        }
         if let Some(source) = &ds.filter {
             ClassFilter::compile(*id, source)
                 .map_err(|e| format!("dataset.\"{id}\".where: {e}"))?;

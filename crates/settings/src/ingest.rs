@@ -36,11 +36,17 @@ impl IngestSettings {
         source.map(|s| ClassFilter::compile(ds, s)).transpose()
     }
 
-    // The u8 code of a dataset: its rank among the enabled datasets, as in the manifest.
-    pub fn dataset_code(&self, ds: DatasetId) -> Option<u8> {
+    // The datasets a store holds, in id order: each enabled dataset, then its label dataset when it asks for one.
+    pub fn stored(&self) -> impl Iterator<Item = DatasetId> + '_ {
         self.datasets
-            .keys()
-            .position(|d| *d == ds)
+            .iter()
+            .flat_map(|(&id, ds)| std::iter::once(id).chain(id.label().filter(|_| ds.label)))
+    }
+
+    // The u8 code of a dataset: its rank among the stored datasets, as in the manifest.
+    pub fn dataset_code(&self, ds: DatasetId) -> Option<u8> {
+        self.stored()
+            .position(|d| d == ds)
             .and_then(|i| u8::try_from(i).ok())
     }
 }
@@ -78,6 +84,9 @@ pub struct DatasetSettings {
     // A kiln expression over `class` and `subtype`; only rows where it is true are ingested.
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
+    // Polygon datasets only: also store one label point per feature, as dataset `<type>.polygon.label`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label: bool,
 }
 
 impl DatasetSettings {
