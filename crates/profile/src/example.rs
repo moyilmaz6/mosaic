@@ -264,6 +264,7 @@ impl Row for MockRow {
         match self.held.get(&slot) {
             Some(Held::List(items)) => items
                 .first()
+                .filter(|v| !v.is_empty())
                 .map_or(Value::Null, |v| Value::Str(v.as_bytes())),
             _ => Value::Null,
         }

@@ -67,10 +67,13 @@ pub(crate) fn gather(
         {
             let steps = steps(root, &path.tail);
             out.each(None, |r, _| {
-                let n = lens.len();
-                let any = collect(&steps, r, lens, bytes);
+                let (n, b) = (lens.len(), bytes.len());
+                let any = collect(&steps, r, false, lens, bytes);
                 if any {
                     counts.push((lens.len() - n) as u32);
+                } else {
+                    lens.truncate(n);
+                    bytes.truncate(b);
                 }
                 any
             });
@@ -278,10 +281,17 @@ fn steps<'a>(root: &'a ArrayRef, mut names: &[String]) -> Vec<Step<'a>> {
     }
 }
 
-// Appends the strings reached from row `i`; false when nothing non-null was reached.
-fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -> bool {
+// Appends the strings reached from row `i`; false when nothing non-null was reached. Under a list (`listed`),
+// a null leaf of a non-null item appends an empty string, so the lists of an item's fields stay aligned.
+fn collect(
+    steps: &[Step],
+    i: usize,
+    listed: bool,
+    lens: &mut Vec<u32>,
+    bytes: &mut Vec<u8>,
+) -> bool {
     match steps {
-        [Step::Struct(s), rest @ ..] => s.is_valid(i) && collect(rest, i, lens, bytes),
+        [Step::Struct(s), rest @ ..] => s.is_valid(i) && collect(rest, i, listed, lens, bytes),
         [Step::List(list), rest @ ..] => {
             if list.is_null(i) {
                 return false;
@@ -289,7 +299,7 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
             let o = list.value_offsets();
             let mut any = false;
             for j in o[i] as usize..o[i + 1] as usize {
-                any |= collect(rest, j, lens, bytes);
+                any |= collect(rest, j, true, lens, bytes);
             }
             any
         }
@@ -308,6 +318,10 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
         [Step::Leaf(Some(v)), ..] if v.is_valid(i) => {
             push_str(v.value(i).as_bytes(), lens, bytes);
             true
+        }
+        [Step::Leaf(Some(_)), ..] if listed => {
+            push_str(b"", lens, bytes);
+            false
         }
         _ => false,
     }
