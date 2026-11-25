@@ -1,5 +1,6 @@
 use kiln_core::GridXY;
 
+use crate::fsst::Fsst;
 use crate::pfor::Pfor;
 use crate::{AttrView, Geometry, LayerView, Lines, OutType, Polygons};
 
@@ -16,12 +17,14 @@ const COL_STR: u8 = 0x1D;
 const PRESENT: u8 = 0x00;
 const DATA: u8 = 0x10;
 const DICT_DATA: u8 = 0x11;
+const FSST_TABLE: u8 = 0x15;
 const PLAIN_LENGTHS: u8 = 0x30;
 const VERTEX: u8 = 0x13;
 const STRING_CODES: u8 = 0x22;
 const GEOMETRIES: u8 = 0x31;
 const PARTS: u8 = 0x32;
 const RINGS: u8 = 0x33;
+const SYMBOL_LENGTHS: u8 = 0x35;
 const DICT_LENGTHS: u8 = 0x36;
 
 const RAW: u8 = 0x00;
@@ -44,9 +47,6 @@ const UNSET: u32 = u32::MAX;
 // FastPFOR packs blocks of this many values; below it the stream is all VariableByte tail.
 const PFOR_BLOCK: usize = 256;
 
-// Kind, encoding and the two counts of one stream header, roughly.
-const STREAM_HEADER: usize = 5;
-
 // One thread's buffers for `encode_layer`; cleared, never freed.
 #[derive(Default)]
 pub struct EncodeScratch {
@@ -57,6 +57,8 @@ pub struct EncodeScratch {
     recode: Vec<u32>,
     entries: Vec<u32>,
     lens: Vec<u32>,
+    layouts: [Vec<u8>; 3],
+    fsst: Fsst,
     deltas: Vec<u32>,
     streams: Streams,
 }
@@ -85,6 +87,8 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
         recode,
         entries,
         lens,
+        layouts,
+        fsst,
         deltas,
         streams,
     } = s;
@@ -131,6 +135,8 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
             entries,
             codes,
             lens,
+            layouts,
+            fsst,
         };
         property(v.order, a, body, (bits, wide), strs, streams);
     }
@@ -302,6 +308,8 @@ struct Strs<'s> {
     entries: &'s mut Vec<u32>,
     codes: &'s mut Vec<u32>,
     lens: &'s mut Vec<u32>,
+    layouts: &'s mut [Vec<u8>; 3],
+    fsst: &'s mut Fsst,
 }
 
 fn property(
@@ -317,6 +325,8 @@ fn property(
         entries,
         codes,
         lens,
+        layouts,
+        fsst,
     } = strs;
     let present = |f: &&u32| bit(a.present, **f);
     let values = || order.iter().filter(present).map(|&f| a.values[f as usize]);
@@ -359,46 +369,79 @@ fn property(
             recode.resize(a.dict.len(), UNSET);
             entries.clear();
             codes.clear();
-            let len = |e: u64| a.dict[e as usize].len();
-            let (mut plain, mut dict) = (0, 0);
             for x in values() {
                 let slot = &mut recode[x as usize];
                 if *slot == UNSET {
                     *slot = entries.len() as u32;
                     entries.push(x as u32);
-                    dict += vlen(len(x) as u64) + len(x);
                 }
                 codes.push(*slot);
-                dict += vlen(u64::from(*slot));
-                plain += vlen(len(x) as u64) + len(x);
             }
-            let as_dictionary = dict + STREAM_HEADER < plain;
-            varint(out, u64::from(!full) + if as_dictionary { 3 } else { 2 });
+            let text = |e: u64| {
+                let r = a.dict[e as usize].clone();
+                &a.bytes[r.start as usize..r.end as usize]
+            };
+            let [plain, dict, compressed] = &mut *layouts;
+
+            plain.clear();
+            lens.clear();
+            lens.extend(values().map(|x| text(x).len() as u32));
+            int_stream(plain, s, PLAIN_LENGTHS, lens);
+            s.buf.clear();
+            for x in values() {
+                s.buf.extend_from_slice(text(x));
+            }
+            stream(plain, DATA, RAW, s.buf.len(), None, &s.buf);
+
+            dict.clear();
+            lens.clear();
+            lens.extend(entries.iter().map(|&e| text(e.into()).len() as u32));
+            int_stream(dict, s, DICT_LENGTHS, lens);
+            let lengths_end = dict.len();
+            int_stream(dict, s, STRING_CODES, codes);
+            let codes_at = lengths_end..dict.len();
+            s.buf.clear();
+            for &e in entries.iter() {
+                s.buf.extend_from_slice(text(e.into()));
+            }
+            let corpus = s.buf.len();
+            stream(dict, DICT_DATA, RAW, corpus, None, &s.buf);
+
+            compressed.clear();
+            let trained = corpus > 0 && corpus - corpus.div_ceil(8) > 10;
+            if trained {
+                fsst.build(a.bytes, entries.iter().map(|&e| a.dict[e as usize].clone()));
+                lens.clear();
+                lens.extend(fsst.symbol_lens().iter().map(|&l| u32::from(l)));
+                int_stream(compressed, s, SYMBOL_LENGTHS, lens);
+                s.buf.clear();
+                s.buf.extend(fsst.symbol_bytes());
+                stream(compressed, FSST_TABLE, RAW, lens.len(), None, &s.buf);
+                compressed.extend_from_slice(&dict[..lengths_end]);
+                stream(
+                    compressed,
+                    DICT_DATA,
+                    RAW,
+                    entries.len(),
+                    None,
+                    fsst.corpus(),
+                );
+                compressed.extend_from_slice(&dict[codes_at]);
+            }
+
+            let sizes = [
+                plain.len(),
+                dict.len(),
+                if trained {
+                    compressed.len()
+                } else {
+                    usize::MAX
+                },
+            ];
+            let best = (0..3).min_by_key(|&i| sizes[i]).unwrap_or(0);
+            varint(out, u64::from(!full) + [2, 3, 5][best]);
             presence(out);
-            if as_dictionary {
-                lens.clear();
-                lens.extend(entries.iter().map(|&e| len(u64::from(e)) as u32));
-                int_stream(out, s, DICT_LENGTHS, lens);
-                int_stream(out, s, STRING_CODES, codes);
-                let buf = &mut s.buf;
-                buf.clear();
-                for &e in entries.iter() {
-                    let r = a.dict[e as usize].clone();
-                    buf.extend_from_slice(&a.bytes[r.start as usize..r.end as usize]);
-                }
-                stream(out, DICT_DATA, RAW, buf.len(), None, buf);
-            } else {
-                lens.clear();
-                lens.extend(values().map(|x| len(x) as u32));
-                int_stream(out, s, PLAIN_LENGTHS, lens);
-                let buf = &mut s.buf;
-                buf.clear();
-                for x in values() {
-                    let r = a.dict[x as usize].clone();
-                    buf.extend_from_slice(&a.bytes[r.start as usize..r.end as usize]);
-                }
-                stream(out, DATA, RAW, buf.len(), None, buf);
-            }
+            out.extend_from_slice(&layouts[best]);
         }
     }
 }
