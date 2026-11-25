@@ -121,8 +121,8 @@ fn origin<'l>(
         "sort" => layer.sort.as_deref()?,
         _ => {
             if let Some(name) = key.strip_prefix("attributes.") {
-                let (_, source) = layer.attributes.iter().find(|(n, _)| n == name)?;
-                source
+                let (_, a) = layer.attributes.iter().find(|(n, _)| n == name)?;
+                &a.expr
             } else {
                 let i = Layer::KNOBS.iter().position(|k| *k == key)?;
                 match layer.knobs()[i]? {

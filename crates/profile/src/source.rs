@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::marker::PhantomData;
 
 use kiln_core::DatasetId;
-use serde::de::{MapAccess, Visitor};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error, MapAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -80,12 +82,62 @@ pub struct LayerSource {
     #[serde(
         default,
         deserialize_with = "ordered",
-        serialize_with = "ordered_out",
+        serialize_with = "attributes_out",
         skip_serializing_if = "Vec::is_empty"
     )]
-    pub attributes: Vec<(String, String)>,
+    pub attributes: Vec<(String, Attribute)>,
     #[serde(default, rename = "example", skip_serializing_if = "Vec::is_empty")]
     pub examples: Vec<ExampleSource>,
+}
+
+// An output column: `name = "expr"`, or `name = { expr = "...", type = "f32" }` to fix its type.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Attribute {
+    pub expr: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<ColumnType>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ColumnType {
+    F32,
+}
+
+impl<'de> Deserialize<'de> for Attribute {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Attribute, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Typed {
+            expr: String,
+            #[serde(rename = "type")]
+            ty: Option<ColumnType>,
+        }
+
+        struct Form;
+
+        impl<'de> Visitor<'de> for Form {
+            type Value = Attribute;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an expression, or a table of expr and type")
+            }
+
+            fn visit_str<E: Error>(self, expr: &str) -> Result<Attribute, E> {
+                Ok(Attribute {
+                    expr: expr.to_owned(),
+                    ty: None,
+                })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Attribute, A::Error> {
+                let Typed { expr, ty } = Typed::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(Attribute { expr, ty })
+            }
+        }
+
+        d.deserialize_any(Form)
+    }
 }
 
 // Point layers: at most `limit` points per cell of `size_px`, in layer order; no grid where either is null.
@@ -240,12 +292,14 @@ fn one_or_many_out<S: Serializer>(from: &[DatasetId], s: S) -> Result<S::Ok, S::
     }
 }
 
-// A table of name = expression pairs in document order.
-fn ordered<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::Error> {
-    struct Pairs;
+// A table of name = value pairs in document order.
+fn ordered<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
+    d: D,
+) -> Result<Vec<(String, V)>, D::Error> {
+    struct Pairs<V>(PhantomData<V>);
 
-    impl<'de> Visitor<'de> for Pairs {
-        type Value = Vec<(String, String)>;
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for Pairs<V> {
+        type Value = Vec<(String, V)>;
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.write_str("a table of name = \"expression\"")
@@ -260,9 +314,21 @@ fn ordered<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::
         }
     }
 
-    d.deserialize_map(Pairs)
+    d.deserialize_map(Pairs(PhantomData))
 }
 
 fn ordered_out<S: Serializer>(pairs: &[(String, String)], s: S) -> Result<S::Ok, S::Error> {
     s.collect_map(pairs.iter().map(|(k, v)| (k, v)))
+}
+
+// All as expressions, or all as tables once one has a type: TOML writes table values after strings.
+fn attributes_out<S: Serializer>(
+    attributes: &[(String, Attribute)],
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    if attributes.iter().all(|(_, a)| a.ty.is_none()) {
+        s.collect_map(attributes.iter().map(|(k, a)| (k, &a.expr)))
+    } else {
+        s.collect_map(attributes.iter().map(|(k, a)| (k, a)))
+    }
 }

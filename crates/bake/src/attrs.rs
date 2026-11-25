@@ -99,11 +99,15 @@ impl Columns {
             if !on {
                 continue;
             }
-            for (ci, &(out, _)) in columns.iter().enumerate() {
+            for (ci, &(out, ty)) in columns.iter().enumerate() {
                 let word = match e.eval(out) {
                     Value::Null => continue,
                     Value::Bool(b) => u64::from(b),
                     Value::Int(i) => i as u64,
+                    Value::Float(x) if ty == OutType::F32 => match x as f32 {
+                        y if y.is_finite() => (f64::from(y) + 0.0).to_bits(),
+                        _ => continue,
+                    },
                     Value::Float(x) => x.to_bits(),
                     Value::Str(s) => self.intern(ci, s),
                 };

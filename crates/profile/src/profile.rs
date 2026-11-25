@@ -4,7 +4,9 @@ use std::path::Path;
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{ExprError, Registry, Type, Unit, Value, check_syntax};
 
-use crate::source::{LabelGrid, LayerSource, Merge, ProfileSource, Scalar, ZoomValue};
+use crate::source::{
+    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, Scalar, ZoomValue,
+};
 use crate::{ProfileError, example, typed};
 
 const MAX_ZOOM: u8 = 30;
@@ -54,7 +56,7 @@ pub struct Layer {
     pub merge: Merge,
     pub feature_ids: bool,
     pub lets: Vec<(String, String)>,
-    pub attributes: Vec<(String, String)>,
+    pub attributes: Vec<(String, Attribute)>,
 }
 
 impl Layer {
@@ -230,8 +232,12 @@ pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &
             unit.output(name, ty, source);
         }
     }
-    for (name, source) in &layer.attributes {
-        unit.output_any(format!("attributes.{name}"), source);
+    for (name, a) in &layer.attributes {
+        let name = format!("attributes.{name}");
+        match a.ty {
+            Some(ColumnType::F32) => unit.output(name, Type::Float, &a.expr),
+            None => unit.output_any(name, &a.expr),
+        };
     }
     if let Some(sort) = &layer.sort {
         unit.output_any("sort", sort);

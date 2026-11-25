@@ -35,7 +35,7 @@ fn cmp_value(ty: OutType, a: Option<u64>, b: Option<u64>) -> Ordering {
         (Some(x), Some(y)) => match ty {
             OutType::Bool | OutType::Str => x.cmp(&y),
             OutType::I64 => (x as i64).cmp(&(y as i64)),
-            OutType::F64 => f64::from_bits(x).total_cmp(&f64::from_bits(y)),
+            OutType::F64 | OutType::F32 => f64::from_bits(x).total_cmp(&f64::from_bits(y)),
         },
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
