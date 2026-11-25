@@ -127,10 +127,10 @@ pub fn bake(
          2^{MAX_SHIFT}) picked by a hash of the tile id, scaled by that rate (units.timed counts \
          them). find: window cells, block and piece box tests and interior records in units \
          (finding in all = window + find); polygons: class rules, common-path ring, clip, snap, \
-         validity; union: every union, in repair and merge; merge: merge groups without the \
-         union; lines: line class rules, strokes, chains, spans, clip, snap; points: point class \
-         rules, point tests, label grid; attributes: attribute columns and feature ids; order; \
-         encode. The phases partition the units' time; the rest of bake.ns.task is the window and \
+         validity; union: clustering and every union, in repair and merge; merge: merge groups \
+         without the union; lines: line class rules, strokes, chains, spans, clip, snap; points: \
+         point class rules, point tests, label grid; attributes: attribute columns and feature \
+         ids; order; encode. The phases partition the units' time; the rest of bake.ns.task is the window and \
          the quiet-node tests of the descent."
     ));
 

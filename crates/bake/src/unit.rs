@@ -3,8 +3,8 @@ use std::ops::Range;
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    Chains, ClipScratch, RingGroups, Rings, Status, TileGrid, UnionScratch, ValidScratch,
-    clip_close, feature_valid, reduce_ring, snap, union,
+    Chains, ClipScratch, ClusterScratch, RingGroups, Rings, Status, TileGrid, UnionScratch,
+    ValidScratch, clip_close, clusters, feature_valid, reduce_ring, snap, union,
 };
 use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
@@ -58,7 +58,9 @@ pub(crate) struct UnitScratch {
     links: Vec<bool>,
     clip: ClipScratch,
     valid: ValidScratch,
-    unions: Unions,
+    groups: RingGroups,
+    unioned: Rings,
+    status: Vec<Status>,
     union: UnionScratch,
     // Merge: each feature's place in layer order, features by attribute row, the groups settled
     // after the union and the members they keep as they are, member boxes, and what is shown.
@@ -70,6 +72,18 @@ pub(crate) struct UnitScratch {
     sweep: Vec<u32>,
     touched: Vec<bool>,
     shown: Vec<bool>,
+    // Merge groups: the members a full-group union takes, the touched members with their group
+    // positions and clusters, union members keyed by cluster, and the groups redone in full.
+    to_union: Vec<u32>,
+    touch: Vec<u32>,
+    touch_at: Vec<u32>,
+    cluster: ClusterScratch,
+    cluster_of: Vec<u32>,
+    member_valid: Vec<bool>,
+    unite: Vec<(u32, u32, bool)>,
+    retry: RingGroups,
+    retried: Rings,
+    retry_status: Vec<Status>,
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
     pub(crate) enc: EncodeScratch,
@@ -890,16 +904,9 @@ fn finish(
     if !rule.merge && !feature_valid(out, f, &mut s.valid) {
         counts[Counter::FeaturesRepaired] += 1;
         s.clock.to(Phase::Union);
-        repair(
-            rule.check_union,
-            out,
-            f,
-            &mut s.unions,
-            &mut s.union,
-            counts,
-        );
+        repair(rule.check_union, f, s, counts);
         s.clock.to(Phase::Polygons);
-        if out.features.len() == f {
+        if s.out.features.len() == f {
             return;
         }
     }
@@ -925,20 +932,23 @@ fn finish(
 }
 
 // Replaces feature `f`, the last one, by its union; drops it when the union leaves nothing valid.
-fn repair(
-    check: bool,
-    out: &mut Rings,
-    f: usize,
-    u: &mut Unions,
-    us: &mut UnionScratch,
-    counts: &mut Counts,
-) {
-    u.groups.clear();
-    let polygons = copy_feature(out, f, &mut u.groups.rings);
-    u.groups.rings.features.push(polygons);
-    u.groups.groups.push(0..1);
-    u.run(check, us, counts);
-    u.status[0].count(counts);
+fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) {
+    let UnitScratch {
+        out,
+        groups,
+        unioned,
+        union: us,
+        status,
+        ..
+    } = s;
+    groups.clear();
+    let polygons = copy_feature(out, f, &mut groups.rings);
+    groups.rings.features.push(polygons);
+    groups.groups.push(0..1);
+    union(groups, check, us, unioned, status);
+    counts[Counter::UnionCalls] += 1;
+    counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
+    status[0].count(counts);
     let p0 = out.features[f].start as usize;
     let r0 = out.polygons[p0].start as usize;
     let x0 = out.rings[r0].start as usize;
@@ -946,25 +956,9 @@ fn repair(
     out.polygons.truncate(p0);
     out.rings.truncate(r0);
     out.xy.truncate(x0);
-    if !u.out.features[0].is_empty() {
-        let polygons = copy_feature(&u.out, 0, out);
+    if !unioned.features[0].is_empty() {
+        let polygons = copy_feature(unioned, 0, out);
         out.features.push(polygons);
-    }
-}
-
-// One batched union: its groups, then per group its result and status.
-#[derive(Default)]
-struct Unions {
-    groups: RingGroups,
-    out: Rings,
-    status: Vec<Status>,
-}
-
-impl Unions {
-    fn run(&mut self, check: bool, us: &mut UnionScratch, counts: &mut Counts) {
-        union(&self.groups, check, us, &mut self.out, &mut self.status);
-        counts[Counter::UnionCalls] += self.groups.groups.len() as u64;
-        counts[Counter::UnionVertices] += self.groups.rings.xy.len() as u64;
     }
 }
 
@@ -985,18 +979,37 @@ fn copy_feature(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
     p0..dst.polygons.len() as u32
 }
 
-// A merge group whose geometry is settled after the unit's union: its union result, if it has
-// one, then the polygons of the members that touch no other member.
+// A merge group whose geometry is settled after the unit's unions: the results of its union
+// groups, then its members kept as they are (`kept` untouched, `single` alone in their cluster);
+// `members` is what one union of the whole group takes.
 struct Pending {
     first: u32,
-    union: Option<u32>,
-    alone: Range<u32>,
+    unions: Range<u32>,
+    kept: Range<u32>,
+    single: Range<u32>,
+    members: Range<u32>,
+}
+
+impl Pending {
+    // A union group that failed or moved redoes the merge group as one union, unless it was that union.
+    fn redo(&self, groups: &RingGroups, status: &[Status]) -> bool {
+        let whole = self.unions.len() == 1
+            && groups.groups[self.unions.start as usize].len() == self.members.len();
+        !whole
+            && status[span(&self.unions)]
+                .iter()
+                .any(|s| matches!(s, Status::Failed | Status::Moved))
+    }
+}
+
+fn span(r: &Range<u32>) -> Range<usize> {
+    r.start as usize..r.end as usize
 }
 
 // Groups the unit's features by equal attribute rows, nulls included, and leaves one feature per
 // group in `order`: its first member in layer order, with the group's union as its geometry. A
-// valid member whose box meets no other member's box passes through, and a group holding a fill
-// is the square, both without a union.
+// valid member in contact with no other member passes through, each cluster of members in contact
+// is unioned on its own, and a group holding a fill is the square, without a union.
 fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
     let UnitScratch {
         out,
@@ -1012,13 +1025,24 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
         sweep,
         touched,
         shown,
-        unions,
+        groups,
+        unioned,
+        status,
         union: us,
         valid,
+        to_union,
+        touch,
+        touch_at,
+        cluster,
+        cluster_of,
+        member_valid,
+        unite,
+        retry,
+        retried,
+        retry_status,
         clock,
         ..
     } = s;
-    let groups = &mut unions.groups;
     let n = out.features.len();
     rank.clear();
     rank.resize(n, 0);
@@ -1036,6 +1060,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     groups.clear();
     pending.clear();
     alone.clear();
+    to_union.clear();
     let (mut count, mut passed, mut fills, mut repaired) = (0, 0, 0, 0);
     for group in by_row.chunk_by(|&a, &b| cols.cmp_rows(a, b).is_eq()) {
         let first = group[0];
@@ -1053,13 +1078,34 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
         boxes.clear();
         boxes.extend(group.iter().map(|&f| bounds(out, f as usize)));
         touching(boxes, sweep, touched);
-        let (a0, u0) = (alone.len() as u32, groups.rings.features.len() as u32);
-        for (&f, &t) in group.iter().zip(touched.iter()) {
-            if !t && feature_valid(out, f as usize, valid) {
+        touch.clear();
+        touch_at.clear();
+        for ((k, &f), &t) in (0u32..).zip(group).zip(touched.iter()) {
+            if t {
+                touch.push(f);
+                touch_at.push(k);
+            }
+        }
+        if !touch.is_empty() {
+            clock.to(Phase::Union);
+            clusters(out, touch, cluster, cluster_of, member_valid);
+            clock.to(Phase::Merge);
+        }
+        // Union members by cluster, keyed by the group position of the cluster's first member;
+        // an untouched invalid member is a cluster of its own.
+        let (a0, m0) = (alone.len() as u32, to_union.len() as u32);
+        unite.clear();
+        let mut c = 0;
+        for ((k, &f), &t) in (0u32..).zip(group).zip(touched.iter()) {
+            if t {
+                to_union.push(f);
+                unite.push((touch_at[cluster_of[c] as usize], f, member_valid[c]));
+                c += 1;
+            } else if feature_valid(out, f as usize, valid) {
                 alone.push(f);
             } else {
-                let polygons = copy_feature(out, f as usize, &mut groups.rings);
-                groups.rings.features.push(polygons);
+                to_union.push(f);
+                unite.push((k, f, false));
             }
         }
         let a1 = alone.len() as u32;
@@ -1071,29 +1117,70 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
             }
             repaired += 1;
         }
-        let u1 = groups.rings.features.len() as u32;
-        let union = (u1 > u0).then(|| {
-            groups.groups.push(u0..u1);
-            groups.groups.len() as u32 - 1
-        });
+        unite.sort_by_key(|u| u.0);
+        let g0 = groups.groups.len() as u32;
+        for run in unite.chunk_by(|a, b| a.0 == b.0) {
+            if let [(_, f, true)] = run {
+                alone.push(*f);
+                continue;
+            }
+            let u0 = groups.rings.features.len() as u32;
+            for &(_, f, _) in run {
+                let polygons = copy_feature(out, f as usize, &mut groups.rings);
+                groups.rings.features.push(polygons);
+            }
+            groups.groups.push(u0..groups.rings.features.len() as u32);
+        }
         pending.push(Pending {
             first,
-            union,
-            alone: a0..a1,
+            unions: g0..groups.groups.len() as u32,
+            kept: a0..a1,
+            single: a1..alone.len() as u32,
+            members: m0..to_union.len() as u32,
         });
     }
-    if !unions.groups.groups.is_empty() {
+    let check = rule.check_union;
+    if !groups.groups.is_empty() {
         clock.to(Phase::Union);
-        unions.run(rule.check_union, us, counts);
+        union(groups, check, us, unioned, status);
         clock.to(Phase::Merge);
+        counts[Counter::UnionCalls] += groups.groups.len() as u64;
+        counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
     }
+    retry.clear();
+    for p in pending.iter().filter(|p| p.redo(groups, status)) {
+        let r0 = retry.rings.features.len() as u32;
+        for &f in &to_union[span(&p.members)] {
+            let polygons = copy_feature(out, f as usize, &mut retry.rings);
+            retry.rings.features.push(polygons);
+        }
+        retry.groups.push(r0..retry.rings.features.len() as u32);
+    }
+    if !retry.groups.is_empty() {
+        clock.to(Phase::Union);
+        union(retry, check, us, retried, retry_status);
+        clock.to(Phase::Merge);
+        counts[Counter::UnionFallbacks] += retry.groups.len() as u64;
+        counts[Counter::UnionCalls] += retry.groups.len() as u64;
+        counts[Counter::UnionVertices] += retry.rings.xy.len() as u64;
+    }
+    let (mut redone, mut through) = (0, 0);
     for p in pending.iter() {
         let p0 = out.polygons.len() as u32;
-        if let Some(g) = p.union {
-            unions.status[g as usize].count(counts);
-            copy_feature(&unions.out, g as usize, out);
-        }
-        for &m in &alone[p.alone.start as usize..p.alone.end as usize] {
+        let keep = if p.redo(groups, status) {
+            retry_status[redone].count(counts);
+            copy_feature(retried, redone, out);
+            redone += 1;
+            span(&p.kept)
+        } else {
+            for g in span(&p.unions) {
+                status[g].count(counts);
+                copy_feature(unioned, g, out);
+            }
+            p.kept.start as usize..p.single.end as usize
+        };
+        through += keep.len() as u64;
+        for &m in &alone[keep] {
             for q in out.features[m as usize].clone() {
                 let rings = out.polygons[q as usize].clone();
                 out.polygons.push(rings);
@@ -1109,7 +1196,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     order.retain(|&f| shown[f as usize]);
     counts[Counter::MergeFeaturesIn] += n as u64;
     counts[Counter::MergeGroups] += count;
-    counts[Counter::MergePassThrough] += passed + alone.len() as u64;
+    counts[Counter::MergePassThrough] += passed + through;
     counts[Counter::MergeFills] += fills;
     counts[Counter::FeaturesRepaired] += repaired;
     counts[Counter::MergeFeaturesOut] += order.len() as u64;

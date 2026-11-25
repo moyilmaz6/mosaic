@@ -119,6 +119,7 @@ counters! {
     MergeFills => "merge.fills",
     UnionCalls => "union.calls",
     UnionVertices => "union.vertices_in",
+    UnionFallbacks => "union.fallbacks",
     WindowShards => "window.shards",
     TilesOut => "tiles.out",
     TaskBytes => "tasks.bytes",

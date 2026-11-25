@@ -22,22 +22,22 @@ pub struct ValidScratch {
 }
 
 #[derive(Clone, Copy)]
-struct Seg {
-    prev: GridXY,
-    a: GridXY,
-    b: GridXY,
-    next: GridXY,
-    ring: u32,
-    at: u32,
-    len: u32,
-    min_x: i32,
-    max_x: i32,
-    min_y: i32,
-    max_y: i32,
+pub(crate) struct Seg {
+    pub prev: GridXY,
+    pub a: GridXY,
+    pub b: GridXY,
+    pub next: GridXY,
+    pub ring: u32,
+    pub at: u32,
+    pub len: u32,
+    pub min_x: i32,
+    pub max_x: i32,
+    pub min_y: i32,
+    pub max_y: i32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Meet {
+pub(crate) enum Meet {
     None,
     Touch(GridXY),
     Cross,
@@ -56,7 +56,7 @@ const ENTRIES_PER_SEG: usize = 8;
 // Coordinates below this magnitude keep every product of the predicate in i64.
 pub(crate) const SMALL: u32 = 1 << 29;
 
-fn ring_xy(rings: &Rings, r: u32) -> &[GridXY] {
+pub(crate) fn ring_xy(rings: &Rings, r: u32) -> &[GridXY] {
     let range = rings.rings[r as usize].clone();
     &rings.xy[range.start as usize..range.end as usize]
 }
@@ -69,28 +69,10 @@ fn ring_ids(rings: &Rings, f: usize) -> impl Iterator<Item = u32> + '_ {
 
 // `is_valid` for feature `f`.
 pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
-    let (mut small, mut count) = (true, 0);
-    for p in rings.features[f].clone() {
-        for (k, r) in rings.polygons[p as usize].clone().enumerate() {
-            let ring = ring_xy(rings, r);
-            let n = ring.len();
-            if n < 3 {
-                return false;
-            }
-            let area = area2(ring);
-            if area == 0 || (k == 0) != (area > 0) {
-                return false;
-            }
-            for i in 0..n {
-                let (a, b) = (ring[i], ring[(i + 1) % n]);
-                if a == b {
-                    return false;
-                }
-                small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
-            }
-            count += n;
-        }
-    }
+    let Some(small) = ring_checks(rings, f) else {
+        return false;
+    };
+    let count: usize = ring_ids(rings, f).map(|r| ring_xy(rings, r).len()).sum();
     if count <= PAIRS {
         return if small {
             pairs_free::<i64>(rings, f)
@@ -119,6 +101,33 @@ pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
     } else {
         crossing_free::<i128>(segs, &mut s.active)
     }
+}
+
+// Some(small) when every ring of feature `f` has three points, no zero-length segment and the area
+// sign of its role; small when every coordinate keeps the predicates in i64.
+pub(crate) fn ring_checks(rings: &Rings, f: usize) -> Option<bool> {
+    let mut small = true;
+    for p in rings.features[f].clone() {
+        for (k, r) in rings.polygons[p as usize].clone().enumerate() {
+            let ring = ring_xy(rings, r);
+            let n = ring.len();
+            if n < 3 {
+                return None;
+            }
+            let area = area2(ring);
+            if area == 0 || (k == 0) != (area > 0) {
+                return None;
+            }
+            for i in 0..n {
+                let (a, b) = (ring[i], ring[(i + 1) % n]);
+                if a == b {
+                    return None;
+                }
+                small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
+            }
+        }
+    }
+    Some(small)
 }
 
 // A uniform grid over the segments' extent, about CELLS_PER_SEG cells per segment, each cell
@@ -252,7 +261,7 @@ impl Grid {
 
 // Segment i of ring r.
 #[inline]
-fn seg(ring: &[GridXY], r: u32, i: usize) -> Seg {
+pub(crate) fn seg(ring: &[GridXY], r: u32, i: usize) -> Seg {
     let n = ring.len();
     let (a, b) = (ring[i], ring[(i + 1) % n]);
     Seg {
@@ -327,7 +336,7 @@ pub(crate) trait Wide:
 impl Wide for i64 {}
 impl Wide for i128 {}
 
-fn conflict<T: Wide>(s: &Seg, t: &Seg) -> bool {
+pub(crate) fn conflict<T: Wide>(s: &Seg, t: &Seg) -> bool {
     let meet = meet::<T>(s, t);
     if s.ring != t.ring {
         return match meet {
@@ -343,7 +352,7 @@ fn conflict<T: Wide>(s: &Seg, t: &Seg) -> bool {
     }
 }
 
-fn meet<T: Wide>(s: &Seg, t: &Seg) -> Meet {
+pub(crate) fn meet<T: Wide>(s: &Seg, t: &Seg) -> Meet {
     let zero = T::default();
     let o1 = orient::<T>(s.a, s.b, t.a);
     let o2 = orient::<T>(s.a, s.b, t.b);
@@ -443,7 +452,7 @@ fn dot(a: [i64; 2], b: [i64; 2]) -> i128 {
     a[0] as i128 * b[0] as i128 + a[1] as i128 * b[1] as i128
 }
 
-fn orient<T: Wide>(a: GridXY, b: GridXY, c: GridXY) -> T {
+pub(crate) fn orient<T: Wide>(a: GridXY, b: GridXY, c: GridXY) -> T {
     cross2(vec2(a, b), vec2(a, c))
 }
 

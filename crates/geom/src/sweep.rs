@@ -3,8 +3,8 @@ use kiln_core::GridXY;
 const MAX_BANDS: usize = 1024;
 
 // An x-sweep over closed boxes in y-bands of equal height, each band listing the boxes it meets that
-// still reach the sweep line. Boxes are added by non-decreasing lo.x, and the x of a stab never
-// falls below the last lo.x added, nor a later lo.x below a stab's x.
+// still reach the sweep line. Boxes are added by non-decreasing lo.x; a stab's x is above every lo.x
+// added before it and not above any added after it.
 #[derive(Default)]
 pub(crate) struct Sweep {
     y0: i64,
@@ -69,6 +69,30 @@ impl Sweep {
                 y1: hi.y,
                 i,
             });
+        }
+    }
+
+    // Calls `f(j)` once for every added box with x <= hi.x and lo.y <= y.
+    pub(crate) fn stab(&mut self, x: i32, y: i32, mut f: impl FnMut(u32)) {
+        if i64::from(y) < self.y0 {
+            return;
+        }
+        for b in 0..=self.band(y) {
+            // A box is reported in the band of its lo.y.
+            let floor = if b == 0 { i64::MIN } else { self.start(b) };
+            let list = &mut self.bands[b];
+            let mut k = 0;
+            while k < list.len() {
+                let a = list[k];
+                if a.x1 < x {
+                    list.swap_remove(k);
+                    continue;
+                }
+                if a.y0 <= y && i64::from(a.y0) >= floor {
+                    f(a.i);
+                }
+                k += 1;
+            }
         }
     }
 }

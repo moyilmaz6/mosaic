@@ -1,6 +1,7 @@
 // Ingest works on grid-step Pos; the bake on GridXY in the unit's frame; output is i32 tile coordinates.
 
 mod clip;
+mod cluster;
 mod cut;
 mod dp;
 mod interior;
@@ -12,6 +13,7 @@ mod union;
 mod valid;
 
 pub use clip::{ClipScratch, clip_close, clip_lines};
+pub use cluster::{ClusterScratch, clusters};
 pub use cut::{CutPiece, CutScratch, Part, cut};
 pub use dp::{DpScratch, dp_keep};
 pub use interior::{InteriorScratch, holds_cell, interior_nodes};
