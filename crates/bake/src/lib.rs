@@ -17,6 +17,7 @@ mod window;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::{DropReport, LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{Bbox, Budget, Counter, Counts, Resources, ZoomRange, project};
@@ -29,7 +30,7 @@ pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, zoom_range};
-use crate::task::{Drops, SizeStats, run_task};
+use crate::task::{Drops, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,32 +86,32 @@ pub fn bake(
     }
     let writer = ArchiveWriter::create(&opts.out)?;
     let budget = Budget::new(opts.resources.memory_mb() << 20);
-    let results = {
+    let totals = Mutex::new(Totals {
+        drops: vec![Drops::default(); rules.layers.len()],
+        ..Totals::default()
+    });
+    {
         let _stage = run.stage("bake.tasks");
         budget.each(
             &tasks,
             |t| t.bytes,
-            |&t| run_task(&rules, &interiors, t, bound, &writer),
-        )?
-    };
-    let mut counts = Counts::default();
-    let mut zoom_counts: BTreeMap<u8, Counts> = BTreeMap::new();
-    let mut timed: BTreeMap<(u8, u16), Timed> = BTreeMap::new();
-    let mut sizes: BTreeMap<(u16, u8), SizeStats> = BTreeMap::new();
-    let mut drops = vec![Drops::default(); rules.layers.len()];
-    for r in results {
-        counts += &r.counts;
-        *zoom_counts.entry(r.zoom).or_default() += &r.counts;
-        for (layer, t) in (0u16..).zip(&r.timed).filter(|(_, t)| t.units > 0) {
-            *timed.entry((r.zoom, layer)).or_default() += t;
-        }
-        for (total, d) in drops.iter_mut().zip(&r.drops) {
-            total.merge(*d);
-        }
-        for (layer, stats) in (0u16..).zip(&r.sizes).filter(|(_, s)| s.units > 0) {
-            sizes.entry((layer, r.zoom)).or_default().merge(stats);
-        }
+            |&t| {
+                let r = run_task(&rules, &interiors, t, bound, &writer)?;
+                totals
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .add(&r);
+                Ok::<_, PmtilesError>(())
+            },
+        )?;
     }
+    let Totals {
+        counts,
+        zoom_counts,
+        timed,
+        sizes,
+        drops,
+    } = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
     run.add_counts(&counts);
     run.add_layers(layer_reports(&rules, sizes));
     run.add_drops(drop_reports(&rules, &drops));
@@ -133,6 +134,32 @@ pub fn bake(
     let meta = archive_meta(profile, &store, &rules, zooms, opts.bbox, run.build());
     writer.finish(&meta, run)?;
     Ok(())
+}
+
+// Every task's measurements, summed as tasks finish; sums only, so the order they finish in is invisible.
+#[derive(Default)]
+struct Totals {
+    counts: Counts,
+    zoom_counts: BTreeMap<u8, Counts>,
+    timed: BTreeMap<(u8, u16), Timed>,
+    sizes: BTreeMap<(u16, u8), SizeStats>,
+    drops: Vec<Drops>,
+}
+
+impl Totals {
+    fn add(&mut self, r: &TaskResult) {
+        self.counts += &r.counts;
+        *self.zoom_counts.entry(r.zoom).or_default() += &r.counts;
+        for (layer, t) in (0u16..).zip(&r.timed).filter(|(_, t)| t.units > 0) {
+            *self.timed.entry((r.zoom, layer)).or_default() += t;
+        }
+        for (total, d) in self.drops.iter_mut().zip(&r.drops) {
+            total.merge(*d);
+        }
+        for (layer, stats) in (0u16..).zip(&r.sizes).filter(|(_, s)| s.units > 0) {
+            self.sizes.entry((layer, r.zoom)).or_default().merge(stats);
+        }
+    }
 }
 
 fn archive_meta(
