@@ -10,7 +10,7 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, WorldXY, thread_cpu_s, unproject,
+    Node, Pos, Role, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
@@ -1158,17 +1158,6 @@ fn ring_area_m2(xy: &[Pos]) -> f64 {
         prev = next;
     }
     excess.abs() * EARTH_RADIUS_M * EARTH_RADIUS_M
-}
-
-// 62-bit Hilbert index of a position, the east edge read as the west edge.
-pub(crate) fn tiebreak(p: Pos) -> u64 {
-    let p = WorldXY::from(p).wrapped();
-    Node {
-        z: 31,
-        x: (p.x >> 1) as u32,
-        y: p.y >> 1,
-    }
-    .hilbert()
 }
 
 fn cell_node([x, y]: [u32; 2]) -> Node {

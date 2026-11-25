@@ -135,6 +135,9 @@ impl Role {
 pub const SPLIT_ZOOM: &str = "split_zoom";
 pub const GAP_M: &str = "gap_m";
 
+// Every dataset's per-feature Mercator scale, 1 / cos(lat), at its tiebreak position.
+pub const MERCATOR_SCALE: &str = "mercator_scale";
+
 // Display/FromStr form: "segment.line", "water.polygon", "water.polygon.label", "segment.line.centre".
 // `kind` is the source geometry; `geom()` is what the dataset stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

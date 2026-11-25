@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::fmt::{self, Display, Formatter};
 
-use kiln_core::{DatasetId, GAP_M, GeomKind, SPLIT_ZOOM};
+use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_profile::ZoomSchema;
 use kiln_settings::AttrKind;
@@ -14,7 +14,8 @@ const SUBTYPE: Slot = Slot(2);
 const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 pub(crate) const FACT: Slot = Slot(3);
-const PATHS: u32 = 4;
+pub(crate) const SCALE: Slot = Slot(4);
+const PATHS: u32 = 5;
 
 pub(crate) const CLASS_LEVEL: Level = Level(1);
 pub(crate) const ROW_LEVEL: Level = Level(2);
@@ -163,6 +164,7 @@ impl LayerSchema {
             "zoom" => (ZOOM, Type::Int, Level(0)),
             "class" => (CLASS, Type::Str, CLASS_LEVEL),
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
+            MERCATOR_SCALE => (SCALE, Type::Float, ROW_LEVEL),
             _ => {
                 let i = self.names.iter().position(|n| n.name == name)?;
                 let held = self.names[i].held()?;
@@ -308,11 +310,12 @@ impl Row for KnownRow<'_> {
     }
 }
 
-// One stored row: a feature row, or in a line layer a range tuple row with its stroke's length.
+// One stored row: a feature row, or in a line layer a range tuple row with its stroke's length and tiebreak.
 pub(crate) struct StoreRow<'a, 's> {
     pub columns: &'a [Column<'s>],
     pub row: u32,
     pub fact: f64,
+    pub tiebreak: u64,
 }
 
 impl<'s> StoreRow<'_, 's> {
@@ -328,6 +331,9 @@ impl Row for StoreRow<'_, '_> {
     fn get(&self, slot: Slot) -> Value<'_> {
         if slot == FACT {
             return Value::Float(self.fact);
+        }
+        if slot == SCALE {
+            return Value::Float(tiebreak_scale(self.tiebreak));
         }
         match self.stored(slot) {
             Some(Stored::Bool(b)) => Value::Bool(b),

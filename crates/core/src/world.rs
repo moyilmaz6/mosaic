@@ -2,6 +2,8 @@ use std::f64::consts::PI;
 
 use kiln_math as math;
 
+use crate::Node;
+
 // One grid step = 16 world units: 2^15 steps per z13 cell, 2^28 across the world.
 pub const GRID_SHIFT: u32 = 4;
 pub const GRID_STEPS: u32 = 1 << (32 - GRID_SHIFT);
@@ -85,6 +87,23 @@ pub fn unproject(p: WorldXY) -> (f64, f64) {
     (lon, lat.to_degrees())
 }
 
+// 62-bit Hilbert index of a position, the east edge read as the west edge.
+pub fn tiebreak(p: Pos) -> u64 {
+    let p = WorldXY::from(p).wrapped();
+    Node {
+        z: 31,
+        x: (p.x >> 1) as u32,
+        y: p.y >> 1,
+    }
+    .hilbert()
+}
+
+// Mercator's scale, 1 / cos(lat), at the position `tiebreak` indexes.
+pub fn tiebreak_scale(tiebreak: u64) -> f64 {
+    let y = Node::from_hilbert(31, tiebreak).y;
+    math::cosh(PI * (1.0 - f64::from(y) / f64::from(1u32 << 30)))
+}
+
 // World units per pixel of a 256 px tile at zoom z.
 pub fn world_per_px(z: u8) -> f64 {
     2f64.powi(24 - i32::from(z))
@@ -152,6 +171,18 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiebreak_scale_is_the_secant_of_latitude() {
+        for (lon, lat) in [(2.35, 48.86), (-179.9, 60.0), (179.99, -70.0), (25.0, 0.0)] {
+            let scale = tiebreak_scale(tiebreak(project_pos(lon, lat)));
+            let want = 1.0 / lat.to_radians().cos();
+            assert!(
+                (scale / want - 1.0).abs() < 1e-6,
+                "{lat}: {scale} vs {want}"
+            );
+        }
+    }
 
     #[test]
     fn frame_round_trips_across_the_antimeridian() {

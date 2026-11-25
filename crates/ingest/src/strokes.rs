@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
     Counter, Counts, DatasetId, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s,
-    unproject,
+    tiebreak, unproject,
 };
 use kiln_math as math;
 use kiln_settings::AttrKind;
@@ -1248,7 +1248,7 @@ impl Assembly {
         });
         chunk.features.push(FeatDesc {
             id: [key.1, key.0],
-            tiebreak: map::tiebreak(xy[0]),
+            tiebreak: tiebreak(xy[0]),
             fact: length_m,
             local,
             part,

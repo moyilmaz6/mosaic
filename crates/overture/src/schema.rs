@@ -1,4 +1,4 @@
-use kiln_core::{DatasetId, GAP_M, GeomKind, Role, SPLIT_ZOOM};
+use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
@@ -12,7 +12,8 @@ const ROLES: [&str; 2] = ["subtype", "class"];
 const ROLE_SLOTS: [Slot; 2] = [SUBTYPE, CLASS];
 // The dataset's stored per-feature number (`DatasetId::fact`).
 const FACT: Slot = Slot(3);
-const COLUMNS: u32 = 4;
+const SCALE: Slot = Slot(4);
+const COLUMNS: u32 = 5;
 
 const CLASS_LEVEL: Level = Level(1);
 const ROW_LEVEL: Level = Level(2);
@@ -135,7 +136,7 @@ impl LogicalSchema {
 
     // Every name `slot` may resolve, maps without their keys.
     fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        ["zoom", "class", "subtype"]
+        ["zoom", "class", "subtype", MERCATOR_SCALE]
             .into_iter()
             .filter(|n| self.slot(n).is_some())
             .chain(self.fact)
@@ -193,6 +194,7 @@ impl Schema for LogicalSchema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
         match name {
             "zoom" => Some((ZOOM, Type::Int, Level(0))),
+            MERCATOR_SCALE => Some((SCALE, Type::Float, ROW_LEVEL)),
             _ if let Some(r) = self.role(name) => vocabulary(self.spec, self.key[r])
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),
