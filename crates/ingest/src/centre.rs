@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use kiln_core::{KeepZoom, Node, Pos, WorldXY, unproject};
-use kiln_geom::{DpScratch, dp_keep};
+use kiln_core::{KeepZoom, Node, Pos, Simplify, WorldXY, unproject};
+use kiln_geom::{KeepScratch, keep_zooms};
 use kiln_math as math;
 use kiln_settings::{CentreSettings, Limits};
 
@@ -447,7 +447,7 @@ pub(crate) fn match_cell(
 
     let mut claims: Vec<Vec<(f64, f64)>> = vec![Vec::new(); cands.len()];
     let mut keeps: Vec<Option<Vec<KeepZoom>>> = vec![None; cands.len()];
-    let mut dp = DpScratch::default();
+    let mut ks = KeepScratch::default();
     let mut out = Matched {
         splits: Vec::new(),
         centres: Vec::new(),
@@ -487,13 +487,14 @@ pub(crate) fn match_cell(
                 let cand = &cands[ci as usize];
                 let keep = keeps[ci as usize].get_or_insert_with(|| {
                     let mut keep = Vec::new();
-                    dp_keep(
+                    keep_zooms(
+                        Simplify::Dp,
                         &cand.xy,
                         false,
                         &[],
                         rules.tolerance_px,
                         rules.store,
-                        &mut dp,
+                        &mut ks,
                         &mut keep,
                     );
                     keep

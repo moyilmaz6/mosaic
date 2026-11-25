@@ -17,7 +17,7 @@ pub use dataset::{
     DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, OvertureType, ParseError, Role, SPLIT_ZOOM,
 };
 pub use extent::{Bbox, ZoomRange};
-pub use keep::KeepZoom;
+pub use keep::{KeepZoom, Simplify};
 pub use node::{BASE_LEVEL, Node};
 pub use resources::Resources;
 pub use rusage::{Usage, thread_cpu_s, usage};

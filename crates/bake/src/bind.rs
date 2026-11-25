@@ -346,7 +346,8 @@ impl<'a, 's> Shape<'a, 's> {
             } else {
                 KeepZoom::threshold(z, min_size / limits.size_floor_px)
             },
-            vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px),
+            vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px)
+                .max(KeepZoom::ANCHOR),
         }
     }
 

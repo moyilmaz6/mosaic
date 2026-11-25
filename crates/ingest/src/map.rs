@@ -10,11 +10,11 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, thread_cpu_s, tiebreak, unproject,
+    Node, Pos, Role, Simplify, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
-    CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
-    interior_nodes, label_anchor,
+    CutScratch, InteriorScratch, KeepScratch, LabelScratch, Part, cut, holds_cell, interior_nodes,
+    keep_zooms, label_anchor,
 };
 use kiln_math as math;
 use kiln_settings::{AttrKind, Limits};
@@ -182,7 +182,7 @@ pub(crate) struct Shaper {
     polygon_xy: Vec<Pos>,
     polygon_ends: Vec<u32>,
     nodes: Vec<Node>,
-    dp: DpScratch,
+    keep_scratch: KeepScratch,
     cut: CutScratch,
     interior: InteriorScratch,
     anchors: Vec<u32>,
@@ -250,13 +250,14 @@ impl Shaper {
         [local, part, class]: [u32; 3],
     ) {
         self.keep.clear();
-        dp_keep(
+        keep_zooms(
+            Simplify::Dp,
             xy,
             closed,
             anchors,
             tolerance_px,
             store,
-            &mut self.dp,
+            &mut self.keep_scratch,
             &mut self.keep,
         );
         self.xy.clear();
