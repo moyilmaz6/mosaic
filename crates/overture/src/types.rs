@@ -164,6 +164,8 @@ const BATHYMETRY_COLUMNS: &[Column] = &[
 const SEGMENT_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("routes.network", StrList),
+    col("routes.ref", StrList),
     col("version", Int),
     range("subclass", Str),
     range("subclass_rules", Str),
