@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -251,8 +251,13 @@ impl HttpFile {
             let value = response.headers().get(name)?;
             value.to_str().ok().map(str::to_owned)
         };
-        let expected = format!("bytes {start}-{end}/{}", self.len);
-        if response.status() != 206 || header("content-range").as_deref() != Some(&expected) {
+        let range = header("content-range");
+        if !range_matches(
+            response.status().as_u16(),
+            range.as_deref(),
+            start..=end,
+            self.len,
+        ) {
             return Err(http_error(
                 &self.url,
                 format!(
@@ -304,6 +309,16 @@ impl HttpFile {
             block: Bytes::new(),
         }
     }
+}
+
+fn range_matches(
+    status: u16,
+    content_range: Option<&str>,
+    range: RangeInclusive<u64>,
+    len: u64,
+) -> bool {
+    let expected = format!("bytes {}-{}/{len}", range.start(), range.end());
+    status == 206 && content_range == Some(expected.as_str())
 }
 
 pub(crate) struct RangeReader {
