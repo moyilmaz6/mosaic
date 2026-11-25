@@ -11,14 +11,12 @@ use bytes::Bytes;
 use crate::remote::HttpFile;
 use crate::{IngestError, Result, io_error};
 
-// A dot-temp older than this belongs to no live writer.
 const STALE: Duration = Duration::from_secs(3600);
 
 // Downloaded byte ranges of one release's files on disk: each column chunk or footer read once, by exact range.
 pub(crate) struct Cache {
     root: PathBuf,
     temps: AtomicU64,
-    // The first write error: caching stops, ingest goes on.
     failed: OnceLock<String>,
 }
 
@@ -132,7 +130,6 @@ impl Cache {
         self.root.join("stac").join(name)
     }
 
-    // The file's directory with its `url`.
     fn ensure(&self, dir: &Path, file: &HttpFile) -> Result<()> {
         let url = dir.join("url");
         if url.exists() {
@@ -157,7 +154,6 @@ impl Cache {
         }
     }
 
-    // A temp next to `target`, renamed into place.
     fn write(&self, dir: &Path, target: &Path, bytes: &[u8]) -> Result<()> {
         let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let temp = self.temp(dir, name);
@@ -178,7 +174,6 @@ fn piece(start: u64, len: u64) -> String {
     format!("{start}-{len}")
 }
 
-// `.<name>.<pid>.<n>`, as `Cache::temp` names them.
 fn is_temp(name: &str) -> bool {
     let Some(rest) = name.strip_prefix('.') else {
         return false;

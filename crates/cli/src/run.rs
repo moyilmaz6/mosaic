@@ -70,7 +70,6 @@ pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     Ok(out)
 }
 
-// The settings ingest runs with: narrowed to what the profile reads, or as loaded.
 fn effective(ingest: &JobIngest, loaded: &IngestSettings, reads: &Reads) -> IngestSettings {
     match ingest.columns {
         IngestColumns::Profile => loaded.for_profile(reads),

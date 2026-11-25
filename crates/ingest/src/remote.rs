@@ -70,7 +70,6 @@ impl Remote {
         }
     }
 
-    // A STAC document, from the cache when it holds one that parses.
     fn json(&self, url: &str) -> Result<Option<Value>> {
         if let Some(cache) = &self.cache
             && let Some(bytes) = cache.json(url)
@@ -324,15 +323,11 @@ impl Read for RangeReader {
     }
 }
 
-// The wanted column chunks of one row group of a remote file: cached ones from the cache, the rest read with misses
-// within COALESCE_GAP of each other in one request, and every chunk wholly inside a response cached.
+// One row group's wanted chunks: cache hits, then misses coalesced into requests whose whole chunks are cached.
 pub(crate) struct Fetch {
     file: HttpFile,
-    // By start.
     wanted: Vec<Range<u64>>,
-    // Every column chunk of the row group.
     pieces: Vec<Range<u64>>,
-    // Bytes the fetch holds at most: its wanted chunks coalesced.
     bytes: u64,
 }
 
@@ -399,7 +394,6 @@ impl Fetch {
     }
 }
 
-// Ranges sorted by start, merged where at most COALESCE_GAP apart.
 fn coalesce(ranges: &[Range<u64>]) -> Vec<Range<u64>> {
     let mut merged: Vec<Range<u64>> = Vec::with_capacity(ranges.len());
     for r in ranges {

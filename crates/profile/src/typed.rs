@@ -18,7 +18,6 @@ pub(crate) struct Compiled {
     pub reads: BTreeSet<&'static str>,
 }
 
-// The union schema as `own` sees it, recording each stored name it resolves.
 struct Recording<'a> {
     schema: UnionSchema<'a>,
     own: LogicalSchema,

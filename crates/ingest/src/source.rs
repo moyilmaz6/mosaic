@@ -124,7 +124,6 @@ impl OpenFile {
         })
     }
 
-    // None for a local file.
     pub fn http(&self) -> Option<HttpFile> {
         match &self.file.location {
             Location::Remote(url) => Some(HttpFile::new(url, self.file.bytes, &self.remote)),
@@ -132,7 +131,6 @@ impl OpenFile {
         }
     }
 
-    // Row group `rg`'s fetch of the masked chunks; every chunk of the row group is a cache piece.
     pub fn fetch(&self, http: HttpFile, rg: usize, mask: &ProjectionMask) -> Fetch {
         Fetch::new(
             http,
@@ -202,8 +200,7 @@ impl OpenFile {
             .collect()
     }
 
-    // Record batches of one row group with the masked columns, from `fetched` where it holds them; a remote file
-    // with nothing fetched runs the row group's fetch here.
+    // Record batches of one row group with the masked columns; a remote file with nothing fetched fetches it here.
     pub fn read(
         &self,
         rg: usize,
@@ -371,7 +368,6 @@ pub(crate) enum Handle {
     Fetched(HttpFile, Fetched),
 }
 
-// The footer's tail: the metadata length and the magic.
 const FOOTER_TAIL: u64 = 8;
 
 impl Handle {
