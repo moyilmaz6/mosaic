@@ -69,6 +69,9 @@ pub struct LayerSource {
     pub min_size_px: ZoomValue,
     #[serde(default, skip_serializing_if = "Merge::is_off")]
     pub merge: Merge,
+    // Polygon layers: the corner radius in px, by zoom; absent or 0 leaves corners as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<ZoomValue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub feature_ids: bool,
     #[serde(

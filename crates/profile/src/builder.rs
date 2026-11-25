@@ -105,6 +105,7 @@ impl LayerSource {
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
             merge: Merge::default(),
+            smooth: None,
             feature_ids: false,
             lets: Vec::new(),
             attributes: Vec::new(),
@@ -176,6 +177,12 @@ impl LayerSource {
         self.merge = Merge::Lines(LineMerge {
             min_length_px: min_length_px.into(),
         });
+        self
+    }
+
+    // Polygon layers: rounds corners with a radius of `px`.
+    pub fn smooth(mut self, px: impl Into<ZoomValue>) -> Self {
+        self.smooth = Some(px.into());
         self
     }
 

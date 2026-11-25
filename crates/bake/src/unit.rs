@@ -3,8 +3,9 @@ use std::ops::Range;
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    Chains, ClipScratch, ClusterScratch, RingGroups, Rings, Status, TileGrid, UnionScratch,
-    ValidScratch, clip_close, clusters, feature_valid, reduce_ring, snap, union,
+    Chains, ClipScratch, ClusterScratch, RingGroups, Rings, SmoothScratch, Status, TileGrid,
+    UnionScratch, ValidScratch, clip_close, clusters, feature_valid, reduce_ring, smooth, snap,
+    union,
 };
 use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
@@ -15,7 +16,7 @@ use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{Cut, LayerOut, Rule, ShardRule};
+use crate::rule::{Cut, LayerOut, Rule, ShardRule, Smooth};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -55,7 +56,10 @@ pub(crate) struct UnitScratch {
     skipped: Vec<(u8, u16, u32)>,
     pub(crate) hits: Vec<u32>,
     kept: Chains,
+    // Parallel to `kept.xy` when the rule smooths a source with pins: whether each vertex is one.
+    pins: Vec<bool>,
     links: Vec<bool>,
+    smooth: SmoothScratch,
     clip: ClipScratch,
     valid: ValidScratch,
     groups: RingGroups,
@@ -674,7 +678,7 @@ fn local_feature(
         saved,
     };
     let f = s.out.features.len();
-    if g.len() == 1 && probe.inside(cell.bbox[g.start]) {
+    if g.len() == 1 && probe.inside(cell.bbox[g.start]) && rule.smooth.is_none() {
         match common(&probe.piece(cell, g.start), cut.vertex_t, at, &mut s.out) {
             Common::Ring => {
                 counts[Counter::PathCommon] += 1;
@@ -693,11 +697,15 @@ fn local_feature(
     let UnitScratch {
         out,
         kept,
+        pins,
         links,
+        smooth,
         clip,
         ..
     } = s;
     kept.clear();
+    pins.clear();
+    let pinned = rule.pins(usize::from(c.src));
     let mut held = false;
     let view = &shard.view;
     for k in g.clone() {
@@ -710,6 +718,7 @@ fn local_feature(
                 links,
                 kept,
                 None,
+                pinned.then_some(&mut *pins),
             );
             continue;
         }
@@ -742,15 +751,37 @@ fn local_feature(
                     links,
                     st,
                     None,
+                    None,
                 );
             }
         }
         Some(at.complete)
     };
-    if clip_close(kept, at.square, held, stored, clip, out) {
+    let si = usize::from(c.src);
+    if close(rule, si, kept, pins, at, held, stored, smooth, clip, out) {
         counts[Counter::PathSlow] += 1;
     }
     finish(rule, found, f, false, at, s, counts);
+}
+
+// The kept chains of source `si`, smoothed when the rule smooths, then clipped and closed into `out` as `clip_close`.
+#[expect(clippy::too_many_arguments)]
+fn close(
+    rule: &Rule<'_>,
+    si: usize,
+    kept: &mut Chains,
+    pins: &[bool],
+    at: &At,
+    held: bool,
+    stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
+    sm: &mut SmoothScratch,
+    clip: &mut ClipScratch,
+    out: &mut Rings,
+) -> bool {
+    if let Some(Smooth { radius, tol }) = rule.smooth {
+        smooth(kept, rule.pins(si).then_some(pins), radius, tol, sm);
+    }
+    clip_close(kept, at.square, held, stored, clip, out)
 }
 
 enum Common {
@@ -1337,11 +1368,15 @@ fn general(
         let UnitScratch {
             out,
             kept,
+            pins,
             links,
+            smooth,
             clip,
             ..
         } = &mut *s;
         kept.clear();
+        pins.clear();
+        let pinned = rule.pins(si);
         let mut held = false;
         for part in group.chunk_by(same_part) {
             let p = part[0].part;
@@ -1361,6 +1396,7 @@ fn general(
                     links,
                     kept,
                     None,
+                    pinned.then_some(&mut *pins),
                 );
             }
         }
@@ -1382,13 +1418,14 @@ fn general(
                         links,
                         st,
                         None,
+                        None,
                     );
                 }
             }
             Some(at.complete)
         };
         let f = out.features.len();
-        if clip_close(kept, at.square, held, stored, clip, out) {
+        if close(rule, si, kept, pins, at, held, stored, smooth, clip, out) {
             counts[Counter::PathSlow] += 1;
         }
         let found = Found {

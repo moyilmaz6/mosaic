@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
+use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
 use kiln_mlt::OutType;
 use kiln_profile::{
@@ -12,7 +12,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
+    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Smooth, Source,
+    margin,
 };
 
 // A store's class key: subtype, then class.
@@ -404,6 +405,20 @@ impl<'a, 's> Shape<'a, 's> {
                 })
             })
             .transpose()?;
+        let smooth_px = self
+            .knobs
+            .at(SMOOTH, z, [None; 2], frame)
+            .map(|px| {
+                (px.is_finite() && (0.0..=16.0).contains(&px))
+                    .then_some(px)
+                    .ok_or_else(|| {
+                        self.profile_err(format!(
+                            "smooth = {px} at zoom {z} must be a radius from 0 to 16 px"
+                        ))
+                    })
+            })
+            .transpose()?
+            .filter(|&px| px > 0.0);
 
         let zoom_row = KnownRow {
             zoom: z,
@@ -492,9 +507,14 @@ impl<'a, 's> Shape<'a, 's> {
                 .iter()
                 .any(|s| s.class_program.iter().any(|&p| p != NONE))
             {
-                sources.push(Source { ds: *ds, shards });
+                sources.push(Source {
+                    ds: *ds,
+                    pins: limits.shared_stretches.contains(ds),
+                    shards,
+                });
             }
         }
+        let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
         let (union_at_zoom, _, residual) = &at_zoom[0];
         let note = explain.then(|| {
             // A class key is kept when any view keeps it.
@@ -531,6 +551,7 @@ impl<'a, 's> Shape<'a, 's> {
                         ),
                     })
                 },
+                smooth: smooth_px.map(|px| (px, tolerance)),
                 classes: &classes,
                 at_zoom: union_at_zoom,
                 outputs: &b.outputs,
@@ -554,7 +575,12 @@ impl<'a, 's> Shape<'a, 's> {
                     .unwrap_or(0),
             )
         };
-        let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
+        let steps_per_px = world_per_px(z) / f64::from(1u32 << GRID_SHIFT);
+        let smooth = smooth_px.map(|px| Smooth {
+            radius: px * steps_per_px,
+            tol: tolerance * steps_per_px,
+        });
+        let margin = margin + smooth.map_or(0, |s| (s.radius.ceil() as i64 + 1) << GRID_SHIFT);
         let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
@@ -566,6 +592,7 @@ impl<'a, 's> Shape<'a, 's> {
             tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             check_union: true,
+            smooth,
             min_length: min_length.filter(|_| line),
             ids: layer.feature_ids,
             sources,
@@ -693,13 +720,14 @@ const MIN_SIZE: usize = 2;
 const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
 const MIN_LENGTH: usize = 5;
+const SMOOTH: usize = 6;
 
 // A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
 // tolerance and the minimum size of another that may also read the class key.
 struct Knobs {
     program: Program,
     by_class: Program,
-    values: [Option<Knob>; 6],
+    values: [Option<Knob>; Layer::KNOBS.len()],
 }
 
 #[derive(Clone, Copy)]
@@ -712,7 +740,7 @@ impl Knobs {
     fn compile(profile: &Profile, layer: &Layer, registry: &Registry) -> Result<Knobs, ExprError> {
         let program = Program::compile(&profile.zoom_unit(layer), &ZoomSchema, registry)?;
         let by_class = Program::compile(&profile.class_unit(layer), &ClassSchema, registry)?;
-        let mut values = [None; 6];
+        let mut values = [None; Layer::KNOBS.len()];
         for (k, ((value, key), slot)) in layer
             .knobs()
             .into_iter()
