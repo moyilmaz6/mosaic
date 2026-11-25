@@ -82,6 +82,8 @@ pub(crate) struct CentrePlan {
     pub name: AttrPath,
     pub routes: AttrPath,
     pub link: (AttrPath, &'static str),
+    pub link_rules: AttrPath,
+    pub link_flag: (AttrPath, &'static str),
 }
 
 impl LineDataset {
@@ -158,6 +160,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                 let centre = settings.centre.as_ref().and_then(|centre| {
                     let divided = kiln_overture::of(ty).divided?;
                     let (link, value) = divided.link;
+                    let (flags, flag) = divided.link_flag;
                     Some(CentrePlan {
                         id: id.centre()?,
                         settings: centre.clone(),
@@ -165,6 +168,8 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                         name: AttrPath::new(divided.name, AttrKind::String),
                         routes: AttrPath::new(divided.routes, AttrKind::String),
                         link: (AttrPath::new(link, AttrKind::String), value),
+                        link_rules: AttrPath::new(divided.link_rules, AttrKind::String),
+                        link_flag: (AttrPath::new(flags, AttrKind::String), flag),
                     })
                 });
                 Ok(LineDataset {
@@ -203,8 +208,17 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .key();
         keys.insert(ty, key);
         let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
-        let matched =
-            centre.map(|c| [&c.rules, &c.name, &c.routes, &c.link.0].map(AttrPath::dotted));
+        let matched = centre.map(|c| {
+            [
+                &c.rules,
+                &c.name,
+                &c.routes,
+                &c.link.0,
+                &c.link_rules,
+                &c.link_flag.0,
+            ]
+            .map(AttrPath::dotted)
+        });
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
