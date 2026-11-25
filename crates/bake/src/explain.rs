@@ -47,8 +47,8 @@ pub(crate) struct ColumnNote {
 pub(crate) struct ZoomNote([Option<String>; TRACKS.len()]);
 
 pub(crate) struct ZoomParts<'a> {
-    pub tolerance: f64,
-    pub min_size: f64,
+    pub tolerance: String,
+    pub min_size: String,
     pub buffer: Option<f64>,
     pub grid: Option<(f64, f64)>,
     pub merge: Option<String>,
@@ -64,8 +64,8 @@ impl ZoomNote {
     pub fn new(p: &ZoomParts<'_>) -> ZoomNote {
         let expr = |out: Option<usize>| out.map(|i| p.at_zoom.output_expr(i).to_string());
         let mut note: [Option<String>; TRACKS.len()] = Default::default();
-        note[0] = Some(p.tolerance.to_string());
-        note[1] = Some(p.min_size.to_string());
+        note[0] = Some(p.tolerance.clone());
+        note[1] = Some(p.min_size.clone());
         note[2] = p.buffer.map(|b| b.to_string());
         note[3] = p
             .grid

@@ -23,11 +23,9 @@ pub(crate) struct Rule<'s> {
     pub extent: u32,
     // Clip buffer in world units.
     pub buffer: i64,
-    // The read margin beyond the clip square, in world units.
+    // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,
-    pub part_t: KeepZoom,
-    pub vertex_t: KeepZoom,
-    // The simplification tolerance in px: kept vertices stay within it of the full line.
+    // The largest simplification tolerance in px of any class: lines are joined within it.
     pub tolerance_px: f64,
     // Polygon features with equal output attributes are unioned.
     pub merge: bool,
@@ -60,6 +58,14 @@ pub(crate) struct Outputs {
 pub(crate) struct ClassProgram {
     pub program: Program,
     pub gate: Gate,
+    pub cut: Cut,
+}
+
+// What the class's geometry is cut to at this zoom.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Cut {
+    pub part_t: KeepZoom,
+    pub vertex_t: KeepZoom,
 }
 
 // The gate outputs a row still has to pass, by where they are checked; the others pass for every row of the class.
@@ -117,11 +123,6 @@ impl ShardRule<'_> {
             .copied()
             .filter(|&p| p != NONE)
     }
-
-    #[inline]
-    pub fn takes(&self, code: u16) -> bool {
-        self.program(code).is_some()
-    }
 }
 
 // The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
@@ -133,6 +134,18 @@ pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
 }
 
 impl Rule<'_> {
+    // The cut of the row's class; a class the rule does not take reads as the first program's, its row fails `select` anyway.
+    #[inline]
+    pub fn cut(&self, shard: &ShardRule<'_>, row: u32) -> Cut {
+        let p = shard.program(shard.view.feature(row).class).unwrap_or(0);
+        self.programs[p as usize].cut
+    }
+
+    #[inline]
+    pub fn run_cut(&self, shard: &ShardRule<'_>, class: u16) -> Option<Cut> {
+        shard.program(class).map(|p| self.programs[p as usize].cut)
+    }
+
     // The row's class program when it passes the per-row gate (a per-range gate waits for the ranges),
     // and the id of the lets the gate computed in `saved`, or NONE.
     #[inline]

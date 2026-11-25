@@ -3,13 +3,13 @@ use std::fmt::{self, Display, Formatter};
 
 use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
-use kiln_profile::ZoomSchema;
+use kiln_profile::{ClassSchema, ZoomSchema};
 use kiln_settings::AttrKind;
 use kiln_store::{Column, DatasetView, Value as Stored};
 
 pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
-const CLASS: Slot = Slot(1);
-const SUBTYPE: Slot = Slot(2);
+const CLASS: Slot = ClassSchema::CLASS;
+const SUBTYPE: Slot = ClassSchema::SUBTYPE;
 // The key's roles, subtype then class, by name and slot.
 const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
@@ -17,7 +17,7 @@ pub(crate) const FACT: Slot = Slot(3);
 pub(crate) const SCALE: Slot = Slot(4);
 const PATHS: u32 = 5;
 
-pub(crate) const CLASS_LEVEL: Level = Level(1);
+pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
 pub(crate) const ROW_LEVEL: Level = Level(2);
 
 // The names a layer's expressions read: the union of its datasets' facts, key columns and stored

@@ -282,17 +282,17 @@ fn scan_cell(
         let (first, ordinary, end) = (start, run.ordinary as usize, run.end as usize);
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
-        if !shard.takes(run.class) {
+        let Some(cut) = rule.run_cut(shard, run.class) else {
             counts[Counter::DropClassRuns] += 1;
             continue;
-        }
+        };
         found.clear();
         scan_blocks(
             cell,
             first..ordinary,
             blocks,
             &probe,
-            rule.part_t,
+            cut.part_t,
             &mut found,
             counts,
         );
@@ -312,7 +312,7 @@ fn scan_cell(
         }
         let before = l.hits.len();
         for k in ordinary..end {
-            if cell.piece_keep[k].present(rule.part_t) && probe.meets(cell.bbox[k]) {
+            if cell.piece_keep[k].present(cut.part_t) && probe.meets(cell.bbox[k]) {
                 l.hits.push(hit(k));
             }
         }
@@ -426,7 +426,7 @@ fn stroke(
         n,
         |i| sc.piece(&seq[i]),
         false,
-        sc.rule.vertex_t,
+        sc.rule.programs[prog as usize].cut.vertex_t,
         links,
         chains,
         Some(index),

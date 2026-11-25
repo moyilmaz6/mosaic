@@ -15,7 +15,7 @@ use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{LayerOut, Rule, ShardRule};
+use crate::rule::{Cut, LayerOut, Rule, ShardRule};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -208,8 +208,6 @@ struct At {
     region: WorldRect,
     grid: TileGrid,
     single_copy: bool,
-    part_t: KeepZoom,
-    vertex_t: KeepZoom,
 }
 
 impl At {
@@ -386,8 +384,6 @@ pub(crate) fn unit(
         region,
         grid: TileGrid::new(tile, frame, rule.extent),
         single_copy: b.x0.div_euclid(CELLS) == b.x1.div_euclid(CELLS),
-        part_t: rule.part_t,
-        vertex_t: rule.vertex_t,
     };
     s.out.clear();
     s.feats.clear();
@@ -476,10 +472,10 @@ fn scan_cell(
         let (first, ordinary, end) = (start, run.ordinary as usize, run.end as usize);
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
-        if !shard.takes(run.class) {
+        let Some(cut) = rule.run_cut(shard, run.class) else {
             counts[Counter::DropClassRuns] += 1;
             continue;
-        }
+        };
         let rest = if at.single_copy {
             let mut hits = std::mem::take(&mut s.hits);
             hits.clear();
@@ -488,7 +484,7 @@ fn scan_cell(
                 first..ordinary,
                 blocks,
                 &c.probe,
-                at.part_t,
+                cut.part_t,
                 &mut hits,
                 counts,
             );
@@ -514,7 +510,7 @@ fn scan_cell(
                         .iter()
                         .take_while(|p| same(p))
                         .count();
-                local_feature(rule, &c, i..done, at, s, counts);
+                local_feature(rule, &c, i..done, cut, at, s, counts);
             }
             s.clock.to(Phase::Find);
             s.hits = hits;
@@ -646,6 +642,7 @@ fn local_feature(
     rule: &Rule<'_>,
     c: &ScanCell<'_, '_>,
     g: Range<usize>,
+    cut: Cut,
     at: &At,
     s: &mut UnitScratch,
     counts: &mut Counts,
@@ -666,7 +663,7 @@ fn local_feature(
     };
     let f = s.out.features.len();
     if g.len() == 1 && probe.inside(cell.bbox[g.start]) {
-        match common(&probe.piece(cell, g.start), at, &mut s.out) {
+        match common(&probe.piece(cell, g.start), cut.vertex_t, at, &mut s.out) {
             Common::Ring => {
                 counts[Counter::PathCommon] += 1;
                 finish(rule, found, f, true, at, s, counts);
@@ -692,12 +689,12 @@ fn local_feature(
     let mut held = false;
     let view = &shard.view;
     for k in g.clone() {
-        if cell.piece_keep[k].present(at.part_t) {
+        if cell.piece_keep[k].present(cut.part_t) {
             join_part(
                 1,
                 |_| probe.piece(cell, k),
                 true,
-                at.vertex_t,
+                cut.vertex_t,
                 links,
                 kept,
                 None,
@@ -707,7 +704,7 @@ fn local_feature(
         // A hole too small to show lies inside its polygon.
         let part = cell.pieces[k].part;
         let polygon = view.parts(row)[part as usize].polygon;
-        if polygon != part && view.part_keep(row)[polygon as usize].present(at.part_t) {
+        if polygon != part && view.part_keep(row)[polygon as usize].present(cut.part_t) {
             held |= shares_area(probe.rect, at.tile);
         }
     }
@@ -715,7 +712,7 @@ fn local_feature(
         let parts = view.parts(row);
         let mut extent = Extent::new();
         for k in g.clone() {
-            if cell.piece_keep[k].present(at.part_t) {
+            if cell.piece_keep[k].present(cut.part_t) {
                 let role = parts[cell.pieces[k].part as usize].role();
                 extent.add(probe, cell.bbox[k], role);
             }
@@ -724,7 +721,7 @@ fn local_feature(
             return None;
         }
         for k in g.clone() {
-            if cell.piece_keep[k].present(at.part_t) {
+            if cell.piece_keep[k].present(cut.part_t) {
                 join_part(
                     1,
                     |_| probe.piece(cell, k),
@@ -758,8 +755,8 @@ enum Common {
 // and spikes, start at the smallest vertex; equal to clip_close then snap. A kept ring without
 // area leaves the side to the stored ring at the square's centre (4.3 D), settled here when the
 // stored ring is wound as an outer and cannot hold the centre.
-fn common(p: &PieceRef<'_>, at: &At, out: &mut Rings) -> Common {
-    let t = at.vertex_t;
+fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At, out: &mut Rings) -> Common {
+    let t = vertex_t;
     let n = p.xy.len();
     let (mut kept, mut stored) = (Shoelace::default(), Shoelace::default());
     let (mut min, mut min_at) = (GridXY::default(), 0);
@@ -1151,6 +1148,7 @@ fn general(
         };
         let shard = &src.shards[usize::from(shard_index)];
         let view = &shard.view;
+        let cut = rule.cut(shard, row);
         let parts = view.parts(row);
         let part_keep = view.part_keep(row);
         let cell = |e: &Gathered| &dw.cells[e.at as usize];
@@ -1184,8 +1182,8 @@ fn general(
         }
         let present = |p: u32| {
             let polygon = parts[p as usize].polygon;
-            part_keep[p as usize].present(at.part_t)
-                && (polygon == p || part_keep[polygon as usize].present(at.part_t))
+            part_keep[p as usize].present(cut.part_t)
+                && (polygon == p || part_keep[polygon as usize].present(cut.part_t))
         };
         let mut extent = Extent::new();
         for e in group {
@@ -1251,7 +1249,7 @@ fn general(
                     part.len(),
                     |i| piece(&part[i]),
                     true,
-                    at.vertex_t,
+                    cut.vertex_t,
                     links,
                     kept,
                     None,

@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
 use kiln_mlt::OutType;
-use kiln_profile::{Check, Layer, Profile, ZoomSchema, ZoomValue};
+use kiln_profile::{Check, ClassSchema, Layer, Profile, ZoomSchema, ZoomValue};
 use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
+    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -243,7 +243,7 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .collect();
         let reads = |name: &String| {
-            [program, &shape.knobs.program]
+            [program, &shape.knobs.program, &shape.knobs.by_class]
                 .iter()
                 .any(|p| p.shared_lets().contains(name))
         };
@@ -282,8 +282,64 @@ impl<'a, 's> Shape<'a, 's> {
 
     fn knob(&self, k: usize, z: u8, frame: &mut Frame) -> Result<f64, BindError> {
         self.knobs
-            .at(k, z, frame)
+            .at(k, z, [None; 2], frame)
             .ok_or_else(|| self.profile_err(format!("{} is null at zoom {z}", Layer::KNOBS[k])))
+    }
+
+    // The tolerance and the minimum size in px at zoom `z` for a class key, within the limits and caps.
+    fn geometry(
+        &self,
+        z: u8,
+        key: ClassKey<'_>,
+        frame: &mut Frame,
+    ) -> Result<(f64, f64), BindError> {
+        let limits = self.limits;
+        let at = match key {
+            [None, None] => String::new(),
+            _ => format!(" for {}", class_name(key)),
+        };
+        let value = |k: usize, frame: &mut Frame| {
+            self.knobs.at(k, z, key, frame).ok_or_else(|| {
+                self.profile_err(format!("{} is null at zoom {z}{at}", Layer::KNOBS[k]))
+            })
+        };
+        let tolerance = value(TOLERANCE, frame)?;
+        let min_size = value(MIN_SIZE, frame)?;
+        if tolerance < limits.finest_tolerance_px {
+            return Err(self.limit(
+                "limits.finest_tolerance_px",
+                tolerance.to_string(),
+                format!("tolerance_px at zoom {z}{at} is {tolerance}"),
+            ));
+        }
+        if min_size < limits.size_floor_px {
+            return Err(self.limit(
+                "limits.size_floor_px",
+                min_size.to_string(),
+                format!("min_size_px at zoom {z}{at} is {min_size}"),
+            ));
+        }
+        // Keep the tolerance inside the square, and the smallest shown hole below a tile.
+        let caps = [(TOLERANCE, tolerance, 60.0), (MIN_SIZE, min_size, 240.0)];
+        if let Some((k, v, cap)) = caps.into_iter().find(|&(_, v, cap)| v > cap) {
+            return Err(self.profile_err(format!(
+                "{} = {v} at zoom {z}{at} must be at most {cap}",
+                Layer::KNOBS[k]
+            )));
+        }
+        Ok((tolerance, min_size))
+    }
+
+    fn cut(&self, z: u8, tolerance: f64, min_size: f64) -> Cut {
+        let limits = self.limits;
+        Cut {
+            part_t: if self.layer.kind == GeomKind::Point {
+                KeepZoom::threshold(z, 1.0)
+            } else {
+                KeepZoom::threshold(z, min_size / limits.size_floor_px)
+            },
+            vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px),
+        }
     }
 
     // The rule at zoom `z`, and with `explain` what it prints for the zoom.
@@ -297,43 +353,31 @@ impl<'a, 's> Shape<'a, 's> {
         let (layer, limits) = (self.layer, self.limits);
         let point = layer.kind == GeomKind::Point;
         let line = layer.kind == GeomKind::Line;
-        let tolerance = self.knob(TOLERANCE, z, frame)?;
-        let min_size = self.knob(MIN_SIZE, z, frame)?;
-        if tolerance < limits.finest_tolerance_px {
-            return Err(self.limit(
-                "limits.finest_tolerance_px",
-                tolerance.to_string(),
-                format!("tolerance_px at zoom {z} is {tolerance}"),
-            ));
-        }
-        if min_size < limits.size_floor_px {
-            return Err(self.limit(
-                "limits.size_floor_px",
-                min_size.to_string(),
-                format!("min_size_px at zoom {z} is {min_size}"),
-            ));
-        }
+        // Numbers that read the class are evaluated for each class kept, the others once.
+        let uniform = [TOLERANCE, MIN_SIZE]
+            .iter()
+            .all(|&k| !self.knobs.reads_class(k));
+        let zoom_cut = if uniform {
+            Some(self.geometry(z, [None; 2], frame)?)
+        } else {
+            None
+        };
         let buffer_px = if point {
             0.0
         } else {
             self.knob(BUFFER, z, frame)?
         };
-        // Keep the read within one tile, the tolerance inside the square, and the smallest shown hole below a tile.
-        let caps = [
-            (BUFFER, buffer_px, 128.0),
-            (TOLERANCE, tolerance, 60.0),
-            (MIN_SIZE, min_size, 240.0),
-        ];
-        if let Some((k, v, cap)) = caps.into_iter().find(|&(_, v, cap)| v > cap) {
+        // Keep the read within one tile.
+        if buffer_px > 128.0 {
             return Err(self.profile_err(format!(
-                "{} = {v} at zoom {z} must be at most {cap}",
-                Layer::KNOBS[k]
+                "{} = {buffer_px} at zoom {z} must be at most 128",
+                Layer::KNOBS[BUFFER]
             )));
         }
         let grid_values = self
             .knobs
-            .at(GRID_SIZE, z, frame)
-            .zip(self.knobs.at(GRID_LIMIT, z, frame));
+            .at(GRID_SIZE, z, [None; 2], frame)
+            .zip(self.knobs.at(GRID_LIMIT, z, [None; 2], frame));
         let grid = grid_values
             .map(|(size, limit)| {
                 label_cells(size, limit).map_err(|m| self.profile_err(format!("{m} at zoom {z}")))
@@ -342,7 +386,7 @@ impl<'a, 's> Shape<'a, 's> {
 
         let min_length = self
             .knobs
-            .at(MIN_LENGTH, z, frame)
+            .at(MIN_LENGTH, z, [None; 2], frame)
             .map(|px| {
                 (px.is_finite() && px >= 0.0).then_some(px).ok_or_else(|| {
                     self.profile_err(format!(
@@ -373,6 +417,8 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .collect();
         let mut programs = Vec::new();
+        // Per program, its tolerance and minimum size in px.
+        let mut geos: Vec<(f64, f64)> = Vec::new();
         let mut by_key: BTreeMap<(usize, ClassKey<'s>), u32> = BTreeMap::new();
         let mut sources = Vec::new();
         for (i, (ds, d)) in self.datasets.iter().enumerate() {
@@ -384,15 +430,32 @@ impl<'a, 's> Shape<'a, 's> {
                 let mut class_program = Vec::with_capacity(codes);
                 for code in 0..codes as u16 {
                     let key = view.class(code);
-                    let p =
-                        *by_key.entry((v, key)).or_insert_with(|| {
+                    let p = match by_key.get(&(v, key)) {
+                        Some(&p) => p,
+                        None => {
                             let known = KnownRow { zoom: z, key };
-                            class_program_of(at_zoom, &b.outputs, hoisted, &known, line, frame)
-                                .map_or(NONE, |cp| {
-                                    programs.push(cp);
+                            let p = match class_program_of(
+                                at_zoom, &b.outputs, hoisted, &known, line, frame,
+                            ) {
+                                None => NONE,
+                                Some((program, gate)) => {
+                                    let (tolerance, min_size) = match zoom_cut {
+                                        Some(cut) => cut,
+                                        None => self.geometry(z, key, frame)?,
+                                    };
+                                    geos.push((tolerance, min_size));
+                                    programs.push(ClassProgram {
+                                        program,
+                                        gate,
+                                        cut: self.cut(z, tolerance, min_size),
+                                    });
                                     programs.len() as u32 - 1
-                                })
-                        });
+                                }
+                            };
+                            by_key.insert((v, key), p);
+                            p
+                        }
+                    };
                     class_program.push(p);
                 }
                 let columns = b
@@ -433,9 +496,20 @@ impl<'a, 's> Shape<'a, 's> {
                     *kept = p;
                 }
             }
+            let range = |of: fn(&(f64, f64)) -> f64| {
+                let (lo, hi) = (geos.iter().map(of))
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+                if lo > hi {
+                    zoom_cut.map_or("none kept".to_owned(), |g| of(&g).to_string())
+                } else if lo == hi {
+                    lo.to_string()
+                } else {
+                    format!("{lo} to {hi} by class")
+                }
+            };
             ZoomNote::new(&ZoomParts {
-                tolerance,
-                min_size,
+                tolerance: range(|g| g.0),
+                min_size: range(|g| g.1),
                 buffer: (!point).then_some(buffer_px),
                 grid: grid_values,
                 merge: if layer.merge.union() {
@@ -458,21 +532,20 @@ impl<'a, 's> Shape<'a, 's> {
             return Ok((None, note));
         }
 
-        let vertex_t = KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px);
-        let part_t = if point {
-            KeepZoom::threshold(z, 1.0)
-        } else {
-            KeepZoom::threshold(z, min_size / limits.size_floor_px)
-        };
         // A point shows in the one tile whose half-open square holds it: no buffer, no margin.
         let (buffer, margin) = if point {
             (0, 0)
         } else {
             (
                 (buffer_px * world_per_px(z)).ceil() as i64,
-                margin(limits.finest_tolerance_px, vertex_t),
+                programs
+                    .iter()
+                    .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
+                    .max()
+                    .unwrap_or(0),
             )
         };
+        let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
         let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
@@ -481,8 +554,6 @@ impl<'a, 's> Shape<'a, 's> {
             extent: self.profile.extent,
             buffer,
             margin,
-            part_t,
-            vertex_t,
             tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             min_length: min_length.filter(|_| line),
@@ -507,7 +578,7 @@ fn class_program_of(
     known: &KnownRow<'_>,
     line: bool,
     frame: &mut Frame,
-) -> Option<ClassProgram> {
+) -> Option<(Program, Gate)> {
     if hoisted
         .iter()
         .any(|e| e.eval(known, frame) != Value::Bool(true))
@@ -545,7 +616,7 @@ fn class_program_of(
             gate.range.0[k] = Some((i, check));
         }
     }
-    Some(ClassProgram { program, gate })
+    Some((program, gate))
 }
 
 // Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m or mercator_scale.
@@ -606,9 +677,11 @@ const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
 const MIN_LENGTH: usize = 5;
 
-// A layer's zoom-only numbers: constants, or outputs of one program over `zoom` and the tables.
+// A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
+// tolerance and the minimum size of another that may also read the class key.
 struct Knobs {
     program: Program,
+    by_class: Program,
     values: [Option<Knob>; 6],
 }
 
@@ -621,25 +694,48 @@ enum Knob {
 impl Knobs {
     fn compile(profile: &Profile, layer: &Layer, registry: &Registry) -> Result<Knobs, ExprError> {
         let program = Program::compile(&profile.zoom_unit(layer), &ZoomSchema, registry)?;
+        let by_class = Program::compile(&profile.class_unit(layer), &ClassSchema, registry)?;
         let mut values = [None; 6];
-        for ((value, key), slot) in layer.knobs().into_iter().zip(Layer::KNOBS).zip(&mut values) {
+        for (k, ((value, key), slot)) in layer
+            .knobs()
+            .into_iter()
+            .zip(Layer::KNOBS)
+            .zip(&mut values)
+            .enumerate()
+        {
+            let of = if Layer::CLASS_KNOBS.contains(&k) {
+                &by_class
+            } else {
+                &program
+            };
             *slot = value.map(|v| match v {
                 ZoomValue::Number(x) => Knob::Const(*x),
-                ZoomValue::Expr(_) => Knob::Output(program.output(key).expect("declared")),
+                ZoomValue::Expr(_) => Knob::Output(of.output(key).expect("declared")),
             });
         }
-        Ok(Knobs { program, values })
+        Ok(Knobs {
+            program,
+            by_class,
+            values,
+        })
     }
 
-    fn at(&self, k: usize, z: u8, frame: &mut Frame) -> Option<f64> {
+    // Whether number `k` can differ between classes.
+    fn reads_class(&self, k: usize) -> bool {
+        matches!(self.values[k], Some(Knob::Output(i)) if self.by_class.level(i) >= CLASS_LEVEL)
+    }
+
+    fn at(&self, k: usize, z: u8, key: ClassKey<'_>, frame: &mut Frame) -> Option<f64> {
         match self.values[k]? {
             Knob::Const(x) => Some(x),
             Knob::Output(i) => {
-                let known = KnownRow {
-                    zoom: z,
-                    key: [None; 2],
+                let known = KnownRow { zoom: z, key };
+                let program = if Layer::CLASS_KNOBS.contains(&k) {
+                    &self.by_class
+                } else {
+                    &self.program
                 };
-                match self.program.row(&known, frame).eval(i) {
+                match program.row(&known, frame).eval(i) {
                     Value::Float(x) => Some(x),
                     _ => None,
                 }
@@ -664,4 +760,14 @@ fn label_cells(size: f64, limit: f64) -> Result<LabelCells, String> {
         level: ((256.0 / size) as u32).trailing_zeros(),
         limit: limit as u32,
     })
+}
+
+fn class_name(key: ClassKey<'_>) -> String {
+    let part = |b: Option<&[u8]>| b.map(|b| String::from_utf8_lossy(b).into_owned());
+    match (part(key[0]), part(key[1])) {
+        (Some(s), Some(c)) => format!("class {s}/{c}"),
+        (Some(x), None) => format!("subtype {x}"),
+        (None, Some(x)) => format!("class {x}"),
+        (None, None) => "any class".to_owned(),
+    }
 }

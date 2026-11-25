@@ -111,23 +111,23 @@ fn scan_cell(
         let (first, ordinary, end) = (start, run.ordinary as usize, run.end as usize);
         let blocks = block..block + (ordinary - first).div_ceil(BLOCK);
         (start, block) = (end, blocks.end);
-        if !shard.takes(run.class) {
+        let Some(cut) = rule.run_cut(shard, run.class) else {
             counts[Counter::DropClassRuns] += 1;
             continue;
-        }
+        };
         s.hits.clear();
         scan_blocks(
             cell,
             first..ordinary,
             blocks,
             probe,
-            rule.part_t,
+            cut.part_t,
             &mut s.hits,
             counts,
         );
         // Points of features spread over more than one cell.
         for k in ordinary..end {
-            if cell.piece_keep[k].present(rule.part_t) && probe.meets(cell.bbox[k]) {
+            if cell.piece_keep[k].present(cut.part_t) && probe.meets(cell.bbox[k]) {
                 s.hits.push(k as u32);
             }
         }
@@ -141,7 +141,7 @@ fn scan_cell(
             let [x, y] = cell.xy[v];
             let (qx, qy) = (i64::from(x) + probe.ox, i64::from(y) + probe.oy);
             if !((0..side).contains(&qx) && (0..side).contains(&qy))
-                || !cell.keep[v].present(rule.vertex_t)
+                || !cell.keep[v].present(cut.vertex_t)
             {
                 continue;
             }

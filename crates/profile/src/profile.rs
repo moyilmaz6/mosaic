@@ -58,7 +58,7 @@ pub struct Layer {
 }
 
 impl Layer {
-    // The zoom-only numbers, in the order of `knobs`.
+    // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
     pub const KNOBS: [&'static str; 6] = [
         "buffer_px",
         "tolerance_px",
@@ -67,6 +67,9 @@ impl Layer {
         "label_grid.limit",
         "merge.min_length_px",
     ];
+
+    // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
+    pub const CLASS_KNOBS: [usize; 2] = [1, 2];
 
     pub fn knobs(&self) -> [Option<&ZoomValue>; 6] {
         let grid = self.label_grid.as_ref();
@@ -196,7 +199,12 @@ impl Profile {
 
     // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn zoom_unit(&self, layer: &Layer) -> Unit {
-        zoom_unit(&self.tables, &self.lets, layer)
+        zoom_unit(&self.tables, &self.lets, layer, false)
+    }
+
+    // The layer's per-class numbers (`Layer::CLASS_KNOBS`) given as expressions, as float outputs named by `Layer::KNOBS`.
+    pub fn class_unit(&self, layer: &Layer) -> Unit {
+        zoom_unit(&self.tables, &self.lets, layer, true)
     }
 
     // An error from compiling one of the layer's units, under the profile key it came from and
@@ -231,11 +239,18 @@ pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &
     unit
 }
 
-pub(crate) fn zoom_unit(tables: &[Table], shared: &[(String, String)], layer: &Layer) -> Unit {
+pub(crate) fn zoom_unit(
+    tables: &[Table],
+    shared: &[(String, String)],
+    layer: &Layer,
+    per_class: bool,
+) -> Unit {
     let mut unit = Unit::new();
     add_common(&mut unit, tables, shared);
-    for (key, value) in Layer::KNOBS.into_iter().zip(layer.knobs()) {
-        if let Some(ZoomValue::Expr(source)) = value {
+    for (k, (key, value)) in Layer::KNOBS.into_iter().zip(layer.knobs()).enumerate() {
+        if let Some(ZoomValue::Expr(source)) = value
+            && Layer::CLASS_KNOBS.contains(&k) == per_class
+        {
             unit.output(key, Type::Float, source);
         }
     }

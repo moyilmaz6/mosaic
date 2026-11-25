@@ -14,7 +14,7 @@ pub use profile::{Keys, Layer, Profile, Table};
 pub use source::{
     ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource, Scalar, ZoomValue,
 };
-pub use zoom::ZoomSchema;
+pub use zoom::{ClassSchema, ZoomSchema};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileError {

@@ -3,7 +3,7 @@ use kiln_expr::{ExprError, LiteralSite, Program, Registry};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
-use crate::zoom::ZoomSchema;
+use crate::zoom::{ClassSchema, ZoomSchema};
 
 // A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
 pub(crate) struct Compiled {
@@ -13,7 +13,7 @@ pub(crate) struct Compiled {
     pub program: Program,
 }
 
-// Types every expression of the layer: the zoom-only numbers, then the unit once per dataset in
+// Types every expression of the layer: the zoom-only numbers, the per-class numbers, then the unit once per dataset in
 // `from`, whose literals compared with the key or another closed column must be in the Overture vocabulary.
 pub(crate) fn compile(
     tables: &[Table],
@@ -23,8 +23,10 @@ pub(crate) fn compile(
     keys: &Keys,
 ) -> Result<Vec<Compiled>, String> {
     let blame = |e: ExprError| render(layer, shared, &e);
-    let knobs = zoom_unit(tables, shared, layer);
+    let knobs = zoom_unit(tables, shared, layer, false);
     Program::compile(&knobs, &ZoomSchema, registry).map_err(blame)?;
+    let per_class = zoom_unit(tables, shared, layer, true);
+    Program::compile(&per_class, &ClassSchema, registry).map_err(blame)?;
 
     let unit = layer_unit(tables, shared, layer);
     let mut datasets = layer.from.clone();
