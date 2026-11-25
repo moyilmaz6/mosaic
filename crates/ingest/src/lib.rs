@@ -26,8 +26,8 @@ use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
 use kiln_core::{
-    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType, Resources,
-    Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
+    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType,
+    RemoveOnExit, Resources, Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
 use kiln_settings::{AttrKind, AttributeSpec, IngestSettings, KeyColumns, SettingsError};
 use kiln_store::{
@@ -428,7 +428,7 @@ fn write_store(
         .unwrap_or(&ctx.opts.store)
         .join(".spill");
     remove_dir(&spill)?;
-    let _spill_guard = RemoveDir(spill.clone());
+    let _spill_guard = RemoveOnExit::new(spill.clone());
     std::fs::create_dir_all(&spill).map_err(io_error(&spill))?;
     let (held, is_held) = held_groups(ctx, plan, &spill)?;
     let plain: Vec<usize> = (0..plan.shards.len())
@@ -684,15 +684,6 @@ fn write_held_types(
             .map(|(ds, c)| (ds, String::new(), (c, None, 0))),
     );
     Ok(done)
-}
-
-// Removes the work directory on every exit path.
-struct RemoveDir(PathBuf);
-
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = remove_dir(&self.0);
-    }
 }
 
 fn remove_dir(dir: &Path) -> Result<()> {
