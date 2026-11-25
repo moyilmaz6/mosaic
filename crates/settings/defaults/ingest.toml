@@ -23,7 +23,8 @@ shared_stretches = [
 # is its own dataset, and every row goes to the dataset of its kind.
 # `id` and the key are always stored, as the feature id and class. The key is `subtype` and `class`
 # unless a dataset sets `key = { subtype = "...", class = "..." }`. An attribute kind holds
-# a list of structs by its string fields, a struct by its leaves.
+# a list of structs by its string fields, a struct by its leaves. A null field of a listed struct is stored
+# as an empty string, so the lists of one struct's fields stay aligned; first() and has() read it as null.
 # The original lists are wide: every non-geometry, non-bbox column except `sources`. Left out: segment
 # `connectors`, `width_rules` (no float rules kind), `access_restrictions`, `speed_limits`,
 # `prohibited_transitions`, `destinations`; `names.rules` outside line datasets.

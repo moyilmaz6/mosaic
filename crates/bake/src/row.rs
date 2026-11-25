@@ -360,7 +360,10 @@ impl Row for StoreRow<'_, '_> {
     #[inline]
     fn list_first(&self, slot: Slot) -> Value<'_> {
         match self.stored(slot) {
-            Some(Stored::List(mut l)) => l.next().map_or(Value::Null, Value::Str),
+            Some(Stored::List(mut l)) => l
+                .next()
+                .filter(|s| !s.is_empty())
+                .map_or(Value::Null, Value::Str),
             _ => Value::Null,
         }
     }
