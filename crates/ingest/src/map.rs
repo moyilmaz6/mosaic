@@ -200,6 +200,7 @@ impl Shaper {
     fn ring(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         anchors: &[u32],
         tolerance_px: f64,
@@ -207,7 +208,17 @@ impl Shaper {
         at: [u32; 3],
         interiors: bool,
     ) {
-        self.part(chunk, xy, anchors, &[], true, tolerance_px, store, at);
+        self.part(
+            chunk,
+            simplify,
+            xy,
+            anchors,
+            &[],
+            true,
+            tolerance_px,
+            store,
+            at,
+        );
         if interiors {
             self.polygon_xy.extend_from_slice(&self.xy);
             self.polygon_ends.push(self.polygon_xy.len() as u32);
@@ -216,16 +227,28 @@ impl Shaper {
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
     // its vertices numbered as stored; `starts` (ascending) become stored numbers.
+    #[expect(clippy::too_many_arguments)]
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         starts: &mut [u32],
         tolerance_px: f64,
         store: KeepZoom,
         at: [u32; 3],
     ) {
-        self.part(chunk, xy, &[], starts, false, tolerance_px, store, at);
+        self.part(
+            chunk,
+            simplify,
+            xy,
+            &[],
+            starts,
+            false,
+            tolerance_px,
+            store,
+            at,
+        );
         for s in starts {
             *s = self.index.partition_point(|&i| i < *s) as u32;
         }
@@ -241,6 +264,7 @@ impl Shaper {
     fn part(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         anchors: &[u32],
         always: &[u32],
@@ -251,7 +275,7 @@ impl Shaper {
     ) {
         self.keep.clear();
         keep_zooms(
-            Simplify::Dp,
+            simplify,
             xy,
             closed,
             anchors,
@@ -382,8 +406,10 @@ fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
 
 // Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change and at `pins` (raw vertices,
 // ascending), then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn shape_raw(
     limits: &Limits,
+    simplify: Simplify,
     chunk: &mut Chunk,
     raw: &Raw,
     tokens: &[u64],
@@ -440,6 +466,7 @@ pub(crate) fn shape_raw(
             vertices += n as u64;
             s.ring(
                 chunk,
+                simplify,
                 xy,
                 &anchors,
                 limits.finest_tolerance_px,
@@ -902,6 +929,7 @@ impl Mapper<'_> {
             label,
             ..
         } = self;
+        let simplify = mains[main].ds.simplify;
         let chunk = &mut mains[main].chunk;
         let Scratch {
             wkb,
@@ -936,6 +964,7 @@ impl Mapper<'_> {
                     }
                     None => shape.ring(
                         chunk,
+                        simplify,
                         xy,
                         &[],
                         limits.finest_tolerance_px,

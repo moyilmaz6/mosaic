@@ -1051,7 +1051,7 @@ fn write_held(
         let limits = &ctx.opts.settings.limits;
         shared::shape(
             limits,
-            ds.id,
+            ds,
             range.start,
             raws,
             &all,

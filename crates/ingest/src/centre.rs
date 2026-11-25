@@ -41,6 +41,7 @@ pub(crate) struct Rules {
     classes: Vec<Option<(String, f64)>>,
     min_run_m: f64,
     tolerance_px: f64,
+    simplify: Simplify,
     store: KeepZoom,
 }
 
@@ -49,6 +50,7 @@ impl Rules {
         settings: &CentreSettings,
         dict: &ClassDict,
         limits: &Limits,
+        simplify: Simplify,
         store: KeepZoom,
     ) -> Rules {
         let classes = class_keys(dict)
@@ -62,6 +64,7 @@ impl Rules {
             classes,
             min_run_m: settings.min_run_m,
             tolerance_px: limits.finest_tolerance_px,
+            simplify,
             store,
         }
     }
@@ -488,7 +491,7 @@ pub(crate) fn match_cell(
                 let keep = keeps[ci as usize].get_or_insert_with(|| {
                     let mut keep = Vec::new();
                     keep_zooms(
-                        Simplify::Dp,
+                        rules.simplify,
                         &cand.xy,
                         false,
                         &[],

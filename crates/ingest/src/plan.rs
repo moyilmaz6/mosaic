@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use kiln_core::report::Run;
-use kiln_core::{DatasetId, GeomKind, OvertureType};
+use kiln_core::{DatasetId, GeomKind, OvertureType, Simplify};
 use kiln_settings::{AttrKind, CentreSettings};
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
@@ -61,6 +61,7 @@ pub(crate) struct MappedDataset {
     // The subtype and class columns, read as string dictionaries.
     pub key: [AttrPath; 2],
     pub filter: Option<ClassFilter>,
+    pub simplify: Simplify,
 }
 
 // A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn,
@@ -133,6 +134,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .map(|s| ClassFilter::compile(schema, s))
                     .transpose()
                     .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
+                simplify: settings.simplify,
             })
         };
         // Point sorts before polygon, so reversed the polygon comes first; label datasets follow.
