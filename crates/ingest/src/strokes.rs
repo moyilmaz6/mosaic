@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, DatasetId, GRID_SHIFT, KeepZoom, Pos, WorldXY, grid_point, thread_cpu_s,
-    tiebreak, unproject,
+    Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Pos, WorldXY, grid_point,
+    thread_cpu_s, tiebreak, unproject,
 };
 use kiln_math as math;
 use kiln_settings::AttrKind;
@@ -20,12 +20,13 @@ use crate::chunk::{
 };
 use crate::map::{self, Shaper};
 use crate::plan::LineDataset;
+use crate::rejoin::CutEnd;
 use crate::tuple::{self, Interner, Table};
 use crate::write::{self, Classes};
-use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage};
+use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, check};
 
 pub(crate) const EARTH_RADIUS_M: f64 = 6_371_008.8;
-const NONE: u32 = u32::MAX;
+pub(crate) const NONE: u32 = u32::MAX;
 // Lines per prepared block, strokes per output chunk, ends per pairing or walking slice and tuple partitions per
 // join cell: fixed, so the store does not depend on the thread count.
 const PREP: usize = 1024;
@@ -98,13 +99,14 @@ pub(crate) fn histogram(lc: &LineChunk) -> Vec<(u32, u64)> {
     out
 }
 
-// A line record after dedupe, in (join cell, id, source part) order: its index is the line's number.
+// A line record after dedupe, in (join cell, id, source part, piece) order: its index is the line's number.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct LineKey {
     join: u32,
     id_hi: u64,
     id_lo: u64,
     part: u32,
+    piece: u32,
     chunk: u32,
     index: u32,
 }
@@ -236,6 +238,8 @@ pub(crate) struct Ctx<'a> {
     chunks: &'a [LineChunk],
     keys: &'a [LineKey],
     blocks: &'a [PrepBlock],
+    // The join cell level: ends on its cell borders are border ends.
+    pub level: u8,
 }
 
 impl Ctx<'_> {
@@ -270,11 +274,11 @@ impl Ctx<'_> {
         &lc.refs[way.refs as usize..way.refs as usize + usize::from(way.n_refs)]
     }
 
-    // The id and source part of a chain entry's line, as (high word, low word, part).
+    // The id, source part and piece of a chain entry's line, as (high word, low word, part, piece).
     #[inline]
-    pub(crate) fn line_key(&self, entry: u32) -> (u64, u64, u32) {
+    pub(crate) fn line_key(&self, entry: u32) -> (u64, u64, u32, u32) {
         let k = &self.keys[(entry >> 1) as usize];
-        (k.id_hi, k.id_lo, k.part)
+        (k.id_hi, k.id_lo, k.part, k.piece)
     }
 
     #[inline]
@@ -299,10 +303,12 @@ impl Ctx<'_> {
     }
 }
 
-// A line shard as written: the line dataset's shard, then with centre lines theirs, and the matching's tally.
+// A line shard as written: the line dataset's shard, then with centre lines theirs, the matching's tally, and each
+// dataset's stroke ends on join cell borders with their rows.
 pub(crate) struct Written {
     pub shards: Vec<(DatasetId, Shard)>,
     pub tally: Option<Tally>,
+    pub cut_ends: Vec<(DatasetId, Vec<CutEnd>)>,
 }
 
 // Joins, simplifies and writes the lines of join cells `joins` as shard `name`, from the row groups holding them, in order.
@@ -333,7 +339,7 @@ pub(crate) fn run(
         dict.code(key);
     }
 
-    // Every record in `joins`, sorted once by (join cell, id, source part); copies of one (id, source part) are dropped.
+    // Every record in `joins`, sorted once by (join cell, id, source part, piece); copies of one are dropped.
     let (lo, hi) = (joins.start, joins.end);
     let mut keys: Vec<LineKey> = chunks
         .par_iter()
@@ -347,6 +353,7 @@ pub(crate) fn run(
                     id_hi: l.id[1],
                     id_lo: l.id[0],
                     part: l.source_part,
+                    piece: lc.piece(i as usize),
                     chunk: c as u32,
                     index: i,
                 })
@@ -354,7 +361,7 @@ pub(crate) fn run(
         .collect();
     keys.par_sort_unstable();
     let before = keys.len();
-    keys.dedup_by_key(|k| (k.join, k.id_hi, k.id_lo, k.part));
+    keys.dedup_by_key(|k| (k.join, k.id_hi, k.id_lo, k.part, k.piece));
     counts[Counter::LinesDuplicates] = (before - keys.len()) as u64;
     let cells: Vec<Range<usize>> = {
         let mut cells = Vec::new();
@@ -372,7 +379,8 @@ pub(crate) fn run(
     };
 
     // Lines prepared in blocks, each block's tuples interned once; each line's two end keys (join, class, x, y, end),
-    // one sort for every cell.
+    // one sort for every cell. An end on a join cell border gets a node of its own: rejoin pairs it.
+    let level = limits.stroke_join_level;
     let mut ends = vec![0u128; 2 * keys.len()];
     let blocks: Vec<PrepBlock> = keys
         .par_chunks(PREP)
@@ -397,11 +405,20 @@ pub(crate) fn run(
                 let xy = lc.xy(k.index as usize);
                 let l = (b * PREP + j) as u32;
                 for (end, p) in [xy[0], xy[xy.len() - 1]].into_iter().enumerate() {
-                    e[end] = u128::from(k.join) << 112
-                        | u128::from(class) << 96
-                        | u128::from(p[0]) << 64
-                        | u128::from(p[1]) << 32
-                        | u128::from(2 * l + end as u32);
+                    let n = u128::from(2 * l + end as u32);
+                    e[end] = if on_border(p, level) {
+                        u128::from(k.join) << 112
+                            | 0xFFFF << 96
+                            | u128::from(u32::MAX) << 64
+                            | n << 32
+                            | n
+                    } else {
+                        u128::from(k.join) << 112
+                            | u128::from(class) << 96
+                            | u128::from(p[0]) << 64
+                            | u128::from(p[1]) << 32
+                            | n
+                    };
                 }
             }
             block.table = table.into_table();
@@ -419,6 +436,7 @@ pub(crate) fn run(
         chunks: &chunks,
         keys: &keys,
         blocks: &blocks,
+        level,
     };
     let store = KeepZoom::threshold(limits.max_zoom, 1.0);
     let rules = ds
@@ -452,9 +470,19 @@ pub(crate) fn run(
     drop(ends);
 
     // Strokes in batches of BATCH per cell, each an output chunk; the cell's ranges are then numbered in order.
+    // With each, the stroke ends on join cell borders, `row` its feature in the chunk.
     let units = batches(per_cell.iter().map(|(w, ..)| w.strokes()));
     let tagged = rules.is_some();
-    let mut out: Vec<(Chunk, Vec<u32>)> = units
+    let class_hashes: Vec<u64> = classes.keys().map(check::class_hash).collect();
+    let border_end = |f: &FeatDesc, row: usize, e: CutEnd| CutEnd {
+        class: class_hashes[usize::from(f.class)],
+        row: row as u32,
+        length_m: f.fact,
+        id: f.id,
+        tiebreak: f.tiebreak,
+        ..e
+    };
+    let (mut out, ends): (Vec<_>, Vec<_>) = units
         .par_iter()
         .map_init(Assembly::default, |a, (cell, strokes)| {
             let cpu = thread_cpu_s();
@@ -462,24 +490,33 @@ pub(crate) fn run(
             let mut chunk = Chunk::new(&[], strokes.len(), 0);
             chunk.classes = dict.clone();
             let mut tags = Vec::new();
+            let mut ends = Vec::new();
             for st in strokes.clone() {
                 let splits = matched.as_ref().map_or(&[][..], |m| m.splits(st as u32));
                 let chain = w.chain(st);
                 let tags = tagged.then_some(&mut tags);
                 a.stroke(&c, ct, chain, splits, limits, store, &mut chunk, tags);
+                let row = chunk.features.len() - 1;
+                let f = &chunk.features[row];
+                ends.extend(
+                    cut_ends(&c, chain)
+                        .into_iter()
+                        .flatten()
+                        .map(|e| border_end(f, row, e)),
+                );
             }
             chunk.counts[Counter::ChunkBytes] = chunk.bytes();
             timed(cpu);
-            (chunk, tags)
+            ((chunk, tags), ends)
         })
-        .collect();
+        .unzip();
     // Centre lines likewise, each range tagged with its line's index in the cell.
     let centre_units = batches(
         per_cell
             .iter()
             .map(|(.., m)| m.as_ref().map_or(0, |m| m.centres.len())),
     );
-    let mut centre_out: Vec<(Chunk, Vec<u32>)> = centre_units
+    let (mut centre_out, centre_ends): (Vec<_>, Vec<_>) = centre_units
         .par_iter()
         .map_init(Assembly::default, |a, (cell, lines)| {
             let cpu = thread_cpu_s();
@@ -490,6 +527,7 @@ pub(crate) fn run(
             let mut chunk = Chunk::new(&[], lines.len(), 0);
             chunk.classes = dict.clone();
             let mut tags = Vec::new();
+            let mut ends = Vec::new();
             for i in lines.clone() {
                 let line = &m.centres[i];
                 a.xy.clone_from(&line.xy);
@@ -504,12 +542,20 @@ pub(crate) fn run(
                     &mut chunk,
                     Some(&mut tags),
                 );
+                let row = chunk.features.len() - 1;
+                let f = &chunk.features[row];
+                ends.extend(
+                    line.cut_ends()
+                        .into_iter()
+                        .flatten()
+                        .map(|e| border_end(f, row, e)),
+                );
             }
             chunk.counts[Counter::ChunkBytes] = chunk.bytes();
             timed(cpu);
-            (chunk, tags)
+            ((chunk, tags), ends)
         })
-        .collect();
+        .unzip();
     drop(blocks);
     drop(chunks);
 
@@ -552,29 +598,59 @@ pub(crate) fn run(
     drop(per_cell);
     drop(keys);
 
+    // Written, with the border ends' feature rows; ends of dropped copies go, the kept copy carries them.
     let write = |id: DatasetId,
                  fields: &[AttrKind],
                  out: Vec<(Chunk, Vec<u32>)>,
+                 ends: Vec<Vec<CutEnd>>,
                  mut counts: Counts|
-     -> Result<(DatasetId, Shard)> {
+     -> Result<(Shard, Vec<CutEnd>)> {
         let chunks: Vec<Chunk> = out.into_iter().map(|(chunk, _)| chunk).collect();
+        let want: Vec<[u32; 2]> = (0u32..)
+            .zip(&ends)
+            .flat_map(|(c, ends)| ends.iter().map(move |e| [c, e.row]))
+            .collect();
         let w = clock.write(id, || {
-            write::write_shard(builder, id, &[], fields, name, &chunks, ctx.opts.verify)
+            write::write_shard(
+                builder,
+                id,
+                &[],
+                fields,
+                name,
+                &chunks,
+                ctx.opts.verify,
+                &want,
+            )
         })?;
         counts += &w.counts;
         chunks.iter().for_each(|chunk| counts += &chunk.counts);
-        Ok((id, (counts, w.entry, w.check)))
+        let ends = ends
+            .into_iter()
+            .flatten()
+            .zip(&w.rows)
+            .filter(|&(_, &row)| row != write::DROPPED)
+            .map(|(e, &row)| CutEnd { row, ..e })
+            .collect();
+        Ok(((counts, w.entry, w.check), ends))
     };
-    let mut shards = vec![write(ds.ds.id, &fields, out, counts)?];
+    let (line, line_ends) = write(ds.ds.id, &fields, out, ends, counts)?;
+    let (mut shards, mut cut_ends) = (vec![(ds.ds.id, line)], vec![(ds.ds.id, line_ends)]);
     if let Some(plan) = &ds.centre {
-        shards.push(write(
+        let (centre, ends) = write(
             plan.id,
             &centre_fields,
             centre_out,
+            centre_ends,
             Counts::default(),
-        )?);
+        )?;
+        shards.push((plan.id, centre));
+        cut_ends.push((plan.id, ends));
     }
-    Ok(Written { shards, tally })
+    Ok(Written {
+        shards,
+        tally,
+        cut_ends,
+    })
 }
 
 // (cell, range of items) per cell in batches of BATCH, from each cell's item count.
@@ -763,8 +839,11 @@ fn prepare(
     let rec = &lc.lines[i];
     let xy = lc.xy(i);
     let values = lc.ranged(rec.row);
+    // A piece's extents as fractions of the piece: (f - w0) / (w1 - w0), clamped.
+    let [w0, w1] = lc.window(i);
+    let remap = |e: [f64; 2]| e.map(|f| ((f - w0) / (w1 - w0)).clamp(0.0, 1.0));
     s.fractions.clear();
-    for f in values.iter().filter_map(span).flatten() {
+    for f in values.iter().filter_map(span).flat_map(remap) {
         if f > 0.0 && f < 1.0 {
             s.fractions.push(f);
         }
@@ -792,12 +871,14 @@ fn prepare(
     extents.clear();
     for (k, r) in (0u32..).zip(values) {
         let [a, b] = span(r).unwrap_or([0.0, 1.0]);
+        let whole = a <= 0.0 && b >= 1.0;
+        let [a, b] = remap([a, b]);
         extents.push(Extent {
             from: position(a),
             to: position(b),
             rec: k,
             attr: r.attr,
-            whole: a <= 0.0 && b >= 1.0,
+            whole,
         });
     }
     starts.clear();
@@ -886,15 +967,10 @@ fn delta(a: WorldXY, b: WorldXY) -> (f64, f64) {
     (b.x as f64 - a.x as f64, f64::from(b.y) - f64::from(a.y))
 }
 
-// A vertex at each fraction (cos-latitude-scaled length, on the grid) into `ins`, and in `s.at` the vertex position
-// of each fraction; a boundary on an existing vertex or on an earlier boundary uses it. Returns the vertex count.
-fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usize {
-    s.at.clear();
-    if s.fractions.is_empty() {
-        return xy.len();
-    }
-    s.lengths.clear();
-    s.lengths.extend(xy.windows(2).map(|w| {
+// The cos-latitude-scaled length of each segment: the measure range fractions are placed by.
+pub(crate) fn weighted_lengths(xy: &[Pos], out: &mut Vec<f64>) {
+    out.clear();
+    out.extend(xy.windows(2).map(|w| {
         let (a, b) = (world(w[0]), world(w[1]));
         let (dx, dy) = delta(a, b);
         let mid = WorldXY {
@@ -903,6 +979,22 @@ fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usi
         };
         (dx * dx + dy * dy).sqrt() * math::cos(unproject(mid).1.to_radians())
     }));
+}
+
+// Whether a point lies on a border of the `level` cells.
+pub(crate) fn on_border(p: Pos, level: u8) -> bool {
+    let side = GRID_STEPS >> level;
+    p[0].is_multiple_of(side) || p[1].is_multiple_of(side)
+}
+
+// A vertex at each fraction (cos-latitude-scaled length, on the grid) into `ins`, and in `s.at` the vertex position
+// of each fraction; a boundary on an existing vertex or on an earlier boundary uses it. Returns the vertex count.
+fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usize {
+    s.at.clear();
+    if s.fractions.is_empty() {
+        return xy.len();
+    }
+    weighted_lengths(xy, &mut s.lengths);
     let total: f64 = s.lengths.iter().sum();
     let mut next = 0;
     let (mut from, mut len) = (0.0, 0u32);
@@ -963,48 +1055,100 @@ fn pair_ends(
         partner[a as usize].store(b, Ordering::Relaxed);
         partner[b as usize].store(a, Ordering::Relaxed);
     };
-    cuts.par_windows(2).for_each_init(Vec::new, |pairs, w| {
-        let cpu = thread_cpu_s();
-        for group in ends[w[0]..w[1]].chunk_by(|&a, &b| node(a) == node(b)) {
-            if let [a, b] = *group {
-                set(local(a), local(b));
-                continue;
-            }
-            pairs.clear();
-            for (i, &a) in group.iter().enumerate() {
-                for (j, &b) in group.iter().enumerate().skip(i + 1) {
-                    let cos = straightness(c, a as u32, b as u32);
-                    if cos > cos_limit {
-                        pairs.push((cos, i, j));
+    let away = |e: u128| {
+        let e = e as u32;
+        let (block, j) = c.prep((e / 2) as usize);
+        block.lines[j].away[(e % 2) as usize]
+    };
+    cuts.par_windows(2).for_each_init(
+        || (Vec::new(), Vec::new()),
+        |(pairs, mate), w| {
+            let cpu = thread_cpu_s();
+            for group in ends[w[0]..w[1]].chunk_by(|&a, &b| node(a) == node(b)) {
+                let cos = |i: usize, j: usize| straightness(away(group[i]), away(group[j]));
+                pair_group(group.len(), cos, cos_limit, pairs, mate);
+                for (i, &m) in mate.iter().enumerate() {
+                    if m != NONE && i < m as usize {
+                        set(local(group[i]), local(group[m as usize]));
                     }
                 }
             }
-            pairs.sort_by(|x: &(f64, usize, usize), y| {
-                y.0.total_cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2)))
-            });
-            let free = |e: u32| partner[e as usize].load(Ordering::Relaxed) == NONE;
-            for &(_, i, j) in pairs.iter() {
-                let (a, b) = (local(group[i]), local(group[j]));
-                if free(a) && free(b) {
-                    set(a, b);
-                }
-            }
-        }
-        timed(cpu);
-    });
+            timed(cpu);
+        },
+    );
     partner.into_iter().map(AtomicU32::into_inner).collect()
 }
 
-// Cosine of the deflection when arriving along end `a` and leaving along end `b`: 1 is straight on.
-fn straightness(c: &Ctx, a: u32, b: u32) -> f64 {
-    let away = |e: u32| {
-        let (block, j) = c.prep((e / 2) as usize);
-        block.lines[j].away[(e % 2) as usize].map(i64::from)
-    };
-    let ([ax, ay], [bx, by]) = (away(a), away(b));
+// The partner of each of `n` ends at one point within the group, or NONE: two ends pair; more pair greedily by
+// straightest continuation (`cos`) above the limit, ties by index.
+pub(crate) fn pair_group(
+    n: usize,
+    cos: impl Fn(usize, usize) -> f64,
+    cos_limit: f64,
+    pairs: &mut Vec<(f64, usize, usize)>,
+    mate: &mut Vec<u32>,
+) {
+    mate.clear();
+    mate.resize(n, NONE);
+    if n == 2 {
+        mate.copy_from_slice(&[1, 0]);
+        return;
+    }
+    pairs.clear();
+    for i in 0..n {
+        for j in i + 1..n {
+            let c = cos(i, j);
+            if c > cos_limit {
+                pairs.push((c, i, j));
+            }
+        }
+    }
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+    for &(_, i, j) in pairs.iter() {
+        if mate[i] == NONE && mate[j] == NONE {
+            (mate[i], mate[j]) = (j as u32, i as u32);
+        }
+    }
+}
+
+// Cosine of the deflection when arriving along an end with `away` vector `a` and leaving along `b`: 1 is straight on.
+pub(crate) fn straightness(a: [i32; 2], b: [i32; 2]) -> f64 {
+    let ([ax, ay], [bx, by]) = (a.map(i64::from), b.map(i64::from));
     let dot = -(ax * bx + ay * by) as f64;
     let norms = ((ax * ax + ay * ay) as f64).sqrt() * ((bx * bx + by * by) as f64).sqrt();
     dot / norms
+}
+
+// A stroke's start and end when they lie on a join cell border, with its terminal lines' geometry fields set.
+pub(crate) fn cut_ends(c: &Ctx, chain: &[u32]) -> [Option<CutEnd>; 2] {
+    let terminal = |entry: u32, leaving: bool| {
+        let l = (entry >> 1) as usize;
+        let end = usize::from((entry & 1 == 1) == leaving);
+        let at = c.end((2 * l + end) as u32);
+        if !on_border(at, c.level) {
+            return None;
+        }
+        let k = &c.keys[l];
+        let window = c.chunks[k.chunk as usize].window(k.index as usize);
+        let cut = if end == 0 {
+            window[0] > 0.0
+        } else {
+            window[1] < 1.0
+        };
+        let (block, j) = c.prep(l);
+        Some(CutEnd {
+            at,
+            line: [k.id_hi, k.id_lo],
+            part: k.part,
+            away: block.lines[j].away[end],
+            end: end as u8 | if cut { CutEnd::CUT } else { 0 },
+            ..CutEnd::default()
+        })
+    };
+    [
+        terminal(chain[0], false),
+        terminal(chain[chain.len() - 1], true),
+    ]
 }
 
 // Open strokes run from the smaller end; a closed stroke starts at its smallest-id line, forward. In the order a
@@ -1028,7 +1172,14 @@ fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> 
     };
     let terminal = |e: u32| {
         let k = &c.keys[(first + e / 2) as usize];
-        (c.end(2 * first + e), k.id_hi, k.id_lo, k.part, e % 2)
+        (
+            c.end(2 * first + e),
+            k.id_hi,
+            k.id_lo,
+            k.part,
+            k.piece,
+            e % 2,
+        )
     };
     // An open chain is walked from both of its free ends and kept from the smaller.
     let open: Vec<Walked> = (0..partner.len().div_ceil(SLICE))
@@ -1188,7 +1339,7 @@ impl Assembly {
     // The line in `xy` with its ranges and tags, simplified and cut into `chunk` as one feature.
     pub(crate) fn put(
         &mut self,
-        key: (u64, u64, u32),
+        key: (u64, u64, u32, u32),
         class: u16,
         limits: &kiln_settings::Limits,
         store: KeepZoom,
@@ -1247,7 +1398,8 @@ impl Assembly {
             ranges: self.ranges.len() as u32,
             source_part: key.2,
             class,
-            _0: [0; 3],
+            _0: 0,
+            piece: key.3,
         });
         let counts = &mut chunk.counts;
         counts[Counter::Strokes] += 1;
@@ -1259,14 +1411,11 @@ impl Assembly {
     }
 }
 
-// The smallest (id, source part) of a chain's lines, as (high word, low word, part).
-pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32) {
+// The smallest (id, source part, piece) of a chain's lines, as (high word, low word, part, piece).
+pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32, u32) {
     chain
         .iter()
-        .map(|e| {
-            let k = &c.keys[(e >> 1) as usize];
-            (k.id_hi, k.id_lo, k.part)
-        })
+        .map(|&e| c.line_key(e))
         .min()
         .expect("a chain has a line")
 }

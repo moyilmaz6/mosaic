@@ -11,7 +11,8 @@ use kiln_math as math;
 use kiln_settings::{CentreSettings, Limits};
 
 use crate::chunk::ClassDict;
-use crate::strokes::{Assembly, CellTuples, Ctx, EARTH_RADIUS_M, Walked, stroke_key};
+use crate::rejoin::CutEnd;
+use crate::strokes::{Assembly, CellTuples, Ctx, EARTH_RADIUS_M, Walked, on_border, stroke_key};
 use crate::write::class_keys;
 
 // A range with no split zoom.
@@ -28,6 +29,11 @@ const SPLIT_PX: f64 = 1.5;
 // px per grid step at zoom z: 2^(z - 20).
 const STEP_PX_SHIFT: i32 = 20;
 const WORLD_STEPS: f64 = (1u64 << 28) as f64;
+// A stretch end this many class gaps from a border end of both sides continues across the join cell border.
+const CUT_REACH: f64 = 4.0;
+
+// A border end: its point and its source line (id_hi, id_lo, part).
+type BorderEnd = (Pos, (u64, u64, u32));
 
 // The settings in shard class codes, with the shaping parameters the strokes are stored with.
 pub(crate) struct Rules {
@@ -71,14 +77,38 @@ pub(crate) struct Split {
 }
 
 // One centre line: its vertices, ranges (start, cell tuple id) and id from the side with the lower
-// stroke id, the zoom from which the sides draw instead, and the sides' mean gap.
+// stroke id, the zoom from which the sides draw instead, and the sides' mean gap; per end on a join
+// cell border, the source line (id_hi, id_lo, part) its halves pair by.
 pub(crate) struct CentreLine {
     pub xy: Vec<Pos>,
     pub ranges: Vec<(u32, u32)>,
-    pub key: (u64, u64, u32),
+    pub key: (u64, u64, u32, u32),
     pub class: u16,
     pub zoom: u8,
     pub gap_m: f64,
+    pub border: [Option<(u64, u64, u32)>; 2],
+}
+
+impl CentreLine {
+    // Its ends on join cell borders as cut ends, geometry fields set.
+    pub(crate) fn cut_ends(&self) -> [Option<CutEnd>; 2] {
+        let n = self.xy.len();
+        [
+            (0, self.xy[0], self.xy[1]),
+            (1, self.xy[n - 1], self.xy[n - 2]),
+        ]
+        .map(|(end, at, next)| {
+            let (id_hi, id_lo, part) = self.border[end]?;
+            Some(CutEnd {
+                at,
+                line: [id_hi, id_lo],
+                part,
+                away: [next[0] as i32 - at[0] as i32, next[1] as i32 - at[1] as i32],
+                end: end as u8 | CutEnd::CUT,
+                ..CutEnd::default()
+            })
+        })
+    }
 }
 
 pub(crate) struct Matched {
@@ -125,8 +155,10 @@ impl Tally {
 // the stroke (1, -1, or 0 both ways or a ramp) and its line among the stroke's.
 struct Cand {
     stroke: u32,
-    key: (u64, u64, u32),
+    key: (u64, u64, u32, u32),
     class: u16,
+    // The stroke's start and end when they lie on a join cell border: that end's source line (id_hi, id_lo, part).
+    border: [Option<(u64, u64, u32)>; 2],
     // The class gap in grid steps.
     gap: f64,
     xy: Vec<Pos>,
@@ -190,6 +222,16 @@ impl Cand {
             0.0
         };
         lerp(self.at(i), self.at(i + 1), t)
+    }
+
+    // The vertex and source line of the border end within CUT_REACH gaps of arc position `s`, the nearer of two.
+    fn border_end(&self, s: f64) -> Option<BorderEnd> {
+        let n = self.xy.len();
+        let from = [s, self.cum[n - 1] - s];
+        let end = (0..2)
+            .filter(|&e| self.border[e].is_some() && from[e] <= CUT_REACH * self.gap)
+            .min_by(|&x, &y| from[x].total_cmp(&from[y]))?;
+        Some((self.xy[[0, n - 1][end]], self.border[end]?))
     }
 
     fn label(&self, seg: usize) -> Label<'_> {
@@ -427,7 +469,14 @@ pub(crate) fn match_cell(
             let samples: Vec<Sample> = part.iter().flatten().copied().collect();
             let (first, last) = (samples[0], samples[samples.len() - 1]);
             let (a_len, b_len) = (last.s - first.s, (last.f - first.f).abs());
-            if a_len.min(b_len) * step_m < rules.min_run_m {
+            // A stretch end near a border end of both sides continues across the border.
+            let borders = [first, last].map(|x| {
+                let ((pa, ka), (pb, kb)) = (a.border_end(x.s)?, b.border_end(x.f)?);
+                let mid =
+                    |u: u32, v: u32| ((f64::from(u) + f64::from(v)) / 2.0).round_ties_even() as u32;
+                Some(([mid(pa[0], pb[0]), mid(pa[1], pb[1])], ka.min(kb)))
+            });
+            if borders == [None, None] && a_len.min(b_len) * step_m < rules.min_run_m {
                 continue;
             }
             let gap = samples.iter().map(|s| s.d).sum::<f64>() / samples.len() as f64;
@@ -459,7 +508,7 @@ pub(crate) fn match_cell(
                     });
                 }
             }
-            if let Some(line) = centre_line(c, w, a, b, first, last, zoom, gap * step_m) {
+            if let Some(line) = centre_line(c, w, a, b, first, last, zoom, gap * step_m, borders) {
                 out.centres.push(line);
             }
             let t = out.tally.0.entry(class_name(rules, a.class)).or_default();
@@ -522,10 +571,16 @@ fn candidates(
                 tally.0.entry(name.clone()).or_default().oneway_m += d * step_m;
             }
         }
+        let border =
+            [(a.xy[0], chain[0]), (a.xy[n - 1], chain[chain.len() - 1])].map(|(p, entry)| {
+                let (id_hi, id_lo, part, _) = c.line_key(entry);
+                on_border(p, c.level).then_some((id_hi, id_lo, part))
+            });
         cands.push(Cand {
             stroke: st as u32,
             key: stroke_key(c, chain),
             class,
+            border,
             gap: gap_m / step_m,
             xy: a.xy.clone(),
             cum,
@@ -658,7 +713,7 @@ fn at_fraction(xy: &[[f64; 2]], fr: &[f64], t: f64) -> [f64; 2] {
 }
 
 // The midpoints of a stretch's two sides at every vertex fraction of either, with the ranges and id
-// of side `a`.
+// of side `a`; an end continuing across a join cell border ends at the sides' border points' midpoint.
 #[expect(clippy::too_many_arguments)]
 fn centre_line(
     c: &Ctx,
@@ -669,6 +724,7 @@ fn centre_line(
     last: Sample,
     zoom: u8,
     gap_m: f64,
+    borders: [Option<BorderEnd>; 2],
 ) -> Option<CentreLine> {
     let (pa, pb) = (portion(a, first.s, last.s), portion(b, first.f, last.f));
     let (fa, fb) = (fractions(&pa), fractions(&pb));
@@ -685,6 +741,21 @@ fn centre_line(
         if xy.last() != Some(&v) {
             xy.push(v);
             made.push(t);
+        }
+    }
+    if let Some((p, _)) = borders[0] {
+        xy[0] = p;
+        if xy.get(1) == Some(&p) {
+            xy.remove(1);
+            made.remove(1);
+        }
+    }
+    if let Some((p, _)) = borders[1] {
+        let n = xy.len();
+        xy[n - 1] = p;
+        if n > 1 && xy[n - 2] == p {
+            xy.remove(n - 2);
+            made.remove(n - 2);
         }
     }
     if xy.len() < 2 {
@@ -718,5 +789,6 @@ fn centre_line(
         class: a.class,
         zoom,
         gap_m,
+        border: borders.map(|e| e.map(|(_, key)| key)),
     })
 }

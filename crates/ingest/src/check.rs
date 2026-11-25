@@ -1,8 +1,9 @@
-// `--verify`: an order-independent checksum over what the chunks hold and over what the store's views return.
+// `--verify`: an order-independent checksum over what the chunks hold and over what the store's views return. Every
+// hash is keyed by its feature's [shard hash, row], so patching a row's head changes one feature hash.
 
 use kiln_core::{DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;
-use kiln_store::{ShardView, Store, Value};
+use kiln_store::{Head, ShardView, Store, Value};
 use rayon::prelude::*;
 
 use crate::chunk::{AttrColumn, AttrValues, Chunk};
@@ -49,7 +50,7 @@ impl Mix {
     }
 }
 
-fn class(key: [Option<&[u8]>; 2]) -> u64 {
+pub(crate) fn class_hash(key: [Option<&[u8]>; 2]) -> u64 {
     let mut m = Mix::new(0, [0; 2]);
     for v in key {
         match v {
@@ -60,17 +61,29 @@ fn class(key: [Option<&[u8]>; 2]) -> u64 {
     m.finish() as u64
 }
 
-fn feature(id: [u64; 2], tiebreak: u64, fact: f64, class: u64, parts: u64) -> u128 {
-    Mix::new(1, id)
-        .add(tiebreak)
-        .add(fact.to_bits())
+pub(crate) fn shard_hash(name: &str) -> u64 {
+    Mix::new(9, [0; 2]).bytes(name.as_bytes()).finish() as u64
+}
+
+fn feature(key: [u64; 2], head: Head, class: u64, parts: u64) -> u128 {
+    Mix::new(1, key)
+        .add(head.id[0])
+        .add(head.id[1])
+        .add(head.tiebreak)
+        .add(head.fact.to_bits())
         .add(class)
         .add(parts)
         .finish()
 }
 
-fn part(id: [u64; 2], k: u64, size: f64, polygon: u32, role: u8, keep: KeepZoom) -> u128 {
-    Mix::new(2, id)
+// The change of a shard's check when the head of stroke `row` (one part) goes from `old` to `new`.
+pub(crate) fn head_delta(shard: u64, row: u32, class: u64, old: Head, new: Head) -> u128 {
+    let key = [shard, u64::from(row)];
+    feature(key, new, class, 1).wrapping_sub(feature(key, old, class, 1))
+}
+
+fn part(key: [u64; 2], k: u64, size: f64, polygon: u32, role: u8, keep: KeepZoom) -> u128 {
+    Mix::new(2, key)
         .add(k)
         .add(size.to_bits())
         .add(u64::from(polygon))
@@ -93,8 +106,8 @@ struct Piece<'a> {
     vertex_keep: &'a [KeepZoom],
 }
 
-fn piece(id: [u64; 2], p: Piece) -> u128 {
-    let mut m = Mix::new(3, id);
+fn piece(key: [u64; 2], p: Piece) -> u128 {
+    let mut m = Mix::new(3, key);
     m.add(u64::from(p.part))
         .add(p.cell)
         .add(u64::from(p.offset))
@@ -111,19 +124,19 @@ fn piece(id: [u64; 2], p: Piece) -> u128 {
     m.finish()
 }
 
-fn interior(id: [u64; 2], key: u64, part: u32) -> u128 {
-    Mix::new(4, id).add(key).add(u64::from(part)).finish()
+fn interior(key: [u64; 2], node: u64, part: u32) -> u128 {
+    Mix::new(4, key).add(node).add(u64::from(part)).finish()
 }
 
-fn wide(id: [u64; 2], lo: Pos, hi: Pos) -> u128 {
-    Mix::new(8, id)
+fn wide(key: [u64; 2], lo: Pos, hi: Pos) -> u128 {
+    Mix::new(8, key)
         .add(u64::from(lo[0]) << 32 | u64::from(lo[1]))
         .add(u64::from(hi[0]) << 32 | u64::from(hi[1]))
         .finish()
 }
 
-fn attr(id: [u64; 2], a: usize) -> Mix {
-    let mut m = Mix::new(5, id);
+fn attr(key: [u64; 2], a: usize) -> Mix {
+    let mut m = Mix::new(5, key);
     m.add(a as u64);
     m
 }
@@ -134,8 +147,8 @@ fn tuple_field(a: usize) -> Mix {
     m
 }
 
-fn range(id: [u64; 2], k: u64, start: u32, tuple: u128) -> u128 {
-    Mix::new(6, id)
+fn range(key: [u64; 2], k: u64, start: u32, tuple: u128) -> u128 {
+    Mix::new(6, key)
         .add(k)
         .add(u64::from(start))
         .add(tuple as u64)
@@ -209,15 +222,18 @@ fn sum(items: impl Iterator<Item = u128>) -> u128 {
     items.fold(0, u128::wrapping_add)
 }
 
-// The kept features of a shard's chunks, as the store should return them.
+// The kept features of a shard's chunks, as the store should return them; `shard` is the shard's `shard_hash`.
 pub(crate) fn chunks(
     attrs: &[AttrKind],
     tuples: &[AttrKind],
     chunks: &[Chunk],
     row_of: &[u32],
     base: &[u32],
+    shard: u64,
 ) -> u128 {
-    let kept = |ci: usize, i: usize| row_of[base[ci] as usize + i] != u32::MAX;
+    let row = |ci: usize, i: usize| row_of[base[ci] as usize + i];
+    let kept = |ci: usize, i: usize| row(ci, i) != u32::MAX;
+    let key = |ci: usize, i: usize| [shard, u64::from(row(ci, i))];
     // Per chunk, the hashes of the tuple table in force, by local tuple id.
     let tables: Vec<Vec<u128>> = chunks
         .par_iter()
@@ -253,28 +269,33 @@ pub(crate) fn chunks(
         .par_iter()
         .enumerate()
         .map(|(ci, c)| {
-            let classes: Vec<u64> = class_keys(&c.classes).map(class).collect();
+            let classes: Vec<u64> = class_keys(&c.classes).map(class_hash).collect();
             let mut total = 0u128;
             let mut add = |v: u128| total = total.wrapping_add(v);
             for (i, f) in c.features.iter().enumerate() {
                 if !kept(ci, i) {
                     continue;
                 }
+                let key = key(ci, i);
                 let parts = &c.parts[f.part as usize..(f.part + f.parts) as usize];
+                let head = Head {
+                    id: f.id,
+                    tiebreak: f.tiebreak,
+                    fact: f.fact,
+                };
                 add(feature(
-                    f.id,
-                    f.tiebreak,
-                    f.fact,
+                    key,
+                    head,
                     classes[usize::from(f.class)],
                     u64::from(f.parts),
                 ));
                 for (k, p) in (0u64..).zip(parts) {
-                    add(part(f.id, k, p.size, p.polygon, p.role, p.keep));
+                    add(part(key, k, p.size, p.polygon, p.role, p.keep));
                 }
                 let table = &tables[owners[ci]];
                 let ranges = &c.ranges[f.range as usize..(f.range + f.ranges) as usize];
                 for (k, r) in (0u64..).zip(ranges) {
-                    add(range(f.id, k, r.start, table[r.tuple as usize]));
+                    add(range(key, k, r.start, table[r.tuple as usize]));
                 }
             }
             let mut at = 0;
@@ -290,7 +311,7 @@ pub(crate) fn chunks(
                 let outer = &c.parts[(f.part + own.polygon) as usize];
                 let vertices = p.vertex as usize..(p.vertex + p.count) as usize;
                 add(piece(
-                    f.id,
+                    key(ci, at),
                     Piece {
                         part: p.part,
                         cell: u64::from(p.cell),
@@ -312,13 +333,13 @@ pub(crate) fn chunks(
                     at += 1;
                 }
                 if kept(ci, at) {
-                    add(interior(c.features[at].id, d.key, d.part));
+                    add(interior(key(ci, at), d.key, d.part));
                 }
             }
             for d in &c.wide {
                 let i = d.feature as usize;
                 if kept(ci, i) {
-                    add(wide(c.features[i].id, d.lo, d.hi));
+                    add(wide(key(ci, i), d.lo, d.hi));
                 }
             }
             for (a, (col, &kind)) in c.attrs.iter().zip(attrs).enumerate() {
@@ -327,7 +348,7 @@ pub(crate) fn chunks(
                     kind,
                     col,
                     rows,
-                    |i| attr(c.features[i].id, a),
+                    |i| attr(key(ci, i), a),
                     |i, v| {
                         if kept(ci, i) {
                             add(v);
@@ -359,8 +380,10 @@ pub(crate) fn store(store: &Store, ds: DatasetId) -> u128 {
 
 fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
     let classes: Vec<u64> = (0..s.class_count() as u16)
-        .map(|c| class(s.class(c)))
+        .map(|c| class_hash(s.class(c)))
         .collect();
+    let shard = shard_hash(&s.entry.name);
+    let key = |row: u32| [shard, u64::from(row)];
     let columns: Vec<_> = attrs.iter().map(|&a| s.column(a)).collect();
     let tuple_columns: Vec<_> = attrs.iter().map(|&a| s.tuple_column(a)).collect();
     let tuples: Vec<u128> = (0..s.tuple_count() as u32)
@@ -382,28 +405,28 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
         .map(|r| {
             let f = s.feature(r);
             let parts = s.parts(r);
-            let mut total = feature(
-                f.id,
-                f.tiebreak,
-                f.fact,
-                classes[usize::from(f.class)],
-                parts.len() as u64,
-            );
+            let key = key(r);
+            let head = Head {
+                id: f.id,
+                tiebreak: f.tiebreak,
+                fact: f.fact,
+            };
+            let mut total = feature(key, head, classes[usize::from(f.class)], parts.len() as u64);
             for ((k, p), &keep) in (0u64..).zip(parts).zip(s.part_keep(r)) {
-                total = total.wrapping_add(part(f.id, k, p.size, p.polygon, p.role, keep));
+                total = total.wrapping_add(part(key, k, p.size, p.polygon, p.role, keep));
             }
             for (k, g) in (0u64..).zip(s.ranges(r)) {
-                total = total.wrapping_add(range(f.id, k, g.start, tuples[g.tuple as usize]));
+                total = total.wrapping_add(range(key, k, g.start, tuples[g.tuple as usize]));
             }
             if let Some(b) = s.wide_box(r) {
-                total = total.wrapping_add(wide(f.id, [b[0], b[1]], [b[2], b[3]]));
+                total = total.wrapping_add(wide(key, [b[0], b[1]], [b[2], b[3]]));
             }
             for (a, col) in columns.iter().enumerate() {
                 let Some(v) = col.get(r) else {
                     continue;
                 };
                 let map = matches!(col, kiln_store::Column::Map(..));
-                total = total.wrapping_add(value_hash(attr(f.id, a), v, map));
+                total = total.wrapping_add(value_hash(attr(key, a), v, map));
             }
             total
         })
@@ -420,7 +443,7 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
                 let p = &cell.pieces[j];
                 let v = cell.vertices(j);
                 piece(
-                    s.feature(p.feature).id,
+                    key(p.feature),
                     Piece {
                         part: p.part,
                         cell: cell.hilbert,
@@ -442,6 +465,6 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
     let interiors = sum(keys
         .iter()
         .zip(rows)
-        .map(|(&k, r)| interior(s.feature(r.feature).id, k, r.part)));
+        .map(|(&k, r)| interior(key(r.feature), k, r.part)));
     features.wrapping_add(cells).wrapping_add(interiors)
 }
