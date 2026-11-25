@@ -680,6 +680,7 @@ dependencies = [
  "arrow-array",
  "arrow-buffer",
  "arrow-schema",
+ "blake3",
  "bytemuck",
  "bytes",
  "kiln_core",

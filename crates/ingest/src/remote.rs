@@ -1,5 +1,6 @@
 use std::io::Read;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use serde_json::Value;
 use ureq::http::Response;
 use ureq::{Agent, Body};
 
+use crate::cache::Cache;
 use crate::source::{Location, SourceFile};
 use crate::{IngestError, Result};
 
@@ -52,14 +54,52 @@ pub fn latest_release() -> Result<Release> {
     })
 }
 
+// The source's network side: the byte-range cache when on, and the bytes read from each.
+pub(crate) struct Remote {
+    pub cache: Option<Cache>,
+    pub network: AtomicU64,
+    pub cached: AtomicU64,
+}
+
+impl Remote {
+    pub fn new(cache: Option<Cache>) -> Remote {
+        Remote {
+            cache,
+            network: AtomicU64::new(0),
+            cached: AtomicU64::new(0),
+        }
+    }
+
+    fn json(&self, url: &str) -> Result<Option<Value>> {
+        if let Some(cache) = &self.cache
+            && let Some(bytes) = cache.json(url)
+            && let Ok(value) = serde_json::from_slice(&bytes)
+        {
+            self.cached.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            return Ok(Some(value));
+        }
+        let Some(bytes) = json_bytes(url)? else {
+            return Ok(None);
+        };
+        self.network
+            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        let value = parse_json(url, &bytes)?;
+        if let Some(cache) = &self.cache {
+            cache.put_json(url, &bytes);
+        }
+        Ok(Some(value))
+    }
+}
+
 // Files of one type from the release's STAC collection, filtered by their bboxes.
 pub(crate) fn list_files(
+    remote: &Remote,
     base_url: &str,
     ty: OvertureType,
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let url = format!("{base_url}/{}/{}/collection.json", ty.theme(), ty.name());
-    let Some(collection) = json(&url)? else {
+    let Some(collection) = remote.json(&url)? else {
         return Ok(Vec::new());
     };
     let bad = |what: &str| IngestError::Source(format!("{url}: {what}"));
@@ -84,12 +124,15 @@ pub(crate) fn list_files(
             wanted.push(href);
         }
     }
-    wanted.par_iter().map(|&href| item_file(ty, href)).collect()
+    wanted
+        .par_iter()
+        .map(|&href| item_file(remote, ty, href))
+        .collect()
 }
 
-fn item_file(ty: OvertureType, href: &str) -> Result<SourceFile> {
+fn item_file(remote: &Remote, ty: OvertureType, href: &str) -> Result<SourceFile> {
     let bad = |what: &str| IngestError::Source(format!("{href}: {what}"));
-    let item = json(href)?.ok_or_else(|| bad("not found"))?;
+    let item = remote.json(href)?.ok_or_else(|| bad("not found"))?;
     let asset = item.pointer("/assets/aws").ok_or_else(|| bad("no asset"))?;
     let data = asset
         .get("href")
@@ -127,20 +170,25 @@ fn overlaps(a: &Bbox, b: &Bbox) -> bool {
 
 // None when the server has no such document.
 fn json(url: &str) -> Result<Option<Value>> {
+    json_bytes(url)?.map(|b| parse_json(url, &b)).transpose()
+}
+
+fn json_bytes(url: &str) -> Result<Option<Vec<u8>>> {
     let response = match fetch(url, None) {
         Ok(response) => response,
         Err(ureq::Error::StatusCode(404)) => return Ok(None),
         Err(e) => return Err(http_error(url, e)),
     };
     let mut body = response.into_body();
-    let bytes = body
-        .with_config()
+    body.with_config()
         .limit(JSON_LIMIT)
         .read_to_vec()
-        .map_err(|e| http_error(url, e))?;
-    serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|e| http_error(url, e))
+}
+
+fn parse_json(url: &str, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_slice(bytes).map_err(|e| http_error(url, e))
 }
 
 // Retries transport errors and 5xx; a 4xx is final.
@@ -171,28 +219,45 @@ fn http_error(url: &str, e: impl std::fmt::Display) -> IngestError {
 // A remote Parquet file read by HTTP range requests; its length comes from the listing.
 #[derive(Clone)]
 pub(crate) struct HttpFile {
-    url: Arc<str>,
+    pub url: Arc<str>,
     pub len: u64,
+    pub remote: Arc<Remote>,
 }
 
 impl HttpFile {
-    pub fn new(url: &str, len: u64) -> HttpFile {
+    pub fn new(url: &str, len: u64, remote: &Arc<Remote>) -> HttpFile {
         HttpFile {
             url: url.into(),
             len,
+            remote: Arc::clone(remote),
         }
     }
 
-    // Exactly `length` bytes from `start`.
+    // Exactly `length` bytes from `start`, from the network; the response must name that range of the listed length.
     pub fn read(&self, start: u64, length: usize) -> Result<Vec<u8>> {
         if length == 0 {
             return Ok(Vec::new());
         }
-        let range = format!("bytes={start}-{}", start + length as u64 - 1);
-        let mut body = fetch(&self.url, Some(&range))
-            .map_err(|e| http_error(&self.url, e))?
-            .into_body();
-        let bytes = body
+        let end = start + length as u64 - 1;
+        let response = fetch(&self.url, Some(&format!("bytes={start}-{end}")))
+            .map_err(|e| http_error(&self.url, e))?;
+        let header = |name: &str| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        let expected = format!("bytes {start}-{end}/{}", self.len);
+        if response.status() != 206 || header("content-range").as_deref() != Some(&expected) {
+            return Err(http_error(
+                &self.url,
+                format!(
+                    "range response does not match bytes {start}-{end} of {} bytes",
+                    self.len
+                ),
+            ));
+        }
+        let etag = header("etag");
+        let bytes = response
+            .into_body()
             .with_config()
             .limit(length as u64)
             .read_to_vec()
@@ -200,7 +265,29 @@ impl HttpFile {
         if bytes.len() != length {
             return Err(http_error(&self.url, "short range read"));
         }
+        if let (Some(cache), Some(etag)) = (&self.remote.cache, etag) {
+            cache.etag(self, &etag)?;
+        }
+        self.remote
+            .network
+            .fetch_add(length as u64, Ordering::Relaxed);
         Ok(bytes)
+    }
+
+    // As `read`, from the cache when it holds the range, else read and cached.
+    pub fn read_cached(&self, start: u64, length: usize) -> Result<Bytes> {
+        let Some(cache) = self.remote.cache.as_ref().filter(|_| length > 0) else {
+            return self.read(start, length).map(Bytes::from);
+        };
+        if let Some(bytes) = cache.get(self, start..start + length as u64) {
+            self.remote
+                .cached
+                .fetch_add(length as u64, Ordering::Relaxed);
+            return Ok(bytes);
+        }
+        let bytes = self.read(start, length)?;
+        cache.put(self, start, &bytes);
+        Ok(bytes.into())
     }
 
     // From `start`, fetched in blocks of at most READ_BLOCK bytes as they are read.
@@ -236,42 +323,86 @@ impl Read for RangeReader {
     }
 }
 
-// Byte ranges of one remote file read together, ranges within COALESCE_GAP of each other in one request.
+// One row group's wanted chunks: cache hits, then misses coalesced into requests whose whole chunks are cached.
 pub(crate) struct Fetch {
     file: HttpFile,
-    ranges: Vec<Range<u64>>,
+    wanted: Vec<Range<u64>>,
+    pieces: Vec<Range<u64>>,
+    bytes: u64,
 }
 
 impl Fetch {
-    pub fn new(file: HttpFile, mut ranges: Vec<Range<u64>>) -> Fetch {
-        ranges.sort_unstable_by_key(|r| r.start);
-        let mut merged: Vec<Range<u64>> = Vec::with_capacity(ranges.len());
-        for r in ranges.into_iter().filter(|r| !r.is_empty()) {
-            match merged.last_mut() {
-                Some(last) if r.start <= last.end + COALESCE_GAP => last.end = last.end.max(r.end),
-                _ => merged.push(r),
-            }
-        }
+    pub fn new(file: HttpFile, mut wanted: Vec<Range<u64>>, pieces: Vec<Range<u64>>) -> Fetch {
+        wanted.retain(|r| !r.is_empty());
+        wanted.sort_unstable_by_key(|r| r.start);
+        wanted.dedup();
+        let bytes = coalesce(&wanted).iter().map(|r| r.end - r.start).sum();
         Fetch {
             file,
-            ranges: merged,
+            wanted,
+            pieces,
+            bytes,
         }
     }
 
     fn bytes(&self) -> u64 {
-        self.ranges.iter().map(|r| r.end - r.start).sum()
+        self.bytes
     }
 
-    // Each request's start and bytes.
-    fn run(&self) -> Result<Vec<(u64, Bytes)>> {
-        self.ranges
+    // Each wanted chunk's start and bytes, by start.
+    pub fn run(&self) -> Result<Vec<(u64, Bytes)>> {
+        let cache = self.file.remote.cache.as_ref();
+        let mut got: Vec<Option<Bytes>> = self
+            .wanted
             .iter()
-            .map(|r| {
-                let bytes = self.file.read(r.start, (r.end - r.start) as usize)?;
-                Ok((r.start, bytes.into()))
-            })
-            .collect()
+            .map(|r| cache.and_then(|c| c.get(&self.file, r.clone())))
+            .collect();
+        let hits: u64 = got.iter().flatten().map(|b| b.len() as u64).sum();
+        self.file.remote.cached.fetch_add(hits, Ordering::Relaxed);
+        let misses: Vec<Range<u64>> = self
+            .wanted
+            .iter()
+            .zip(&got)
+            .filter(|(_, b)| b.is_none())
+            .map(|(r, _)| r.clone())
+            .collect();
+        for request in coalesce(&misses) {
+            let len = (request.end - request.start) as usize;
+            let bytes = Bytes::from(self.file.read(request.start, len)?);
+            let inside = |r: &Range<u64>| r.start >= request.start && r.end <= request.end;
+            let slice = |r: &Range<u64>| {
+                let at = (r.start - request.start) as usize;
+                bytes.slice(at..at + (r.end - r.start) as usize)
+            };
+            if let Some(cache) = cache {
+                for piece in self.pieces.iter().filter(|p| !p.is_empty() && inside(p)) {
+                    cache.put(&self.file, piece.start, &slice(piece));
+                }
+            }
+            for (r, b) in self.wanted.iter().zip(&mut got) {
+                if b.is_none() && inside(r) {
+                    *b = Some(slice(r));
+                }
+            }
+        }
+        Ok(self
+            .wanted
+            .iter()
+            .zip(got)
+            .map(|(r, b)| (r.start, b.expect("every miss is inside a request")))
+            .collect())
     }
+}
+
+fn coalesce(ranges: &[Range<u64>]) -> Vec<Range<u64>> {
+    let mut merged: Vec<Range<u64>> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        match merged.last_mut() {
+            Some(last) if r.start <= last.end + COALESCE_GAP => last.end = last.end.max(r.end),
+            _ => merged.push(r.clone()),
+        }
+    }
+    merged
 }
 
 // Runs fetches in order on threads of its own, ahead of their readers, holding at most `cap` bytes no reader has
@@ -327,7 +458,7 @@ impl Prefetch {
         Prefetch { shared, threads }
     }
 
-    // Fetch `i`'s requests, waiting while it runs; one no thread has started runs on the caller's thread.
+    // Fetch `i`'s chunks, waiting while it runs; one no thread has started runs on the caller's thread.
     pub fn take(&self, i: usize) -> Result<Vec<(u64, Bytes)>> {
         let shared = &self.shared;
         let mut s = shared.lock();

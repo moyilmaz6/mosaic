@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use kiln_core::{DatasetId, GeomKind};
+use kiln_core::{DatasetId, GAP_M, GeomKind, SPLIT_ZOOM};
 use serde::{Deserialize, Serialize};
 
 use crate::SettingsError;
@@ -40,6 +40,37 @@ impl IngestSettings {
     // The settings as validated and serialized in field, dataset and attribute order, free of comments and layout.
     pub fn canonical(&self) -> String {
         toml::to_string(self).expect("ingest settings serialize to TOML")
+    }
+
+    // Only the datasets, attributes, label points and centre lines `reads` (per dataset, as `Profile::reads`) can read.
+    pub fn for_profile(&self, reads: &BTreeMap<DatasetId, BTreeSet<String>>) -> IngestSettings {
+        let datasets = self
+            .datasets
+            .iter()
+            .filter_map(|(id, ds)| {
+                let mut from = reads.iter().filter(|(d, _)| d.source() == *id).peekable();
+                from.peek()?;
+                let read: BTreeSet<&str> = from.flat_map(|(_, r)| r).map(String::as_str).collect();
+                let has = |d: Option<DatasetId>| d.is_some_and(|d| reads.contains_key(&d));
+                let keep = |specs: &[AttributeSpec]| {
+                    let specs = specs.iter().filter(|a| read.contains(a.path.as_str()));
+                    specs.cloned().collect()
+                };
+                let centre = has(id.centre()) || read.contains(SPLIT_ZOOM) || read.contains(GAP_M);
+                let ds = DatasetSettings {
+                    attributes: keep(&ds.attributes),
+                    range_attributes: keep(&ds.range_attributes),
+                    label: ds.label && has(id.label()),
+                    centre: ds.centre.clone().filter(|_| centre),
+                    ..ds.clone()
+                };
+                Some((*id, ds))
+            })
+            .collect();
+        IngestSettings {
+            datasets,
+            ..self.clone()
+        }
     }
 }
 

@@ -9,6 +9,7 @@ pub struct Resources {
     pub threads: Option<usize>,
     pub memory_mb: Option<u64>,
     pub work_dir: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Resources {

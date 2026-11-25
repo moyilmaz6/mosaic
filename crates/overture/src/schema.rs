@@ -128,6 +128,15 @@ impl LogicalSchema {
         out
     }
 
+    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact and the scale.
+    pub fn stored(&self, slot: Slot) -> Option<&'static str> {
+        let i = slot.0.checked_sub(COLUMNS)? as usize;
+        match self.spec.columns.get(i) {
+            Some(column) => Some(column.path),
+            None => self.derived.get(i - self.spec.columns.len()).map(|d| d.0),
+        }
+    }
+
     // The role `name` reads: its own name or its key column's.
     fn role(&self, name: &str) -> Option<usize> {
         let by_role = ROLES.iter().position(|&r| r == name);

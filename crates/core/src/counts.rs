@@ -52,6 +52,8 @@ counters! {
     VerticesNeverKept => "vertices.never_kept",
     VerticesMapped => "vertices.mapped",
     ChunkBytes => "chunk.bytes",
+    SourceBytesNetwork => "source.bytes.network",
+    SourceBytesCache => "source.bytes.cache",
     DroppedBadId => "dropped.bad_id",
     DroppedBadGeometry => "dropped.bad_geometry",
     DroppedOtherKind => "dropped.other_kind",

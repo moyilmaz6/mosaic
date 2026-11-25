@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use kiln_core::{DatasetId, GeomKind};
@@ -207,6 +207,27 @@ impl Profile {
     // The layer's per-class numbers (`Layer::CLASS_KNOBS`) given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn class_unit(&self, layer: &Layer) -> Unit {
         zoom_unit(&self.tables, &self.lets, layer, true)
+    }
+
+    // The stored names each dataset in any layer's `from` resolves against `keys`, unused lets included.
+    pub fn reads(
+        &self,
+        registry: &Registry,
+        keys: &Keys,
+    ) -> Result<BTreeMap<DatasetId, BTreeSet<String>>, ProfileError> {
+        let mut reads: BTreeMap<DatasetId, BTreeSet<String>> = BTreeMap::new();
+        for layer in &self.layers {
+            let compiled = typed::compile(&self.tables, &self.lets, layer, registry, keys)
+                .map_err(|e| ProfileError::Invalid {
+                    origin: format!("profile {:?}", self.name),
+                    message: format!("layer {:?}: {e}", layer.name),
+                })?;
+            for c in compiled {
+                let names = reads.entry(c.dataset).or_default();
+                names.extend(c.reads.into_iter().map(str::to_owned));
+            }
+        }
+        Ok(reads)
     }
 
     // An error from compiling one of the layer's units, under the profile key it came from and
