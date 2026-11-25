@@ -454,6 +454,21 @@ pub(crate) fn gather_ways(
     let names = leaf(&plan.name);
     let (link_path, link_value) = &plan.link;
     let links = leaf(link_path);
+    let structs = |path: &AttrPath| {
+        leaf(path).and_then(|(list, valid)| {
+            let list = list.as_list_opt::<i32>()?;
+            let items = list.values().as_struct_opt()?;
+            Some((list, valid, items))
+        })
+    };
+    let link_rules = structs(&plan.link_rules).and_then(|(list, valid, items)| {
+        Some((list, valid, items, items.column_by_name("value")?))
+    });
+    let (flag_path, flag) = &plan.link_flag;
+    let link_flags = structs(flag_path).and_then(|(list, valid, items)| {
+        let values = items.column_by_name("values")?.as_list_opt::<i32>()?;
+        Some((list, valid, items, values))
+    });
     let rules = leaf(&plan.rules).and_then(|(list, valid)| {
         let list = list.as_list_opt::<i32>()?;
         let items = list.values().as_struct_opt()?;
@@ -481,7 +496,23 @@ pub(crate) fn gather_ways(
             .as_ref()
             .filter(|(_, valid)| valid_at(valid, r))
             .and_then(|(leaf, _)| text(leaf, r))
-            .is_some_and(|v| v == link_value.as_bytes());
+            .is_some_and(|v| v == link_value.as_bytes())
+            || link_rules
+                .as_ref()
+                .is_some_and(|(list, valid, items, value)| {
+                    whole(list, valid, items, r)
+                        .any(|i| text(value, i) == Some(link_value.as_bytes()))
+                })
+            || link_flags
+                .as_ref()
+                .is_some_and(|(list, valid, items, values)| {
+                    whole(list, valid, items, r).any(|i| {
+                        let o = values.value_offsets();
+                        values.is_valid(i)
+                            && (o[i] as usize..o[i + 1] as usize)
+                                .any(|k| text(values.values(), k) == Some(flag.as_bytes()))
+                    })
+                });
         let mut closed = [false; 2];
         if let Some((list, valid, items, access, when, heading)) = &rules
             && valid_at(valid, r)
@@ -539,6 +570,23 @@ pub(crate) fn gather_ways(
             link: u8::from(link),
         });
     }
+}
+
+// The non-null items of row `r` of a list of structs that have no `between`, so apply to the whole row.
+fn whole<'a>(
+    list: &'a ListArray,
+    valid: &Option<NullBuffer>,
+    items: &'a StructArray,
+    r: usize,
+) -> impl Iterator<Item = usize> + 'a {
+    let o = list.value_offsets();
+    let rows = if valid.as_ref().is_none_or(|v| v.is_valid(r)) && list.is_valid(r) {
+        o[r] as usize..o[r + 1] as usize
+    } else {
+        0..0
+    };
+    let between = items.column_by_name("between");
+    rows.filter(move |&i| items.is_valid(i) && between.is_none_or(|b| b.is_null(i)))
 }
 
 // Drops repeats from the sorted tail `v[start..]`; returns its length.

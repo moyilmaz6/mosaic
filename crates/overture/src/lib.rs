@@ -30,13 +30,16 @@ pub struct TypeSpec {
 // The columns that tell the two one-way sides of a divided road, read for matching only: `rules`, access
 // rules of which a whole-row denial by `when.heading` alone makes a row one-way; `name`, which both sides
 // share when named alike; `routes`, a list of routes whose `network` and `ref` both sides share
-// otherwise; and `link`, a column and the value that marks a ramp, which never pairs.
+// otherwise; and what marks a ramp, which never pairs: `link`, a column and its value, that value as a
+// whole-row rule of `link_rules`, or `link_flag`, a flags column and a flag set on the whole row.
 #[derive(Clone, Copy, Debug)]
 pub struct Divided {
     pub rules: &'static str,
     pub name: &'static str,
     pub routes: &'static str,
     pub link: (&'static str, &'static str),
+    pub link_rules: &'static str,
+    pub link_flag: (&'static str, &'static str),
 }
 
 // The classes of one subtype, or of any subtype when `subtype` is None; no classes means open.
