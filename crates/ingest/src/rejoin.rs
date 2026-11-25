@@ -1,5 +1,4 @@
-// Strokes across join cells: the stroke ends on join cell borders of all of a dataset's line shards paired, every
-// chain of strokes given one head (summed length, smallest id), and the written shards patched in place.
+// Strokes across join cells: border ends of a dataset's line shards paired and the written shards patched in place.
 
 use std::collections::BTreeMap;
 
@@ -10,9 +9,7 @@ use rayon::prelude::*;
 use crate::strokes::{LineShard, NONE, pair_group, straightness};
 use crate::{Result, check};
 
-// class: the stable class hash; at: the stored grid point; line, part: the source line's id (high word first) and
-// part; away: from the end's vertex to its neighbour; end: bit 0 the end of its terminal line (0 first vertex, 1
-// last), bit 1 a cut end rather than a real end; shard, row: its feature; length_m, id, tiebreak: that feature's head.
+// A stroke end on a join-cell border: `end` bit 0 = last vertex, bit 1 = cut end; `shard`, `row` = its feature.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CutEnd {
     pub class: u64,
@@ -54,8 +51,7 @@ pub(crate) struct Rejoined {
     pub unpaired: u64,
 }
 
-// Pairs the ends at each (class, point): first a cut part's two halves, then the rest as in a cell; each chain of
-// two or more strokes then takes the summed length and the head of its member with the smallest (id, tiebreak).
+// Pairs ends per (class, point), cut halves first; a chain takes the summed length and its least (id, tiebreak) head.
 pub(crate) fn rejoin(ends: &mut [CutEnd], cos_limit: f64) -> Rejoined {
     ends.sort_unstable_by_key(CutEnd::order);
     let mut features: Vec<(u32, u32)> = ends.iter().map(|e| (e.shard, e.row)).collect();

@@ -35,8 +35,7 @@ impl Status {
     }
 }
 
-// One output feature per group, in group order, empty unless `Done` or `Moved`; with `check` a
-// result failing `feature_valid` is `Failed`.
+// One output feature per group, empty unless `Done` or `Moved`; with `check`, one failing `feature_valid` is `Failed`.
 pub fn union(
     groups: &RingGroups,
     check: bool,
@@ -207,7 +206,6 @@ impl Work {
                 self.index();
                 self.snap::<T>();
             }
-            // Unchanged segments keep their order, so a grid built this round still indexes them.
             if !self.resplit::<T>() {
                 if !rounded {
                     self.index();
@@ -391,7 +389,6 @@ impl Work {
             qhalf,
             ..
         } = self;
-        // The p sides are in order already: merge in the sorted q sides.
         qhalf.clear();
         qhalf.extend(
             (0u32..)

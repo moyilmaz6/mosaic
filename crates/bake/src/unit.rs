@@ -72,8 +72,7 @@ pub(crate) struct UnitScratch {
     sweep: Vec<u32>,
     touched: Vec<bool>,
     shown: Vec<bool>,
-    // Merge groups: the members a full-group union takes, the touched members with their group
-    // positions and clusters, union members keyed by cluster, and the groups redone in full.
+    // Merge groups: full-group union members, touched members and their clusters, and the groups redone in full.
     to_union: Vec<u32>,
     touch: Vec<u32>,
     touch_at: Vec<u32>,
@@ -979,9 +978,7 @@ fn copy_feature(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
     p0..dst.polygons.len() as u32
 }
 
-// A merge group whose geometry is settled after the unit's unions: the results of its union
-// groups, then its members kept as they are (`kept` untouched, `single` alone in their cluster);
-// `members` is what one union of the whole group takes.
+// A merge group settled after the unit's unions: its union groups' results, then `kept` and `single` as they are.
 struct Pending {
     first: u32,
     unions: Range<u32>,
@@ -1092,8 +1089,6 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
             clusters(out, touch, cluster, cluster_of, member_valid);
             clock.to(Phase::Merge);
         }
-        // Union members by cluster, keyed by the group position of the cluster's first member;
-        // an untouched invalid member is a cluster of its own.
         let (a0, m0) = (alone.len() as u32, to_union.len() as u32);
         unite.clear();
         let mut c = 0;

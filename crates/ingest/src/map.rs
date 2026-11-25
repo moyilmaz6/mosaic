@@ -1142,8 +1142,7 @@ struct JoinPiece {
     window: [f64; 2],
 }
 
-// The `level` cell (Hilbert index) holding a part when it lies in one cell; else None, and `out` holds its pieces:
-// maximal runs of sub-segments, between the source vertices and the crossings of cell borders, owned by one cell.
+// The `level` cell holding a part in one cell; else None, and `out` holds its runs owned by one cell each.
 fn cut_at_joins(
     xy: &[Pos],
     level: u8,

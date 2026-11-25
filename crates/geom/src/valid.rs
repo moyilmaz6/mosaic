@@ -103,8 +103,7 @@ pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
     }
 }
 
-// Some(small) when every ring of feature `f` has three points, no zero-length segment and the area
-// sign of its role; small when every coordinate keeps the predicates in i64.
+// Some(small) when every ring of `f` is well formed with its role's area sign; small: the predicates fit in i64.
 pub(crate) fn ring_checks(rings: &Rings, f: usize) -> Option<bool> {
     let mut small = true;
     for p in rings.features[f].clone() {

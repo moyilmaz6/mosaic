@@ -39,8 +39,6 @@ pub(crate) fn tuple_bases(chunks: &[Chunk]) -> (Vec<u32>, usize) {
 }
 
 // Sorts one shard's chunks once on small keys, gathers every section straight into the file buffer, then hashes and writes it.
-// attrs: the feature attribute kinds; tuples: the tuple field kinds (line datasets); want: the (chunk, feature)
-// pairs whose rows to return.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn write_shard(
     builder: &StoreBuilder,

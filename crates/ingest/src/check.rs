@@ -1,5 +1,4 @@
-// `--verify`: an order-independent checksum over what the chunks hold and over what the store's views return. Every
-// hash is keyed by its feature's [shard hash, row], so patching a row's head changes one feature hash.
+// `--verify`: an order-independent checksum, keyed by [shard hash, row], over the chunks and the store's views.
 
 use kiln_core::{DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;

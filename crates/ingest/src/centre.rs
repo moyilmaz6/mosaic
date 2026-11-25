@@ -469,7 +469,6 @@ pub(crate) fn match_cell(
             let samples: Vec<Sample> = part.iter().flatten().copied().collect();
             let (first, last) = (samples[0], samples[samples.len() - 1]);
             let (a_len, b_len) = (last.s - first.s, (last.f - first.f).abs());
-            // A stretch end near a border end of both sides continues across the border.
             let borders = [first, last].map(|x| {
                 let ((pa, ka), (pb, kb)) = (a.border_end(x.s)?, b.border_end(x.f)?);
                 let mid =

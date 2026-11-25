@@ -303,8 +303,7 @@ impl Ctx<'_> {
     }
 }
 
-// A line shard as written: the line dataset's shard, then with centre lines theirs, the matching's tally, and each
-// dataset's stroke ends on join cell borders with their rows.
+// A line shard as written: line and centre shards, the matching's tally, and each dataset's border ends.
 pub(crate) struct Written {
     pub shards: Vec<(DatasetId, Shard)>,
     pub tally: Option<Tally>,
@@ -470,7 +469,6 @@ pub(crate) fn run(
     drop(ends);
 
     // Strokes in batches of BATCH per cell, each an output chunk; the cell's ranges are then numbered in order.
-    // With each, the stroke ends on join cell borders, `row` its feature in the chunk.
     let units = batches(per_cell.iter().map(|(w, ..)| w.strokes()));
     let tagged = rules.is_some();
     let class_hashes: Vec<u64> = classes.keys().map(check::class_hash).collect();
@@ -598,7 +596,6 @@ pub(crate) fn run(
     drop(per_cell);
     drop(keys);
 
-    // Written, with the border ends' feature rows; ends of dropped copies go, the kept copy carries them.
     let write = |id: DatasetId,
                  fields: &[AttrKind],
                  out: Vec<(Chunk, Vec<u32>)>,
@@ -839,7 +836,6 @@ fn prepare(
     let rec = &lc.lines[i];
     let xy = lc.xy(i);
     let values = lc.ranged(rec.row);
-    // A piece's extents as fractions of the piece: (f - w0) / (w1 - w0), clamped.
     let [w0, w1] = lc.window(i);
     let remap = |e: [f64; 2]| e.map(|f| ((f - w0) / (w1 - w0)).clamp(0.0, 1.0));
     s.fractions.clear();
@@ -1079,8 +1075,7 @@ fn pair_ends(
     partner.into_iter().map(AtomicU32::into_inner).collect()
 }
 
-// The partner of each of `n` ends at one point within the group, or NONE: two ends pair; more pair greedily by
-// straightest continuation (`cos`) above the limit, ties by index.
+// The partner of each of `n` ends at one point, or NONE: two pair; more pair greedily by straightest `cos`, ties by index.
 pub(crate) fn pair_group(
     n: usize,
     cos: impl Fn(usize, usize) -> f64,

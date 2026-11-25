@@ -33,8 +33,7 @@ struct Query {
     shell: u32,
 }
 
-// cluster[i]: the smallest member index of member i's cluster, the members within one step of it or
-// with a ring inside it, transitively; valid[i]: member i is valid and its rings nest as their roles say.
+// cluster[i]: the least member transitively within one step of or nested in member i; valid[i]: i is valid and nests.
 pub fn clusters(
     rings: &Rings,
     members: &[u32],
@@ -128,8 +127,7 @@ impl ClusterScratch {
     }
 }
 
-// The winding of every other member at q: nonzero, or q on its boundary, joins the two; q's own
-// member must read 0 at a shell and 1 at a hole, all of it from the hole's own shell.
+// Joins q's member to each member winding nonzero at q or under it; q's own must wind 0 at a shell, 1 at a hole.
 fn wind<T: Wide>(
     q: &Query,
     edges: &[Edge],
