@@ -2,7 +2,8 @@ use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
 use crate::source::{
-    ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource, Scalar, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
+    Scalar, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -190,7 +191,15 @@ impl LayerSource {
     }
 
     pub fn attribute(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
-        self.attributes.push((name.into(), expr.into()));
+        let expr = expr.into();
+        self.attributes
+            .push((name.into(), Attribute { expr, ty: None }));
+        self
+    }
+
+    pub fn attribute_f32(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
+        let (expr, ty) = (expr.into(), Some(ColumnType::F32));
+        self.attributes.push((name.into(), Attribute { expr, ty }));
         self
     }
 

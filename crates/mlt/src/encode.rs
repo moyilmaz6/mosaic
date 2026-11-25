@@ -11,6 +11,7 @@ const COL_GEOMETRY: u8 = 0x04;
 const COL_BOOL: u8 = 0x0B;
 const COL_I32: u8 = 0x11;
 const COL_I64: u8 = 0x15;
+const COL_F32: u8 = 0x19;
 const COL_F64: u8 = 0x1B;
 const COL_STR: u8 = 0x1D;
 
@@ -112,6 +113,7 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
             OutType::Bool => COL_BOOL,
             OutType::I64 if narrow(v.order, a) => COL_I32,
             OutType::I64 => COL_I64,
+            OutType::F32 => COL_F32,
             OutType::F64 => COL_F64,
             OutType::Str => COL_STR,
         };
@@ -353,13 +355,16 @@ fn property(
             wide.extend(values().map(|x| zigzag64(x as i64)));
             long_stream(out, &mut s.buf, DATA, wide);
         }
-        OutType::F64 => {
+        OutType::F64 | OutType::F32 => {
             presence(out);
             let buf = &mut s.buf;
             buf.clear();
             let mut count = 0;
-            for x in values() {
-                buf.extend_from_slice(&f64::from_bits(x).to_le_bytes());
+            for x in values().map(f64::from_bits) {
+                match a.ty {
+                    OutType::F32 => buf.extend_from_slice(&(x as f32).to_le_bytes()),
+                    _ => buf.extend_from_slice(&x.to_le_bytes()),
+                }
                 count += 1;
             }
             stream(out, DATA, RAW, count, None, buf);

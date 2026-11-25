@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
 use kiln_mlt::OutType;
-use kiln_profile::{Check, ClassSchema, Layer, Profile, ZoomSchema, ZoomValue};
+use kiln_profile::{
+    Attribute, Check, ClassSchema, ColumnType, Layer, Profile, ZoomSchema, ZoomValue,
+};
 use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
@@ -186,11 +188,11 @@ impl<'a, 's> Shape<'a, 's> {
             datasets,
         };
         if shape.datasets.is_empty() {
-            // As the metadata lists it: every attribute a string.
+            // As the metadata lists it: every attribute a string unless its type is declared.
             shape.fields = layer
                 .attributes
                 .iter()
-                .map(|(name, _)| (name.clone(), OutType::Str))
+                .map(|(name, a)| (name.clone(), declared(a).unwrap_or(OutType::Str)))
                 .collect();
             return Ok(shape);
         }
@@ -631,6 +633,10 @@ fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool 
     })
 }
 
+fn declared(a: &Attribute) -> Option<OutType> {
+    a.ty.map(|ColumnType::F32| OutType::F32)
+}
+
 fn out_type(ty: Type) -> OutType {
     match ty {
         Type::Bool => OutType::Bool,
@@ -655,7 +661,10 @@ fn compile(
     let mut columns: Vec<_> = layer
         .attributes
         .iter()
-        .map(|(name, _)| typed(&format!("attributes.{name}")))
+        .map(|(name, a)| {
+            let (i, ty) = typed(&format!("attributes.{name}"));
+            (i, declared(a).unwrap_or(ty))
+        })
         .collect();
     let attrs = columns.len();
     columns.extend(layer.sort.iter().map(|_| typed("sort")));
