@@ -512,32 +512,39 @@ impl StoreBuilder {
     // Fills in the roots and writes the manifest, last; returns its bytes.
     pub fn finish(self, manifest: &mut Manifest) -> Result<u64> {
         manifest.seal();
-        manifest::write(&self.dir, manifest)
+        let bytes = manifest::write(&self.dir, manifest)?;
+        let partial = self.dir.join(PARTIAL);
+        std::fs::remove_file(&partial).map_err(io_err(&partial))?;
+        Ok(bytes)
     }
 }
 
+// Marks a store being written, from before anything is removed or created until its manifest is written.
+const PARTIAL: &str = ".partial";
+
 fn clear_store(dir: &Path) -> Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(io_err(dir)(e)),
-    };
     let mut owned = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(io_err(dir))?;
-        if !entry.file_name().to_string_lossy().starts_with('.') {
-            owned.push(entry.path());
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(io_err(dir))?;
+                if !entry.file_name().to_string_lossy().starts_with('.') {
+                    owned.push(entry.path());
+                }
+            }
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_err(dir)(e)),
     }
-    if owned.is_empty() {
-        return Ok(());
-    }
-    if !dir.join(manifest::FILE).is_file() {
+    if !owned.is_empty() && !dir.join(manifest::FILE).is_file() && !dir.join(PARTIAL).is_file() {
         return Err(StoreError::Format {
             path: dir.to_owned(),
             message: "not empty and not a store; refusing to write a store here".to_owned(),
         });
     }
+    std::fs::create_dir_all(dir).map_err(io_err(dir))?;
+    let partial = dir.join(PARTIAL);
+    std::fs::write(&partial, b"").map_err(io_err(&partial))?;
     for path in owned {
         let removed = if path.is_dir() {
             std::fs::remove_dir_all(&path)
