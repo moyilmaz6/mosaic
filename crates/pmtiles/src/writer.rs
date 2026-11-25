@@ -8,7 +8,7 @@ use kiln_core::report::Run;
 use kiln_core::{Counter, Counts, Node, RemoveOnExit};
 use serde_json::{Value, json};
 
-use crate::format::{DirEntry, HEADER_LEN, Header, ROOT_MAX, encode_dir, gzip};
+use crate::format::{DirEntry, ENTRY_LEN, HEADER_LEN, Header, ROOT_MAX, encode_dir, gzip};
 use crate::{ArchiveMeta, Result, TaskOut, hash16, io_err};
 
 const MAX_POINTERS: usize = 4064;
@@ -28,8 +28,17 @@ pub struct ArchiveWriter {
     _cleanup: RemoveOnExit,
     file: File,
     placed: Mutex<Placed>,
-    // (task, its entries with offsets in the data section).
-    entries: Mutex<Vec<(usize, Vec<DirEntry>)>>,
+    // Every task's directory entries, with offsets in the data section, on disk until `finish`.
+    spill: Mutex<Spill>,
+    spill_file: File,
+    spill_path: PathBuf,
+    _spill_cleanup: RemoveOnExit,
+}
+
+struct Spill {
+    len: u64,
+    // (task, byte offset, entry count).
+    tasks: Vec<(usize, u64, u32)>,
 }
 
 #[derive(Default)]
@@ -66,23 +75,43 @@ struct Span {
 }
 
 impl ArchiveWriter {
-    // Creates `<out>.tmp`.
+    // Creates `<out>.tmp` and, for the directory entries, `<out>.entries.tmp`.
     pub fn create(out: &Path) -> Result<ArchiveWriter> {
         let part = suffixed(out, ".tmp");
         let file = File::create(&part).map_err(io_err(&part))?;
+        let cleanup = RemoveOnExit::new(part.clone());
+        let spill_path = suffixed(out, ".entries.tmp");
+        let spill_file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&spill_path)
+            .map_err(io_err(&spill_path))?;
         Ok(ArchiveWriter {
             out: out.to_path_buf(),
-            _cleanup: RemoveOnExit::new(part.clone()),
+            _cleanup: cleanup,
             part,
             file,
             placed: Mutex::default(),
-            entries: Mutex::default(),
+            spill: Mutex::new(Spill {
+                len: 0,
+                tasks: Vec::new(),
+            }),
+            spill_file,
+            _spill_cleanup: RemoveOnExit::new(spill_path.clone()),
+            spill_path,
         })
     }
 
-    // Writes the task's bytes and keeps its directory entries; `task` is its position in TileID order.
+    // Bytes it holds in memory while tasks run: the dedupe cache.
+    pub fn resident(&self) -> u64 {
+        (DEDUPE_SLOTS * size_of::<([u8; 16], u64)>()) as u64
+    }
+
+    // Writes the task's bytes and spills its directory entries; `task` is its position in TileID order.
     pub fn append(&self, task: usize, out: TaskOut) -> Result<()> {
-        let mut entries = Vec::with_capacity(out.entries.len());
+        let mut entries = Vec::with_capacity(out.entries.len() * ENTRY_LEN);
         let mut spans: Vec<Span> = Vec::new();
         let mut fill_at: Vec<Option<u64>> = vec![None; out.fills.len()];
         let hashes: Vec<Option<[u8; 16]>> = out
@@ -139,12 +168,13 @@ impl ArchiveWriter {
                         at
                     }
                 };
-                entries.push(DirEntry {
+                let entry = DirEntry {
                     tile_id: e.tile_id,
                     offset: dst,
                     len: e.len,
                     run: e.run,
-                });
+                };
+                entries.extend_from_slice(&entry.to_le_bytes());
             }
         }
         for s in &spans {
@@ -153,11 +183,17 @@ impl ArchiveWriter {
                 .write_all_at(bytes, DATA_OFF + s.dst)
                 .map_err(io_err(&self.part))?;
         }
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((task, entries));
-        Ok(())
+        let at = {
+            let mut spill = self.spill.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = spill.len;
+            spill.len += entries.len() as u64;
+            let count = (entries.len() / ENTRY_LEN) as u32;
+            spill.tasks.push((task, at, count));
+            at
+        };
+        self.spill_file
+            .write_all_at(&entries, at)
+            .map_err(io_err(&self.spill_path))
     }
 
     // Writes metadata, leaf directories, root and header, then renames the file into place.
@@ -167,27 +203,35 @@ impl ArchiveWriter {
             .placed
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        let mut per_task = self
-            .entries
+        let Spill { mut tasks, .. } = self
+            .spill
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        per_task.sort_unstable_by_key(|t| t.0);
+        tasks.sort_unstable_by_key(|t| t.0);
         let mut entries: Vec<DirEntry> =
-            Vec::with_capacity(per_task.iter().map(|t| t.1.len()).sum());
+            Vec::with_capacity(tasks.iter().map(|t| t.2 as usize).sum());
         let mut addressed = 0;
-        for e in per_task.into_iter().flat_map(|t| t.1) {
-            addressed += u64::from(e.run);
-            if let Some(last) = entries.last_mut()
-                && last.offset == e.offset
-                && last.len == e.len
-                && last.tile_id + u64::from(last.run) == e.tile_id
-                && let Some(run) = last.run.checked_add(e.run)
-            {
-                last.run = run;
-                continue;
+        let mut buf = Vec::new();
+        for (_, at, count) in tasks {
+            buf.resize(count as usize * ENTRY_LEN, 0);
+            self.spill_file
+                .read_exact_at(&mut buf, at)
+                .map_err(io_err(&self.spill_path))?;
+            for e in buf.as_chunks().0.iter().map(DirEntry::from_le_bytes) {
+                addressed += u64::from(e.run);
+                if let Some(last) = entries.last_mut()
+                    && last.offset == e.offset
+                    && last.len == e.len
+                    && last.tile_id + u64::from(last.run) == e.tile_id
+                    && let Some(run) = last.run.checked_add(e.run)
+                {
+                    last.run = run;
+                    continue;
+                }
+                entries.push(e);
             }
-            entries.push(e);
         }
+        drop(self.spill_file);
         let zooms = match (entries.first(), entries.last()) {
             (Some(first), Some(last)) => (zoom(first.tile_id), zoom(last.tile_id)),
             _ => (meta.min_zoom, meta.max_zoom),

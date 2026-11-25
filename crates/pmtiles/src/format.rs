@@ -30,6 +30,29 @@ pub(crate) struct DirEntry {
     pub run: u32,
 }
 
+pub(crate) const ENTRY_LEN: usize = 24;
+
+impl DirEntry {
+    // `tile_id`, `offset`, `len`, `run`, little-endian.
+    pub(crate) fn to_le_bytes(self) -> [u8; ENTRY_LEN] {
+        let mut b = [0; ENTRY_LEN];
+        b[0..8].copy_from_slice(&self.tile_id.to_le_bytes());
+        b[8..16].copy_from_slice(&self.offset.to_le_bytes());
+        b[16..20].copy_from_slice(&self.len.to_le_bytes());
+        b[20..24].copy_from_slice(&self.run.to_le_bytes());
+        b
+    }
+
+    pub(crate) fn from_le_bytes(b: &[u8; ENTRY_LEN]) -> DirEntry {
+        DirEntry {
+            tile_id: le_u64(b, 0),
+            offset: le_u64(b, 8),
+            len: le_u32(b, 16),
+            run: le_u32(b, 20),
+        }
+    }
+}
+
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 & 0x7f | 0x80);
