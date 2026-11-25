@@ -105,10 +105,12 @@ impl UnitScratch {
             |i| {
                 let f = &feats[i];
                 let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
+                let feature = shard.view.feature(f.row);
                 let row = StoreRow {
                     columns: &shard.columns,
                     row: f.row,
-                    fact: shard.view.feature(f.row).fact,
+                    fact: feature.fact,
+                    tiebreak: feature.tiebreak,
                 };
                 (f.prog, f.saved, row)
             },

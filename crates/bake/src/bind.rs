@@ -8,7 +8,7 @@ use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
-use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL};
+use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
     ClassProgram, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
 };
@@ -473,7 +473,7 @@ impl<'a, 's> Shape<'a, 's> {
                 margin(limits.finest_tolerance_px, vertex_t),
             )
         };
-        let stroke_rows = line && reads_fact_per_range(&programs, &b.outputs);
+        let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
             zoom: z,
@@ -548,15 +548,15 @@ fn class_program_of(
     Some(ClassProgram { program, gate })
 }
 
-// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m.
-fn reads_fact_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
+// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m or mercator_scale.
+fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
     programs.iter().any(|cp| {
         let columns = outputs.columns.iter().map(|&(i, _)| i);
         cp.gate
             .range
             .outputs()
             .chain(columns)
-            .any(|i| cp.program.reads(i, FACT))
+            .any(|i| cp.program.reads(i, FACT) || cp.program.reads(i, SCALE))
     })
 }
 

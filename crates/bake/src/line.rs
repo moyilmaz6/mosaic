@@ -528,15 +528,17 @@ fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
         let (prog, src, shard) = ((k >> 96) as u32, (k >> 88) as u8, (k >> 72) as u16);
         let (stroke, tuple) = ((k >> 32) as u32, k as u32);
         let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
-        let fact = if rule.stroke_rows {
-            shard.view.feature(stroke).fact
+        let (fact, tiebreak) = if rule.stroke_rows {
+            let f = shard.view.feature(stroke);
+            (f.fact, f.tiebreak)
         } else {
-            0.0
+            (0.0, 0)
         };
         let row = StoreRow {
             columns: &shard.columns,
             row: tuple,
             fact,
+            tiebreak,
         };
         (prog, NONE, row)
     });

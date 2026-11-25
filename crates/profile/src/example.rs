@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use kiln_core::MERCATOR_SCALE;
 use kiln_expr::{Frame, Row, Schema, Slot, Type, Value};
 
 use crate::gate::Check;
@@ -158,6 +159,9 @@ impl MockRow {
                 return Err("feature cannot set zoom; the example has its own zoom".to_owned());
             }
             row.fill(c, key, value)?;
+        }
+        if let Some((slot, ..)) = c.schema.slot(MERCATOR_SCALE) {
+            row.held.entry(slot).or_insert(Held::Float(1.0));
         }
         Ok(row)
     }

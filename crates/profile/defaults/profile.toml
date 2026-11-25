@@ -17,9 +17,11 @@ max_zoom = 15
 # Shared by the layers; each compiles only the ones it reads.
 [let]
 name = "clean_name(names.primary)"
-area_rank = "round(232.0 - 5.0 * log2(area_m2))"
+# Area as Mercator draws it, in square metres at the equator.
+drawn_area_m2 = "area_m2 * mercator_scale * mercator_scale"
+area_rank = "round(232.0 - 5.0 * log2(drawn_area_m2))"
 # The zoom from which a line stroke is at least 1 px long; it is 2^n px long n zooms later.
-px_zoom = "log2(156543.0 / length_m)"
+px_zoom = "log2(156543.0 / (length_m * mercator_scale))"
 detail_tolerance = "zoom >= 15 ? 0.0625 : 0.1"
 detail_min_size = "zoom >= 15 ? 0.25 : 1.0"
 # Heights in whole metres; a floor counts 3 m when no height is mapped.
@@ -535,7 +537,7 @@ min_size_px = "detail_min_size"
 merge = true
 where = "has(landuse_kind[class])"
 # A fill appears about 16 px wide.
-feature_min_zoom = "round(21.0 - log2(area_m2) / 2.0)"
+feature_min_zoom = "round(21.0 - log2(drawn_area_m2) / 2.0)"
 sort = "landuse_order[landuse_kind[class]]"
 
   [layer.attributes]
@@ -552,7 +554,7 @@ min_size_px = "detail_min_size"
 merge = true
 where = "has(water_kind[subtype])"
 # Ocean is tiled into small pieces, so only inland water is gated by area: about 8 px wide.
-feature_min_zoom = "subtype == 'ocean' ? 0 : round(20.0 - log2(area_m2) / 2.0)"
+feature_min_zoom = "subtype == 'ocean' ? 0 : round(20.0 - log2(drawn_area_m2) / 2.0)"
 
   [layer.attributes]
   kind = "water_kind[subtype]"
