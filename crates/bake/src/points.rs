@@ -57,7 +57,7 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
-    s.feature_ids(rule);
+    s.feature_ids(rule, counts);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     if let Some(g) = rule.grid {
@@ -155,6 +155,7 @@ fn scan_cell(
             s.feats.push(OutFeat {
                 tiebreak: f.tiebreak,
                 id: f.id().0,
+                part: p.part,
                 prog,
                 saved,
                 src: si as u8,

@@ -26,6 +26,13 @@ pub(crate) fn feature_id(gers: u128) -> u64 {
     mix64(lo ^ mix64(hi)) >> 11
 }
 
+// The id a multipoint's part carries: part 0 is the GERS id itself, later parts mix in the part index.
+#[inline]
+pub(crate) fn part_gers(gers: u128, part: u32) -> u128 {
+    let m = u128::from(mix64(u64::from(part)));
+    gers ^ (m << 64 | m)
+}
+
 // One unit's attribute and sort columns: a present bit and a value word per row; strings are byte-ordered dictionary codes.
 #[derive(Default)]
 pub(crate) struct Columns {

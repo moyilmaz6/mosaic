@@ -33,7 +33,7 @@ pub(crate) struct Rule<'s> {
     pub merge: bool,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
-    // Each tile feature carries `attrs::feature_id` of its GERS id; never on merge or line layers.
+    // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.
     pub ids: bool,
     pub sources: Vec<Source<'s>>,
     // The layer's program specialized to this zoom and one class key each; shards point into it.

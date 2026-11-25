@@ -172,7 +172,15 @@ fn emit(
     let line = j.out.lines.len() as u32;
     j.out.lines.push(x0 as u32..j.out.xy.len() as u32);
     j.out.features.push(line..line + 1);
-    j.feats.push(feats[f]);
+    let smallest = j
+        .chain
+        .iter()
+        .map(|&(l, _)| feats[j.feature[l as usize] as usize].id)
+        .min();
+    j.feats.push(OutFeat {
+        id: smallest.unwrap_or(feats[f].id),
+        ..feats[f]
+    });
     j.rows.push(rows[f]);
     j.length.push(length * 256.0 / f64::from(extent));
 }

@@ -107,6 +107,7 @@ counters! {
     LinesJoined => "lines.joined",
     LinesDroppedShort => "lines.dropped_short",
     FeaturesOut => "features.out",
+    IdCollisions => "ids.collisions",
     VerticesOut => "vertices.out",
     FeaturesRepaired => "features.repaired",
     DroppedEmptyAfterClip => "dropped.empty_after_clip",

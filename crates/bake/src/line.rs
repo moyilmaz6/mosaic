@@ -204,6 +204,7 @@ pub(crate) fn unit(
     s.cols.expand(&s.line.rows);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
+    s.feature_ids(rule, counts);
     s.clock.to(Phase::Encode);
     let out = &s.line.out;
     let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
@@ -211,7 +212,7 @@ pub(crate) fn unit(
         name: &layer.name,
         extent: rule.extent,
         order: &s.order,
-        ids: None,
+        ids: rule.ids.then_some(&s.ids[..]),
         geometry: Geometry::Lines(kiln_mlt::Lines {
             features: &out.features,
             lines: &out.lines,
@@ -580,6 +581,7 @@ fn spans(
         let feat = OutFeat {
             tiebreak: feature.tiebreak,
             id: feature.id().0,
+            part: 0,
             prog: m.prog,
             saved: NONE,
             src: m.src,

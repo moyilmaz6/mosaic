@@ -486,7 +486,7 @@ impl<'a, 's> Shape<'a, 's> {
             tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             min_length: min_length.filter(|_| line),
-            ids: layer.feature_ids && !layer.merge.union() && layer.kind != GeomKind::Line,
+            ids: layer.feature_ids,
             sources,
             programs,
             outputs: b.outputs.clone(),

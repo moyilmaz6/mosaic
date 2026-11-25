@@ -307,12 +307,6 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         }
         _ => {}
     }
-    if l.feature_ids && l.merge.union() {
-        return Err("feature_ids is not allowed on a merged layer: one tile feature there is the union of several source features".to_owned());
-    }
-    if l.feature_ids && kind == GeomKind::Line {
-        return Err("feature_ids is not allowed in a line layer: one tile feature there is a span of a stroke joined from several source features".to_owned());
-    }
     if l.label_grid.is_some() && kind != GeomKind::Point {
         return Err("label_grid is only for point layers".to_owned());
     }

@@ -9,7 +9,7 @@ use kiln_geom::{
 use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
-use crate::attrs::{Columns, feature_id, recycle};
+use crate::attrs::{Columns, feature_id, part_gers, recycle};
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
@@ -35,6 +35,8 @@ pub(crate) enum Unit {
 pub(crate) struct OutFeat {
     pub tiebreak: u64,
     pub id: u128,
+    // The point's part within its feature; 0 for everything else.
+    pub part: u32,
     // The feature's class program in `Rule::programs`, and its lets kept by `select`, or NONE.
     pub prog: u32,
     pub saved: u32,
@@ -80,6 +82,7 @@ pub(crate) struct UnitScratch {
     pub(crate) line: LineScratch,
     // One tile feature id per feature in `feats`, when the layer shows ids.
     pub(crate) ids: Vec<u64>,
+    pairs: Vec<(u64, u128)>,
     pub(crate) clock: Clock,
     pub(crate) frame: ExprFrame,
     // The lets the gates of this unit's features computed.
@@ -88,10 +91,21 @@ pub(crate) struct UnitScratch {
 
 impl UnitScratch {
     // `ids` filled from `feats` when the rule shows feature ids.
-    pub(crate) fn feature_ids(&mut self, rule: &Rule<'_>) {
+    // The distinct GERS ids that share a feature id are counted.
+    pub(crate) fn feature_ids(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
         if rule.ids {
             self.ids.clear();
-            self.ids.extend(self.feats.iter().map(|f| feature_id(f.id)));
+            self.pairs.clear();
+            for f in &self.feats {
+                let gers = part_gers(f.id, f.part);
+                let id = feature_id(gers);
+                self.ids.push(id);
+                self.pairs.push((id, gers));
+            }
+            self.pairs.sort_unstable();
+            self.pairs.dedup();
+            let collisions = self.pairs.windows(2).filter(|w| w[0].0 == w[1].0).count();
+            counts[Counter::IdCollisions] += collisions as u64;
         }
     }
 
@@ -403,13 +417,13 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
-    s.feature_ids(rule);
+    s.feature_ids(rule, counts);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     let corners = square_corners(&at);
     if rule.merge {
         s.clock.to(Phase::Merge);
-        merge(&corners, s, counts);
+        merge(rule.ids, &corners, s, counts);
         if s.order.is_empty() {
             return Unit::Empty;
         }
@@ -898,6 +912,7 @@ fn finish(
     s.feats.push(OutFeat {
         tiebreak: feature.tiebreak,
         id: feature.id().0,
+        part: 0,
         prog,
         saved,
         src,
@@ -964,10 +979,12 @@ struct Pending {
 // group in `order`: its first member in layer order, with the group's union as its geometry. A
 // valid member whose box meets no other member's box passes through, and a group holding a fill
 // is the square, both without a union.
-fn merge(corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
+fn merge(show_ids: bool, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
     let UnitScratch {
         out,
         cols,
+        feats,
+        ids,
         order,
         rank,
         by_row,
@@ -1005,6 +1022,10 @@ fn merge(corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
     for group in by_row.chunk_by(|&a, &b| cols.cmp_rows(a, b).is_eq()) {
         let first = group[0];
         shown[first as usize] = true;
+        if show_ids {
+            let smallest = group.iter().map(|&f| feats[f as usize].id).min();
+            ids[first as usize] = feature_id(smallest.unwrap_or(feats[first as usize].id));
+        }
         count += 1;
         if let Some(&fill) = group.iter().find(|&&f| is_square(out, f as usize, corners)) {
             out.features[first as usize] = out.features[fill as usize].clone();
