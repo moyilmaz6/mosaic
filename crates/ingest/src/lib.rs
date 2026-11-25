@@ -7,6 +7,7 @@ mod chunk;
 mod filter;
 mod map;
 mod plan;
+mod rejoin;
 mod remote;
 mod shared;
 mod source;
@@ -37,6 +38,7 @@ use kiln_store::{
 
 use crate::chunk::{Chunk, LineChunk};
 use crate::filter::ClassFilter;
+use crate::rejoin::CutEnd;
 use crate::shared::{Mark, SegRec, VerRec};
 use crate::source::Prefetcher;
 use crate::spill::{BUCKETS, Buckets, Frame, Frames};
@@ -299,11 +301,15 @@ fn stored_bounds(bounds: impl Iterator<Item = [u32; 4]>) -> Option<Bbox> {
 }
 
 // Rows, vertices and bytes of each stage per dataset, as counters.
-const DATASET_COUNTERS: [Counter; 20] = [
+const DATASET_COUNTERS: [Counter; 24] = [
     Counter::FeaturesRead,
     Counter::VerticesRead,
     Counter::LinesRead,
     Counter::LineVerticesIn,
+    Counter::LinesCut,
+    Counter::LineCuts,
+    Counter::LineBorderEnds,
+    Counter::StrokesRejoined,
     Counter::ChunkBytes,
     Counter::FeaturesMapped,
     Counter::VerticesMapped,
@@ -423,6 +429,8 @@ struct Held<'p> {
     touches: Mutex<Vec<u64>>,
     // The line dataset's centre line matching, over all its shards.
     centre: Mutex<centre::Tally>,
+    // Per line or centre dataset, its stroke ends on join cell borders, `shard` indexing the line shards.
+    cut_ends: Mutex<BTreeMap<DatasetId, Vec<CutEnd>>>,
 }
 
 impl Held<'_> {
@@ -663,11 +671,45 @@ fn write_held_types(
                 clock,
                 &held[group],
                 &rgs[group],
-                &cuts[group][shard],
+                &cuts[group],
+                shard,
             ),
         },
     )?;
     done.extend(written.into_iter().flatten());
+
+    {
+        let _stage = run.stage("ingest.held.chain");
+        let limits = &ctx.settings.limits;
+        let cos_limit = kiln_math::cos(limits.stroke_max_deflection_deg.to_radians());
+        let at: BTreeMap<(DatasetId, String), usize> = (0..done.len())
+            .map(|i| ((done[i].0, done[i].1.clone()), i))
+            .collect();
+        for (g, h) in held.iter().enumerate() {
+            let ends =
+                std::mem::take(&mut *h.cut_ends.lock().unwrap_or_else(PoisonError::into_inner));
+            for (id, mut ends) in ends {
+                let start = Instant::now();
+                let r = rejoin::rejoin(&mut ends, cos_limit);
+                for (shard, base, delta) in rejoin::patch(builder, id, &cuts[g], &r)? {
+                    let (_, _, (_, entry, check)) =
+                        &mut done[at[&(id, cuts[g][shard as usize].name.clone())]];
+                    entry.as_mut().expect("a patched shard was written").base = base;
+                    *check = check.wrapping_add(delta);
+                }
+                let counts = per_ds.entry(id).or_default();
+                counts[Counter::StrokesRejoined] += r.rejoined;
+                counts[Counter::LineBorderEnds] += r.unpaired;
+                run.add_note(format!(
+                    "{id}: {} join-cell cuts, {} strokes rejoined, {} border ends unpaired; rejoin {:.3} s",
+                    counts[Counter::LineCuts],
+                    r.rejoined,
+                    r.unpaired,
+                    start.elapsed().as_secs_f64()
+                ));
+            }
+        }
+    }
 
     let verify_jobs: Vec<(usize, usize)> = (0..held.len())
         .filter(|&g| held[g].verify.is_some())
@@ -808,6 +850,7 @@ fn held_groups<'p>(
                 lines_read: AtomicU64::new(0),
                 touches: Mutex::default(),
                 centre: Mutex::default(),
+                cut_ends: Mutex::default(),
                 verify: shared
                     .filter(|_| ctx.opts.verify)
                     .map(|_| Buckets::create(&path("verify")))
@@ -851,7 +894,16 @@ fn write_plain(
 ) -> Result<Shard> {
     let kinds: Vec<_> = ds.attrs.iter().map(|a| a.kind).collect();
     let w = clock.write(ds.id, || {
-        write::write_shard(builder, ds.id, &kinds, &[], name, chunks, ctx.opts.verify)
+        write::write_shard(
+            builder,
+            ds.id,
+            &kinds,
+            &[],
+            name,
+            chunks,
+            ctx.opts.verify,
+            &[],
+        )
     })?;
     let mut counts = w.counts;
     chunks.iter().for_each(|c| counts += &c.counts);
@@ -980,16 +1032,18 @@ fn write_held(
     Ok((ds.id, (*name).to_owned(), w))
 }
 
-// One line shard: the line records of the row groups with lines in its join cells, decoded, joined and written.
+// Line shard `shard`: the line records of the row groups with lines in its join cells, decoded, joined and written.
 fn write_lines(
     ctx: &IngestCtx,
     builder: &StoreBuilder,
     clock: &Clock,
     h: &Held,
     rgs: &[HeldRg],
-    s: &LineShard,
+    shards: &[LineShard],
+    shard: usize,
 ) -> Result<Vec<(DatasetId, String, Shard)>> {
     clock.write_start.get_or_init(Instant::now);
+    let s = &shards[shard];
     let l = h.line.expect("a line shard has a line dataset");
     let chunks = s
         .rgs
@@ -1000,14 +1054,26 @@ fn write_lines(
             Ok(LineChunk::decode(&h.lines.read(f)?))
         })
         .collect::<Result<Vec<_>>>()?;
-    let strokes::Written { shards, tally } =
-        strokes::run(ctx, l, chunks, s.joins.clone(), &s.name, builder, clock)?;
+    let strokes::Written {
+        shards,
+        tally,
+        cut_ends,
+    } = strokes::run(ctx, l, chunks, s.joins.clone(), &s.name, builder, clock)?;
     if let Some(tally) = tally {
         h.centre
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .add(&tally);
     }
+    let mut held = h.cut_ends.lock().unwrap_or_else(PoisonError::into_inner);
+    for (id, ends) in cut_ends {
+        let ends = ends.into_iter().map(|e| CutEnd {
+            shard: shard as u32,
+            ..e
+        });
+        held.entry(id).or_default().extend(ends);
+    }
+    drop(held);
     Ok(shards
         .into_iter()
         .map(|(id, w)| (id, s.name.clone(), w))

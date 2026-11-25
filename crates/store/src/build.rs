@@ -1,3 +1,4 @@
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
 use bytemuck::Pod;
@@ -8,7 +9,15 @@ use crate::format::{
     RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, WideRow, tag,
 };
 use crate::manifest::{self, Manifest, ShardEntry};
-use crate::{Result, StoreError, io_err};
+use crate::{Result, StoreError, io_err, view};
+
+// The leading fields of a `FeatureRow`: what `StoreBuilder::patch_heads` rewrites.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Head {
+    pub id: [u64; 2],
+    pub tiebreak: u64,
+    pub fact: f64,
+}
 
 // Element counts of a shard's sections; `features` excludes the closing row. Ranges and tuples (line datasets) are optional sections.
 #[derive(Clone, Debug, Default)]
@@ -447,10 +456,6 @@ impl StoreBuilder {
         shard: &ShardBuf,
         keep: &KeepBuf,
     ) -> Result<ShardEntry> {
-        let hash = |bytes: &[u8]| {
-            let h = blake3::Hasher::new().update_rayon(bytes).finalize();
-            u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
-        };
         let ((base, keep_hash), written) = rayon::join(
             || (hash(shard.bytes()), hash(keep.bytes())),
             || {
@@ -509,11 +514,45 @@ impl StoreBuilder {
         })
     }
 
+    // Sets id, tiebreak and fact of the given feature rows of a written shard in place; returns its new base hash.
+    #[expect(unsafe_code)]
+    pub fn patch_heads(&self, ds: DatasetId, name: &str, rows: &[(u32, Head)]) -> Result<u128> {
+        let path = manifest::shard_path(&self.dir, ds, name);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(io_err(&path))?;
+        // SAFETY: the shard was written by this builder and nothing else maps it until the manifest is written.
+        let mut mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(io_err(&path))?;
+        let (_, sections) = view::sections(&mmap, &path, SHARD_MAGIC)?;
+        let s = sections
+            .iter()
+            .find(|s| s.tag == tag::FEATURES)
+            .ok_or_else(|| StoreError::Format {
+                path: path.clone(),
+                message: "no feature section".to_owned(),
+            })?;
+        let features: &mut [FeatureRow] =
+            bytemuck::cast_slice_mut(&mut mmap[s.offset as usize..(s.offset + s.len) as usize]);
+        for &(row, head) in rows {
+            let f = &mut features[row as usize];
+            (f.id, f.tiebreak, f.fact) = (head.id, head.tiebreak, head.fact);
+        }
+        mmap.flush().map_err(io_err(&path))?;
+        Ok(hash(&mmap))
+    }
+
     // Fills in the roots and writes the manifest, last; returns its bytes.
     pub fn finish(self, manifest: &mut Manifest) -> Result<u64> {
         manifest.seal();
         manifest::write(&self.dir, manifest)
     }
+}
+
+fn hash(bytes: &[u8]) -> u128 {
+    let h = blake3::Hasher::new().update_rayon(bytes).finalize();
+    u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
 }
 
 fn clear_store(dir: &Path) -> Result<()> {

@@ -12,13 +12,15 @@ use crate::{IngestError, Result, check};
 
 // Rows or pieces per parallel gather block.
 const GATHER: usize = 16 * 1024;
-const DROPPED: u32 = u32::MAX;
+pub(crate) const DROPPED: u32 = u32::MAX;
 
 pub(crate) struct Written {
     pub entry: Option<ShardEntry>,
     pub counts: Counts,
     // The order-independent checksum of what the chunks hold, when verifying.
     pub check: u128,
+    // The feature row of each wanted (chunk, feature), or DROPPED.
+    pub rows: Vec<u32>,
 }
 
 // The tuple row of every chunk's first local tuple: chunks with a tuple table start one, the rest share the one before.
@@ -37,7 +39,9 @@ pub(crate) fn tuple_bases(chunks: &[Chunk]) -> (Vec<u32>, usize) {
 }
 
 // Sorts one shard's chunks once on small keys, gathers every section straight into the file buffer, then hashes and writes it.
-// attrs: the feature attribute kinds; tuples: the tuple field kinds (line datasets).
+// attrs: the feature attribute kinds; tuples: the tuple field kinds (line datasets); want: the (chunk, feature)
+// pairs whose rows to return.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn write_shard(
     builder: &StoreBuilder,
     ds: DatasetId,
@@ -46,6 +50,7 @@ pub(crate) fn write_shard(
     name: &str,
     chunks: &[Chunk],
     verify: bool,
+    want: &[[u32; 2]],
 ) -> Result<Written> {
     let mut counts = Counts::default();
     let classes = Classes::new(chunks)?;
@@ -53,16 +58,29 @@ pub(crate) fn write_shard(
     let (tuple_base, tuple_rows) = tuple_bases(chunks);
     counts[Counter::DroppedDuplicateId] = features.dropped.len() as u64;
     let check = if verify {
-        check::chunks(attrs, tuples, chunks, &features.row_of, &features.base)
+        let shard = check::shard_hash(name);
+        check::chunks(
+            attrs,
+            tuples,
+            chunks,
+            &features.row_of,
+            &features.base,
+            shard,
+        )
     } else {
         0
     };
+    let rows = want
+        .iter()
+        .map(|&[c, i]| features.row_of[(features.base[c as usize] + i) as usize])
+        .collect();
     let n = features.order.len();
     if n == 0 {
         return Ok(Written {
             entry: None,
             counts,
             check,
+            rows,
         });
     }
     let (pieces, interiors, vertices) = piece_order(chunks, &features, &classes);
@@ -237,6 +255,7 @@ pub(crate) fn write_shard(
         entry: Some(entry),
         counts,
         check,
+        rows,
     })
 }
 
@@ -338,11 +357,12 @@ struct FeatKey {
     id_hi: u64,
     id_lo: u64,
     part: u32,
+    piece: u32,
     // chunk << 32 | index: source order.
     src: u64,
 }
 
-// Features in (tiebreak, id, source_part) order; of rows equal in all three the first in source order stays.
+// Features in (tiebreak, id, source_part, piece) order; of rows equal in all four the first in source order stays.
 struct FeatureOrder {
     // [chunk, index] per row.
     order: Vec<[u32; 2]>,
@@ -375,6 +395,7 @@ impl FeatureOrder {
                         id_hi: f.id[1],
                         id_lo: f.id[0],
                         part: f.source_part,
+                        piece: f.piece,
                         src: (ci as u64) << 32 | i,
                     };
                 }
@@ -389,7 +410,7 @@ impl FeatureOrder {
         let mut last = None;
         for k in &keys {
             let src = [(k.src >> 32) as u32, k.src as u32];
-            let same = Some((k.tiebreak, k.id_hi, k.id_lo, k.part));
+            let same = Some((k.tiebreak, k.id_hi, k.id_lo, k.part, k.piece));
             if last == same {
                 dropped.push(src);
                 continue;

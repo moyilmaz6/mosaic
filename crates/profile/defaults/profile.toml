@@ -764,6 +764,7 @@ max_zoom = 15
 buffer_px = 4.0
 tolerance_px = "detail_tolerance"
 min_size_px = "detail_min_size"
+merge = { min_length_px = 0.0 }
 where = "has(boundary_min_zoom[subtype]) && (is_land ?? true)"
 feature_min_zoom = "boundary_min_zoom[subtype]"
 

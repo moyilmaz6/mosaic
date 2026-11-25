@@ -38,7 +38,7 @@ pub(crate) struct Tuples {
 }
 
 // id: low word first. fact: area_m2 (polygon), length_m (line), 0 (point). class: chunk-local code.
-// source_part: a stroke's source part; with id and tiebreak it names the feature.
+// source_part, piece: a stroke's source part and its piece of it; with id and tiebreak they name the feature.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct FeatDesc {
@@ -52,7 +52,8 @@ pub(crate) struct FeatDesc {
     pub ranges: u32,
     pub source_part: u32,
     pub class: u16,
-    pub _0: [u16; 3],
+    pub _0: u16,
+    pub piece: u32,
 }
 
 // polygon: part index of this part's outer ring; role: `PartRole` code.
@@ -260,8 +261,9 @@ impl Chunk {
     }
 }
 
-// One part of a source line for strokes; its vertices run from `start` to the next line's start.
-// row: the source row in the chunk, whose head and ranged values every part shares. join: z8 Hilbert index of the first vertex.
+// One piece of a source line part for strokes; its vertices run from `start` to the next line's start.
+// row: the source row in the chunk, whose head and ranged values every part shares. join: z8 Hilbert index of the
+// cell owning the piece. cut: its `LineChunk::cuts` entry, NO_CUT for a whole part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct LineRec {
@@ -271,7 +273,19 @@ pub(crate) struct LineRec {
     pub row: u32,
     pub join: u32,
     pub class: u16,
-    pub _0: [u16; 3],
+    pub _0: u16,
+    pub cut: u32,
+}
+
+pub(crate) const NO_CUT: u32 = u32::MAX;
+
+// A piece of a part cut at join cell borders: its extent as fractions of the part, and its number along the part.
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[repr(C)]
+pub(crate) struct LineCut {
+    pub window: [f64; 2],
+    pub piece: u32,
+    pub _0: u32,
 }
 
 // A range attribute value of a row: `attr` indexes `range_attributes`; its value bytes are values[value..value + len].
@@ -305,6 +319,7 @@ pub(crate) struct Way {
 #[derive(Debug, Default)]
 pub(crate) struct LineChunk {
     pub lines: Vec<LineRec>,
+    pub cuts: Vec<LineCut>,
     pub xy: Vec<Pos>,
     pub head: Vec<u8>,
     pub head_ends: Vec<u32>,
@@ -320,6 +335,7 @@ pub(crate) struct LineChunk {
 impl LineChunk {
     pub fn bytes(&self) -> u64 {
         (size_of_val(self.lines.as_slice())
+            + size_of_val(self.cuts.as_slice())
             + size_of_val(self.ways.as_slice())
             + size_of_val(self.refs.as_slice())
             + size_of_val(self.xy.as_slice())
@@ -339,6 +355,22 @@ impl LineChunk {
             .get(line + 1)
             .map_or(self.xy.len(), |l| l.start as usize);
         &self.xy[self.lines[line].start as usize..end]
+    }
+
+    #[inline]
+    pub fn window(&self, line: usize) -> [f64; 2] {
+        match self.lines[line].cut {
+            NO_CUT => [0.0, 1.0],
+            cut => self.cuts[cut as usize].window,
+        }
+    }
+
+    #[inline]
+    pub fn piece(&self, line: usize) -> u32 {
+        match self.lines[line].cut {
+            NO_CUT => 0,
+            cut => self.cuts[cut as usize].piece,
+        }
     }
 
     #[inline]
@@ -551,6 +583,7 @@ impl Chunk {
 impl LineChunk {
     pub fn encode(&self, out: &mut Vec<u8>) {
         put(out, &self.lines);
+        put(out, &self.cuts);
         put_xy(out, &self.xy);
         put(out, &self.head);
         put(out, &self.head_ends);
@@ -567,6 +600,7 @@ impl LineChunk {
         let mut r = Reader(bytes);
         let chunk = LineChunk {
             lines: r.vec(),
+            cuts: r.vec(),
             xy: get_xy(&mut r.0),
             head: r.vec(),
             head_ends: r.vec(),

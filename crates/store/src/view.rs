@@ -57,12 +57,23 @@ fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
     let file = File::open(path).map_err(io_err(path))?;
     // SAFETY: store files are written once and never modified while a store is open.
     let mmap = unsafe { Mmap::map(&file) }.map_err(io_err(path))?;
+    let (header, table) = sections(&mmap, path, magic)?;
+    Ok((mmap, header, table))
+}
+
+// The header and section table of a store file, every section inside it.
+pub(crate) fn sections(
+    bytes: &[u8],
+    path: &Path,
+    magic: [u8; 8],
+) -> Result<(Header, Vec<Section>)> {
     let bad = |message: &str| StoreError::Format {
         path: path.to_owned(),
         message: message.to_owned(),
     };
     let header: Header = *bytemuck::try_from_bytes(
-        mmap.get(..size_of::<Header>())
+        bytes
+            .get(..size_of::<Header>())
             .ok_or_else(|| bad("short header"))?,
     )
     .map_err(|_| bad("misaligned header"))?;
@@ -71,7 +82,8 @@ fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
     }
     let end = size_of::<Header>() + header.sections as usize * size_of::<Section>();
     let table: &[Section] = bytemuck::try_cast_slice(
-        mmap.get(size_of::<Header>()..end)
+        bytes
+            .get(size_of::<Header>()..end)
             .ok_or_else(|| bad("short section table"))?,
     )
     .map_err(|_| bad("misaligned section table"))?;
@@ -79,13 +91,12 @@ fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
         if s.offset % 8 != 0
             || s.offset
                 .checked_add(s.len)
-                .is_none_or(|e| e > mmap.len() as u64)
+                .is_none_or(|e| e > bytes.len() as u64)
         {
             return Err(bad("a section lies outside the file"));
         }
     }
-    let table = table.to_vec();
-    Ok((mmap, header, table))
+    Ok((header, table.to_vec()))
 }
 
 fn elem(kind: AttrKind, part: u32) -> u64 {
@@ -422,7 +433,7 @@ impl<'a> ShardView<'a> {
         }
     }
 
-    // Rows in (tiebreak, id) order, without the closing row.
+    // Rows without the closing row; written in (tiebreak, id) order, which a head patched in place leaves.
     #[inline]
     pub fn features(&self) -> &'a [FeatureRow] {
         &self.features[..self.features.len() - 1]

@@ -23,14 +23,14 @@ use rayon::prelude::*;
 
 use crate::attrs::AttrPath;
 use crate::chunk::{
-    AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineRec, PartDesc, PieceDesc, RangedRec,
-    WideDesc,
+    AttrColumn, Chunk, FeatDesc, InteriorDesc, LineChunk, LineCut, LineRec, NO_CUT, PartDesc,
+    PieceDesc, RangedRec, WideDesc,
 };
 use crate::filter::ClassFilter;
 use crate::plan::{LineDataset, MappedDataset, PlannedFile};
 use crate::source::Fetched;
 use crate::wkb::Wkb;
-use crate::{Clock, IngestCtx, IngestError, Result, attrs, tuple};
+use crate::{Clock, IngestCtx, IngestError, Result, attrs, strokes, tuple};
 
 const EARTH_RADIUS_M: f64 = 6_371_008.8;
 // Metres per world unit at the equator.
@@ -101,6 +101,8 @@ pub(crate) struct Scratch {
     value: Vec<u8>,
     shape: Shaper,
     label: Labeler,
+    join: JoinScratch,
+    pieces: JoinPieces,
 }
 
 // A polygon feature's label anchor: each polygon's area, and the largest one's rings gathered.
@@ -614,6 +616,7 @@ impl LineState<'_> {
         c.ranged = grouped;
         c.ranged_ends = ends;
         c.counts[Counter::ChunkBytes] = (size_of_val(c.lines.as_slice())
+            + size_of_val(c.cuts.as_slice())
             + size_of_val(c.xy.as_slice())
             + c.head.len()
             + size_of_val(c.ranged.as_slice())
@@ -694,7 +697,8 @@ impl Mapper<'_> {
                                 .code(row, &mut self.s.classes[k], &mut line.chunk.classes)
                                 .ok_or_else(too_many)?;
                             let join = self.ctx.settings.limits.stroke_join_level;
-                            line.feature(&self.s.wkb, id, class, join);
+                            let s = &mut *self.s;
+                            line.feature(&s.wkb, &mut s.join, &mut s.pieces, id, class, join);
                         }
                         _ => {
                             let m = self.main(kind).expect("a mapped row has a dataset");
@@ -976,7 +980,8 @@ impl Mapper<'_> {
             ranges: 0,
             source_part: 0,
             class,
-            _0: [0; 3],
+            _0: 0,
+            piece: 0,
         });
         if let Some(l) = *label {
             let anchor = labeler.anchor(&wkb.xy, all, polygons);
@@ -1051,35 +1056,180 @@ fn push_points(chunk: &mut Chunk, xy: &[Pos], local: u32, id: GersId, class: u16
         ranges: 0,
         source_part: 0,
         class,
-        _0: [0; 3],
+        _0: 0,
+        piece: 0,
     });
 }
 
 impl LineState<'_> {
-    // One record per source part of at least 2 vertices, all sharing the row.
-    fn feature(&mut self, wkb: &Wkb, id: GersId, class: u16, join_level: u8) {
+    // One record per piece of each source part of at least 2 vertices, all sharing the row.
+    fn feature(
+        &mut self,
+        wkb: &Wkb,
+        scratch: &mut JoinScratch,
+        pieces: &mut JoinPieces,
+        id: GersId,
+        class: u16,
+        join_level: u8,
+    ) {
         let c = &mut self.chunk;
+        let row = self.rows;
+        let push = |c: &mut LineChunk, k: usize, xy: &[Pos], join: u32, cut: u32| {
+            c.lines.push(LineRec {
+                id: [id.0 as u64, (id.0 >> 64) as u64],
+                start: c.xy.len() as u32,
+                source_part: k as u32,
+                row,
+                join,
+                class,
+                _0: 0,
+                cut,
+            });
+            c.xy.extend_from_slice(xy);
+        };
         for k in 0..wkb.rings.len() {
             let xy = wkb.part(k);
             if xy.len() < 2 {
                 continue;
             }
-            c.lines.push(LineRec {
-                id: [id.0 as u64, (id.0 >> 64) as u64],
-                start: c.xy.len() as u32,
-                source_part: k as u32,
-                row: self.rows,
-                join: Node::at(join_level, xy[0].into()).hilbert() as u32,
-                class,
-                _0: [0; 3],
-            });
-            c.xy.extend_from_slice(xy);
             c.counts[Counter::LinesRead] += 1;
             c.counts[Counter::LineVerticesIn] += xy.len() as u64;
+            if let Some(join) = cut_at_joins(xy, join_level, scratch, pieces) {
+                push(c, k, xy, join, NO_CUT);
+                continue;
+            }
+            let n = pieces.pieces.len();
+            if n > 1 {
+                c.counts[Counter::LinesCut] += 1;
+                c.counts[Counter::LineCuts] += n as u64 - 1;
+            }
+            for (piece, p) in (0u32..).zip(&pieces.pieces) {
+                let cut = if n == 1 {
+                    NO_CUT
+                } else {
+                    c.cuts.push(LineCut {
+                        window: p.window,
+                        piece,
+                        _0: 0,
+                    });
+                    c.cuts.len() as u32 - 1
+                };
+                push(c, k, &pieces.xy[p.vertices.clone()], p.join, cut);
+            }
         }
         c.counts[Counter::VerticesRead] += wkb.coords;
         self.rows += 1;
     }
+}
+
+#[derive(Default)]
+pub(crate) struct JoinScratch {
+    crossings: Vec<(f64, Pos)>,
+    owners: Vec<Option<u32>>,
+    lengths: Vec<f64>,
+}
+
+// A part cut into pieces: its vertices with the cut vertices inserted, and per piece its vertices, owning cell and window.
+#[derive(Default)]
+pub(crate) struct JoinPieces {
+    xy: Vec<Pos>,
+    pieces: Vec<JoinPiece>,
+}
+
+struct JoinPiece {
+    vertices: std::ops::Range<usize>,
+    join: u32,
+    window: [f64; 2],
+}
+
+// The `level` cell (Hilbert index) holding a part when it lies in one cell; else None, and `out` holds its pieces:
+// maximal runs of sub-segments, between the source vertices and the crossings of cell borders, owned by one cell.
+fn cut_at_joins(
+    xy: &[Pos],
+    level: u8,
+    scratch: &mut JoinScratch,
+    out: &mut JoinPieces,
+) -> Option<u32> {
+    let cell = |p: Pos| Node::at(level, p.into()).hilbert() as u32;
+    let (lo, hi) = xy.iter().fold(([u32::MAX; 2], [0; 2]), |(lo, hi), p| {
+        (
+            [lo[0].min(p[0]), lo[1].min(p[1])],
+            [hi[0].max(p[0]), hi[1].max(p[1])],
+        )
+    });
+    if Node::at(level, lo.into()) == Node::at(level, hi.into()) {
+        return Some(cell(lo));
+    }
+    let side = GRID_STEPS >> level;
+    let JoinScratch {
+        crossings,
+        owners,
+        lengths,
+    } = scratch;
+    out.xy.clear();
+    out.pieces.clear();
+    out.xy.push(xy[0]);
+    for w in xy.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        crossings.clear();
+        for axis in 0..2 {
+            let other = 1 - axis;
+            let (from, to) = (a[axis].min(b[axis]), a[axis].max(b[axis]));
+            let along = f64::from(b[axis]) - f64::from(a[axis]);
+            let across = f64::from(b[other]) - f64::from(a[other]);
+            let mut border = (from / side + 1) * side;
+            while border < to {
+                let t = (f64::from(border) - f64::from(a[axis])) / along;
+                let mut p = [0; 2];
+                p[axis] = border;
+                p[other] = (f64::from(a[other]) + t * across).round_ties_even() as u32;
+                crossings.push((t, p));
+                border += side;
+            }
+        }
+        crossings.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for &(_, p) in crossings.iter() {
+            if out.xy.last() != Some(&p) && p != b {
+                out.xy.push(p);
+            }
+        }
+        out.xy.push(b);
+    }
+    owners.clear();
+    owners.extend(out.xy.windows(2).map(|w| {
+        let (p, q) = (w[0], w[1]);
+        (p != q).then(|| cell([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]))
+    }));
+    let mut owner = owners.iter().flatten().copied().next()?;
+    let mut start = 0;
+    for i in 0..=owners.len() {
+        let next = owners.get(i).map(|o| o.unwrap_or(owner));
+        if next != Some(owner) {
+            out.pieces.push(JoinPiece {
+                vertices: start..i + 1,
+                join: owner,
+                window: [0.0; 2],
+            });
+            start = i;
+        }
+        if let Some(o) = next {
+            owner = o;
+        }
+    }
+    // Windows on the measure `strokes::prepare` places range boundaries by, summed in piece order.
+    let mut ends = Vec::with_capacity(out.pieces.len());
+    let mut at = 0.0;
+    for p in &out.pieces {
+        strokes::weighted_lengths(&out.xy[p.vertices.clone()], lengths);
+        at += lengths.iter().sum::<f64>();
+        ends.push(at);
+    }
+    let mut from = 0.0;
+    for (p, &to) in out.pieces.iter_mut().zip(&ends) {
+        p.window = [from / at, to / at];
+        from = to;
+    }
+    None
 }
 
 // Unclosed, outer rings clockwise in y-down: length, planar size and extent; None under 3 distinct vertices.
