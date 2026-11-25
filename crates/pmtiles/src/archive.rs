@@ -1,14 +1,16 @@
+use std::borrow::Cow;
 use std::path::Path;
 
 use memmap2::Mmap;
 
-use crate::format::{DirEntry, Header, decode_dir, format_err};
+use crate::format::{DirEntry, Header, decode_dir, format_err, gunzip};
 use crate::{Result, map_file};
 
 // An archive, memory-mapped; what kiln-check reads.
 pub struct Archive {
     map: Mmap,
     head: Header,
+    gzipped: bool,
     root: Vec<DirEntry>,
     metadata: serde_json::Map<String, serde_json::Value>,
 }
@@ -17,7 +19,8 @@ impl Archive {
     pub fn open(path: &Path) -> Result<Archive> {
         let map = map_file(path)?;
         let bad = |m: &str| format_err(path, m);
-        let head = Header::decode(&map).ok_or_else(|| bad("not an uncompressed MLT PMTiles v3"))?;
+        let (head, gzipped) =
+            Header::decode(&map).ok_or_else(|| bad("not an MLT PMTiles v3 with plain tiles"))?;
         let archive_len = map.len() as u64;
         let within = |off: u64, len: u64| off.checked_add(len).is_some_and(|e| e <= archive_len);
         if !(within(head.root_off, head.root_len)
@@ -28,16 +31,20 @@ impl Archive {
         {
             return Err(bad("sections outside the file"));
         }
-        let section = |off: u64, len: u64| &map[off as usize..(off + len) as usize];
-        let root = decode_dir(section(head.root_off, head.root_len))
+        let section =
+            |off: u64, len: u64| unpack(gzipped, &map[off as usize..(off + len) as usize]);
+        let root = section(head.root_off, head.root_len)
+            .and_then(|b| decode_dir(&b))
             .ok_or_else(|| bad("bad root directory"))?;
-        let metadata = match serde_json::from_slice(section(head.meta_off, head.meta_len)) {
-            Ok(serde_json::Value::Object(m)) => m,
-            _ => return Err(bad("bad metadata")),
-        };
+        let metadata =
+            match section(head.meta_off, head.meta_len).map(|b| serde_json::from_slice(&b)) {
+                Some(Ok(serde_json::Value::Object(m))) => m,
+                _ => return Err(bad("bad metadata")),
+            };
         Ok(Archive {
             map,
             head,
+            gzipped,
             root,
             metadata,
         })
@@ -84,7 +91,8 @@ impl Archive {
             return None;
         }
         let from = self.head.leaf_off + pointer.offset;
-        decode_dir(&self.map[from as usize..(from + u64::from(pointer.len)) as usize])
+        let bytes = &self.map[from as usize..(from + u64::from(pointer.len)) as usize];
+        decode_dir(&unpack(self.gzipped, bytes)?)
     }
 
     fn bytes(&self, e: &DirEntry) -> Option<&[u8]> {
@@ -94,6 +102,14 @@ impl Archive {
             return None;
         }
         self.map.get(from as usize..to as usize)
+    }
+}
+
+fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
+    if gzipped {
+        gunzip(bytes).map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed(bytes))
     }
 }
 

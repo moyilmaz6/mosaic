@@ -103,11 +103,8 @@ impl TaskOut {
                 i
             }
             None => {
-                let hash = blake3::hash(blob).as_bytes()[..16]
-                    .try_into()
-                    .expect("16 bytes");
                 self.fills.push(Fill {
-                    hash,
+                    hash: hash16(blob),
                     offset: start as u64,
                     len,
                 });
@@ -142,6 +139,12 @@ impl TaskOut {
             left -= u64::from(run);
         }
     }
+}
+
+pub(crate) fn hash16(bytes: &[u8]) -> [u8; 16] {
+    blake3::hash(bytes).as_bytes()[..16]
+        .try_into()
+        .expect("16 bytes")
 }
 
 #[derive(Debug, thiserror::Error)]

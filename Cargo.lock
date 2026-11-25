@@ -720,6 +720,7 @@ name = "kiln_pmtiles"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "flate2",
  "kiln_core",
  "memmap2",
  "serde_json",
