@@ -116,6 +116,9 @@ thread_local! {
     static SCRATCH: RefCell<UnitScratch> = RefCell::default();
 }
 
+// A task estimated above this leaves its lane's scratch empty, so no lane keeps a large task's capacity.
+const SCRATCH_KEEP: u64 = 64 << 20;
+
 // The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
 // node with no piece in it and its margin is one run computed from its first tile.
 pub(crate) fn run_task(
@@ -137,6 +140,8 @@ pub(crate) fn run_task(
         drops: vec![Drops::default(); rules.layers.len()],
     };
     res.counts[Counter::Tasks] = 1;
+    res.counts[Counter::TaskPieces] = task.pieces;
+    res.counts[Counter::TaskEstimate] = task.bytes;
     res.counts[Counter::WindowShards] = window.shards;
     res.counts[Counter::NsWindow] = t0.elapsed().as_nanos() as u64;
     let t = Walk {
@@ -148,7 +153,12 @@ pub(crate) fn run_task(
         window: &window,
     };
     let mut out = TaskOut::default();
-    SCRATCH.with_borrow_mut(|s| t.descend(task.node, s, &mut out, &mut res));
+    SCRATCH.with_borrow_mut(|s| {
+        t.descend(task.node, s, &mut out, &mut res);
+        if task.bytes > SCRATCH_KEEP {
+            *s = UnitScratch::default();
+        }
+    });
     res.counts[Counter::TaskBytes] = out.bytes.len() as u64;
     writer.append(task.index, out)?;
     res.counts[Counter::NsTask] = t0.elapsed().as_nanos() as u64;

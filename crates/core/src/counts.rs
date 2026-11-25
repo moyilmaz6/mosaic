@@ -129,6 +129,8 @@ counters! {
     WindowShards => "window.shards",
     TilesOut => "tiles.out",
     TaskBytes => "tasks.bytes",
+    TaskPieces => "tasks.pieces",
+    TaskEstimate => "tasks.estimate",
     UnitsTimed => "units.timed",
     NsTask => "bake.ns.task",
     NsWindow => "bake.ns.window",

@@ -406,22 +406,30 @@ const PREFETCH_BYTES: u64 = 512 << 20;
 const PREFETCH_SHARE: u64 = 8;
 
 // (plan file, row group) in the order map starts them: the held jobs and the plain shards each in their
-// `Budget::each` order (largest cost first), interleaved.
-fn read_order(plan: &plan::IngestPlan, held: &[Held], plain: &[usize]) -> Vec<(usize, usize)> {
-    let mut jobs: Vec<(u64, usize, usize)> = held
-        .iter()
-        .enumerate()
-        .flat_map(|(g, h)| (0..h.rgs.len()).map(move |i| (held_bytes(plan, h, i), g, i)))
+// `Budget::each` order, interleaved.
+fn read_order(
+    budget: &Budget,
+    plan: &plan::IngestPlan,
+    held: &[Held],
+    plain: &[usize],
+) -> Vec<(usize, usize)> {
+    let jobs: Vec<(usize, usize)> = (0..held.len())
+        .flat_map(|g| (0..held[g].rgs.len()).map(move |i| (g, i)))
         .collect();
-    jobs.sort_unstable_by(|a, b| b.0.cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-    let mut shards: Vec<(u64, usize)> = plain
+    let costs: Vec<u64> = jobs
         .iter()
-        .map(|&s| (plain_bytes(plan, &plan.shards[s]), s))
+        .map(|&(g, i)| held_bytes(plan, &held[g], i))
         .collect();
-    shards.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut held_rgs = jobs.into_iter().map(|(_, g, i)| held[g].rgs[i]);
-    let mut plain_rgs = shards.into_iter().flat_map(|(_, s)| {
-        let shard = &plan.shards[s];
+    let shard_costs: Vec<u64> = plain
+        .iter()
+        .map(|&s| plain_bytes(plan, &plan.shards[s]))
+        .collect();
+    let mut held_rgs = budget.order(&costs).into_iter().map(|j| {
+        let (g, i) = jobs[j];
+        held[g].rgs[i]
+    });
+    let mut plain_rgs = budget.order(&shard_costs).into_iter().flat_map(|j| {
+        let shard = &plan.shards[plain[j]];
         plan.files[shard.file].row_groups[shard.row_groups.clone()]
             .iter()
             .map(move |&rg| (shard.file, rg))
@@ -522,12 +530,18 @@ fn write_store(
     let plain: Vec<usize> = (0..plan.shards.len())
         .filter(|&s| !is_held[plan.shards[s].file])
         .collect();
+    let remote = plan.files.iter().any(|f| f.open.http().is_some());
+    let reserved = if remote {
+        PREFETCH_BYTES.min(memory / PREFETCH_SHARE)
+    } else {
+        0
+    };
+    let budget = Budget::new(memory - reserved);
     let io = Prefetcher::new(
         &plan.files,
-        read_order(plan, &held, &plain),
-        PREFETCH_BYTES.min(memory / PREFETCH_SHARE),
+        read_order(&budget, plan, &held, &plain),
+        reserved,
     );
-    let budget = Budget::new(memory - io.reserved);
     // Plain shards share the budget with the held phases instead of waiting at their barriers.
     let (plain, held_done) = std::thread::scope(|s| {
         let plain = s.spawn(|| {

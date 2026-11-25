@@ -478,7 +478,6 @@ fn scan_cell(
         wc,
         probe: Probe::new(at, wc.x, wc.y),
     };
-    let copy = wc.x.div_euclid(CELLS);
     let (mut start, mut block) = (0usize, 0usize);
     for run in cell.runs {
         let (first, ordinary, end) = (start, run.ordinary as usize, run.end as usize);
@@ -488,51 +487,50 @@ fn scan_cell(
             counts[Counter::DropClassRuns] += 1;
             continue;
         };
-        let rest = if at.single_copy {
-            let mut hits = std::mem::take(&mut s.hits);
-            hits.clear();
-            scan_blocks(
-                cell,
-                first..ordinary,
-                blocks,
-                &c.probe,
-                cut.part_t,
-                &mut hits,
-                counts,
-            );
-            if !hits.is_empty() {
-                s.clock.to(Phase::Polygons);
+        let mut hits = std::mem::take(&mut s.hits);
+        hits.clear();
+        scan_blocks(
+            cell,
+            first..ordinary,
+            blocks,
+            &c.probe,
+            cut.part_t,
+            &mut hits,
+            counts,
+        );
+        if at.single_copy && !hits.is_empty() {
+            s.clock.to(Phase::Polygons);
+        }
+        let mut done = first;
+        for &h in &hits {
+            let k = h as usize;
+            if k < done {
+                continue;
             }
-            let mut done = first;
-            for &h in &hits {
-                let k = h as usize;
-                if k < done {
-                    continue;
-                }
-                let row = cell.pieces[k].feature;
-                let same = |p: &PieceRow| p.feature == row;
-                let i = k - cell.pieces[first..k]
+            let row = cell.pieces[k].feature;
+            let same = |p: &PieceRow| p.feature == row;
+            let i = k - cell.pieces[first..k]
+                .iter()
+                .rev()
+                .take_while(|p| same(p))
+                .count();
+            done = k
+                + 1
+                + cell.pieces[k + 1..ordinary]
                     .iter()
-                    .rev()
                     .take_while(|p| same(p))
                     .count();
-                done = k
-                    + 1
-                    + cell.pieces[k + 1..ordinary]
-                        .iter()
-                        .take_while(|p| same(p))
-                        .count();
+            if at.single_copy {
                 local_feature(rule, &c, i..done, cut, at, s, counts);
+            } else {
+                // A feature read in two world copies is settled whole in `general`.
+                gather_pieces(&c, wi, i..done, &mut s.gather);
             }
-            s.clock.to(Phase::Find);
-            s.hits = hits;
-            ordinary..end
-        } else {
-            first..end
-        };
-        // A feature read in two world copies is settled whole in `general`.
-        let mut next = rest.start;
-        for run in cell.pieces[rest].chunk_by(|a, b| a.feature == b.feature) {
+        }
+        s.clock.to(Phase::Find);
+        s.hits = hits;
+        let mut next = ordinary;
+        for run in cell.pieces[ordinary..end].chunk_by(|a, b| a.feature == b.feature) {
             let pieces = next..next + run.len();
             next = pieces.end;
             let row = run[0].feature;
@@ -545,23 +543,31 @@ fn scan_cell(
                 s.skipped.push((si as u8, wc.shard, row));
                 continue;
             }
-            for (k, p) in pieces.zip(run) {
-                let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
-                s.gather.push(Gathered {
-                    src: si as u8,
-                    shard: wc.shard,
-                    row,
-                    interior: false,
-                    copy,
-                    part: p.part,
-                    offset: p.offset,
-                    inside,
-                    hilbert: cell.hilbert,
-                    at: wi as u32,
-                    piece: k as u32,
-                });
-            }
+            gather_pieces(&c, wi, pieces, &mut s.gather);
         }
+    }
+}
+
+// One feature's pieces `pieces` of the cell, for `general`.
+fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mut Vec<Gathered>) {
+    let cell = &c.wc.view;
+    let copy = c.wc.x.div_euclid(CELLS);
+    for k in pieces {
+        let p = &cell.pieces[k];
+        let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
+        out.push(Gathered {
+            src: c.src,
+            shard: c.wc.shard,
+            row: p.feature,
+            interior: false,
+            copy,
+            part: p.part,
+            offset: p.offset,
+            inside,
+            hilbert: cell.hilbert,
+            at: wi as u32,
+            piece: k as u32,
+        });
     }
 }
 
