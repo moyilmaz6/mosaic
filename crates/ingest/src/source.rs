@@ -61,8 +61,14 @@ pub(crate) fn list_files(
             .join(format!("theme={}", ty.theme()))
             .join(format!("type={}", ty.name())),
     };
+    let none = || {
+        IngestError::Source(format!(
+            "{}: no parquet files; `source` must be a theme=*/type=* directory or a release's STAC root",
+            dir.display()
+        ))
+    };
     if !dir.is_dir() {
-        return Ok(Vec::new());
+        return Err(none());
     }
     let mut paths = Vec::new();
     for entry in fs::read_dir(&dir).map_err(io_error(&dir))? {
@@ -70,6 +76,9 @@ pub(crate) fn list_files(
         if path.extension().is_some_and(|e| e == "parquet") {
             paths.push(path);
         }
+    }
+    if paths.is_empty() {
+        return Err(none());
     }
     paths.sort();
     paths

@@ -99,10 +99,13 @@ pub(crate) fn list_files(
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let url = format!("{base_url}/{}/{}/collection.json", ty.theme(), ty.name());
-    let Some(collection) = remote.json(&url)? else {
-        return Ok(Vec::new());
-    };
     let bad = |what: &str| IngestError::Source(format!("{url}: {what}"));
+    let collection = remote.json(&url)?.ok_or_else(|| {
+        bad(&format!(
+            "not found; `source` must be a release's STAC root, e.g. {STAC}/{}",
+            kiln_overture::RELEASE
+        ))
+    })?;
     let boxes = collection
         .pointer("/extent/spatial/bbox")
         .and_then(Value::as_array)
@@ -115,6 +118,9 @@ pub(crate) fn list_files(
         .filter(|l| l.get("rel").and_then(Value::as_str) == Some("item"))
         .filter_map(|l| l.get("href").and_then(Value::as_str))
         .collect::<Vec<_>>();
+    if items.is_empty() {
+        return Err(bad("no files"));
+    }
     // The first extent is the collection's own, except in a collection of one file.
     let own = boxes.len().saturating_sub(items.len());
     let mut wanted = Vec::new();
