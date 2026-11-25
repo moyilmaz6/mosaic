@@ -134,6 +134,16 @@ struct Work {
     one: Rings,
     valid: ValidScratch,
     moved: bool,
+    qhalf: Vec<(u64, u32)>,
+}
+
+// A point as one integer in (x, y) order.
+pub(crate) fn key(p: GridXY) -> u64 {
+    (u64::from(p.x as u32 ^ 1 << 31) << 32) | u64::from(p.y as u32 ^ 1 << 31)
+}
+
+fn seg_key(s: &Seg) -> u128 {
+    (u128::from(key(s.p)) << 64) | u128::from(key(s.q))
 }
 
 impl Work {
@@ -146,7 +156,7 @@ impl Work {
     }
 
     fn solve<T: Wide>(&mut self) -> bool {
-        self.segs.sort_unstable_by_key(|s| (s.p, s.q));
+        self.segs.sort_unstable_by_key(seg_key);
         cancel(&mut self.segs);
         if !self.node::<T>() {
             return false;
@@ -212,8 +222,6 @@ impl Work {
             if !self.resplit::<T>() {
                 return true;
             }
-            self.segs.sort_by_key(|s| (s.p, s.q));
-            cancel(&mut self.segs);
             if exact {
                 let segs = &self.segs;
                 self.grid.build(segs.len(), |i| bounds(&segs[i]));
@@ -239,13 +247,13 @@ impl Work {
         } = self;
         verts.clear();
         verts.extend(segs.iter().flat_map(|s| [s.p, s.q]));
-        verts.sort_unstable();
+        verts.sort_unstable_by_key(|&v| key(v));
         verts.dedup();
         taken.clear();
         taken.resize(verts.len(), false);
         front.clear();
         front.extend(splits.iter().map(|s| s.1));
-        front.sort_unstable();
+        front.sort_unstable_by_key(|&v| key(v));
         front.dedup();
         for h in front.iter() {
             if let Ok(k) = verts.binary_search(h) {
@@ -306,7 +314,7 @@ impl Work {
                 .then_with(|| along::<T>(s, a.1).cmp(&along::<T>(s, b.1)))
                 .then(a.1.cmp(&b.1))
         });
-        // Uncut segments keep their sorted order; the pieces of cut ones follow, sorted.
+        // Uncut segments keep their sorted order; the sorted pieces of cut ones merge in after equals.
         self.next.clear();
         self.frags.clear();
         let mut k = 0;
@@ -326,11 +334,27 @@ impl Work {
                 self.next.push(Seg { dirty: false, ..*s });
             }
         }
-        let changed = !self.frags.is_empty();
-        self.frags.sort_unstable_by_key(|s| (s.p, s.q));
-        self.next.extend_from_slice(&self.frags);
-        std::mem::swap(&mut self.segs, &mut self.next);
-        changed
+        if self.frags.is_empty() {
+            std::mem::swap(&mut self.segs, &mut self.next);
+            return false;
+        }
+        self.frags.sort_unstable_by_key(seg_key);
+        let (clean, frags, segs) = (&self.next, &self.frags, &mut self.segs);
+        segs.clear();
+        let (mut i, mut j) = (0, 0);
+        while i < clean.len() && j < frags.len() {
+            if seg_key(&frags[j]) < seg_key(&clean[i]) {
+                segs.push(frags[j]);
+                j += 1;
+            } else {
+                segs.push(clean[i]);
+                i += 1;
+            }
+        }
+        segs.extend_from_slice(&clean[i..]);
+        segs.extend_from_slice(&frags[j..]);
+        cancel(segs);
+        true
     }
 
     // Vertices in point order, and each one's half-edges by angle; half-edge 2e leaves segment e's p.
@@ -343,12 +367,26 @@ impl Work {
             adj,
             adj_start,
             slot,
+            qhalf,
             ..
         } = self;
+        // The p sides are in order already: merge in the sorted q sides.
+        qhalf.clear();
+        qhalf.extend(
+            (0u32..)
+                .zip(segs.iter())
+                .map(|(e, s)| (key(s.q), 2 * e + 1)),
+        );
+        qhalf.sort_unstable();
         half.clear();
-        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.p, 2 * e)));
-        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.q, 2 * e + 1)));
-        half.sort_unstable();
+        let mut q = qhalf.iter().peekable();
+        for (e, s) in (0u32..).zip(segs.iter()) {
+            while let Some(&(_, h)) = q.next_if(|&&qh| qh < (key(s.p), 2 * e)) {
+                half.push((segs[h as usize / 2].q, h));
+            }
+            half.push((s.p, 2 * e));
+        }
+        half.extend(q.map(|&(_, h)| (segs[h as usize / 2].q, h)));
         pts.clear();
         adj.clear();
         adj_start.clear();
