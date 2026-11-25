@@ -28,6 +28,7 @@ use crate::chunk::{
 };
 use crate::filter::ClassFilter;
 use crate::plan::{LineDataset, MappedDataset, PlannedFile};
+use crate::source::Fetched;
 use crate::wkb::Wkb;
 use crate::{Clock, IngestCtx, IngestError, Result, attrs, tuple};
 
@@ -39,18 +40,21 @@ const AREA_LOG_ERROR: f64 = 9.999_500_033_330_834e-5;
 // A z13 cell is 2^CELL_SHIFT steps wide.
 const CELL_SHIFT: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
 
-// Per main dataset of a file, the chunks of row groups `rgs` in that order, mapped in parallel.
+// Per main dataset of a file, the chunks of row groups `rgs` in that order, mapped in parallel; `fetched` gives a
+// row group's prefetched bytes.
 pub(crate) fn map_row_groups(
     ctx: &IngestCtx,
     file: &PlannedFile,
     rgs: &[usize],
+    fetched: impl Fn(usize) -> Result<Option<Fetched>> + Sync,
     clock: &Clock,
 ) -> Result<Vec<Vec<Chunk>>> {
     let mapped = rgs
         .par_iter()
         .map_init(Scratch::default, |s, &rg| {
+            let fetched = fetched(rg)?;
             let cpu = thread_cpu_s();
-            let mapped = map_row_group(ctx, file, rg, s, false);
+            let mapped = map_row_group(ctx, file, rg, fetched, s, false);
             clock.mapped(file.lead(), thread_cpu_s() - cpu);
             mapped.map(|m| m.chunks)
         })
@@ -480,6 +484,7 @@ pub(crate) fn map_row_group(
     ctx: &IngestCtx,
     file: &PlannedFile,
     rg: usize,
+    fetched: Option<Fetched>,
     s: &mut Scratch,
     raw: bool,
 ) -> Result<Mapped> {
@@ -532,7 +537,7 @@ pub(crate) fn map_row_group(
     };
     m.s.dicts = Default::default();
     let mut local = 0;
-    for batch in file.open.read(rg, file.mask.clone())? {
+    for batch in file.open.read(rg, file.mask.clone(), fetched)? {
         let batch = batch
             .map_err(|e| IngestError::Source(format!("{}: {e}", file.open.file.location.name())))?;
         m.batch(&batch, local)?;

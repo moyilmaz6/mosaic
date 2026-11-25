@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Fields, Schema};
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 use kiln_core::{Bbox, OvertureType};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
@@ -17,7 +19,8 @@ use parquet::file::reader::{ChunkReader, Length};
 use parquet::file::statistics::Statistics;
 
 use crate::attrs::AttrPath;
-use crate::remote::HttpFile;
+use crate::plan::PlannedFile;
+use crate::remote::{Fetch, HttpFile, Prefetch};
 use crate::{IngestError, Result, Source, io_error};
 
 pub(crate) const BATCH_ROWS: usize = 8192;
@@ -162,9 +165,33 @@ impl OpenFile {
         (mask, found)
     }
 
-    // Record batches of one row group with the masked columns.
-    pub fn read(&self, rg: usize, mask: ProjectionMask) -> Result<ParquetRecordBatchReader> {
-        let handle = Handle::open(&self.file)?;
+    // The byte ranges of row group `rg`'s masked column chunks.
+    pub fn chunks(&self, rg: usize, mask: &ProjectionMask) -> Vec<Range<u64>> {
+        self.row_groups()[rg]
+            .columns()
+            .iter()
+            .enumerate()
+            .filter(|&(leaf, _)| mask.leaf_included(leaf))
+            .map(|(_, c)| {
+                let (start, len) = c.byte_range();
+                start..start + len
+            })
+            .collect()
+    }
+
+    // Record batches of one row group with the masked columns, from `fetched` where it holds them.
+    pub fn read(
+        &self,
+        rg: usize,
+        mask: ProjectionMask,
+        fetched: Option<Fetched>,
+    ) -> Result<ParquetRecordBatchReader> {
+        let handle = match (fetched, &self.file.location) {
+            (Some(fetched), Location::Remote(url)) => {
+                Handle::Fetched(HttpFile::new(url, self.file.bytes), fetched)
+            }
+            _ => Handle::open(&self.file)?,
+        };
         Ok(
             ParquetRecordBatchReaderBuilder::new_with_metadata(handle, self.meta.clone())
                 .with_projection(mask)
@@ -244,11 +271,77 @@ fn mark(dt: &DataType, names: &[&str], first: usize, leaves: &mut Vec<usize>) ->
     }
 }
 
-// The one handle type parquet reads a source file through: a local file, or a remote one by range
-// requests (two for the footer).
+// Row groups of remote files fetched ahead of map, in the order map is expected to read them.
+pub(crate) struct Prefetcher {
+    // (plan file, row group) to its fetch.
+    index: HashMap<(usize, usize), usize>,
+    pool: Prefetch,
+    // Bytes the fetched row groups may hold: `cap` when some file is remote, else 0.
+    pub reserved: u64,
+}
+
+impl Prefetcher {
+    pub fn new(
+        files: &[PlannedFile],
+        order: impl IntoIterator<Item = (usize, usize)>,
+        cap: u64,
+    ) -> Prefetcher {
+        let mut index = HashMap::new();
+        let mut fetches = Vec::new();
+        for (f, rg) in order {
+            let file = &files[f];
+            let Location::Remote(url) = &file.open.file.location else {
+                continue;
+            };
+            index.insert((f, rg), fetches.len());
+            let http = HttpFile::new(url, file.open.file.bytes);
+            fetches.push(Fetch::new(http, file.open.chunks(rg, &file.mask)));
+        }
+        let reserved = if fetches.is_empty() { 0 } else { cap };
+        Prefetcher {
+            index,
+            pool: Prefetch::new(fetches, reserved),
+            reserved,
+        }
+    }
+
+    // None for a row group of a local file.
+    pub fn take(&self, f: usize, rg: usize) -> Result<Option<Fetched>> {
+        self.index
+            .get(&(f, rg))
+            .map(|&i| self.pool.take(i).map(Fetched))
+            .transpose()
+    }
+}
+
+// Ranges of a remote file in memory: each one's start and bytes, by start.
+pub(crate) struct Fetched(Vec<(u64, Bytes)>);
+
+impl Fetched {
+    // The bytes from `start` to the end of the range holding it.
+    fn tail(&self, start: u64) -> Option<Bytes> {
+        let i = self
+            .0
+            .partition_point(|(s, _)| *s <= start)
+            .checked_sub(1)?;
+        let (s, bytes) = &self.0[i];
+        let at = (start - s) as usize;
+        (at < bytes.len()).then(|| bytes.slice(at..))
+    }
+
+    fn get(&self, start: u64, length: usize) -> Option<Bytes> {
+        self.tail(start)
+            .filter(|b| b.len() >= length)
+            .map(|b| b.slice(..length))
+    }
+}
+
+// The one handle type parquet reads a source file through: a local file, a remote one by range
+// requests (two for the footer), or a remote one's fetched ranges.
 pub(crate) enum Handle {
     Local(File),
     Remote(HttpFile),
+    Fetched(HttpFile, Fetched),
 }
 
 impl Handle {
@@ -264,7 +357,7 @@ impl Length for Handle {
     fn len(&self) -> u64 {
         match self {
             Handle::Local(f) => f.len(),
-            Handle::Remote(h) => h.len,
+            Handle::Remote(h) | Handle::Fetched(h, _) => h.len,
         }
     }
 }
@@ -275,14 +368,22 @@ impl ChunkReader for Handle {
     fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
         Ok(match self {
             Handle::Local(f) => Box::new(f.get_read(start)?),
-            Handle::Remote(h) => Box::new(h.reader(start).map_err(remote_error)?),
+            Handle::Fetched(_, fetched) if let Some(bytes) = fetched.tail(start) => {
+                Box::new(bytes.reader())
+            }
+            Handle::Remote(h) | Handle::Fetched(h, _) => Box::new(h.reader(start)),
         })
     }
 
     fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<Bytes> {
         match self {
             Handle::Local(f) => f.get_bytes(start, length),
-            Handle::Remote(h) => h.read(start, length).map(Bytes::from).map_err(remote_error),
+            Handle::Fetched(_, fetched) if let Some(bytes) = fetched.get(start, length) => {
+                Ok(bytes)
+            }
+            Handle::Remote(h) | Handle::Fetched(h, _) => {
+                h.read(start, length).map(Bytes::from).map_err(remote_error)
+            }
         }
     }
 }

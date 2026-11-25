@@ -38,6 +38,7 @@ use kiln_store::{
 use crate::chunk::{Chunk, LineChunk};
 use crate::filter::ClassFilter;
 use crate::shared::{Mark, SegRec, VerRec};
+use crate::source::Prefetcher;
 use crate::spill::{BUCKETS, Buckets, Frame, Frames};
 use crate::strokes::LineShard;
 use rayon::prelude::*;
@@ -362,6 +363,45 @@ fn plain_bytes(plan: &plan::IngestPlan, shard: &plan::PlannedShard) -> u64 {
         * PLAIN_BYTES_PER_INPUT_BYTE
 }
 
+fn held_bytes(plan: &plan::IngestPlan, h: &Held, index: usize) -> u64 {
+    let (f, rg) = h.rgs[index];
+    map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
+}
+
+// Bytes of remote row groups read ahead of map, at most this share of the memory budget.
+const PREFETCH_BYTES: u64 = 512 << 20;
+const PREFETCH_SHARE: u64 = 8;
+
+// (plan file, row group) in the order map starts them: the held jobs and the plain shards each in their
+// `Budget::each` order (largest cost first), interleaved.
+fn read_order(plan: &plan::IngestPlan, held: &[Held], plain: &[usize]) -> Vec<(usize, usize)> {
+    let mut jobs: Vec<(u64, usize, usize)> = held
+        .iter()
+        .enumerate()
+        .flat_map(|(g, h)| (0..h.rgs.len()).map(move |i| (held_bytes(plan, h, i), g, i)))
+        .collect();
+    jobs.sort_unstable_by(|a, b| b.0.cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let mut shards: Vec<(u64, usize)> = plain
+        .iter()
+        .map(|&s| (plain_bytes(plan, &plan.shards[s]), s))
+        .collect();
+    shards.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut held_rgs = jobs.into_iter().map(|(_, g, i)| held[g].rgs[i]);
+    let mut plain_rgs = shards.into_iter().flat_map(|(_, s)| {
+        let shard = &plan.shards[s];
+        plan.files[shard.file].row_groups[shard.row_groups.clone()]
+            .iter()
+            .map(move |&rg| (shard.file, rg))
+    });
+    let mut order = Vec::new();
+    loop {
+        match (held_rgs.next(), plain_rgs.next()) {
+            (None, None) => return order,
+            (a, b) => order.extend(a.into_iter().chain(b)),
+        }
+    }
+}
+
 // The files of one type with a shared polygon or a line dataset, each row group mapped once into work files.
 struct Held<'p> {
     mains: &'p [plan::MappedDataset],
@@ -432,7 +472,7 @@ fn write_store(
         per: Mutex::new(BTreeMap::new()),
     };
     let cpu_start = usage().cpu_s();
-    let budget = Budget::new(ctx.opts.resources.memory_mb() << 20);
+    let memory = ctx.opts.resources.memory_mb() << 20;
     let spill = ctx
         .opts
         .resources
@@ -447,16 +487,22 @@ fn write_store(
     let plain: Vec<usize> = (0..plan.shards.len())
         .filter(|&s| !is_held[plan.shards[s].file])
         .collect();
+    let io = Prefetcher::new(
+        &plan.files,
+        read_order(plan, &held, &plain),
+        PREFETCH_BYTES.min(memory / PREFETCH_SHARE),
+    );
+    let budget = Budget::new(memory - io.reserved);
     // Plain shards share the budget with the held phases instead of waiting at their barriers.
     let (plain, held_done) = std::thread::scope(|s| {
         let plain = s.spawn(|| {
             budget.each(
                 &plain,
                 |&i| plain_bytes(plan, &plan.shards[i]),
-                |&i| map_plain(ctx, plan, builder, &clock, &plan.shards[i]),
+                |&i| map_plain(ctx, plan, builder, &clock, &io, &plan.shards[i]),
             )
         });
-        let held_done = write_held_types(ctx, plan, builder, run, &budget, &clock, &held);
+        let held_done = write_held_types(ctx, plan, builder, run, &budget, &clock, &io, &held);
         let plain = plain
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e));
@@ -496,6 +542,7 @@ fn write_store(
 }
 
 // The held types' phases (map, twins, write, verify), each one `each`; dataset-level counts as one entry per dataset.
+#[expect(clippy::too_many_arguments)]
 fn write_held_types(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
@@ -503,6 +550,7 @@ fn write_held_types(
     run: &Run,
     budget: &Budget,
     clock: &Clock,
+    io: &Prefetcher,
     held: &[Held],
 ) -> Result<Vec<(DatasetId, String, Shard)>> {
     let mut done: Vec<(DatasetId, String, Shard)> = Vec::new();
@@ -512,12 +560,9 @@ fn write_held_types(
         .collect();
     let mapped = budget.each_with(
         &jobs,
-        |&(g, i)| {
-            let (f, rg) = held[g].rgs[i];
-            map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
-        },
+        |&(g, i)| held_bytes(plan, &held[g], i),
         map::Scratch::default,
-        |s, &(g, i)| map_held(ctx, plan, &held[g], i, s, clock),
+        |s, &(g, i)| map_held(ctx, plan, &held[g], i, s, clock, io),
     )?;
     let mut rgs: Vec<Vec<HeldRg>> = held
         .iter()
@@ -779,11 +824,12 @@ fn map_plain(
     plan: &plan::IngestPlan,
     builder: &StoreBuilder,
     clock: &Clock,
+    io: &Prefetcher,
     shard: &plan::PlannedShard,
 ) -> Result<Vec<(DatasetId, String, Shard)>> {
     let file = &plan.files[shard.file];
     let rgs = &file.row_groups[shard.row_groups.clone()];
-    let per = map::map_row_groups(ctx, file, rgs, clock)?;
+    let per = map::map_row_groups(ctx, file, rgs, |rg| io.take(shard.file, rg), clock)?;
     clock.write_start.get_or_init(Instant::now);
     file.mains
         .iter()
@@ -820,12 +866,14 @@ fn map_held(
     index: usize,
     s: &mut map::Scratch,
     clock: &Clock,
+    io: &Prefetcher,
 ) -> Result<HeldRg> {
     let (f, rg) = h.rgs[index];
     let file = &plan.files[f];
+    let fetched = io.take(f, rg)?;
     let cpu = thread_cpu_s();
     let map::Mapped { chunks, raw, lines } =
-        map::map_row_group(ctx, file, rg, s, h.shared.is_some())?;
+        map::map_row_group(ctx, file, rg, fetched, s, h.shared.is_some())?;
     // One pass maps every dataset of a type: its time goes to the file's lead.
     clock.mapped(file.lead(), thread_cpu_s() - cpu);
     let mut out = HeldRg::default();
