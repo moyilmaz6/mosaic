@@ -56,6 +56,7 @@ struct CutArgs {
 }
 
 fn main() -> anyhow::Result<()> {
+    kiln_core::remove_on_panic();
     match Cli::parse().command {
         Command::Run { job } => {
             kiln::run(&Job::load(&job)?)?;

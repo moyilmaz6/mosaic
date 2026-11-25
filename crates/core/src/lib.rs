@@ -1,4 +1,5 @@
 mod budget;
+mod cleanup;
 mod counts;
 mod dataset;
 mod extent;
@@ -10,6 +11,7 @@ mod rusage;
 mod world;
 
 pub use budget::{Budget, Permit, Pool};
+pub use cleanup::{RemoveOnExit, remove_on_panic};
 pub use counts::{Counter, Counts};
 pub use dataset::{DatasetId, GAP_M, GeomKind, GersId, OvertureType, ParseError, Role, SPLIT_ZOOM};
 pub use extent::{Bbox, ZoomRange};

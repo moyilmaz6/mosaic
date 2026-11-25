@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::Run;
-use kiln_core::{Counter, Counts, Node};
+use kiln_core::{Counter, Counts, Node, RemoveOnExit};
 use serde_json::{Value, json};
 
 use crate::format::{DirEntry, HEADER_LEN, Header, ROOT_MAX, encode_dir};
@@ -21,7 +21,7 @@ const DATA_OFF: u64 = (HEADER_LEN + ROOT_MAX) as u64;
 pub struct ArchiveWriter {
     out: PathBuf,
     part: PathBuf,
-    _cleanup: RemoveOnDrop,
+    _cleanup: RemoveOnExit,
     file: File,
     placed: Mutex<Placed>,
     // (task, its entries with offsets in the data section).
@@ -33,15 +33,6 @@ struct Placed {
     cursor: u64,
     contents: u64,
     fills: HashMap<[u8; 16], u64>,
-}
-
-// Removes the temp file when the writer goes away; after the rename there is nothing left to remove.
-struct RemoveOnDrop(PathBuf);
-
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 // `len` bytes at `src` of a task's bytes go to `dst` of the data section.
@@ -58,7 +49,7 @@ impl ArchiveWriter {
         let file = File::create(&part).map_err(io_err(&part))?;
         Ok(ArchiveWriter {
             out: out.to_path_buf(),
-            _cleanup: RemoveOnDrop(part.clone()),
+            _cleanup: RemoveOnExit::new(part.clone()),
             part,
             file,
             placed: Mutex::default(),
