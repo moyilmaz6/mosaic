@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::mem;
 use std::sync::Arc;
 
-use crate::func::{Param, Registry};
+use crate::func::{Function, Param, Registry, Signature};
 use crate::lex::is_ident;
 use crate::node::{
     Arith, Bounds, Cmp, Const, Fixed, Id, LetDef, Literal, Node, Op, Out, Path, Program, Set,
     Table, Ty,
 };
 use crate::parse::{Ast, AstKind, BinOp, Span, UnOp, parse};
+use crate::translit::Transliteration;
 use crate::{ExprError, Level, Schema, Type, Value};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +40,7 @@ pub struct Unit {
     tables: Vec<(String, Vec<(String, Lit)>)>,
     lets: Vec<LetSource>,
     outputs: Vec<(String, Option<Type>, String)>,
+    transliteration: Option<Arc<Transliteration>>,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +101,12 @@ impl Unit {
     // An output whose type is inferred from its expression.
     pub fn output_any(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
         self.outputs.push((name.into(), None, source.into()));
+        self
+    }
+
+    // The tables `transliterate(text, country)` reads; without them the unit cannot call it.
+    pub fn transliteration(&mut self, t: Arc<Transliteration>) -> &mut Self {
+        self.transliteration = Some(t);
         self
     }
 }
@@ -834,9 +842,19 @@ impl<'u> Compiler<'u> {
                 _ => self.fail(&arg.span, "first() takes a list"),
             };
         }
-        let registry = self.registry;
-        let Some((function, sig)) = registry.lookup(name) else {
-            return self.fail(name_span, format!("unknown function `{name}`"));
+        let (function, sig): (Arc<dyn Function>, Signature) = if name == "transliterate" {
+            let Some(t) = &self.unit.transliteration else {
+                return self.fail(
+                    name_span,
+                    "`transliterate` needs [transliteration] tables in the profile",
+                );
+            };
+            (t.clone(), t.signature())
+        } else {
+            let Some((function, sig)) = self.registry.lookup(name) else {
+                return self.fail(name_span, format!("unknown function `{name}`"));
+            };
+            (function.clone(), sig.clone())
         };
         let n = sig.params.len();
         let fits = if sig.variadic {
@@ -891,7 +909,7 @@ impl<'u> Compiler<'u> {
         let next = self.fixed.functions.len() as u32;
         let f = *self.function_index.entry(name.to_string()).or_insert(next);
         if f == next {
-            self.fixed.functions.push(function.clone());
+            self.fixed.functions.push(function);
         }
         let start = self.program.edges.len() as u32;
         self.program.edges.extend_from_slice(&ids);
