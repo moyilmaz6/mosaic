@@ -41,7 +41,7 @@ pub(crate) struct Rule<'s> {
     pub outputs: Outputs,
     // The sort key's type, when the layer sorts.
     pub sort: Option<OutType>,
-    // Line layers whose per-range outputs read length_m at this zoom: their rows are (stroke, tuple), not tuples.
+    // Line layers whose per-range outputs read length_m or mercator_scale at this zoom: their rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
 }
@@ -154,6 +154,7 @@ impl Rule<'_> {
             columns: &shard.columns,
             row,
             fact: f.fact,
+            tiebreak: f.tiebreak,
         };
         let mut e = cp.program.row(&r, frame);
         if !self.passes(&cp.gate.row, &mut e, counts) {

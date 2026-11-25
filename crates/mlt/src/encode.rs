@@ -63,6 +63,7 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
         recode,
         entries,
     } = s;
+    debug_assert!(!v.name.is_empty(), "MLT layer names are non-empty");
     body.clear();
     let shown = |a: &AttrView<'_>| v.order.iter().any(|&f| bit(a.present, f));
     body.push(LAYER_TAG);

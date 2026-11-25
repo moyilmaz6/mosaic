@@ -1,4 +1,5 @@
 mod budget;
+mod cleanup;
 mod counts;
 mod dataset;
 mod extent;
@@ -10,8 +11,11 @@ mod rusage;
 mod world;
 
 pub use budget::{Budget, Permit, Pool};
+pub use cleanup::{RemoveOnExit, remove_on_panic};
 pub use counts::{Counter, Counts};
-pub use dataset::{DatasetId, GAP_M, GeomKind, GersId, OvertureType, ParseError, Role, SPLIT_ZOOM};
+pub use dataset::{
+    DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, OvertureType, ParseError, Role, SPLIT_ZOOM,
+};
 pub use extent::{Bbox, ZoomRange};
 pub use keep::KeepZoom;
 pub use node::{BASE_LEVEL, Node};
@@ -19,5 +23,5 @@ pub use resources::Resources;
 pub use rusage::{Usage, thread_cpu_s, usage};
 pub use world::{
     Frame, GRID_SHIFT, GRID_STEPS, GridRect, GridXY, Pos, WorldRect, WorldXY, grid_point, project,
-    project_pos, unproject, world_per_px,
+    project_pos, tiebreak, tiebreak_scale, unproject, world_per_px,
 };

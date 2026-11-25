@@ -24,10 +24,12 @@ shared_stretches = [
 # `id` and the key are always stored, as the feature id and class. The key is `subtype` and `class`
 # unless a dataset sets `key = { subtype = "...", class = "..." }`. An attribute kind holds
 # a list of structs by its string fields, a struct by its leaves; a string map also reads a list of name
-# rules, keyed by variant (common, official, alternate, short) with language-neutral rules first.
+# rules, keyed by variant (common, official, alternate, short) with language-neutral rules first. A null field
+# of a listed struct is stored as an empty string, so the lists of one struct's fields stay aligned; first()
+# and has() read it as null.
 # The original lists are wide: every non-geometry, non-bbox column except `sources`. Left out: segment
 # `connectors`, `width_rules` (no float rules kind), `access_restrictions`, `speed_limits`,
-# `prohibited_transitions`, `routes`, `destinations`; `names.rules` outside line and division datasets.
+# `prohibited_transitions`, `destinations`; `names.rules` outside line and division datasets.
 # The lists added for the visual basemap (land_cover, bathymetry, land and water points and lines,
 # infrastructure, building_part) are lean: only the columns a style paints by.
 # `where` is optional: a kiln expression over `class` and `subtype` only, checked against the Overture vocabulary.
@@ -208,6 +210,8 @@ attributes = [
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
+  { path = "routes.network", kind = "string_list" },
+  { path = "routes.ref", kind = "string_list" },
   { path = "version", kind = "int" },
 ]
 range_attributes = [

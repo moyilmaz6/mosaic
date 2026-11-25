@@ -146,6 +146,9 @@ impl Profile {
             check_syntax(source)
                 .map_err(|e| invalid(format!("let.{name}: {}", e.render(source))))?;
         }
+        if source.layers.iter().any(|l| l.name.is_empty()) {
+            return Err(invalid("a layer has an empty name".to_owned()));
+        }
         if let Some(name) = source
             .layers
             .iter()

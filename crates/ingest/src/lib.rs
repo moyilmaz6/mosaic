@@ -26,9 +26,10 @@ use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
 use kiln_core::{
-    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType, Resources,
-    Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
+    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType,
+    RemoveOnExit, Resources, Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
+use kiln_expr::Type;
 use kiln_settings::{AttrKind, AttributeSpec, IngestSettings, KeyColumns, SettingsError};
 use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
@@ -137,6 +138,18 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                         "dataset.\"{id}\": `{a}` is derived for centre lines, not read from the source"
                     ));
                 }
+            }
+            for a in ds.attributes.iter().chain(&ds.range_attributes) {
+                let ty = match a.kind.stored() {
+                    AttrKind::Bool => Type::Bool,
+                    AttrKind::Int => Type::Int,
+                    AttrKind::Float => Type::Float,
+                    AttrKind::StringList => Type::StrList,
+                    AttrKind::StringMap => Type::StrMap,
+                    _ => Type::Str,
+                };
+                kiln_overture::check_column(schema.spec(), &a.path, ty)
+                    .map_err(|e| format!("dataset.\"{id}\": {e}"))?;
             }
         }
         Ok(())
@@ -428,7 +441,7 @@ fn write_store(
         .unwrap_or(&ctx.opts.store)
         .join(".spill");
     remove_dir(&spill)?;
-    let _spill_guard = RemoveDir(spill.clone());
+    let _spill_guard = RemoveOnExit::new(spill.clone());
     std::fs::create_dir_all(&spill).map_err(io_error(&spill))?;
     let (held, is_held) = held_groups(ctx, plan, &spill)?;
     let plain: Vec<usize> = (0..plan.shards.len())
@@ -497,13 +510,14 @@ fn write_held_types(
     let jobs: Vec<(usize, usize)> = (0..held.len())
         .flat_map(|g| (0..held[g].rgs.len()).map(move |i| (g, i)))
         .collect();
-    let mapped = budget.each(
+    let mapped = budget.each_with(
         &jobs,
         |&(g, i)| {
             let (f, rg) = held[g].rgs[i];
             map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
         },
-        |&(g, i)| map_held(ctx, plan, &held[g], i, clock),
+        map::Scratch::default,
+        |s, &(g, i)| map_held(ctx, plan, &held[g], i, s, clock),
     )?;
     let mut rgs: Vec<Vec<HeldRg>> = held
         .iter()
@@ -685,15 +699,6 @@ fn write_held_types(
     Ok(done)
 }
 
-// Removes the work directory on every exit path.
-struct RemoveDir(PathBuf);
-
-impl Drop for RemoveDir {
-    fn drop(&mut self) {
-        let _ = remove_dir(&self.0);
-    }
-}
-
 fn remove_dir(dir: &Path) -> Result<()> {
     match std::fs::remove_dir_all(dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_error(dir)(e)),
@@ -813,18 +818,14 @@ fn map_held(
     plan: &plan::IngestPlan,
     h: &Held,
     index: usize,
+    s: &mut map::Scratch,
     clock: &Clock,
 ) -> Result<HeldRg> {
     let (f, rg) = h.rgs[index];
     let file = &plan.files[f];
     let cpu = thread_cpu_s();
-    let map::Mapped { chunks, raw, lines } = map::map_row_group(
-        ctx,
-        file,
-        rg,
-        &mut map::Scratch::default(),
-        h.shared.is_some(),
-    )?;
+    let map::Mapped { chunks, raw, lines } =
+        map::map_row_group(ctx, file, rg, s, h.shared.is_some())?;
     // One pass maps every dataset of a type: its time goes to the file's lead.
     clock.mapped(file.lead(), thread_cpu_s() - cpu);
     let mut out = HeldRg::default();

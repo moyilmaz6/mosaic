@@ -3,6 +3,7 @@ use kiln_geom::TileGrid;
 use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
+use crate::attrs::recycle;
 use crate::clock::Phase;
 use crate::order::layer_order;
 use crate::rule::{LabelCells, LayerOut, Rule};
@@ -73,7 +74,7 @@ pub(crate) fn unit(
         let p = &mut s.points[f as usize];
         *p = grid.point(*p);
     }
-    let attrs = s.cols.views(layer);
+    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -83,6 +84,7 @@ pub(crate) fn unit(
         attrs: &attrs,
     };
     encode_layer(&view, &mut s.enc, bytes);
+    s.views = recycle(attrs);
     let n = s.order.len() as u64;
     counts[Counter::PointsOut] += n;
     counts[Counter::FeaturesOut] += n;

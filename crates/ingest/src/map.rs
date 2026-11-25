@@ -1,5 +1,6 @@
 use std::f64::consts::{PI, TAU};
 use std::ops::{Add, Mul, Sub};
+use std::sync::Arc;
 
 use arrow_array::cast::AsArray;
 use arrow_array::types::Int32Type;
@@ -9,7 +10,7 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, WorldXY, thread_cpu_s, unproject,
+    Node, Pos, Role, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
@@ -91,6 +92,8 @@ pub(crate) struct Scratch {
     classes: [Vec<u16>; 3],
     // By geometry kind, parallel to `classes`: whether the dataset's filter keeps a class key, once known.
     kept: [Vec<Option<bool>>; 3],
+    // By geometry kind: the (subtype, class) dictionaries the table and `kept` hold codes for, within one row group.
+    dicts: [Option<[Option<ArrayRef>; 2]>; 3],
     value: Vec<u8>,
     shape: Shaper,
     label: Labeler,
@@ -527,6 +530,7 @@ pub(crate) fn map_row_group(
         }),
         s,
     };
+    m.s.dicts = Default::default();
     let mut local = 0;
     for batch in file.open.read(rg, file.mask.clone())? {
         let batch = batch
@@ -663,6 +667,7 @@ impl Mapper<'_> {
                     ds.filter.as_ref(),
                     &mut self.s.classes[kind],
                     &mut self.s.kept[kind],
+                    &mut self.s.dicts[kind],
                 )
                 .ok_or_else(|| bad(&ds.key.each_ref().map(AttrPath::dotted).join(" or ")))?,
             );
@@ -1155,17 +1160,6 @@ fn ring_area_m2(xy: &[Pos]) -> f64 {
     excess.abs() * EARTH_RADIUS_M * EARTH_RADIUS_M
 }
 
-// 62-bit Hilbert index of a position, the east edge read as the west edge.
-pub(crate) fn tiebreak(p: Pos) -> u64 {
-    let p = WorldXY::from(p).wrapped();
-    Node {
-        z: 31,
-        x: (p.x >> 1) as u32,
-        y: p.y >> 1,
-    }
-    .hilbert()
-}
-
 fn cell_node([x, y]: [u32; 2]) -> Node {
     Node {
         z: BASE_LEVEL,
@@ -1234,22 +1228,33 @@ impl<'a> Dict<'a> {
 }
 
 impl<'a> Classes<'a> {
-    // Clears `table` and `kept` for this batch; None when a column is not a string dictionary.
+    // Clears `table` and `kept` unless `dicts` are this batch's dictionaries; None when a column is not a string dictionary.
     fn new(
         subtype: Option<&'a ArrayRef>,
         class: Option<&'a ArrayRef>,
         filter: Option<&'a ClassFilter>,
         table: &mut Vec<u16>,
         kept: &mut Vec<Option<bool>>,
+        dicts: &mut Option<[Option<ArrayRef>; 2]>,
     ) -> Option<Classes<'a>> {
         let (subtype, class) = (Dict::new(subtype)?, Dict::new(class)?);
         let size = |d: &Option<Dict>| d.as_ref().map_or(1, |d| d.values.len() + 1);
         let width = size(&class);
-        table.clear();
-        table.resize(size(&subtype) * width, u16::MAX);
-        kept.clear();
-        if filter.is_some() {
-            kept.resize(table.len(), None);
+        let now = [&subtype, &class].map(|d| d.as_ref().map(|d| Arc::clone(d.keys.values())));
+        let same = dicts.as_ref().is_some_and(|was| {
+            was.iter().zip(&now).all(|pair| match pair {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            })
+        });
+        if !same {
+            table.clear();
+            table.resize(size(&subtype) * width, u16::MAX);
+            kept.clear();
+            if filter.is_some() {
+                kept.resize(table.len(), None);
+            }
+            *dicts = Some(now);
         }
         Some(Classes {
             subtype,

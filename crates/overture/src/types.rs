@@ -169,6 +169,8 @@ const BATHYMETRY_COLUMNS: &[Column] = &[
 const SEGMENT_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("routes.network", StrList),
+    col("routes.ref", StrList),
     col("version", Int),
     range("subclass", Str),
     range("subclass_rules", Str),
@@ -371,6 +373,8 @@ pub(crate) static TYPES: [TypeSpec; 15] = [
             name: "names.primary",
             routes: "routes",
             link: ("subclass", "link"),
+            link_rules: "subclass_rules",
+            link_flag: ("road_flags", "is_link"),
         }),
         ..spec(
             "transportation",

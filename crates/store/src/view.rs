@@ -7,6 +7,8 @@ use std::path::Path;
 use bytemuck::Pod;
 use kiln_core::{DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;
+#[cfg(unix)]
+use memmap2::Advice;
 use memmap2::Mmap;
 
 use crate::format::{
@@ -279,6 +281,7 @@ pub struct ShardView<'a> {
     ranges: &'a [RangeRow],
     base: &'a [u8],
     sections: &'a [Section],
+    files: &'a ShardFiles,
 }
 
 // One z13 cell of a shard: its pieces in (class, ordinary first, feature row, part, offset) order,
@@ -307,6 +310,20 @@ impl CellView<'_> {
         self.pieces[i].vertex as usize..end
     }
 }
+
+// Read-ahead of `items[r]`, a section of `map`; advice only, so a refusal is ignored.
+#[cfg(unix)]
+fn advise<T>(map: &Mmap, items: &[T], r: Range<usize>) {
+    if r.is_empty() {
+        return;
+    }
+    let size = size_of::<T>();
+    let offset = items.as_ptr().addr() - map.as_ptr().addr() + r.start * size;
+    let _ = map.advise_range(Advice::WillNeed, offset, r.len() * size);
+}
+
+#[cfg(not(unix))]
+fn advise<T>(_: &Mmap, _: &[T], _: Range<usize>) {}
 
 fn section<'a, T: Pod>(bytes: &'a [u8], sections: &[Section], tag: u32) -> &'a [T] {
     sections.iter().find(|s| s.tag == tag).map_or(&[], |s| {
@@ -341,19 +358,44 @@ impl<'a> ShardView<'a> {
             ranges: section(b, s, tag::RANGES),
             base: b,
             sections: s,
+            files: f,
         }
     }
 
-    // Cells in the z13 Hilbert range `h`, by two binary searches.
-    pub fn cells(&self, h: Range<u64>) -> impl Iterator<Item = CellView<'a>> + use<'a> {
+    // Indices of the cells in the z13 Hilbert range `h`, by two binary searches.
+    pub fn cell_span(&self, h: Range<u64>) -> Range<usize> {
         let keys = self.cell_keys;
-        let range = if self.entry.overlaps(&h) {
+        if self.entry.overlaps(&h) {
             keys.partition_point(|&k| k < h.start)..keys.partition_point(|&k| k < h.end)
         } else {
             0..0
-        };
+        }
+    }
+
+    // Cells in the z13 Hilbert range `h`.
+    pub fn cells(&self, h: Range<u64>) -> impl Iterator<Item = CellView<'a>> + use<'a> {
         let view = *self;
-        range.map(move |i| view.cell(i))
+        self.cell_span(h).map(move |i| view.cell(i))
+    }
+
+    // Asks the kernel to read ahead the rows and vertices of cells `span`.
+    pub fn will_need(&self, span: Range<usize>) {
+        if span.is_empty() {
+            return;
+        }
+        let (c, next) = (self.cells[span.start], self.cells[span.end]);
+        let pieces = c.piece as usize..next.piece as usize;
+        let vertices = c.vertex as usize..next.vertex as usize;
+        let blocks = c.block as usize..next.block as usize;
+        let (base, keep) = (&self.files.base, &self.files.keep);
+        advise(base, self.runs, c.run as usize..next.run as usize);
+        advise(base, self.pieces, pieces.clone());
+        advise(base, self.bbox, pieces.clone());
+        advise(keep, self.piece_keep, pieces);
+        advise(base, self.blocks, blocks.clone());
+        advise(keep, self.block_keep, blocks);
+        advise(base, self.xy, vertices.clone());
+        advise(base, self.keep, vertices);
     }
 
     // Every cell's z13 Hilbert index, ascending.

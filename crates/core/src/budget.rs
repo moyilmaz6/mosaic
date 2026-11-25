@@ -102,6 +102,17 @@ impl Budget {
         cost: impl Fn(&J) -> u64 + Sync,
         run: impl Fn(&J) -> Result<T, E> + Sync,
     ) -> Result<Vec<T>, E> {
+        self.each_with(jobs, cost, || (), |_, j| run(j))
+    }
+
+    // As `each`, with state made once per lane and lent to each of its jobs.
+    pub fn each_with<J: Sync, S: Send, T: Send, E: Send>(
+        &self,
+        jobs: &[J],
+        cost: impl Fn(&J) -> u64 + Sync,
+        init: impl Fn() -> S + Sync,
+        run: impl Fn(&mut S, &J) -> Result<T, E> + Sync,
+    ) -> Result<Vec<T>, E> {
         let mut order: Vec<(u64, usize)> = jobs.iter().map(&cost).zip(0..).collect();
         order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let next = AtomicUsize::new(0);
@@ -115,6 +126,7 @@ impl Budget {
             let lanes: Vec<_> = (0..lanes)
                 .map(|_| {
                     s.spawn(|| {
+                        let mut state = init();
                         let mut out = Vec::new();
                         while !failed.load(Ordering::Relaxed)
                             && let Some(&(bytes, i)) =
@@ -125,8 +137,8 @@ impl Budget {
                                 break;
                             }
                             let r = match &self.pool {
-                                Some(shared) => shared.pool.install(|| run(&jobs[i])),
-                                None => run(&jobs[i]),
+                                Some(shared) => shared.pool.install(|| run(&mut state, &jobs[i])),
+                                None => run(&mut state, &jobs[i]),
                             };
                             if r.is_err() {
                                 failed.store(true, Ordering::Relaxed);

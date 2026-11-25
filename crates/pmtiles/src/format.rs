@@ -1,10 +1,16 @@
+use std::io::{Read, Write};
 use std::path::Path;
+
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 
 use crate::PmtilesError;
 
 pub(crate) const HEADER_LEN: usize = 127;
 pub(crate) const ROOT_MAX: usize = 16_384 - HEADER_LEN;
 const NO_COMPRESSION: u8 = 1;
+const GZIP: u8 = 2;
 const MLT: u8 = 6;
 
 pub(crate) fn le_u64(b: &[u8], at: usize) -> u64 {
@@ -152,7 +158,7 @@ impl Header {
         for (i, w) in words.iter().enumerate() {
             b[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
         }
-        b[96..100].copy_from_slice(&[0, NO_COMPRESSION, NO_COMPRESSION, MLT]);
+        b[96..100].copy_from_slice(&[0, GZIP, NO_COMPRESSION, MLT]);
         b[100] = self.min_zoom;
         b[101] = self.max_zoom;
         for (i, v) in self.bounds.iter().enumerate() {
@@ -165,18 +171,20 @@ impl Header {
         b
     }
 
-    // None unless this is an uncompressed, MLT PMTiles v3 header.
-    pub(crate) fn decode(b: &[u8]) -> Option<Header> {
+    // None unless this is an MLT PMTiles v3 header with uncompressed tiles; the bool is whether
+    // directories and metadata are gzipped.
+    pub(crate) fn decode(b: &[u8]) -> Option<(Header, bool)> {
         if b.len() < HEADER_LEN
             || &b[..7] != b"PMTiles"
             || b[7] != 3
             || b[96] > 1
-            || b[97..100] != [1, 1, 6]
+            || ![NO_COMPRESSION, GZIP].contains(&b[97])
+            || b[98..100] != [NO_COMPRESSION, MLT]
         {
             return None;
         }
         let i32_at = |at: usize| le_u32(b, at) as i32;
-        Some(Header {
+        let head = Header {
             root_off: le_u64(b, 8),
             root_len: le_u64(b, 16),
             meta_off: le_u64(b, 24),
@@ -193,8 +201,21 @@ impl Header {
             bounds: [i32_at(102), i32_at(106), i32_at(110), i32_at(114)],
             center_zoom: b[118],
             center: [i32_at(119), i32_at(123)],
-        })
+        };
+        Some((head, b[97] == GZIP))
     }
+}
+
+pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut z = GzEncoder::new(Vec::new(), Compression::default());
+    z.write_all(bytes).expect("writing to memory");
+    z.finish().expect("writing to memory")
+}
+
+pub(crate) fn gunzip(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    GzDecoder::new(bytes).read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
 pub(crate) fn format_err(path: &Path, message: impl Into<String>) -> PmtilesError {

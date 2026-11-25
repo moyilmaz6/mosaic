@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use kiln_core::MERCATOR_SCALE;
 use kiln_expr::{Frame, Row, Schema, Slot, Type, Value};
 
 use crate::gate::Check;
@@ -159,6 +160,9 @@ impl MockRow {
             }
             row.fill(c, key, value)?;
         }
+        if let Some((slot, ..)) = c.schema.slot(MERCATOR_SCALE) {
+            row.held.entry(slot).or_insert(Held::Float(1.0));
+        }
         Ok(row)
     }
 
@@ -264,6 +268,7 @@ impl Row for MockRow {
         match self.held.get(&slot) {
             Some(Held::List(items)) => items
                 .first()
+                .filter(|v| !v.is_empty())
                 .map_or(Value::Null, |v| Value::Str(v.as_bytes())),
             _ => Value::Null,
         }

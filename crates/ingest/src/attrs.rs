@@ -67,10 +67,13 @@ pub(crate) fn gather(
         {
             let steps = steps(root, &path.tail);
             out.each(None, |r, _| {
-                let n = lens.len();
-                let any = collect(&steps, r, lens, bytes);
+                let (n, b) = (lens.len(), bytes.len());
+                let any = collect(&steps, r, false, lens, bytes);
                 if any {
                     counts.push((lens.len() - n) as u32);
+                } else {
+                    lens.truncate(n);
+                    bytes.truncate(b);
                 }
                 any
             });
@@ -326,10 +329,17 @@ fn steps<'a>(root: &'a ArrayRef, mut names: &[String]) -> Vec<Step<'a>> {
     }
 }
 
-// Appends the strings reached from row `i`; false when nothing non-null was reached.
-fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -> bool {
+// Appends the strings reached from row `i`; false when nothing non-null was reached. Under a list (`listed`),
+// a null leaf of a non-null item appends an empty string, so the lists of an item's fields stay aligned.
+fn collect(
+    steps: &[Step],
+    i: usize,
+    listed: bool,
+    lens: &mut Vec<u32>,
+    bytes: &mut Vec<u8>,
+) -> bool {
     match steps {
-        [Step::Struct(s), rest @ ..] => s.is_valid(i) && collect(rest, i, lens, bytes),
+        [Step::Struct(s), rest @ ..] => s.is_valid(i) && collect(rest, i, listed, lens, bytes),
         [Step::List(list), rest @ ..] => {
             if list.is_null(i) {
                 return false;
@@ -337,7 +347,7 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
             let o = list.value_offsets();
             let mut any = false;
             for j in o[i] as usize..o[i + 1] as usize {
-                any |= collect(rest, j, lens, bytes);
+                any |= collect(rest, j, true, lens, bytes);
             }
             any
         }
@@ -357,12 +367,17 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
             push_str(v.value(i).as_bytes(), lens, bytes);
             true
         }
+        [Step::Leaf(Some(_)), ..] if listed => {
+            push_str(b"", lens, bytes);
+            false
+        }
         _ => false,
     }
 }
 
 // Appends the entries of a rules or flags list column for `rows` (rows[0] is line row `first`): each non-null entry
-// with a non-null value, its value bytes untagged and its `between` when it has two fractions.
+// with a non-null value and, where entries have a variant, the common one, its value bytes untagged and its `between`
+// when it has two fractions.
 pub(crate) fn gather_rules(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -392,6 +407,7 @@ pub(crate) fn gather_rules(
     let Some(value) = items.column_by_name(field) else {
         return;
     };
+    let variant = items.column_by_name("variant");
     let between = items
         .column_by_name("between")
         .and_then(|b| b.as_list_opt::<i32>())
@@ -406,7 +422,10 @@ pub(crate) fn gather_rules(
             continue;
         }
         for i in offsets[r] as usize..offsets[r + 1] as usize {
-            if items.is_null(i) || value.is_null(i) {
+            if items.is_null(i)
+                || value.is_null(i)
+                || variant.is_some_and(|v| text(v, i).is_some_and(|t| t != b"common"))
+            {
                 continue;
             }
             let start = values.len();
@@ -483,6 +502,21 @@ pub(crate) fn gather_ways(
     let names = leaf(&plan.name);
     let (link_path, link_value) = &plan.link;
     let links = leaf(link_path);
+    let structs = |path: &AttrPath| {
+        leaf(path).and_then(|(list, valid)| {
+            let list = list.as_list_opt::<i32>()?;
+            let items = list.values().as_struct_opt()?;
+            Some((list, valid, items))
+        })
+    };
+    let link_rules = structs(&plan.link_rules).and_then(|(list, valid, items)| {
+        Some((list, valid, items, items.column_by_name("value")?))
+    });
+    let (flag_path, flag) = &plan.link_flag;
+    let link_flags = structs(flag_path).and_then(|(list, valid, items)| {
+        let values = items.column_by_name("values")?.as_list_opt::<i32>()?;
+        Some((list, valid, items, values))
+    });
     let rules = leaf(&plan.rules).and_then(|(list, valid)| {
         let list = list.as_list_opt::<i32>()?;
         let items = list.values().as_struct_opt()?;
@@ -510,7 +544,23 @@ pub(crate) fn gather_ways(
             .as_ref()
             .filter(|(_, valid)| valid_at(valid, r))
             .and_then(|(leaf, _)| text(leaf, r))
-            .is_some_and(|v| v == link_value.as_bytes());
+            .is_some_and(|v| v == link_value.as_bytes())
+            || link_rules
+                .as_ref()
+                .is_some_and(|(list, valid, items, value)| {
+                    whole(list, valid, items, r)
+                        .any(|i| text(value, i) == Some(link_value.as_bytes()))
+                })
+            || link_flags
+                .as_ref()
+                .is_some_and(|(list, valid, items, values)| {
+                    whole(list, valid, items, r).any(|i| {
+                        let o = values.value_offsets();
+                        values.is_valid(i)
+                            && (o[i] as usize..o[i + 1] as usize)
+                                .any(|k| text(values.values(), k) == Some(flag.as_bytes()))
+                    })
+                });
         let mut closed = [false; 2];
         if let Some((list, valid, items, access, when, heading)) = &rules
             && valid_at(valid, r)
@@ -568,6 +618,23 @@ pub(crate) fn gather_ways(
             link: u8::from(link),
         });
     }
+}
+
+// The non-null items of row `r` of a list of structs that have no `between`, so apply to the whole row.
+fn whole<'a>(
+    list: &'a ListArray,
+    valid: &Option<NullBuffer>,
+    items: &'a StructArray,
+    r: usize,
+) -> impl Iterator<Item = usize> + 'a {
+    let o = list.value_offsets();
+    let rows = if valid.as_ref().is_none_or(|v| v.is_valid(r)) && list.is_valid(r) {
+        o[r] as usize..o[r + 1] as usize
+    } else {
+        0..0
+    };
+    let between = items.column_by_name("between");
+    rows.filter(move |&i| items.is_valid(i) && between.is_none_or(|b| b.is_null(i)))
 }
 
 // Drops repeats from the sorted tail `v[start..]`; returns its length.

@@ -5,23 +5,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::Run;
-use kiln_core::{Counter, Counts, Node};
+use kiln_core::{Counter, Counts, Node, RemoveOnExit};
 use serde_json::{Value, json};
 
-use crate::format::{DirEntry, HEADER_LEN, Header, ROOT_MAX, encode_dir};
-use crate::{ArchiveMeta, Result, TaskOut, io_err};
+use crate::format::{DirEntry, HEADER_LEN, Header, ROOT_MAX, encode_dir, gzip};
+use crate::{ArchiveMeta, Result, TaskOut, hash16, io_err};
 
 const MAX_POINTERS: usize = 4064;
 const FIRST_LEAF: usize = 4096;
 // The root directory is padded to here; tile data follows.
 const DATA_OFF: u64 = (HEADER_LEN + ROOT_MAX) as u64;
+// Data tiles up to this size are deduped through a direct-mapped cache of this many slots (24 MiB).
+const DEDUPE_MAX_LEN: u32 = 1024;
+const DEDUPE_SLOTS: usize = 1 << 20;
 
 // Writes the archive as tasks finish: tile data at the first free spot in append order, each distinct
-// fill once; directories, metadata and the header at the end. Not clustered: data is in append order.
+// fill once and small data tiles once while their hash stays cached; gzipped directories, metadata
+// and the header at the end. Not clustered: data is in append order.
 pub struct ArchiveWriter {
     out: PathBuf,
     part: PathBuf,
-    _cleanup: RemoveOnDrop,
+    _cleanup: RemoveOnExit,
     file: File,
     placed: Mutex<Placed>,
     // (task, its entries with offsets in the data section).
@@ -33,15 +37,25 @@ struct Placed {
     cursor: u64,
     contents: u64,
     fills: HashMap<[u8; 16], u64>,
+    recent: Vec<([u8; 16], u64)>,
 }
 
-// Removes the temp file when the writer goes away; after the rename there is nothing left to remove.
-struct RemoveOnDrop(PathBuf);
-
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+impl Placed {
+    fn recent(&self, hash: [u8; 16]) -> Option<u64> {
+        let &(h, at) = self.recent.get(slot(&hash))?;
+        (h == hash).then_some(at)
     }
+
+    fn remember(&mut self, hash: [u8; 16], at: u64) {
+        if self.recent.is_empty() {
+            self.recent = vec![([0; 16], u64::MAX); DEDUPE_SLOTS];
+        }
+        self.recent[slot(&hash)] = (hash, at);
+    }
+}
+
+fn slot(hash: &[u8; 16]) -> usize {
+    u64::from_le_bytes(hash[..8].try_into().expect("8 bytes")) as usize & (DEDUPE_SLOTS - 1)
 }
 
 // `len` bytes at `src` of a task's bytes go to `dst` of the data section.
@@ -58,7 +72,7 @@ impl ArchiveWriter {
         let file = File::create(&part).map_err(io_err(&part))?;
         Ok(ArchiveWriter {
             out: out.to_path_buf(),
-            _cleanup: RemoveOnDrop(part.clone()),
+            _cleanup: RemoveOnExit::new(part.clone()),
             part,
             file,
             placed: Mutex::default(),
@@ -71,16 +85,24 @@ impl ArchiveWriter {
         let mut entries = Vec::with_capacity(out.entries.len());
         let mut spans: Vec<Span> = Vec::new();
         let mut fill_at: Vec<Option<u64>> = vec![None; out.fills.len()];
+        let hashes: Vec<Option<[u8; 16]>> = out
+            .entries
+            .iter()
+            .map(|e| {
+                let small = e.fill == 0 && e.len <= DEDUPE_MAX_LEN;
+                small.then(|| hash16(&out.bytes[e.offset as usize..][..e.len as usize]))
+            })
+            .collect();
         {
             let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
             let placed = &mut *placed;
-            for e in &out.entries {
+            for (e, &hash) in out.entries.iter().zip(&hashes) {
                 let (src, len) = match e.fill {
                     0 => (e.offset, e.len),
                     f => (out.fills[f as usize - 1].offset, e.len),
                 };
                 let dst = match e.fill {
-                    0 => None,
+                    0 => hash.and_then(|h| placed.recent(h)),
                     f => match fill_at[f as usize - 1] {
                         Some(at) => Some(at),
                         None => {
@@ -101,6 +123,8 @@ impl ArchiveWriter {
                             let f = e.fill as usize - 1;
                             fill_at[f] = Some(at);
                             placed.fills.insert(out.fills[f].hash, at);
+                        } else if let Some(h) = hash {
+                            placed.remember(h, at);
                         }
                         match spans.last_mut() {
                             Some(s) if s.src + s.len == src && s.dst + s.len == at => {
@@ -170,7 +194,7 @@ impl ArchiveWriter {
         };
         let center_zoom = meta.center_zoom.clamp(zooms.0, zooms.1);
         let (root, leaves) = directories(&entries);
-        let metadata = metadata_json(meta, center_zoom);
+        let metadata = gzip(&metadata_json(meta, center_zoom));
         let meta_off = DATA_OFF + placed.cursor;
         let leaf_off = meta_off + metadata.len() as u64;
         let archive_len = leaf_off + leaves.len() as u64;
@@ -238,7 +262,7 @@ fn zoom(tile_id: u64) -> u8 {
 // The root directory and the leaf directories after it.
 fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
     if entries.len() <= MAX_POINTERS {
-        let root = encode_dir(entries);
+        let root = gzip(&encode_dir(entries));
         if root.len() <= ROOT_MAX {
             return (root, Vec::new());
         }
@@ -251,7 +275,7 @@ fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
         let mut leaves = Vec::new();
         let mut pointers = Vec::new();
         for chunk in entries.chunks(size) {
-            let bytes = encode_dir(chunk);
+            let bytes = gzip(&encode_dir(chunk));
             pointers.push(DirEntry {
                 tile_id: chunk[0].tile_id,
                 offset: leaves.len() as u64,
@@ -260,7 +284,7 @@ fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
             });
             leaves.extend_from_slice(&bytes);
         }
-        let root = encode_dir(&pointers);
+        let root = gzip(&encode_dir(&pointers));
         if root.len() <= ROOT_MAX {
             return (root, leaves);
         }
@@ -308,4 +332,69 @@ fn metadata_json(meta: &ArchiveMeta, center_zoom: u8) -> Vec<u8> {
 
 fn center(b: &kiln_core::Bbox) -> [f64; 2] {
     [(b.min_lon + b.max_lon) / 2.0, (b.min_lat + b.max_lat) / 2.0]
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::Bbox;
+
+    use super::*;
+    use crate::Archive;
+
+    // Enough distinct runs for leaf directories; every tile's bytes repeat elsewhere in the archive.
+    #[test]
+    fn gzipped_directories_and_deduped_tiles_read_back() {
+        let out = std::env::temp_dir().join(format!("kiln-pmtiles-{}.pmtiles", std::process::id()));
+        let writer = ArchiveWriter::create(&out).unwrap();
+        let first = Node::from_hilbert(8, 0).tile_id();
+        let tile = |i: u64| vec![(i % 7) as u8; 3 + (i % 7) as usize];
+        for task in 0..4u64 {
+            let mut t = TaskOut::default();
+            for i in task * 2500..(task + 1) * 2500 {
+                let start = t.bytes.len();
+                t.bytes.extend(tile(i));
+                t.push(first + i, 1, start, false);
+            }
+            writer.append(task as usize, t).unwrap();
+        }
+        let bounds = Bbox {
+            min_lon: -1.0,
+            min_lat: -1.0,
+            max_lon: 1.0,
+            max_lat: 1.0,
+        };
+        let meta = ArchiveMeta {
+            name: "t".into(),
+            attribution: String::new(),
+            layers: Vec::new(),
+            min_zoom: 8,
+            max_zoom: 8,
+            bounds,
+            center_zoom: 8,
+            extra: serde_json::Map::new(),
+            engine_build: [0; 32],
+            store_root: 0,
+        };
+        writer
+            .finish(&meta, &mut Run::new("test", [0; 32]))
+            .unwrap();
+        let archive = Archive::open(&out).unwrap();
+        let read: Vec<(u64, Vec<u8>)> = archive
+            .each_tile()
+            .map(|(id, b)| (id, b.to_vec()))
+            .collect();
+        let len = fs::metadata(&out).unwrap().len();
+        let _ = fs::remove_file(&out);
+        assert_eq!(
+            read,
+            (0..10_000)
+                .map(|i| (first + i, tile(i)))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(archive.metadata()["name"], "t");
+        assert!(
+            len < DATA_OFF + 4096,
+            "tile data is not deduped: {len} bytes"
+        );
+    }
 }
