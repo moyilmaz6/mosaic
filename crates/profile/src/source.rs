@@ -17,6 +17,9 @@ pub struct ProfileSource {
     pub attribution: String,
     pub extent: u32,
     pub max_zoom: u8,
+    // Each adds `name:<lang>` beside every layer's `name`; `en` must be listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
     // Passed into the PMTiles metadata JSON as is.
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub metadata: toml::Table,
@@ -32,6 +35,8 @@ pub struct ProfileSource {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub lets: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transliteration: Option<TransliterationSource>,
     // Array order = layer order in every tile.
     #[serde(rename = "layer")]
     pub layers: Vec<LayerSource>,
@@ -42,6 +47,30 @@ impl ProfileSource {
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string(self)
     }
+}
+
+// Tables by name and the countries using them; `include` is a file of this shape, relative to the profile.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransliterationSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub countries: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tables: BTreeMap<String, TransliterationTable>,
+}
+
+// Lowercase source text to output: `map` anywhere, `initial` at a word start, `final` where it ends a word.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransliterationTable {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub map: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub initial: BTreeMap<String, String>,
+    #[serde(default, rename = "final", skip_serializing_if = "BTreeMap::is_empty")]
+    pub word_final: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

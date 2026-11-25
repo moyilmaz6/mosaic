@@ -1,8 +1,11 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, Level, LiteralSite, Program, Registry, Schema, Slot, Type};
+use kiln_expr::{
+    ExprError, Level, LiteralSite, Program, Registry, Schema, Slot, Transliteration, Type,
+};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
@@ -45,17 +48,18 @@ impl Schema for Recording<'_> {
 pub(crate) fn compile(
     tables: &[Table],
     shared: &[(String, String)],
+    translit: Option<&Arc<Transliteration>>,
     layer: &Layer,
     registry: &Registry,
     keys: &Keys,
 ) -> Result<Vec<Compiled>, String> {
     let blame = |e: ExprError| render(layer, shared, &e);
-    let knobs = zoom_unit(tables, shared, layer, false);
+    let knobs = zoom_unit(tables, shared, translit, layer, false);
     Program::compile(&knobs, &ZoomSchema, registry).map_err(blame)?;
-    let per_class = zoom_unit(tables, shared, layer, true);
+    let per_class = zoom_unit(tables, shared, translit, layer, true);
     Program::compile(&per_class, &ClassSchema, registry).map_err(blame)?;
 
-    let unit = layer_unit(tables, shared, layer);
+    let unit = layer_unit(tables, shared, translit, layer);
     let mut datasets = layer.from.clone();
     datasets.dedup();
     let members = datasets

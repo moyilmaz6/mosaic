@@ -1,6 +1,7 @@
 mod builder;
 mod example;
 mod gate;
+mod names;
 mod profile;
 mod source;
 mod typed;
@@ -13,7 +14,7 @@ pub use gate::Check;
 pub use profile::{Keys, Layer, Profile, Table};
 pub use source::{
     Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, PolygonMerge,
-    ProfileSource, Scalar, ZoomValue,
+    ProfileSource, Scalar, TransliterationSource, TransliterationTable, ZoomValue,
 };
 pub use zoom::{ClassSchema, ZoomSchema};
 
