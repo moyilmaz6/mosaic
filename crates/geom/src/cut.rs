@@ -192,7 +192,7 @@ pub(crate) fn cell_of(z: u8, p: Pos) -> [u32; 2] {
 }
 
 // Every cell of level z (<= 28) the closed segment a-b has a point in, in order from a's cell to b's.
-pub(crate) fn walk(a: Pos, b: Pos, z: u8, cells: &mut Vec<[u32; 2]>) {
+pub fn walk(a: Pos, b: Pos, z: u8, cells: &mut Vec<[u32; 2]>) {
     cells.clear();
     let shift = 32 - GRID_SHIFT - u32::from(z);
     let cell = |p: Pos| {

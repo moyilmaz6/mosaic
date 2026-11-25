@@ -14,10 +14,10 @@ mod valid;
 
 pub use clip::{ClipScratch, clip_close, clip_lines};
 pub use cluster::{ClusterScratch, clusters};
-pub use cut::{CutPiece, CutScratch, Part, cut};
+pub use cut::{CutPiece, CutScratch, Part, cut, walk};
 pub use dp::{DpScratch, dp_keep};
 pub use interior::{InteriorScratch, holds_cell, interior_nodes};
-pub use label::{LabelScratch, label_anchor};
+pub use label::{LabelScratch, holds_point, label_anchor};
 pub use snap::{TileGrid, reduce_ring, snap, snap_lines, snap_xy};
 pub use types::{Chain, Chains, Lines, RingGroups, Rings};
 pub use union::{Status, UnionScratch, union};
