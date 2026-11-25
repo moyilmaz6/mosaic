@@ -39,6 +39,35 @@ impl Pfor {
     }
 }
 
+// The length in words of what `Pfor::encode` returns for `values`, without packing them.
+pub(crate) fn words(values: &[u32]) -> usize {
+    let aligned = values.len() - values.len() % BLOCK;
+    let mut words = 1;
+    for page in values[..aligned].chunks(PAGE) {
+        let mut container = 0;
+        let mut exceptions = [0; 33];
+        for block in page.as_chunks::<BLOCK>().0 {
+            let (b, max, count) = best_bits(block);
+            words += BLOCK / 32 * usize::from(b);
+            container += 2;
+            if count > 0 {
+                container += 1 + usize::from(count);
+                exceptions[usize::from(max - b)] += usize::from(count);
+            }
+        }
+        words += 3 + container.div_ceil(4);
+        words += (2..=32)
+            .filter(|&w| exceptions[w] > 0)
+            .map(|w| 1 + (exceptions[w] * w).div_ceil(32))
+            .sum::<usize>();
+    }
+    let tail: usize = values[aligned..]
+        .iter()
+        .map(|&v| (32 - (v | 1).leading_zeros() as usize).div_ceil(7))
+        .sum();
+    words + tail.div_ceil(4)
+}
+
 fn encode_page(
     page: &[u32],
     words: &mut Vec<u32>,

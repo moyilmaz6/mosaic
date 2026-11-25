@@ -1,7 +1,7 @@
 use kiln_core::GridXY;
 
 use crate::fsst::Fsst;
-use crate::pfor::Pfor;
+use crate::pfor::{self, Pfor};
 use crate::{AttrView, Geometry, LayerView, Lines, OutType, Polygons};
 
 const LAYER_TAG: u8 = 0x01;
@@ -58,16 +58,14 @@ pub struct EncodeScratch {
     recode: Vec<u32>,
     entries: Vec<u32>,
     lens: Vec<u32>,
-    layouts: [Vec<u8>; 3],
     fsst: Fsst,
     deltas: Vec<u32>,
     streams: Streams,
 }
 
-// What every integer stream encodes through: the payload, FastPFOR, and run lengths then run values.
+// What every integer stream encodes through: FastPFOR, and run lengths then run values.
 #[derive(Default)]
 struct Streams {
-    buf: Vec<u8>,
     pfor: Pfor,
     runs: Vec<u32>,
 }
@@ -88,7 +86,6 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
         recode,
         entries,
         lens,
-        layouts,
         fsst,
         deltas,
         streams,
@@ -123,7 +120,7 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
     if let Some(ids) = v.ids {
         wide.clear();
         wide.extend(v.order.iter().map(|&f| ids[f as usize]));
-        long_stream(body, &mut streams.buf, DATA, wide);
+        long_stream(body, DATA, wide);
     }
     match v.geometry {
         Geometry::Polygons(p) => polygon_geometry(v.order, &p, body, ints, deltas, streams),
@@ -137,7 +134,6 @@ pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>)
             entries,
             codes,
             lens,
-            layouts,
             fsst,
         };
         property(v.order, a, body, (bits, wide), strs, streams);
@@ -310,7 +306,6 @@ struct Strs<'s> {
     entries: &'s mut Vec<u32>,
     codes: &'s mut Vec<u32>,
     lens: &'s mut Vec<u32>,
-    layouts: &'s mut [Vec<u8>; 3],
     fsst: &'s mut Fsst,
 }
 
@@ -327,7 +322,6 @@ fn property(
         entries,
         codes,
         lens,
-        layouts,
         fsst,
     } = strs;
     let present = |f: &&u32| bit(a.present, **f);
@@ -353,21 +347,19 @@ fn property(
             presence(out);
             wide.clear();
             wide.extend(values().map(|x| zigzag64(x as i64)));
-            long_stream(out, &mut s.buf, DATA, wide);
+            long_stream(out, DATA, wide);
         }
         OutType::F64 | OutType::F32 => {
             presence(out);
-            let buf = &mut s.buf;
-            buf.clear();
-            let mut count = 0;
+            let width = if a.ty == OutType::F32 { 4 } else { 8 };
+            let count = values().count();
+            head(out, DATA, RAW, count, None, width * count);
             for x in values().map(f64::from_bits) {
                 match a.ty {
-                    OutType::F32 => buf.extend_from_slice(&(x as f32).to_le_bytes()),
-                    _ => buf.extend_from_slice(&x.to_le_bytes()),
+                    OutType::F32 => out.extend_from_slice(&(x as f32).to_le_bytes()),
+                    _ => out.extend_from_slice(&x.to_le_bytes()),
                 }
-                count += 1;
             }
-            stream(out, DATA, RAW, count, None, buf);
         }
         OutType::Str => {
             recode.clear();
@@ -382,184 +374,245 @@ fn property(
                 }
                 codes.push(*slot);
             }
+            let entries = &*entries;
             let text = |e: u64| {
                 let r = a.dict[e as usize].clone();
                 &a.bytes[r.start as usize..r.end as usize]
             };
-            let [plain, dict, compressed] = &mut *layouts;
+            let value_lens = |lens: &mut Vec<u32>| {
+                lens.clear();
+                lens.extend(values().map(|x| text(x).len() as u32));
+            };
+            let entry_lens = |lens: &mut Vec<u32>| {
+                lens.clear();
+                lens.extend(entries.iter().map(|&e| text(e.into()).len() as u32));
+            };
+            let sum = |lens: &[u32]| lens.iter().map(|&l| l as usize).sum::<usize>();
 
-            plain.clear();
-            lens.clear();
-            lens.extend(values().map(|x| text(x).len() as u32));
-            int_stream(plain, s, PLAIN_LENGTHS, lens);
-            s.buf.clear();
-            for x in values() {
-                s.buf.extend_from_slice(text(x));
-            }
-            stream(plain, DATA, RAW, s.buf.len(), None, &s.buf);
+            value_lens(lens);
+            let (value_lengths, value_bytes) = (int_plan(lens, &mut s.runs), sum(lens));
+            let plain = value_lengths.size + header(value_bytes, value_bytes) + value_bytes;
 
-            dict.clear();
-            lens.clear();
-            lens.extend(entries.iter().map(|&e| text(e.into()).len() as u32));
-            int_stream(dict, s, DICT_LENGTHS, lens);
-            let lengths_end = dict.len();
-            int_stream(dict, s, STRING_CODES, codes);
-            let codes_at = lengths_end..dict.len();
-            s.buf.clear();
-            for &e in entries.iter() {
-                s.buf.extend_from_slice(text(e.into()));
-            }
-            let corpus = s.buf.len();
-            stream(dict, DICT_DATA, RAW, corpus, None, &s.buf);
+            entry_lens(lens);
+            let (lengths, corpus) = (int_plan(lens, &mut s.runs), sum(lens));
+            let code_plan = int_plan(codes, &mut s.runs);
+            let shared = lengths.size + code_plan.size;
+            let dict = shared + header(corpus, corpus) + corpus;
 
-            compressed.clear();
-            let trained = corpus > 0 && corpus - corpus.div_ceil(8) > 10;
+            let trained = corpus > 0 && corpus - corpus.div_ceil(8) > 10 && {
+                let headers = 11 + vlen(entries.len() as u64);
+                let floor = fsst.floor(entries.iter().map(|&e| text(e.into())));
+                shared + headers + floor < plain.min(dict)
+            };
+            let mut compressed = None;
             if trained {
                 fsst.build(a.bytes, entries.iter().map(|&e| a.dict[e as usize].clone()));
                 lens.clear();
                 lens.extend(fsst.symbol_lens().iter().map(|&l| u32::from(l)));
-                int_stream(compressed, s, SYMBOL_LENGTHS, lens);
-                s.buf.clear();
-                s.buf.extend(fsst.symbol_bytes());
-                stream(compressed, FSST_TABLE, RAW, lens.len(), None, &s.buf);
-                compressed.extend_from_slice(&dict[..lengths_end]);
-                stream(
-                    compressed,
-                    DICT_DATA,
-                    RAW,
-                    entries.len(),
-                    None,
-                    fsst.corpus(),
-                );
-                compressed.extend_from_slice(&dict[codes_at]);
+                let (symbol_lengths, table) = (int_plan(lens, &mut s.runs), sum(lens));
+                let size = symbol_lengths.size
+                    + header(lens.len(), table)
+                    + table
+                    + header(entries.len(), fsst.corpus().len())
+                    + fsst.corpus().len()
+                    + shared;
+                compressed = Some((size, symbol_lengths, table));
             }
 
-            let sizes = [
-                plain.len(),
-                dict.len(),
-                if trained {
-                    compressed.len()
-                } else {
-                    usize::MAX
-                },
-            ];
+            let sizes = [plain, dict, compressed.map_or(usize::MAX, |c| c.0)];
             let best = (0..3).min_by_key(|&i| sizes[i]).unwrap_or(0);
             varint(out, u64::from(!full) + [2, 3, 5][best]);
             presence(out);
-            out.extend_from_slice(&layouts[best]);
+            match (best, compressed) {
+                (0, _) => {
+                    value_lens(lens);
+                    int_write(out, s, PLAIN_LENGTHS, lens, value_lengths);
+                    head(out, DATA, RAW, value_bytes, None, value_bytes);
+                    for x in values() {
+                        out.extend_from_slice(text(x));
+                    }
+                }
+                (1, _) | (_, None) => {
+                    entry_lens(lens);
+                    int_write(out, s, DICT_LENGTHS, lens, lengths);
+                    int_write(out, s, STRING_CODES, codes, code_plan);
+                    head(out, DICT_DATA, RAW, corpus, None, corpus);
+                    for &e in entries {
+                        out.extend_from_slice(text(e.into()));
+                    }
+                }
+                (_, Some((_, symbol_lengths, table))) => {
+                    lens.clear();
+                    lens.extend(fsst.symbol_lens().iter().map(|&l| u32::from(l)));
+                    int_write(out, s, SYMBOL_LENGTHS, lens, symbol_lengths);
+                    head(out, FSST_TABLE, RAW, lens.len(), None, table);
+                    out.extend(fsst.symbol_bytes());
+                    entry_lens(lens);
+                    int_write(out, s, DICT_LENGTHS, lens, lengths);
+                    let corpus = fsst.corpus();
+                    head(out, DICT_DATA, RAW, entries.len(), None, corpus.len());
+                    out.extend_from_slice(corpus);
+                    int_write(out, s, STRING_CODES, codes, code_plan);
+                }
+            }
         }
     }
 }
 
-// The smallest of {plain, run-length} × {varint, FastPFOR}, ties in that order. Run-length streams
-// hold the run lengths first, then the values; the header counts both halves.
+// An integer stream's encoding, chosen before it is written.
+#[derive(Clone, Copy)]
+struct Plan {
+    encoding: u8,
+    runs: usize,
+    // The payload, and the whole stream with its header.
+    bytes: usize,
+    size: usize,
+}
+
 fn int_stream(out: &mut Vec<u8>, s: &mut Streams, kind: u8, values: &[u32]) {
-    let Streams { buf, pfor, runs } = s;
+    let plan = int_plan(values, &mut s.runs);
+    int_write(out, s, kind, values, plan);
+}
+
+// The smallest of {plain, run-length} × {varint, FastPFOR}, ties in that order.
+fn int_plan(values: &[u32], runs: &mut Vec<u32>) -> Plan {
     let n = values.len();
-    let chunks = || values.chunk_by(|a, b| a == b);
-    let run_count = chunks().count();
-    let plain: usize = values.iter().map(|&v| vlen(v.into())).sum();
-    let rle: usize = chunks()
-        .map(|r| vlen(r.len() as u64) + vlen(r[0].into()))
-        .sum();
-    let rle_counts = vlen(run_count as u64) + vlen(n as u64);
-    let mut best = (header(n, plain) + plain, VARINT);
-    let size = header(2 * run_count, rle) + rle_counts + rle;
-    if size < best.0 {
-        best = (size, RLE_VARINT);
+    let (mut run_count, mut plain, mut rle) = (0, 0, 0);
+    for r in values.chunk_by(|a, b| a == b) {
+        let value = vlen(r[0].into());
+        run_count += 1;
+        plain += r.len() * value;
+        rle += vlen(r.len() as u64) + value;
     }
-    if n >= PFOR_BLOCK {
-        let words = pfor.encode(values);
-        let size = header(n, 4 * words.len()) + 4 * words.len();
-        if size < best.0 {
-            best = (size, FASTPFOR);
-            big_endian(buf, words);
+    let rle_counts = vlen(run_count as u64) + vlen(n as u64);
+    let mut best = Plan {
+        encoding: VARINT,
+        runs: run_count,
+        bytes: plain,
+        size: header(n, plain) + plain,
+    };
+    let mut consider = |encoding, bytes, size| {
+        if size < best.size {
+            best = Plan {
+                encoding,
+                runs: run_count,
+                bytes,
+                size,
+            };
         }
+    };
+    consider(
+        RLE_VARINT,
+        rle,
+        header(2 * run_count, rle) + rle_counts + rle,
+    );
+    if n >= PFOR_BLOCK {
+        let bytes = 4 * pfor::words(values);
+        consider(FASTPFOR, bytes, header(n, bytes) + bytes);
     }
     if 2 * run_count >= PFOR_BLOCK {
-        runs.clear();
-        runs.extend(chunks().map(|r| r.len() as u32));
-        runs.extend(chunks().map(|r| r[0]));
-        let words = pfor.encode(runs);
-        let size = header(2 * run_count, 4 * words.len()) + rle_counts + 4 * words.len();
-        if size < best.0 {
-            best = (size, RLE_FASTPFOR);
-            big_endian(buf, words);
-        }
+        run_halves(values, runs);
+        let bytes = 4 * pfor::words(runs);
+        consider(
+            RLE_FASTPFOR,
+            bytes,
+            header(2 * run_count, bytes) + rle_counts + bytes,
+        );
     }
-    let counts = Some((run_count, n));
-    match best.1 {
+    best
+}
+
+// Run-length streams hold the run lengths first, then the values; the header counts both halves.
+fn int_write(out: &mut Vec<u8>, s: &mut Streams, kind: u8, values: &[u32], plan: Plan) {
+    let Plan {
+        encoding,
+        runs,
+        bytes,
+        ..
+    } = plan;
+    let n = values.len();
+    let counts = Some((runs, n));
+    match encoding {
         VARINT => {
-            buf.clear();
+            head(out, kind, VARINT, n, None, bytes);
             for &v in values {
-                varint(buf, v.into());
+                varint(out, v.into());
             }
-            stream(out, kind, VARINT, n, None, buf);
         }
         RLE_VARINT => {
-            buf.clear();
+            head(out, kind, RLE_VARINT, 2 * runs, counts, bytes);
+            let chunks = || values.chunk_by(|a, b| a == b);
             for r in chunks() {
-                varint(buf, r.len() as u64);
+                varint(out, r.len() as u64);
             }
             for r in chunks() {
-                varint(buf, r[0].into());
+                varint(out, r[0].into());
             }
-            stream(out, kind, RLE_VARINT, 2 * run_count, counts, buf);
         }
-        FASTPFOR => stream(out, kind, FASTPFOR, n, None, buf),
-        _ => stream(out, kind, RLE_FASTPFOR, 2 * run_count, counts, buf),
+        FASTPFOR => {
+            head(out, kind, FASTPFOR, n, None, bytes);
+            big_endian(out, s.pfor.encode(values));
+        }
+        _ => {
+            head(out, kind, RLE_FASTPFOR, 2 * runs, counts, bytes);
+            run_halves(values, &mut s.runs);
+            big_endian(out, s.pfor.encode(&s.runs));
+        }
     }
+}
+
+fn run_halves(values: &[u32], runs: &mut Vec<u32>) {
+    let chunks = || values.chunk_by(|a, b| a == b);
+    runs.clear();
+    runs.extend(chunks().map(|r| r.len() as u32));
+    runs.extend(chunks().map(|r| r[0]));
 }
 
 // Vertex deltas as varints or FastPFOR, ties varint; two values per vertex.
 fn vertex_stream(out: &mut Vec<u8>, s: &mut Streams, deltas: &[u32]) {
-    let Streams { buf, pfor, .. } = s;
     let n = deltas.len();
     let plain: usize = deltas.iter().map(|&v| vlen(v.into())).sum();
     if n >= PFOR_BLOCK {
-        let words = pfor.encode(deltas);
-        if header(n, 4 * words.len()) + 4 * words.len() < header(n, plain) + plain {
-            big_endian(buf, words);
-            stream(out, VERTEX, COMPONENTWISE_DELTA_PFOR, n, None, buf);
+        let words = s.pfor.encode(deltas);
+        let bytes = 4 * words.len();
+        if header(n, bytes) + bytes < header(n, plain) + plain {
+            head(out, VERTEX, COMPONENTWISE_DELTA_PFOR, n, None, bytes);
+            big_endian(out, words);
             return;
         }
     }
-    buf.clear();
+    head(out, VERTEX, COMPONENTWISE_DELTA, n, None, plain);
     for &v in deltas {
-        varint(buf, v.into());
+        varint(out, v.into());
     }
-    stream(out, VERTEX, COMPONENTWISE_DELTA, n, None, buf);
 }
 
 // Plain varints or run-length, whichever is smaller: 64-bit streams take no FastPFOR.
-fn long_stream(out: &mut Vec<u8>, buf: &mut Vec<u8>, kind: u8, values: &[u64]) {
-    buf.clear();
+fn long_stream(out: &mut Vec<u8>, kind: u8, values: &[u64]) {
     let runs = || values.chunk_by(|a, b| a == b);
-    let run_count = runs().count();
-    let plain: usize = values.iter().map(|&v| vlen(v)).sum();
-    let rle: usize = runs().map(|r| vlen(r.len() as u64) + vlen(r[0])).sum();
+    let (mut run_count, mut plain, mut rle) = (0, 0, 0);
+    for r in runs() {
+        let value = vlen(r[0]);
+        run_count += 1;
+        plain += r.len() * value;
+        rle += vlen(r.len() as u64) + value;
+    }
     let rle_extra = vlen(run_count as u64) + vlen(values.len() as u64);
     if header(2 * run_count, rle) + rle_extra + rle >= header(values.len(), plain) + plain {
+        head(out, kind, VARINT, values.len(), None, plain);
         for &v in values {
-            varint(buf, v);
+            varint(out, v);
         }
-        stream(out, kind, VARINT, values.len(), None, buf);
         return;
     }
+    let counts = Some((run_count, values.len()));
+    head(out, kind, RLE_VARINT, 2 * run_count, counts, rle);
     for run in runs() {
-        varint(buf, run.len() as u64);
+        varint(out, run.len() as u64);
     }
     for run in runs() {
-        varint(buf, run[0]);
+        varint(out, run[0]);
     }
-    stream(
-        out,
-        kind,
-        RLE_VARINT,
-        2 * run_count,
-        Some((run_count, values.len())),
-        buf,
-    );
 }
 
 // The size of a stream header with these counts, RLE counts aside.
@@ -567,9 +620,12 @@ fn header(num_values: usize, bytes: usize) -> usize {
     2 + vlen(num_values as u64) + vlen(bytes as u64)
 }
 
-fn big_endian(buf: &mut Vec<u8>, words: &[u32]) {
-    buf.clear();
-    buf.extend(words.iter().flat_map(|w| w.to_be_bytes()));
+fn big_endian(out: &mut Vec<u8>, words: &[u32]) {
+    let at = out.len();
+    out.resize(at + 4 * words.len(), 0);
+    for (bytes, w) in out[at..].as_chunks_mut().0.iter_mut().zip(words) {
+        *bytes = w.to_be_bytes();
+    }
 }
 
 fn bits(out: &mut Vec<u8>, kind: u8, bits: impl Iterator<Item = bool>, b: &mut Bits) {
@@ -624,19 +680,31 @@ fn stream(
     rle: Option<(usize, usize)>,
     payload: &[u8],
 ) {
+    head(out, kind, encoding, num_values, rle, payload.len());
+    out.extend_from_slice(payload);
+}
+
+// A stream header for a payload of `bytes` bytes written next.
+fn head(
+    out: &mut Vec<u8>,
+    kind: u8,
+    encoding: u8,
+    num_values: usize,
+    rle: Option<(usize, usize)>,
+    bytes: usize,
+) {
     out.push(kind);
     out.push(encoding);
     varint(out, num_values as u64);
-    varint(out, payload.len() as u64);
+    varint(out, bytes as u64);
     if let Some((runs, expanded)) = rle {
         varint(out, runs as u64);
         varint(out, expanded as u64);
     }
-    out.extend_from_slice(payload);
 }
 
 fn vlen(v: u64) -> usize {
-    (64 - (v | 1).leading_zeros() as usize).div_ceil(7)
+    1 + (1..10).filter(|&k| v >> (7 * k) != 0).count()
 }
 
 fn string(out: &mut Vec<u8>, s: &[u8]) {

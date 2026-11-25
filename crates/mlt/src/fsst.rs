@@ -9,6 +9,7 @@ const SAMPLE_BYTES: usize = 16 * 1024;
 const GENERATIONS: usize = 5;
 // Codes 256 + b stand for the byte b where no symbol matches.
 const PSEUDO: usize = 256;
+const BIGRAMS: usize = 65_536;
 
 pub(crate) struct Fsst {
     // Symbol bytes little-endian in a word, by code.
@@ -23,6 +24,8 @@ pub(crate) struct Fsst {
     cands: Vec<(u64, u8, u64)>,
     strings: Vec<Range<u32>>,
     corpus: Vec<u8>,
+    // Bigrams seen by `floor`, one bit each.
+    bigrams: Vec<u64>,
 }
 
 impl Default for Fsst {
@@ -37,6 +40,7 @@ impl Default for Fsst {
             cands: Vec::new(),
             strings: Vec::new(),
             corpus: Vec::new(),
+            bigrams: Vec::new(),
         }
     }
 }
@@ -87,6 +91,23 @@ impl Fsst {
                 }
             });
         }
+    }
+
+    // At most the table plus corpus bytes `build` makes: a code per string and new bigram.
+    pub(crate) fn floor<'b>(&mut self, strings: impl Iterator<Item = &'b [u8]>) -> usize {
+        self.bigrams.clear();
+        self.bigrams.resize(BIGRAMS / 64, 0);
+        let mut floor = 0;
+        for s in strings.filter(|s| !s.is_empty()) {
+            floor += 1;
+            for w in s.windows(2) {
+                let b = usize::from(u16::from_le_bytes([w[0], w[1]]));
+                let word = &mut self.bigrams[b / 64];
+                floor += usize::from(*word >> (b % 64) & 1 == 0);
+                *word |= 1 << (b % 64);
+            }
+        }
+        floor
     }
 
     pub(crate) fn symbol_lens(&self) -> &[u8] {
