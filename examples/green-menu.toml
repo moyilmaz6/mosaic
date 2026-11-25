@@ -6,9 +6,14 @@ name = "Map Lab Overture"
 attribution = "© Overture Maps Foundation"
 extent = 4096
 max_zoom = 15
+# Every `name` gets `name:en` (Overture English, else transliterated, written where it differs) and `name_script`.
+languages = ["en"]
 
 [metadata]
 "gm:tilesetSchema" = "3"
+
+[transliteration]
+include = "transliteration.toml"
 
 [tables.water_class]
 ocean = "ocean"
@@ -384,9 +389,12 @@ min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
 where = "has(water_class[subtype])"
 
+  [layer.let]
+  name = "zoom >= 9 && area_m2 >= 1000000.0 || zoom >= 12 && area_m2 >= 100000.0 || zoom >= 14 && area_m2 >= 10000.0 ? squash_spaces(names.primary) : null"
+
   [layer.attributes]
   class = "water_class[subtype]"
-  name = "zoom >= 9 && area_m2 >= 1000000.0 || zoom >= 12 && area_m2 >= 100000.0 || zoom >= 14 && area_m2 >= 10000.0 ? squash_spaces(names.primary) : null"
+  name = "name"
 
 [[layer]]
 name = "landcover"
@@ -415,10 +423,11 @@ where = "has(kind)"
 
   [layer.let]
   kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
+  name = "zoom >= 11 && area_m2 >= 250000.0 || zoom >= 13 && area_m2 >= 50000.0 || zoom >= 14 && area_m2 >= 10000.0 || zoom >= 15 && area_m2 >= 0.0 ? squash_spaces(names.primary) : null"
 
   [layer.attributes]
   class = "kind"
-  name = "zoom >= 11 && area_m2 >= 250000.0 || zoom >= 13 && area_m2 >= 50000.0 || zoom >= 14 && area_m2 >= 10000.0 || zoom >= 15 && area_m2 >= 0.0 ? squash_spaces(names.primary) : null"
+  name = "name"
 
 [[layer]]
 name = "buildings"
@@ -452,9 +461,12 @@ min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 where = "subtype == 'road' && has(road_class[class])"
 feature_min_zoom = "road_min_zoom[class]"
 
+  [layer.let]
+  name = "zoom >= 14 ? squash_spaces(names.primary) : null"
+
   [layer.attributes]
   class = "road_class[class]"
-  name = "zoom >= 14 ? squash_spaces(names.primary) : null"
+  name = "name"
   structure = "('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"
   subclass = "subclass"
 
@@ -473,9 +485,12 @@ tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 where = "subtype == 'rail'"
 
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+
   [layer.attributes]
   class = "class in ['subway', 'tram', 'light_rail', 'monorail', 'funicular'] ? class : 'rail'"
-  name = "squash_spaces(names.primary)"
+  name = "name"
   structure = "('is_bridge' in road_flags || 'is_bridge' in rail_flags) ? 'bridge' : ('is_tunnel' in road_flags || 'is_tunnel' in rail_flags) ? 'tunnel' : null"
 
 [[layer]]
@@ -489,9 +504,12 @@ min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 where = "has(waterway_min_zoom[subtype])"
 feature_min_zoom = "waterway_min_zoom[subtype]"
 
+  [layer.let]
+  name = "squash_spaces(names.primary)"
+
   [layer.attributes]
   class = "subtype"
-  name = "squash_spaces(names.primary)"
+  name = "name"
 
 # Planetiler writes the level as `admin_level`; here it is `class`.
 [[layer]]
@@ -532,6 +550,67 @@ label_grid = { size_px = 64, limit = "zoom <= 14 ? 4 : null" }
   population = "population"
   capital = "has(capital_of_divisions.division_id) ? 1 : null"
   rank = "rank"
+
+  # name:en: Overture's English, else the country's transliteration table (transliteration.toml).
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "BG", names = { primary = "София" }, cartography = { prominence = 90 } }
+  expect = { name = "София", "name:en" = "Sofia", name_script = "Cyrillic" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "country", country = "BG", names = { primary = "България" } }
+  expect = { "name:en" = "Bulgaria" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "BG", names = { primary = "Пещера" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Peshtera" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "UA", names = { primary = "Щасливе" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Shchaslyve" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "UA", names = { primary = "Київ" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Kyiv" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "UA", names = { primary = "Знам'янка" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Znamianka" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "Αθήνα" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Athina", name_script = "Greek" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "ΑΘΗΝΑ" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "ATHINA" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "Ναύπλιο" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Nafplio" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "Όλυμπος" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Olympos" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "Μπούρτζι" }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Bourtzi" }
+
+  [[layer.example]]
+  zoom = 12
+  feature = { subtype = "locality", country = "GR", names = { primary = "Αθήνα", common = { en = "Athens" } }, cartography = { prominence = 90 } }
+  expect = { "name:en" = "Athens" }
 
 [[layer]]
 name = "civic_landmarks"
