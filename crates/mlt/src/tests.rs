@@ -294,22 +294,26 @@ fn property(r: &mut Reader<'_>, ty: u8, n: usize) -> Vec<Option<Value>> {
             .map(|&c| Value::Float(f64::from_le_bytes(c)))
             .collect(),
         0x1C => {
-            assert_eq!(streams, Some(4));
             let mut lengths = None;
             let mut codes = None;
             let mut data = None;
-            for _ in 0..3 {
+            let mut plain = false;
+            for _ in 0..streams.expect("stream count") - u64::from(ty & 1) {
                 let s = stream(r, false);
                 match s.kind {
                     0x36 => lengths = Some(s.values),
+                    0x30 => {
+                        plain = true;
+                        lengths = Some(s.values);
+                    }
                     0x22 => codes = Some(s.values),
-                    0x11 => data = Some(s.bytes),
+                    0x10 | 0x11 => data = Some(s.bytes),
                     k => panic!("unexpected string stream {k:#x}"),
                 }
             }
-            let data = data.expect("dictionary");
+            let data = data.expect("string data");
             let mut at = 0;
-            let dict: Vec<String> = lengths
+            let strings: Vec<String> = lengths
                 .expect("lengths")
                 .iter()
                 .map(|&l| {
@@ -318,11 +322,16 @@ fn property(r: &mut Reader<'_>, ty: u8, n: usize) -> Vec<Option<Value>> {
                 })
                 .collect();
             assert_eq!(at, data.len());
-            codes
-                .expect("codes")
-                .iter()
-                .map(|&c| Value::Str(dict[c as usize].clone()))
-                .collect()
+            if plain {
+                assert!(codes.is_none());
+                strings.into_iter().map(Value::Str).collect()
+            } else {
+                codes
+                    .expect("codes")
+                    .iter()
+                    .map(|&c| Value::Str(strings[c as usize].clone()))
+                    .collect()
+            }
         }
         t => panic!("unexpected column type {t:#x}"),
     };
@@ -409,7 +418,7 @@ fn points_and_every_property_type_round_trip() {
         props: vec![
             (
                 "open".to_owned(),
-                0x0B,
+                0x0A,
                 vec![
                     Some(Value::Bool(true)),
                     Some(Value::Bool(true)),
@@ -423,7 +432,7 @@ fn points_and_every_property_type_round_trip() {
             ),
             (
                 "pop".to_owned(),
-                0x15,
+                0x14,
                 vec![
                     Some(Value::Int(-(1 << 35))),
                     Some(Value::Int(1 << 40)),
