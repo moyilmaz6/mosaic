@@ -6,6 +6,7 @@ mod dp;
 mod interior;
 mod label;
 mod snap;
+mod sweep;
 mod types;
 mod union;
 mod valid;

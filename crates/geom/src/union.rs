@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use kiln_core::{Counter, Counts, GridXY};
 
+use crate::sweep::Sweep;
 use crate::valid::{SMALL, Wide, area2};
 use crate::{RingGroups, Rings, ValidScratch, feature_valid};
 
@@ -135,6 +136,10 @@ struct Work {
     valid: ValidScratch,
     moved: bool,
     qhalf: Vec<(u64, u32)>,
+    sweep: Sweep,
+    // The group's y extent; every fragment stays within its source segment's box.
+    y0: i32,
+    y1: i32,
 }
 
 // A point as one integer in (x, y) order.
@@ -165,9 +170,10 @@ impl Work {
         self.windings::<T>() && self.trace::<T>() && self.assemble::<T>()
     }
 
-    // The group's segments; true when every coordinate keeps the predicates in i64.
+    // The group's segments and y extent; true when every coordinate keeps the predicates in i64.
     fn gather(&mut self, rings: &Rings, group: Range<u32>) -> bool {
         self.segs.clear();
+        (self.y0, self.y1) = (i32::MAX, i32::MIN);
         let mut small = true;
         for f in group {
             for p in rings.features[f as usize].clone() {
@@ -175,6 +181,7 @@ impl Work {
                     let ring = &rings.xy[span(&rings.rings[r as usize])];
                     for (i, &a) in ring.iter().enumerate() {
                         small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
+                        (self.y0, self.y1) = (self.y0.min(a.y), self.y1.max(a.y));
                         let b = ring[(i + 1) % ring.len()];
                         if a != b {
                             self.segs.push(seg(a, b, 1));
@@ -186,49 +193,63 @@ impl Work {
         small
     }
 
+    // On success the grid indexes the final segments, for `below`.
     fn node<T: Wide>(&mut self) -> bool {
         for round in 0..MAX_ROUNDS {
             if self.segs.is_empty() {
                 return true;
             }
-            let segs = &self.segs;
-            self.grid.build(segs.len(), |i| bounds(&segs[i]));
-            self.splits.clear();
-            let mut rounded = false;
-            for cell in 0..self.grid.cells() {
-                let items = self.grid.items(cell);
-                for (k, &i) in items.iter().enumerate() {
-                    for &j in &items[k + 1..] {
-                        let (s, t) = (&segs[i as usize], &segs[j as usize]);
-                        if !(s.dirty || t.dirty) {
-                            continue;
-                        }
-                        let ((sa, sb), (ta, tb)) = (bounds(s), bounds(t));
-                        if sa.x > tb.x || ta.x > sb.x || sa.y > tb.y || ta.y > sb.y {
-                            continue;
-                        }
-                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell {
-                            rounded |= split_pair::<T>(s, t, i, j, &mut self.splits);
-                        }
-                    }
-                }
-            }
+            let rounded = self.pairs::<T>();
             // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
             let exact = round == 0 && !rounded;
             self.moved |= rounded && round > 0;
             if rounded {
+                self.index();
                 self.snap::<T>();
             }
+            // Unchanged segments keep their order, so a grid built this round still indexes them.
             if !self.resplit::<T>() {
+                if !rounded {
+                    self.index();
+                }
                 return true;
             }
             if exact {
-                let segs = &self.segs;
-                self.grid.build(segs.len(), |i| bounds(&segs[i]));
+                self.index();
                 return true;
             }
         }
         false
+    }
+
+    // The split points of every pair of segments whose boxes meet, one of them dirty; true when one was rounded.
+    fn pairs<T: Wide>(&mut self) -> bool {
+        let Work {
+            segs,
+            splits,
+            sweep,
+            y0,
+            y1,
+            ..
+        } = self;
+        splits.clear();
+        sweep.reset(segs.len(), *y0, *y1);
+        let mut rounded = false;
+        for (i, s) in (0u32..).zip(segs.iter()) {
+            let (lo, hi) = bounds(s);
+            sweep.add(i, lo, hi, |j| {
+                let t = &segs[j as usize];
+                if s.dirty || t.dirty {
+                    rounded |= split_pair::<T>(t, s, j, i, splits);
+                }
+            });
+        }
+        rounded
+    }
+
+    fn index(&mut self) {
+        let segs = &self.segs;
+        self.grid.build(segs.len(), |i| bounds(&segs[i]));
     }
 
     // Hot pixels: the split points, then to a fixpoint the ends and passed vertices of each bent segment.
@@ -999,10 +1020,6 @@ impl Grid {
         let (y0, y1) = (self.axis(a.y, self.lo.y), self.axis(b.y, self.lo.y));
         let nx = self.nx;
         (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * nx + x))
-    }
-
-    fn cells(&self) -> usize {
-        self.start.len() - 1
     }
 
     fn items(&self, cell: usize) -> &[u32] {
