@@ -45,8 +45,11 @@ shared_stretches = [
 # `label = true` (polygon datasets only) also stores dataset `<type>.polygon.label`: one point per feature inside its
 # largest polygon, with the feature's id, class, attributes and `area_m2`. Set where features are named areas a minimal
 # visual map labels; a change re-ingests.
+# `ancestors` are columns derived at ingest: `country` (ISO code) at a point of the feature inside the extent, and on
+# division.point the chosen hierarchy's names and ids; `[disputes] prefer = [...]` picks a side where claims overlap.
 
 [dataset."building.polygon"]
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -83,6 +86,7 @@ attributes = [
 
 [dataset."water.polygon"]
 label = true                            # lake, river and pond names
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -95,6 +99,7 @@ attributes = [
 ]
 
 [dataset."water.line"]
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -107,6 +112,7 @@ attributes = [
 ]
 
 [dataset."water.point"]                 # physical names: sea, bay, strait, cape; waterfalls
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -114,6 +120,7 @@ attributes = [
 
 [dataset."land.polygon"]
 label = true                            # island, islet and peninsula names
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -128,6 +135,7 @@ attributes = [
 [dataset."land.point"]                  # peaks, volcanoes, saddles, islands
 # Named natural features to label; drops trees, which are 99.7% of the rows.
 where = "class in ['peak', 'volcano', 'saddle', 'hill', 'island', 'islet', 'archipelago', 'peninsula', 'mountain_range', 'plateau']"
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -137,6 +145,7 @@ attributes = [
 [dataset."land.line"]                   # ridges, cliffs, valleys
 # Relief lines a style draws or labels; drops tree rows.
 where = "class in ['cliff', 'ridge', 'valley']"
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -158,6 +167,7 @@ attributes = [
 
 [dataset."land_use.polygon"]
 label = true                            # park, cemetery, campus and stadium names
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -175,6 +185,7 @@ attributes = [
 where = """
 (subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
 || class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -187,6 +198,7 @@ attributes = [
 where = """
 (subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
 || class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -200,6 +212,7 @@ label = true                            # airport, station, pier and bridge name
 where = """
 (subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
 || class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -207,6 +220,7 @@ attributes = [
 ]
 
 [dataset."segment.line"]
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
@@ -226,11 +240,14 @@ range_attributes = [
 centre = { classes = { motorway = 80.0, trunk = 60.0, primary = 40.0, secondary = 30.0 }, min_run_m = 200.0 }
 
 [dataset."division.point"]
+ancestors = [
+  "country", "country_name", "country_id", "region_name", "region_id",
+  "county_name", "county_id", "locality_name", "locality_id",
+]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
   { path = "names.rules", kind = "string_map" },
-  { path = "country", kind = "string" },
   { path = "region", kind = "string" },
   { path = "admin_level", kind = "int" },
   { path = "population", kind = "int" },
@@ -282,6 +299,7 @@ attributes = [
 [dataset."place.point"]
 # Places have no subtype or class column: their key is these two, read by either name at the class level.
 key = { subtype = "basic_category", class = "taxonomy.primary" }
+ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
