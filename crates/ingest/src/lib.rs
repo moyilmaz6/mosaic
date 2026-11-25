@@ -1,6 +1,7 @@
 // The only crate that reads Parquet.
 
 mod attrs;
+mod cache;
 mod centre;
 mod check;
 mod chunk;
@@ -21,7 +22,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
@@ -35,8 +36,10 @@ use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
 };
 
+use crate::cache::Cache;
 use crate::chunk::{Chunk, LineChunk};
 use crate::filter::ClassFilter;
+use crate::remote::Remote;
 use crate::shared::{Mark, SegRec, VerRec};
 use crate::source::Prefetcher;
 use crate::spill::{BUCKETS, Buckets, Frame, Frames};
@@ -51,8 +54,10 @@ pub struct IngestOptions {
     pub store: PathBuf,
     // None = the whole source.
     pub bbox: Option<Bbox>,
-    // None = the embedded default settings.
-    pub settings: Option<PathBuf>,
+    // Checked by `load_settings`, possibly narrowed to what a profile reads.
+    pub settings: IngestSettings,
+    // Keep downloaded byte ranges under `resources.cache_dir`.
+    pub cache: bool,
     // Read the store back and compare its checksum with the chunks'.
     pub verify: bool,
     pub resources: Resources,
@@ -159,9 +164,23 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
 
 // Plan, then map and write shard by shard; the manifest last.
 pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
+    let cache = match (&opts.source, opts.cache) {
+        (_, false) => None,
+        (Source::Dir(_), true) => {
+            run.add_note("cache: a local source is read in place, not cached".to_owned());
+            None
+        }
+        (Source::Url(_), true) => {
+            let dir = opts.resources.cache_dir.as_deref().ok_or_else(|| {
+                IngestError::Source("`cache = true` needs resources.cache_dir".to_owned())
+            })?;
+            Some(Cache::open(dir, &plan::release(&opts.source))?)
+        }
+    };
     let ctx = IngestCtx {
-        settings: load_settings(opts.settings.as_deref())?,
+        settings: opts.settings.clone(),
         opts: opts.clone(),
+        remote: Arc::new(Remote::new(cache)),
     };
     let plan = {
         let _stage = run.stage("ingest.plan");
@@ -177,11 +196,20 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     let datasets: Vec<DatasetId> = plan.absent.keys().copied().collect();
     let builder = StoreBuilder::create(&opts.store, &datasets)?;
     let (shards, times) = write_store(&ctx, &plan, &builder, run)?;
+    let remote = &ctx.remote;
+    if let (Some(cache), Some(dir)) = (&remote.cache, &opts.resources.cache_dir) {
+        if let Some(e) = cache.failed() {
+            run.add_note(format!("cache: {e}; caching stopped there"));
+        }
+        run.add_disk(dir, cache.size());
+    }
     {
         let mut checks = BTreeMap::<DatasetId, u128>::new();
         let mut entries = BTreeMap::<DatasetId, Vec<_>>::new();
         let mut per = BTreeMap::<DatasetId, Counts>::new();
         let mut total = Counts::default();
+        total[Counter::SourceBytesNetwork] = remote.network.load(Ordering::Relaxed);
+        total[Counter::SourceBytesCache] = remote.cached.load(Ordering::Relaxed);
         for (ds, (counts, entry, check)) in shards {
             total += &counts;
             *per.entry(ds).or_default() += &counts;
@@ -558,6 +586,7 @@ fn write_held_types(
     let jobs: Vec<(usize, usize)> = (0..held.len())
         .flat_map(|g| (0..held[g].rgs.len()).map(move |i| (g, i)))
         .collect();
+    let stage = run.stage("ingest.held.map");
     let mapped = budget.each_with(
         &jobs,
         |&(g, i)| held_bytes(plan, &held[g], i),
@@ -574,7 +603,9 @@ fn write_held_types(
         }
         rgs[g].push(r);
     }
+    drop(stage);
 
+    let stage = run.stage("ingest.held.twins");
     let twin_jobs: Vec<(usize, usize)> = (0..held.len())
         .filter(|&g| held[g].segs.is_some())
         .flat_map(|g| (0..BUCKETS).map(move |b| (g, b)))
@@ -601,7 +632,9 @@ fn write_held_types(
             marks[g][shard].push(f);
         }
     }
+    drop(stage);
 
+    let stage = run.stage("ingest.held.write");
     let shard_bytes = ctx.settings.store.shard_bytes;
     let cuts: Vec<Vec<LineShard>> = held
         .iter()
@@ -668,7 +701,9 @@ fn write_held_types(
         },
     )?;
     done.extend(written.into_iter().flatten());
+    drop(stage);
 
+    let stage = run.stage("ingest.held.verify");
     let verify_jobs: Vec<(usize, usize)> = (0..held.len())
         .filter(|&g| held[g].verify.is_some())
         .flat_map(|g| (0..BUCKETS).map(move |b| (g, b)))
@@ -705,6 +740,7 @@ fn write_held_types(
         }
         run.add_note(format!("verify {line}"));
     }
+    drop(stage);
     for (g, h) in held.iter().enumerate() {
         let Some(l) = h.line else { continue };
         let id = l.ds.id;
@@ -1109,6 +1145,7 @@ impl Clock {
 pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
     pub settings: IngestSettings,
+    pub remote: Arc<Remote>,
 }
 
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> IngestError + '_ {

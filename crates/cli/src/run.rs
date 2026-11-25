@@ -1,18 +1,19 @@
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use kiln_bake::BakeOptions;
-use kiln_core::DatasetId;
 use kiln_core::Pool;
 use kiln_core::report::Run;
+use kiln_core::{DatasetId, GAP_M, Role, SPLIT_ZOOM};
 use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
 use kiln_profile::{Keys, Profile};
 use kiln_settings::{IngestSettings, KeyColumns};
 use kiln_store::{Manifest, Store};
 
-use crate::job::{BakeProfile, Job};
+use crate::job::{BakeProfile, IngestColumns, Job, JobIngest};
 use crate::{Error, Result};
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
@@ -53,8 +54,88 @@ pub fn explain(job: &Job) -> Result<String> {
 pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     let settings = settings(job)?;
     let profile = resolve(job, settings.as_ref(), registry)?;
+    let mut out = String::new();
+    if let (Some(ingest), Some(loaded)) = (&job.ingest, &settings) {
+        let reads = profile.reads(registry, &keys_of(loaded))?;
+        let effective = effective(ingest, loaded, &reads);
+        out += &ingest_columns(&effective);
+        let lacks = store_lacks(&effective, &Manifest::read(&job.store)?, &reads);
+        if !lacks.is_empty() {
+            out += &format!("store lacks {}; `kiln run` re-ingests\n", lacks.join(", "));
+            return Ok(out);
+        }
+    }
     let store = Store::open(&job.store)?;
-    Ok(kiln_bake::explain(&profile, &store, registry)?)
+    out += &kiln_bake::explain(&profile, &store, registry)?;
+    Ok(out)
+}
+
+// The settings ingest runs with: narrowed to what the profile reads, or as loaded.
+fn effective(ingest: &JobIngest, loaded: &IngestSettings, reads: &Reads) -> IngestSettings {
+    match ingest.columns {
+        IngestColumns::Profile => loaded.for_profile(reads),
+        IngestColumns::All => loaded.clone(),
+    }
+}
+
+type Reads = BTreeMap<DatasetId, BTreeSet<String>>;
+
+fn keys_of(settings: &IngestSettings) -> Keys {
+    keys(settings.datasets.iter().map(|(id, d)| (id, &d.key)))
+}
+
+fn ingest_columns(settings: &IngestSettings) -> String {
+    let mut out = String::from("ingest columns\n");
+    for (id, ds) in &settings.datasets {
+        let paths: Vec<&str> = ds
+            .attributes
+            .iter()
+            .chain(&ds.range_attributes)
+            .map(|a| a.path.as_str())
+            .collect();
+        let label = if ds.label { " + label" } else { "" };
+        let centre = if ds.centre.is_some() { " + centre" } else { "" };
+        out += &format!("  {id}{label}{centre}: {}\n", paths.join(", "));
+    }
+    out
+}
+
+// The names the profile reads that the effective settings list and the store neither holds nor records as absent.
+fn store_lacks(settings: &IngestSettings, manifest: &Manifest, reads: &Reads) -> Vec<String> {
+    let mut lacks = Vec::new();
+    for (&id, names) in reads {
+        let Some(s) = settings.datasets.get(&id.source()) else {
+            continue;
+        };
+        let enabled = match id.role {
+            Role::Native => true,
+            Role::Label => s.label,
+            Role::Centre => s.centre.is_some(),
+        };
+        let derived = [SPLIT_ZOOM, GAP_M]
+            .into_iter()
+            .filter(|_| s.centre.is_some());
+        let listed: BTreeSet<&str> = s
+            .attributes
+            .iter()
+            .chain(&s.range_attributes)
+            .map(|a| a.path.as_str())
+            .chain(derived)
+            .collect();
+        let Some(d) = manifest.datasets.get(&id) else {
+            if enabled {
+                lacks.push(id.to_string());
+            }
+            continue;
+        };
+        for name in names.iter().filter(|n| listed.contains(n.as_str())) {
+            let held = d.attributes.iter().any(|a| a.path == *name) || d.absent.contains(name);
+            if !held {
+                lacks.push(format!("{id}.{name}"));
+            }
+        }
+    }
+    lacks
 }
 
 // The job's ingest settings, loaded and checked; None when it has no [ingest].
@@ -74,7 +155,7 @@ fn resolve<'a>(
 ) -> Result<Cow<'a, Profile>> {
     let store_keys = || -> Result<Keys> {
         Ok(match settings {
-            Some(s) => keys(s.datasets.iter().map(|(id, d)| (id, &d.key))),
+            Some(s) => keys_of(s),
             None => keys(
                 Manifest::read(&job.store)?
                     .datasets
@@ -112,7 +193,9 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
     let settings = settings(job)?;
     let profile = resolve(job, settings.as_ref(), registry)?;
     let mut ingest_report = None;
-    if let (Some(ingest), Some(settings)) = (&job.ingest, &settings) {
+    if let (Some(ingest), Some(loaded)) = (&job.ingest, &settings) {
+        let reads = profile.reads(registry, &keys_of(loaded))?;
+        let settings = effective(ingest, loaded, &reads);
         let source = if ingest.is_latest() {
             Source::Url(kiln_ingest::latest_release()?.base_url)
         } else {
@@ -125,12 +208,13 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             source,
             store: job.store.clone(),
             bbox: ingest.bbox,
-            settings: ingest.settings.clone(),
+            settings,
+            cache: ingest.cache,
             verify: ingest.verify,
             resources: job.resources.clone(),
         };
         let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest, settings)?;
+        let fingerprint = ingest_fingerprint(&ingest)?;
         if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
             eprintln!("ingest skipped: {} is current", ingest.store.display());
         } else {
@@ -170,8 +254,8 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     }
 }
 
-// Everything that decides the store's bytes: store format, store-crate code, parsed settings, source and bbox.
-fn ingest_fingerprint(opts: &IngestOptions, settings: &IngestSettings) -> Result<blake3::Hash> {
+// Everything that decides the store's bytes: store format, store-crate code, effective settings, source and bbox.
+fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
     // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {
         Source::Url(url) => url.clone(),
@@ -180,7 +264,7 @@ fn ingest_fingerprint(opts: &IngestOptions, settings: &IngestSettings) -> Result
             .display()
             .to_string(),
     };
-    let settings = settings.canonical();
+    let settings = opts.settings.canonical();
     let mut h = blake3::Hasher::new();
     for part in [
         &kiln_store::FORMAT.to_le_bytes()[..],

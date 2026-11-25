@@ -20,7 +20,7 @@ use parquet::file::statistics::Statistics;
 
 use crate::attrs::AttrPath;
 use crate::plan::PlannedFile;
-use crate::remote::{Fetch, HttpFile, Prefetch};
+use crate::remote::{Fetch, HttpFile, Prefetch, Remote};
 use crate::{IngestError, Result, Source, io_error};
 
 pub(crate) const BATCH_ROWS: usize = 8192;
@@ -50,12 +50,13 @@ impl Location {
 
 // Files of one type that may hold features in `bbox`; a remote source asks `remote::list_files`.
 pub(crate) fn list_files(
+    remote: &Remote,
     source: &Source,
     ty: OvertureType,
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let dir = match source {
-        Source::Url(base) => return crate::remote::list_files(base, ty, bbox),
+        Source::Url(base) => return crate::remote::list_files(remote, base, ty, bbox),
         Source::Dir(dir) => dir
             .join(format!("theme={}", ty.theme()))
             .join(format!("type={}", ty.name())),
@@ -88,11 +89,12 @@ pub(crate) fn list_files(
 pub(crate) struct OpenFile {
     pub file: SourceFile,
     meta: ArrowReaderMetadata,
+    pub remote: Arc<Remote>,
 }
 
 impl OpenFile {
-    pub fn open(file: SourceFile, key: &[AttrPath]) -> Result<OpenFile> {
-        let handle = Handle::open(&file)?;
+    pub fn open(file: SourceFile, key: &[AttrPath], remote: &Arc<Remote>) -> Result<OpenFile> {
+        let handle = Handle::open(&file, remote)?;
         let plain = ArrowReaderMetadata::load(
             &handle,
             ArrowReaderOptions::new().with_skip_arrow_metadata(true),
@@ -115,7 +117,28 @@ impl OpenFile {
             Arc::clone(plain.metadata()),
             ArrowReaderOptions::new().with_schema(Arc::new(schema)),
         )?;
-        Ok(OpenFile { file, meta })
+        Ok(OpenFile {
+            file,
+            meta,
+            remote: Arc::clone(remote),
+        })
+    }
+
+    // None for a local file.
+    pub fn http(&self) -> Option<HttpFile> {
+        match &self.file.location {
+            Location::Remote(url) => Some(HttpFile::new(url, self.file.bytes, &self.remote)),
+            Location::Local(_) => None,
+        }
+    }
+
+    // Row group `rg`'s fetch of the masked chunks; every chunk of the row group is a cache piece.
+    pub fn fetch(&self, http: HttpFile, rg: usize, mask: &ProjectionMask) -> Fetch {
+        Fetch::new(
+            http,
+            self.chunks(rg, mask),
+            self.chunks(rg, &ProjectionMask::all()),
+        )
     }
 
     pub fn row_groups(&self) -> &[RowGroupMetaData] {
@@ -179,18 +202,23 @@ impl OpenFile {
             .collect()
     }
 
-    // Record batches of one row group with the masked columns, from `fetched` where it holds them.
+    // Record batches of one row group with the masked columns, from `fetched` where it holds them; a remote file
+    // with nothing fetched runs the row group's fetch here.
     pub fn read(
         &self,
         rg: usize,
         mask: ProjectionMask,
         fetched: Option<Fetched>,
     ) -> Result<ParquetRecordBatchReader> {
-        let handle = match (fetched, &self.file.location) {
-            (Some(fetched), Location::Remote(url)) => {
-                Handle::Fetched(HttpFile::new(url, self.file.bytes), fetched)
+        let handle = match self.http() {
+            Some(http) => {
+                let fetched = match fetched {
+                    Some(fetched) => fetched,
+                    None => Fetched(self.fetch(http.clone(), rg, &mask).run()?),
+                };
+                Handle::Fetched(http, fetched)
             }
-            _ => Handle::open(&self.file)?,
+            None => Handle::open(&self.file, &self.remote)?,
         };
         Ok(
             ParquetRecordBatchReaderBuilder::new_with_metadata(handle, self.meta.clone())
@@ -290,12 +318,11 @@ impl Prefetcher {
         let mut fetches = Vec::new();
         for (f, rg) in order {
             let file = &files[f];
-            let Location::Remote(url) = &file.open.file.location else {
+            let Some(http) = file.open.http() else {
                 continue;
             };
             index.insert((f, rg), fetches.len());
-            let http = HttpFile::new(url, file.open.file.bytes);
-            fetches.push(Fetch::new(http, file.open.chunks(rg, &file.mask)));
+            fetches.push(file.open.fetch(http, rg, &file.mask));
         }
         let reserved = if fetches.is_empty() { 0 } else { cap };
         Prefetcher {
@@ -337,18 +364,21 @@ impl Fetched {
 }
 
 // The one handle type parquet reads a source file through: a local file, a remote one by range
-// requests (two for the footer), or a remote one's fetched ranges.
+// requests (two for the footer, both through the cache), or a remote one's fetched ranges.
 pub(crate) enum Handle {
     Local(File),
     Remote(HttpFile),
     Fetched(HttpFile, Fetched),
 }
 
+// The footer's tail: the metadata length and the magic.
+const FOOTER_TAIL: u64 = 8;
+
 impl Handle {
-    fn open(file: &SourceFile) -> Result<Handle> {
+    fn open(file: &SourceFile, remote: &Arc<Remote>) -> Result<Handle> {
         Ok(match &file.location {
             Location::Local(path) => Handle::Local(File::open(path).map_err(io_error(path))?),
-            Location::Remote(url) => Handle::Remote(HttpFile::new(url, file.bytes)),
+            Location::Remote(url) => Handle::Remote(HttpFile::new(url, file.bytes, remote)),
         })
     }
 }
@@ -371,6 +401,10 @@ impl ChunkReader for Handle {
             Handle::Fetched(_, fetched) if let Some(bytes) = fetched.tail(start) => {
                 Box::new(bytes.reader())
             }
+            Handle::Remote(h) if start + FOOTER_TAIL == h.len => {
+                let tail = h.read_cached(start, FOOTER_TAIL as usize);
+                Box::new(tail.map_err(remote_error)?.reader())
+            }
             Handle::Remote(h) | Handle::Fetched(h, _) => Box::new(h.reader(start)),
         })
     }
@@ -381,9 +415,8 @@ impl ChunkReader for Handle {
             Handle::Fetched(_, fetched) if let Some(bytes) = fetched.get(start, length) => {
                 Ok(bytes)
             }
-            Handle::Remote(h) | Handle::Fetched(h, _) => {
-                h.read(start, length).map(Bytes::from).map_err(remote_error)
-            }
+            Handle::Remote(h) => h.read_cached(start, length).map_err(remote_error),
+            Handle::Fetched(h, _) => h.read(start, length).map(Bytes::from).map_err(remote_error),
         }
     }
 }

@@ -225,7 +225,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .chain(key)
             .chain(matched.iter().flatten().map(String::as_str))
             .collect();
-        let planned = list_files(&ctx.opts.source, ty, ctx.opts.bbox)?
+        let planned = list_files(&ctx.remote, &ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
             .map(|file| plan_file(ctx, file, &mains, &line, &key_paths, &paths))
             .collect::<Result<Vec<_>>>()?;
@@ -289,7 +289,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
 }
 
 // The release id: the last URL segment, or the nearest directory named like `2026-10-21.0`.
-fn release(source: &Source) -> String {
+pub(crate) fn release(source: &Source) -> String {
     let id = match source {
         Source::Url(url) => url.rsplit('/').next(),
         Source::Dir(dir) => dir
@@ -300,7 +300,7 @@ fn release(source: &Source) -> String {
     id.unwrap_or_default().to_owned()
 }
 
-fn is_release(name: &str) -> bool {
+pub(crate) fn is_release(name: &str) -> bool {
     let Some((date, patch)) = name.split_once('.') else {
         return false;
     };
@@ -317,7 +317,7 @@ fn plan_file(
     key: &[AttrPath],
     paths: &[&str],
 ) -> Result<(PlannedFile, Vec<bool>)> {
-    let open = OpenFile::open(file, key)?;
+    let open = OpenFile::open(file, key, &ctx.remote)?;
     let row_groups = (0..open.row_groups().len())
         .filter(|&rg| ctx.opts.bbox.is_none_or(|b| open.overlaps(rg, &b)))
         .collect();

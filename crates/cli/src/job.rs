@@ -31,6 +31,20 @@ pub struct JobIngest {
     pub settings: Option<PathBuf>,
     #[serde(default)]
     pub verify: bool,
+    // Keep downloaded byte ranges under `resources.cache_dir`, so a re-ingest of the same files reads them locally.
+    #[serde(default)]
+    pub cache: bool,
+    #[serde(default)]
+    pub columns: IngestColumns,
+}
+
+// Which of the settings' datasets and columns ingest reads: those the profile can read, or all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IngestColumns {
+    #[default]
+    Profile,
+    All,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -102,10 +116,15 @@ impl Job {
             .into_iter()
             .chain(job.ingest.as_mut().and_then(|i| i.settings.as_mut()))
             .chain(profile)
-            .chain(job.resources.work_dir.as_mut());
+            .chain(job.resources.work_dir.as_mut())
+            .chain(job.resources.cache_dir.as_mut());
         for p in paths {
             *p = base.join(&*p);
         }
+        apart(&job).map_err(|message| Error::Invalid {
+            origin: path.display().to_string(),
+            message,
+        })?;
         Ok(job)
     }
 }
@@ -122,6 +141,26 @@ fn validate(job: &Job) -> Result<(), String> {
     }
     if job.resources.memory_mb == Some(0) {
         return Err("resources.memory_mb must be at least 1".to_owned());
+    }
+    if job.ingest.as_ref().is_some_and(|i| i.cache) && job.resources.cache_dir.is_none() {
+        return Err("ingest.cache = true needs resources.cache_dir".to_owned());
+    }
+    Ok(())
+}
+
+// The cache and the store may not contain one another: a rebuild would delete the cache, or a first run refuse its store.
+fn apart(job: &Job) -> Result<(), String> {
+    let Some(cache) = &job.resources.cache_dir else {
+        return Ok(());
+    };
+    let absolute = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (cache, store) = (absolute(cache)?, absolute(&job.store)?);
+    if cache.starts_with(&store) || store.starts_with(&cache) {
+        return Err(format!(
+            "resources.cache_dir {} and store {} may not contain one another",
+            cache.display(),
+            store.display()
+        ));
     }
     Ok(())
 }
