@@ -1,5 +1,8 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
 use kiln_core::DatasetId;
-use kiln_expr::{ExprError, LiteralSite, Program, Registry};
+use kiln_expr::{ExprError, Level, LiteralSite, Program, Registry, Schema, Slot, Type};
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
@@ -11,6 +14,31 @@ pub(crate) struct Compiled {
     // The dataset's own names: a name only another dataset has is not in it.
     pub schema: LogicalSchema,
     pub program: Program,
+    // The stored columns and derived names the program resolves for the dataset, unused lets included.
+    pub reads: BTreeSet<&'static str>,
+}
+
+// The union schema as `own` sees it, recording each stored name it resolves.
+struct Recording<'a> {
+    schema: UnionSchema<'a>,
+    own: LogicalSchema,
+    read: RefCell<BTreeSet<&'static str>>,
+}
+
+impl Schema for Recording<'_> {
+    fn slot(&self, name: &str) -> Option<(Slot, Type, Level)> {
+        let found = self.schema.slot(name);
+        if let Some((slot, ..)) = found
+            && let Some(stored) = self.own.stored(slot)
+        {
+            self.read.borrow_mut().insert(stored);
+        }
+        found
+    }
+
+    fn missing(&self, name: &str) -> Option<String> {
+        self.schema.missing(name)
+    }
 }
 
 // Types every expression of the layer: the zoom-only numbers, the per-class numbers, then the unit once per dataset in
@@ -47,12 +75,17 @@ pub(crate) fn compile(
     let compiled = (0..members.len())
         .map(|at| {
             let (dataset, schema) = members[at];
-            let program = Program::compile(&unit, &UnionSchema::new(&members, at), registry)
-                .map_err(blame)?;
+            let recording = Recording {
+                schema: UnionSchema::new(&members, at),
+                own: schema,
+                read: RefCell::default(),
+            };
+            let program = Program::compile(&unit, &recording, registry).map_err(blame)?;
             Ok(Compiled {
                 dataset,
                 schema,
                 program,
+                reads: recording.read.into_inner(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
