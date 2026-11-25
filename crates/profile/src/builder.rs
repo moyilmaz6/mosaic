@@ -2,8 +2,8 @@ use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
 use crate::source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
-    Scalar, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, PolygonMerge,
+    ProfileSource, Scalar, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -105,6 +105,7 @@ impl LayerSource {
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
             merge: Merge::default(),
+            smooth: None,
             feature_ids: false,
             lets: Vec::new(),
             attributes: Vec::new(),
@@ -171,11 +172,30 @@ impl LayerSource {
         self
     }
 
+    // Polygon layers: as `merge`, closing gaps under `gap_px` and dropping results under `min_size_px`.
+    pub fn merge_gap(
+        mut self,
+        gap_px: impl Into<ZoomValue>,
+        min_size_px: impl Into<ZoomValue>,
+    ) -> Self {
+        self.merge = Merge::Polygons(PolygonMerge {
+            gap_px: gap_px.into(),
+            min_size_px: Some(min_size_px.into()),
+        });
+        self
+    }
+
     // Line layers: joins lines end to end, then drops joined lines shorter than `min_length_px`.
     pub fn merge_lines(mut self, min_length_px: impl Into<ZoomValue>) -> Self {
         self.merge = Merge::Lines(LineMerge {
             min_length_px: min_length_px.into(),
         });
+        self
+    }
+
+    // Polygon layers: rounds corners with a radius of `px`.
+    pub fn smooth(mut self, px: impl Into<ZoomValue>) -> Self {
+        self.smooth = Some(px.into());
         self
     }
 

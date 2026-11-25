@@ -430,6 +430,7 @@ fn stroke(
         links,
         chains,
         Some(index),
+        None,
     );
     let mut first = 0;
     for c in c0..chains.chains.len() {

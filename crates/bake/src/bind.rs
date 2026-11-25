@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{DatasetId, GeomKind, KeepZoom, world_per_px};
+use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
+use kiln_geom::Gap;
 use kiln_mlt::OutType;
 use kiln_profile::{
     Attribute, Check, ClassSchema, ColumnType, Layer, Profile, ZoomSchema, ZoomValue,
@@ -12,7 +13,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Source, margin,
+    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Smooth, Source,
+    margin,
 };
 
 // A store's class key: subtype, then class.
@@ -346,8 +348,43 @@ impl<'a, 's> Shape<'a, 's> {
             } else {
                 KeepZoom::threshold(z, min_size / limits.size_floor_px)
             },
-            vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px),
+            vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px)
+                .max(KeepZoom::ANCHOR),
         }
+    }
+
+    // Gap closing at zoom `z` in tile units, within the buffer; None when it closes and drops nothing.
+    fn gap(
+        &self,
+        z: u8,
+        buffer_px: f64,
+        gap_px: f64,
+        min_px: f64,
+    ) -> Result<Option<Gap>, BindError> {
+        if ![gap_px, min_px].iter().all(|v| v.is_finite() && *v >= 0.0) {
+            return Err(self.profile_err(format!(
+                "merge.gap_px = {gap_px} and merge.min_size_px = {min_px} at zoom {z} must be 0 px or more"
+            )));
+        }
+        let per_px = f64::from(self.profile.extent) / 256.0;
+        let half = (gap_px * per_px / 2.0).round() as i32;
+        let min_u = (min_px * per_px).ceil() as i64;
+        if (half, min_u) == (0, 0) {
+            return Ok(None);
+        }
+        let buffer_u = (buffer_px * per_px).floor() as i64;
+        let need = (2 * i64::from(half) + 1).saturating_add(min_u);
+        if buffer_u < need {
+            return Err(self.profile_err(format!(
+                "merge.gap_px = {gap_px} and merge.min_size_px = {min_px} at zoom {z} need buffer_px = {} or more, not {buffer_px}",
+                need as f64 / per_px
+            )));
+        }
+        Ok(Some(Gap {
+            half,
+            min_area2: 2 * min_u * min_u,
+            whole: (buffer_u - 2 * i64::from(half) - 1) as i32,
+        }))
     }
 
     // The rule at zoom `z`, and with `explain` what it prints for the zoom.
@@ -403,6 +440,35 @@ impl<'a, 's> Shape<'a, 's> {
                 })
             })
             .transpose()?;
+        let smooth_px = self
+            .knobs
+            .at(SMOOTH, z, [None; 2], frame)
+            .map(|px| {
+                (px.is_finite() && (0.0..=16.0).contains(&px))
+                    .then_some(px)
+                    .ok_or_else(|| {
+                        self.profile_err(format!(
+                            "smooth = {px} at zoom {z} must be a radius from 0 to 16 px"
+                        ))
+                    })
+            })
+            .transpose()?
+            .filter(|&px| px > 0.0);
+        let gap_px = layer
+            .merge
+            .polygons()
+            .map(|m| -> Result<(f64, f64), BindError> {
+                let min_px = match m.min_size_px {
+                    Some(_) => self.knob(MERGE_MIN_SIZE, z, frame)?,
+                    None => 0.0,
+                };
+                Ok((self.knob(MERGE_GAP, z, frame)?, min_px))
+            })
+            .transpose()?;
+        let gap = gap_px
+            .map(|(gap, min)| self.gap(z, buffer_px, gap, min))
+            .transpose()?
+            .flatten();
 
         let zoom_row = KnownRow {
             zoom: z,
@@ -491,9 +557,14 @@ impl<'a, 's> Shape<'a, 's> {
                 .iter()
                 .any(|s| s.class_program.iter().any(|&p| p != NONE))
             {
-                sources.push(Source { ds: *ds, shards });
+                sources.push(Source {
+                    ds: *ds,
+                    pins: limits.shared_stretches.contains(ds),
+                    shards,
+                });
             }
         }
+        let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
         let (union_at_zoom, _, residual) = &at_zoom[0];
         let note = explain.then(|| {
             // A class key is kept when any view keeps it.
@@ -521,7 +592,16 @@ impl<'a, 's> Shape<'a, 's> {
                 buffer: (!point).then_some(buffer_px),
                 grid: grid_values,
                 merge: if layer.merge.union() {
-                    Some("union of equal attributes".to_owned())
+                    let mut text = "union of equal attributes".to_owned();
+                    if let Some((gap, min)) = gap_px {
+                        if gap > 0.0 {
+                            text.push_str(&format!("; gaps under {gap} px closed"));
+                        }
+                        if min > 0.0 {
+                            text.push_str(&format!("; results under {min} px dropped"));
+                        }
+                    }
+                    Some(text)
                 } else {
                     min_length.map(|px| match px {
                         0.0 => "lines joined end to end".to_owned(),
@@ -530,6 +610,7 @@ impl<'a, 's> Shape<'a, 's> {
                         ),
                     })
                 },
+                smooth: smooth_px.map(|px| (px, tolerance)),
                 classes: &classes,
                 at_zoom: union_at_zoom,
                 outputs: &b.outputs,
@@ -553,7 +634,12 @@ impl<'a, 's> Shape<'a, 's> {
                     .unwrap_or(0),
             )
         };
-        let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
+        let steps_per_px = world_per_px(z) / f64::from(1u32 << GRID_SHIFT);
+        let smooth = smooth_px.map(|px| Smooth {
+            radius: px * steps_per_px,
+            tol: tolerance * steps_per_px,
+        });
+        let margin = margin + smooth.map_or(0, |s| (s.radius.ceil() as i64 + 1) << GRID_SHIFT);
         let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
@@ -565,6 +651,8 @@ impl<'a, 's> Shape<'a, 's> {
             tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             check_union: true,
+            smooth,
+            gap,
             min_length: min_length.filter(|_| line),
             ids: layer.feature_ids,
             sources,
@@ -692,13 +780,16 @@ const MIN_SIZE: usize = 2;
 const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
 const MIN_LENGTH: usize = 5;
+const SMOOTH: usize = 6;
+const MERGE_GAP: usize = 7;
+const MERGE_MIN_SIZE: usize = 8;
 
 // A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
 // tolerance and the minimum size of another that may also read the class key.
 struct Knobs {
     program: Program,
     by_class: Program,
-    values: [Option<Knob>; 6],
+    values: [Option<Knob>; Layer::KNOBS.len()],
 }
 
 #[derive(Clone, Copy)]
@@ -711,7 +802,7 @@ impl Knobs {
     fn compile(profile: &Profile, layer: &Layer, registry: &Registry) -> Result<Knobs, ExprError> {
         let program = Program::compile(&profile.zoom_unit(layer), &ZoomSchema, registry)?;
         let by_class = Program::compile(&profile.class_unit(layer), &ClassSchema, registry)?;
-        let mut values = [None; 6];
+        let mut values = [None; Layer::KNOBS.len()];
         for (k, ((value, key), slot)) in layer
             .knobs()
             .into_iter()

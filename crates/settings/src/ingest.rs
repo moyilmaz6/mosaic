@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 
-use kiln_core::{DatasetId, GAP_M, GeomKind, SPLIT_ZOOM};
+use kiln_core::{DatasetId, GAP_M, GeomKind, SPLIT_ZOOM, Simplify};
 use serde::{Deserialize, Serialize};
 
 use crate::SettingsError;
@@ -144,6 +144,9 @@ pub struct DatasetSettings {
     // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<CentreSettings>,
+    // Line and polygon datasets: how the vertices kept at each zoom are picked; centre lines follow their line dataset.
+    #[serde(default, skip_serializing_if = "Simplify::is_dp")]
+    pub simplify: Simplify,
 }
 
 // Which strokes pair up as the two one-way sides of one road.

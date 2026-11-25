@@ -66,7 +66,8 @@ impl PieceRef<'_> {
 // Appends the kept chains of one part read in one world copy, its pieces in part order: consecutive
 // pieces joined along the part, inside vertices with keep <= t, and at each open end the innermost
 // staircase vertex with keep <= t. `index` gets each vertex's part-vertex index, a staircase end's
-// being just outside its piece's inside run.
+// being just outside its piece's inside run; `pins` whether each vertex is a fixed pin (keep MIN).
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn join_part<'s>(
     n: usize,
     piece: impl Fn(usize) -> PieceRef<'s>,
@@ -75,6 +76,7 @@ pub(crate) fn join_part<'s>(
     links: &mut Vec<bool>,
     out: &mut Chains,
     mut index: Option<&mut Vec<u32>>,
+    mut pins: Option<&mut Vec<bool>>,
 ) {
     // links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex
     // between them: the last kept segment out of one is the first kept segment into the other.
@@ -92,7 +94,7 @@ pub(crate) fn join_part<'s>(
     });
     let single = n == 1 && piece(0).left == 0 && piece(0).right == 0;
     if ring && (single || (any_kept && links.iter().all(|&l| l))) {
-        emit((0..n).map(&piece), true, t, out, index);
+        emit((0..n).map(&piece), true, t, out, index, pins);
         return;
     }
     // A cycle with no kept inside vertex is one kept segment seen from every piece: emit it once.
@@ -113,8 +115,8 @@ pub(crate) fn join_part<'s>(
         while e + 1 < base + n && links[e % n] {
             e += 1;
         }
-        let ix = index.as_deref_mut();
-        emit((s..=e).map(|k| piece(k % n)), false, t, out, ix);
+        let (ix, pn) = (index.as_deref_mut(), pins.as_deref_mut());
+        emit((s..=e).map(|k| piece(k % n)), false, t, out, ix, pn);
         s = e + 1;
     }
 }
@@ -125,8 +127,18 @@ fn emit<'s>(
     t: KeepZoom,
     out: &mut Chains,
     mut index: Option<&mut Vec<u32>>,
+    mut pins: Option<&mut Vec<bool>>,
 ) {
     let x0 = out.xy.len() as u32;
+    let mut push = |p: &PieceRef<'_>, k: usize, ix: u32| {
+        out.xy.push(p.at(k));
+        if let Some(index) = index.as_deref_mut() {
+            index.push(ix);
+        }
+        if let Some(pins) = pins.as_deref_mut() {
+            pins.push(p.keep[k] == KeepZoom::MIN);
+        }
+    };
     let mut first = true;
     let mut last = None;
     for p in pieces {
@@ -134,32 +146,19 @@ fn emit<'s>(
         if first && !closed {
             // Innermost first: the left staircase ends next to the inside run.
             if let Some(k) = p.kept_back(s..l, t) {
-                out.xy.push(p.at(k));
-                if let Some(ix) = index.as_deref_mut() {
-                    ix.push(p.offset.saturating_sub(1));
-                }
+                push(&p, k, p.offset.saturating_sub(1));
             }
         }
         first = false;
-        let kept = (l..r).filter(|&k| p.keep[k].present(t));
-        match index.as_deref_mut() {
-            Some(ix) => {
-                for k in kept {
-                    out.xy.push(p.at(k));
-                    ix.push(p.offset + (k - l) as u32);
-                }
-            }
-            None => out.xy.extend(kept.map(|k| p.at(k))),
+        for k in (l..r).filter(|&k| p.keep[k].present(t)) {
+            push(&p, k, p.offset + (k - l) as u32);
         }
         last = Some(p);
     }
     if let Some(p) = last.filter(|_| !closed) {
         let (_, l, r, e) = p.bounds();
         if let Some(k) = p.kept(r..e, t) {
-            out.xy.push(p.at(k));
-            if let Some(ix) = index {
-                ix.push(p.offset + (r - l) as u32);
-            }
+            push(&p, k, p.offset + (r - l) as u32);
         }
     }
     out.chains.push(Chain {

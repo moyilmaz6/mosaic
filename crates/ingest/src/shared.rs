@@ -1,10 +1,11 @@
 use bytemuck::{Pod, Zeroable};
-use kiln_core::{DatasetId, GRID_STEPS, KeepZoom, Pos, thread_cpu_s};
+use kiln_core::{GRID_STEPS, KeepZoom, Pos, thread_cpu_s};
 use kiln_settings::Limits;
 use rayon::prelude::*;
 
 use crate::chunk::Chunk;
 use crate::map::{self, Raw, Shaper};
+use crate::plan::MappedDataset;
 use crate::spill::{BUCKETS, Buckets, get_delta, get_var, put_delta, put_var};
 use crate::{Clock, Result, Stage};
 
@@ -273,7 +274,7 @@ pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
 // Shapes one shard's chunks (row groups from `first`) from its marks sorted by (rg, vertex); marked keep-zooms to `verify`.
 pub(crate) fn shape(
     limits: &Limits,
-    ds: DatasetId,
+    ds: &MappedDataset,
     first: usize,
     raws: Vec<(Chunk, Raw)>,
     marks: &[Mark],
@@ -303,6 +304,7 @@ pub(crate) fn shape(
             }
             map::shape_raw(
                 limits,
+                ds.simplify,
                 &mut chunk,
                 &raw,
                 &s.tokens,
@@ -328,7 +330,7 @@ pub(crate) fn shape(
                     .collect(),
                 None => Vec::new(),
             };
-            clock.cpu(ds, Stage::Shared, thread_cpu_s() - cpu);
+            clock.cpu(ds.id, Stage::Shared, thread_cpu_s() - cpu);
             (chunk, recs)
         })
         .collect();

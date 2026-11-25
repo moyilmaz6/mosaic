@@ -1,4 +1,20 @@
 use kiln_math as math;
+use serde::{Deserialize, Serialize};
+
+// How ingest picks the vertices kept at each zoom: Douglas-Peucker or Visvalingam-Whyatt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Simplify {
+    #[default]
+    Dp,
+    Vw,
+}
+
+impl Simplify {
+    pub fn is_dp(&self) -> bool {
+        *self == Simplify::Dp
+    }
+}
 
 // Zoom in 1/16 steps, signed: a part can be present from below zoom 0.
 #[derive(
@@ -12,6 +28,8 @@ impl KeepZoom {
     // Finite values are clamped to MIN..=MAX (zoom -32.0 ..= 31.9375).
     pub const MIN: KeepZoom = KeepZoom(-32 * 16);
     pub const MAX: KeepZoom = KeepZoom(32 * 16 - 1);
+    // Fixed pins (junctions, line ends) are MIN; the vertices a ring's own rule pins are ANCHOR; both show at every threshold.
+    pub const ANCHOR: KeepZoom = KeepZoom(Self::MIN.0 + 1);
 
     // Ceil to the 1/16 grid, clamped to MIN..=MAX.
     #[inline]

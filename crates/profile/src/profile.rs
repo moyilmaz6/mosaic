@@ -54,6 +54,7 @@ pub struct Layer {
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
     pub merge: Merge,
+    pub smooth: Option<ZoomValue>,
     pub feature_ids: bool,
     pub lets: Vec<(String, String)>,
     pub attributes: Vec<(String, Attribute)>,
@@ -61,20 +62,24 @@ pub struct Layer {
 
 impl Layer {
     // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
-    pub const KNOBS: [&'static str; 6] = [
+    pub const KNOBS: [&'static str; 9] = [
         "buffer_px",
         "tolerance_px",
         "min_size_px",
         "label_grid.size_px",
         "label_grid.limit",
         "merge.min_length_px",
+        "smooth",
+        "merge.gap_px",
+        "merge.min_size_px",
     ];
 
     // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
     pub const CLASS_KNOBS: [usize; 2] = [1, 2];
 
-    pub fn knobs(&self) -> [Option<&ZoomValue>; 6] {
+    pub fn knobs(&self) -> [Option<&ZoomValue>; 9] {
         let grid = self.label_grid.as_ref();
+        let gap = self.merge.polygons();
         [
             self.buffer_px.as_ref(),
             Some(&self.tolerance_px),
@@ -82,6 +87,9 @@ impl Layer {
             grid.map(|g| &g.size_px),
             grid.map(|g| &g.limit),
             self.merge.lines().map(|m| &m.min_length_px),
+            self.smooth.as_ref(),
+            gap.map(|m| &m.gap_px),
+            gap.and_then(|m| m.min_size_px.as_ref()),
         ]
     }
 }
@@ -347,7 +355,13 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         (Merge::Lines(_), GeomKind::Polygon | GeomKind::Point) => {
             return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
         }
+        (Merge::Polygons(_), GeomKind::Line | GeomKind::Point) => {
+            return Err("merge = { gap_px = ... } is only for polygon layers".to_owned());
+        }
         _ => {}
+    }
+    if l.smooth.is_some() && kind != GeomKind::Polygon {
+        return Err("smooth is only for polygon layers".to_owned());
     }
     if l.label_grid.is_some() && kind != GeomKind::Point {
         return Err("label_grid is only for point layers".to_owned());
@@ -378,6 +392,7 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         tolerance_px: l.tolerance_px,
         min_size_px: l.min_size_px,
         merge: l.merge,
+        smooth: l.smooth,
         feature_ids: l.feature_ids,
         lets: l.lets,
         attributes: l.attributes,

@@ -10,11 +10,11 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, OvertureType, Pos, Role, project_pos, thread_cpu_s, tiebreak, unproject,
+    Node, OvertureType, Pos, Role, Simplify, project_pos, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
-    CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
-    holds_point, interior_nodes, label_anchor,
+    CutScratch, InteriorScratch, KeepScratch, LabelScratch, Part, cut, holds_cell, holds_point,
+    interior_nodes, keep_zooms, label_anchor,
 };
 use kiln_math as math;
 use kiln_settings::{AttrKind, Limits};
@@ -208,7 +208,7 @@ pub(crate) struct Shaper {
     polygon_xy: Vec<Pos>,
     polygon_ends: Vec<u32>,
     nodes: Vec<Node>,
-    dp: DpScratch,
+    keep_scratch: KeepScratch,
     cut: CutScratch,
     interior: InteriorScratch,
     anchors: Vec<u32>,
@@ -226,6 +226,7 @@ impl Shaper {
     fn ring(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         anchors: &[u32],
         tolerance_px: f64,
@@ -233,7 +234,17 @@ impl Shaper {
         at: [u32; 3],
         interiors: bool,
     ) {
-        self.part(chunk, xy, anchors, &[], true, tolerance_px, store, at);
+        self.part(
+            chunk,
+            simplify,
+            xy,
+            anchors,
+            &[],
+            true,
+            tolerance_px,
+            store,
+            at,
+        );
         if interiors {
             self.polygon_xy.extend_from_slice(&self.xy);
             self.polygon_ends.push(self.polygon_xy.len() as u32);
@@ -242,16 +253,28 @@ impl Shaper {
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
     // its vertices numbered as stored; `starts` (ascending) become stored numbers.
+    #[expect(clippy::too_many_arguments)]
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         starts: &mut [u32],
         tolerance_px: f64,
         store: KeepZoom,
         at: [u32; 3],
     ) {
-        self.part(chunk, xy, &[], starts, false, tolerance_px, store, at);
+        self.part(
+            chunk,
+            simplify,
+            xy,
+            &[],
+            starts,
+            false,
+            tolerance_px,
+            store,
+            at,
+        );
         for s in starts {
             *s = self.index.partition_point(|&i| i < *s) as u32;
         }
@@ -267,6 +290,7 @@ impl Shaper {
     fn part(
         &mut self,
         chunk: &mut Chunk,
+        simplify: Simplify,
         xy: &[Pos],
         anchors: &[u32],
         always: &[u32],
@@ -276,13 +300,14 @@ impl Shaper {
         [local, part, class]: [u32; 3],
     ) {
         self.keep.clear();
-        dp_keep(
+        keep_zooms(
+            simplify,
             xy,
             closed,
             anchors,
             tolerance_px,
             store,
-            &mut self.dp,
+            &mut self.keep_scratch,
             &mut self.keep,
         );
         self.xy.clear();
@@ -407,8 +432,10 @@ fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
 
 // Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change and at `pins` (raw vertices,
 // ascending), then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn shape_raw(
     limits: &Limits,
+    simplify: Simplify,
     chunk: &mut Chunk,
     raw: &Raw,
     tokens: &[u64],
@@ -465,6 +492,7 @@ pub(crate) fn shape_raw(
             vertices += n as u64;
             s.ring(
                 chunk,
+                simplify,
                 xy,
                 &anchors,
                 limits.finest_tolerance_px,
@@ -974,6 +1002,7 @@ impl Mapper<'_> {
             label,
             ..
         } = self;
+        let simplify = mains[main].ds.simplify;
         let chunk = &mut mains[main].chunk;
         let Scratch {
             wkb,
@@ -1008,6 +1037,7 @@ impl Mapper<'_> {
                     }
                     None => shape.ring(
                         chunk,
+                        simplify,
                         xy,
                         &[],
                         limits.finest_tolerance_px,

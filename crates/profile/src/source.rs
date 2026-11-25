@@ -69,6 +69,9 @@ pub struct LayerSource {
     pub min_size_px: ZoomValue,
     #[serde(default, skip_serializing_if = "Merge::is_off")]
     pub merge: Merge,
+    // Polygon layers: the corner radius in px, by zoom; absent or 0 leaves corners as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<ZoomValue>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub feature_ids: bool,
     #[serde(
@@ -150,12 +153,14 @@ pub struct LabelGrid {
 
 // `merge = true` in a polygon layer unions the features of equal attributes; `merge = { min_length_px = N }`
 // in a line layer joins the lines of equal attributes and sort key that meet end to end, within the tile
-// and its buffer, then drops joined lines shorter than N px that are spurs or stand apart from the network.
+// and its buffer, then drops joined lines shorter than N px that are spurs or stand apart from the network;
+// `merge = { gap_px = G, min_size_px = M }` in a polygon layer also closes gaps under G px, drops results under M px.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Merge {
     Union(bool),
     Lines(LineMerge),
+    Polygons(PolygonMerge),
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -164,19 +169,34 @@ pub struct LineMerge {
     pub min_length_px: ZoomValue,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolygonMerge {
+    pub gap_px: ZoomValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size_px: Option<ZoomValue>,
+}
+
 impl Merge {
     pub fn is_off(&self) -> bool {
         *self == Merge::Union(false)
     }
 
     pub fn union(&self) -> bool {
-        *self == Merge::Union(true)
+        matches!(self, Merge::Union(true) | Merge::Polygons(_))
     }
 
     pub fn lines(&self) -> Option<&LineMerge> {
         match self {
             Merge::Lines(m) => Some(m),
-            Merge::Union(_) => None,
+            _ => None,
+        }
+    }
+
+    pub fn polygons(&self) -> Option<&PolygonMerge> {
+        match self {
+            Merge::Polygons(m) => Some(m),
+            _ => None,
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{DatasetId, Role};
+use kiln_core::{DatasetId, GeomKind, Role, Simplify};
 
 use crate::{CentreSettings, IngestSettings};
 
@@ -50,6 +50,11 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
         if ds.label && id.label().is_none() {
             return Err(format!(
                 "dataset.\"{id}\".label: only polygon datasets have label points"
+            ));
+        }
+        if ds.simplify == Simplify::Vw && id.kind == GeomKind::Point {
+            return Err(format!(
+                "dataset.\"{id}\".simplify: point datasets have no vertices to simplify"
             ));
         }
         if let Some(centre) = &ds.centre {

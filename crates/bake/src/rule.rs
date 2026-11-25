@@ -1,5 +1,6 @@
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
+use kiln_geom::Gap;
 use kiln_mlt::OutType;
 use kiln_store::{Column, ShardView};
 
@@ -31,6 +32,10 @@ pub(crate) struct Rule<'s> {
     pub merge: bool,
     // Every union result is checked with `feature_valid`, and dropped when it fails.
     pub check_union: bool,
+    // Polygon layers: kept rings get rounded corners before the clip.
+    pub smooth: Option<Smooth>,
+    // Merge layers: gaps between members closed and small results dropped.
+    pub gap: Option<Gap>,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.
@@ -44,6 +49,13 @@ pub(crate) struct Rule<'s> {
     // Line layers whose per-range outputs read length_m or mercator_scale at this zoom: their rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
+}
+
+// Corner rounding in frame grid steps: the radius, and how far a curve may stray from its segments.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Smooth {
+    pub radius: f64,
+    pub tol: f64,
 }
 
 // Output indexes of the layer's program, the same in every specialization.
@@ -104,6 +116,8 @@ pub(crate) struct LabelCells {
 // One dataset of the layer with a class taken at this zoom.
 pub(crate) struct Source<'s> {
     pub ds: DatasetId,
+    // Ingest pins the junctions of its shared stretches at KeepZoom::MIN.
+    pub pins: bool,
     pub shards: Vec<ShardRule<'s>>,
 }
 
@@ -136,6 +150,12 @@ pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
 }
 
 impl Rule<'_> {
+    // Whether the kept chains of source `si` carry their pins: smoothing keeps them fixed.
+    #[inline]
+    pub fn pins(&self, si: usize) -> bool {
+        self.smooth.is_some() && self.sources[si].pins
+    }
+
     // The cut of the row's class; a class the rule does not take reads as the first program's, its row fails `select` anyway.
     #[inline]
     pub fn cut(&self, shard: &ShardRule<'_>, row: u32) -> Cut {
