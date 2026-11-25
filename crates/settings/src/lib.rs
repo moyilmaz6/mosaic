@@ -4,8 +4,8 @@ mod validate;
 use std::path::{Path, PathBuf};
 
 pub use ingest::{
-    AttrKind, AttributeSpec, CentreSettings, DatasetSettings, IngestSettings, KeyColumns, Limits,
-    StoreSettings,
+    AttrKind, AttributeSpec, CentreSettings, DatasetSettings, Disputes, IngestSettings, KeyColumns,
+    Limits, StoreSettings,
 };
 
 #[derive(Debug, thiserror::Error)]

@@ -2,7 +2,7 @@ use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
-use crate::{TypeSpec, of};
+use crate::{TypeSpec, ancestors, of};
 
 const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
@@ -26,8 +26,8 @@ pub struct LogicalSchema {
     // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
     fact: Option<&'static str>,
-    // Per-range columns ingest derives for the dataset, after the type's own.
-    derived: &'static [(&'static str, Type)],
+    // The split zoom and gap ingest derives for a line dataset, before the ancestors the type has no column of.
+    centre: &'static [(&'static str, Type)],
     // The columns read as the subtype and the class; each reads by its role's name and by its own.
     key: [&'static str; 2],
 }
@@ -41,7 +41,7 @@ impl LogicalSchema {
     // None when Overture has no such geometry for the type, or no one-way rules for centre lines. The key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
-        let derived = match (dataset.role, dataset.kind, spec.divided) {
+        let centre = match (dataset.role, dataset.kind, spec.divided) {
             (Role::Centre, _, None) => return None,
             (Role::Centre, ..) => CENTRE,
             (Role::Native, GeomKind::Line, Some(_)) => SPLIT,
@@ -53,7 +53,7 @@ impl LogicalSchema {
                 spec,
                 kind: dataset.geom(),
                 fact: dataset.fact(),
-                derived,
+                centre,
                 key: spec.key,
             })
     }
@@ -133,7 +133,27 @@ impl LogicalSchema {
         let i = slot.0.checked_sub(COLUMNS)? as usize;
         match self.spec.columns.get(i) {
             Some(column) => Some(column.path),
-            None => self.derived.get(i - self.spec.columns.len()).map(|d| d.0),
+            None => self.derived().nth(i - self.spec.columns.len()).map(|d| d.0),
+        }
+    }
+
+    // The names ingest derives after the type's columns: the centre line fields, then the ancestors it has no column of.
+    fn derived(&self) -> impl Iterator<Item = (&'static str, Type)> + use<> {
+        let columns = self.spec.columns;
+        let own = ancestors(self.spec)
+            .iter()
+            .filter(move |&&a| columns.iter().all(|c| c.path != a));
+        self.centre
+            .iter()
+            .copied()
+            .chain(own.map(|&a| (a, Type::Str)))
+    }
+
+    // The level of a row's own values: a line's are all range tuple fields, as a stroke keeps only dataset and class.
+    fn row_level(&self) -> Level {
+        match self.kind {
+            GeomKind::Line => RANGE_LEVEL,
+            _ => ROW_LEVEL,
         }
     }
 
@@ -150,7 +170,7 @@ impl LogicalSchema {
             .filter(|n| self.slot(n).is_some())
             .chain(self.fact)
             .chain(self.spec.columns.iter().map(|c| c.path))
-            .chain(self.derived.iter().map(|(name, _)| *name))
+            .chain(self.derived().map(|(name, _)| name))
     }
 }
 
@@ -208,19 +228,14 @@ impl Schema for LogicalSchema {
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),
             _ if Some(name) == self.fact => Some((FACT, Type::Float, ROW_LEVEL)),
-            _ if let Some(i) = self.derived.iter().position(|(n, _)| *n == name) => {
+            _ if let Some((i, (_, ty))) = self.derived().enumerate().find(|(_, d)| d.0 == name) => {
                 let at = COLUMNS + (self.spec.columns.len() + i) as u32;
-                Some((Slot(at), self.derived[i].1, RANGE_LEVEL))
+                Some((Slot(at), ty, self.row_level()))
             }
             _ => {
                 let i = self.spec.columns.iter().position(|c| c.path == name)?;
                 let column = &self.spec.columns[i];
-                // A line's columns are all range tuple fields: a stroke keeps only dataset and class.
-                let level = match self.kind {
-                    GeomKind::Line => RANGE_LEVEL,
-                    _ => ROW_LEVEL,
-                };
-                Some((Slot(COLUMNS + i as u32), column.ty, level))
+                Some((Slot(COLUMNS + i as u32), column.ty, self.row_level()))
             }
         }
     }

@@ -21,6 +21,17 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     if settings.store.shard_bytes == 0 {
         return Err("store.shard_bytes must be above 0".to_owned());
     }
+    let prefer = &settings.disputes.prefer;
+    for (i, code) in prefer.iter().enumerate() {
+        if code.len() != 2 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(format!(
+                "disputes.prefer: {code:?} is not an ISO 3166-1 alpha-2 code (two uppercase letters)"
+            ));
+        }
+        if prefer[..i].contains(code) {
+            return Err(format!("disputes.prefer: {code:?} is listed twice"));
+        }
+    }
     if let Some(id) = limits
         .shared_stretches
         .iter()

@@ -65,6 +65,25 @@ pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     found.unwrap_or_else(|| widest_span(xy, ends, lo, hi, &mut s.xs))
 }
 
+// Even-odd over every unclosed ring, exact; p reads as nudged right, then far less down, so an edge point has one answer.
+pub fn holds_point(xy: &[Pos], ends: &[u32], p: Pos) -> bool {
+    let (px, py) = (i64::from(p[0]), i64::from(p[1]));
+    let mut inside = false;
+    for (a, b) in segments(xy, ends) {
+        let (a, b) = if a[1] <= b[1] { (a, b) } else { (b, a) };
+        let (ax, ay, bx, by) = (
+            i64::from(a[0]),
+            i64::from(a[1]),
+            i64::from(b[0]),
+            i64::from(b[1]),
+        );
+        if ay <= py && py < by && (ax - px) * (by - ay) + (py - ay) * (bx - ax) > 0 {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 // A copy of a polygon's rings simplified by Douglas-Peucker, each from its first vertex and the vertex
 // farthest from it; a hole left with under 3 vertices is dropped, and an outer one empties the copy.
 #[derive(Clone, Debug, Default)]

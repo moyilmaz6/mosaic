@@ -69,3 +69,25 @@ pub fn find(theme: &str, name: &str) -> Option<&'static TypeSpec> {
 pub fn of(ty: OvertureType) -> &'static TypeSpec {
     find(ty.theme(), ty.name()).expect("every OvertureType has a spec")
 }
+
+// The columns ingest may derive from a feature's country and, on divisions, from its chosen hierarchy.
+pub const ANCESTORS: [&str; 9] = [
+    "country",
+    "country_name",
+    "country_id",
+    "region_name",
+    "region_id",
+    "county_name",
+    "county_id",
+    "locality_name",
+    "locality_id",
+];
+
+// The ancestors a type may list: all on divisions, none on types with a country of their own, else `country`.
+pub fn ancestors(spec: &TypeSpec) -> &'static [&'static str] {
+    match spec.name {
+        "division" => &ANCESTORS,
+        "division_area" | "division_boundary" | "address" => &[],
+        _ => &ANCESTORS[..1],
+    }
+}

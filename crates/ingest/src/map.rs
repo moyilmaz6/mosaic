@@ -10,11 +10,11 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, Pos, Role, thread_cpu_s, tiebreak, unproject,
+    Node, OvertureType, Pos, Role, project_pos, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
     CutScratch, DpScratch, InteriorScratch, LabelScratch, Part, cut, dp_keep, holds_cell,
-    interior_nodes, label_anchor,
+    holds_point, interior_nodes, label_anchor,
 };
 use kiln_math as math;
 use kiln_settings::{AttrKind, Limits};
@@ -91,8 +91,9 @@ pub(crate) struct Scratch {
     wkb: Wkb,
     rings: Vec<Ring>,
     polygons: Vec<Polygon>,
-    // By geometry kind: a batch's rows mapped to its dataset, and its class code table.
+    // By geometry kind: a batch's rows mapped to its dataset, their points when looked up, and its class code table.
     rows: [Vec<u32>; 3],
+    points: [Vec<Option<Pos>>; 3],
     classes: [Vec<u16>; 3],
     // By geometry kind, parallel to `classes`: whether the dataset's filter keeps a class key, once known.
     kept: [Vec<Option<bool>>; 3],
@@ -115,23 +116,48 @@ struct Labeler {
 }
 
 impl Labeler {
-    // The anchor of the largest polygon by area, ties to the smaller Hilbert index of its first vertex.
+    // The anchor of the largest polygon.
     fn anchor(&mut self, xy: &[Pos], rings: &[Ring], polygons: &[Polygon]) -> Pos {
+        let largest = self
+            .largest(xy, rings, polygons, None)
+            .expect("a mapped polygon feature has a polygon");
+        self.gather(xy, rings, &polygons[largest]);
+        label_anchor(&self.xy, &self.ends, &mut self.scratch)
+    }
+
+    // The largest polygon whose box meets the extent, by area, ties to the smaller Hilbert index of its first vertex.
+    fn largest(
+        &self,
+        xy: &[Pos],
+        rings: &[Ring],
+        polygons: &[Polygon],
+        extent: Option<[Pos; 2]>,
+    ) -> Option<usize> {
         let first = |p: &Polygon| tiebreak(xy[rings[p.rings.start].start as usize]);
-        let (_, largest) = self
+        let meets = |p: &Polygon| {
+            extent.is_none_or(|[lo, hi]| (0..2).all(|i| p.lo[i] <= hi[i] && lo[i] <= p.hi[i]))
+        };
+        let (largest, _) = self
             .areas
             .iter()
             .zip(polygons)
-            .min_by(|(a, p), (b, q)| b.total_cmp(a).then_with(|| first(p).cmp(&first(q))))
-            .expect("a mapped polygon feature has a polygon");
+            .enumerate()
+            .filter(|(_, (_, p))| meets(p))
+            .min_by(|(_, (a, p)), (_, (b, q))| {
+                b.total_cmp(a).then_with(|| first(p).cmp(&first(q)))
+            })?;
+        Some(largest)
+    }
+
+    // The polygon's rings into `xy` and `ends`, outer first.
+    fn gather(&mut self, xy: &[Pos], rings: &[Ring], polygon: &Polygon) {
         self.xy.clear();
         self.ends.clear();
-        for r in &rings[largest.rings.clone()] {
+        for r in &rings[polygon.rings.clone()] {
             self.xy
                 .extend_from_slice(&xy[r.start as usize..r.end as usize]);
             self.ends.push(self.xy.len() as u32);
         }
-        label_anchor(&self.xy, &self.ends, &mut self.scratch)
     }
 }
 
@@ -468,18 +494,18 @@ pub(crate) fn shape_raw(
     chunk.counts[Counter::ChunkBytes] = chunk.bytes();
 }
 
-struct Ring {
-    start: u32,
-    end: u32,
-    outer: bool,
+pub(crate) struct Ring {
+    pub start: u32,
+    pub end: u32,
+    pub outer: bool,
     // Planar area in world units^2.
-    size: f64,
+    pub size: f64,
 }
 
-struct Polygon {
-    rings: std::ops::Range<usize>,
-    lo: Pos,
-    hi: Pos,
+pub(crate) struct Polygon {
+    pub rings: std::ops::Range<usize>,
+    pub lo: Pos,
+    pub hi: Pos,
 }
 
 pub(crate) fn map_row_group(
@@ -493,6 +519,12 @@ pub(crate) fn map_row_group(
     let meta = &file.open.row_groups()[rg];
     let rows = meta.num_rows() as usize;
     let vertices = vertices_in(file, rg) as usize;
+    let natives = file.mains.iter().filter(|ds| ds.id.role == Role::Native);
+    let mut represent = [false; 3];
+    for ds in natives.chain(file.line.as_ref().map(|l| &l.ds)) {
+        represent[ds.id.kind as usize] = file.open.file.ty != OvertureType::Division
+            && ds.attrs.iter().any(|a| a.ancestor.is_some());
+    }
     let mut m = Mapper {
         ctx,
         file,
@@ -514,6 +546,13 @@ pub(crate) fn map_row_group(
             })
             .collect(),
         label: file.mains.iter().position(|ds| ds.id.role == Role::Label),
+        extent: ctx.opts.bbox.map(|b| {
+            [
+                project_pos(b.min_lon, b.max_lat),
+                project_pos(b.max_lon, b.min_lat),
+            ]
+        }),
+        represent,
         store: KeepZoom::threshold(ctx.opts.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
@@ -633,6 +672,10 @@ struct Mapper<'a> {
     mains: Vec<Main<'a>>,
     // The main of the polygon's label dataset, whose chunk gets one point per polygon feature.
     label: Option<usize>,
+    // The job's bbox in grid steps, inclusive.
+    extent: Option<[Pos; 2]>,
+    // By geometry kind: whether its dataset looks its rows' country up at a representative point.
+    represent: [bool; 3],
     store: KeepZoom,
     raw: Option<Raw>,
     line: Option<LineState<'a>>,
@@ -682,6 +725,7 @@ impl Mapper<'_> {
         }
         let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
         self.s.rows.iter_mut().for_each(Vec::clear);
+        self.s.points.iter_mut().for_each(Vec::clear);
         for row in 0..batch.num_rows() {
             let read = match self.feature(row, ids, geometry, &classes) {
                 Ok((id, kind)) => {
@@ -716,6 +760,10 @@ impl Mapper<'_> {
                         }
                     }
                     self.s.rows[k].push(row as u32);
+                    if self.represent[k] {
+                        let point = self.representative(kind);
+                        self.s.points[k].push(point);
+                    }
                     Some(kind)
                 }
                 Err((reason, kind)) => {
@@ -731,18 +779,35 @@ impl Mapper<'_> {
             .iter_mut()
             .filter(|m| m.ds.id.role == Role::Native)
         {
-            let rows = &self.s.rows[main.ds.id.kind as usize];
+            let k = main.ds.id.kind as usize;
+            let rows = &self.s.rows[k];
             let first = main.chunk.features.len() - rows.len();
             for (path, col) in main.ds.attrs.iter().zip(&mut main.chunk.attrs) {
-                attrs::gather(batch, path, rows, first, col);
+                if path.ancestor.is_none() {
+                    attrs::gather(batch, path, rows, first, col);
+                }
             }
+            let (points, chunk) = (&self.s.points[k], &mut main.chunk);
+            let (cols, counts) = (&mut chunk.attrs, &mut chunk.counts);
+            let paths = &main.ds.attrs;
+            ancestors(
+                self.ctx, file, batch, paths, rows, points, first, cols, counts,
+            );
         }
         if let Some(line) = self.line.as_mut() {
-            let rows = &self.s.rows[GeomKind::Line as usize];
+            let k = GeomKind::Line as usize;
+            let rows = &self.s.rows[k];
             let first = line.rows as usize - rows.len();
             for (path, col) in line.ds.ds.attrs.iter().zip(&mut line.attrs) {
-                attrs::gather(batch, path, rows, first, col);
+                if path.ancestor.is_none() {
+                    attrs::gather(batch, path, rows, first, col);
+                }
             }
+            let (points, paths) = (&self.s.points[k], &line.ds.ds.attrs);
+            let (cols, counts) = (&mut line.attrs, &mut line.chunk.counts);
+            ancestors(
+                self.ctx, file, batch, paths, rows, points, first, cols, counts,
+            );
             if let Some(centre) = &line.ds.centre {
                 let chunk = &mut line.chunk;
                 attrs::gather_ways(batch, centre, rows, &mut chunk.ways, &mut chunk.refs);
@@ -763,6 +828,54 @@ impl Mapper<'_> {
             }
         }
         Ok(())
+    }
+
+    // A point of the feature just mapped inside the extent: a point's first; a line's middle vertex, else the middle of
+    // its first stretch; a polygon's largest part's box centre, else its label anchor, else its middle outer vertex.
+    fn representative(&mut self, kind: GeomKind) -> Option<Pos> {
+        let extent = self.extent;
+        let inside =
+            |p: &Pos| extent.is_none_or(|[lo, hi]| (0..2).all(|i| lo[i] <= p[i] && p[i] <= hi[i]));
+        let middle = |xy: &[Pos]| {
+            let n = xy.iter().filter(|p| inside(p)).count();
+            xy.iter().copied().filter(inside).nth(n / 2)
+        };
+        let Scratch {
+            wkb,
+            rings,
+            polygons,
+            label,
+            ..
+        } = &mut *self.s;
+        match kind {
+            GeomKind::Point => wkb.xy.iter().copied().find(inside),
+            GeomKind::Line => middle(&wkb.xy).or_else(|| {
+                let [lo, hi] = extent?;
+                (0..wkb.rings.len())
+                    .flat_map(|k| wkb.part(k).windows(2))
+                    .find_map(|w| stretch_middle(w[0], w[1], lo, hi))
+            }),
+            GeomKind::Polygon => {
+                let p = &polygons[label.largest(&wkb.xy, rings, polygons, extent)?];
+                let (lo, hi) = match extent {
+                    Some([lo, hi]) => (
+                        [p.lo[0].max(lo[0]), p.lo[1].max(lo[1])],
+                        [p.hi[0].min(hi[0]), p.hi[1].min(hi[1])],
+                    ),
+                    None => (p.lo, p.hi),
+                };
+                let centre = [lo[0] + (hi[0] - lo[0]) / 2, lo[1] + (hi[1] - lo[1]) / 2];
+                label.gather(&wkb.xy, rings, p);
+                if holds_point(&label.xy, &label.ends, centre) {
+                    return Some(centre);
+                }
+                let anchor = label_anchor(&label.xy, &label.ends, &mut label.scratch);
+                if inside(&anchor) {
+                    return Some(anchor);
+                }
+                middle(&label.xy[..label.ends[0] as usize])
+            }
+        }
     }
 
     // The index of the native main dataset of a point or polygon kind.
@@ -846,49 +959,9 @@ impl Mapper<'_> {
         Ok((id, kind))
     }
 
-    // Rings cleaned in place and grouped by polygon (a polygon without its outer ring is dropped); false when none is left.
     fn clean(&mut self) -> bool {
-        let Scratch {
-            wkb,
-            rings,
-            polygons,
-            ..
-        } = &mut *self.s;
-        rings.clear();
-        polygons.clear();
-        let mut ring = 0;
-        for &polygon_end in &wkb.polygons {
-            let first = rings.len();
-            let (mut lo, mut hi) = ([u32::MAX; 2], [0; 2]);
-            for r in ring..polygon_end as usize {
-                let start = if r == 0 { 0 } else { wkb.rings[r - 1] };
-                let outer = r == ring;
-                let xy = &mut wkb.xy[start as usize..wkb.rings[r] as usize];
-                let Some((n, size, rlo, rhi)) = clean_ring(xy, outer) else {
-                    if outer {
-                        break;
-                    }
-                    continue;
-                };
-                lo = [lo[0].min(rlo[0]), lo[1].min(rlo[1])];
-                hi = [hi[0].max(rhi[0]), hi[1].max(rhi[1])];
-                rings.push(Ring {
-                    start,
-                    end: start + n as u32,
-                    outer,
-                    size,
-                });
-            }
-            ring = polygon_end as usize;
-            if rings.len() > first {
-                polygons.push(Polygon {
-                    rings: first..rings.len(),
-                    lo,
-                    hi,
-                });
-            }
-        }
-        !rings.is_empty()
+        let s = &mut *self.s;
+        clean(&mut s.wkb, &mut s.rings, &mut s.polygons)
     }
 
     fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
@@ -1001,6 +1074,60 @@ impl Mapper<'_> {
         push_points(chunk, &self.s.wkb.xy, local, id, class, 0.0);
         chunk.counts[Counter::VerticesRead] += self.s.wkb.coords;
     }
+}
+
+// The ancestor columns among `paths` of `rows` (rows[0] is feature or line row `first`): a division's from its
+// hierarchies, any other type's by the country at each row's point.
+#[expect(clippy::too_many_arguments)]
+fn ancestors(
+    ctx: &IngestCtx,
+    file: &PlannedFile,
+    batch: &RecordBatch,
+    paths: &[AttrPath],
+    rows: &[u32],
+    points: &[Option<Pos>],
+    first: usize,
+    cols: &mut [AttrColumn],
+    counts: &mut Counts,
+) {
+    if paths.iter().all(|p| p.ancestor.is_none()) {
+        return;
+    }
+    let countries = ctx
+        .countries
+        .as_ref()
+        .expect("listed ancestors load the countries");
+    if file.open.file.ty == OvertureType::Division {
+        let prefer = &ctx.opts.settings.disputes.prefer;
+        attrs::gather_hierarchy(batch, paths, rows, first, countries, prefer, cols, counts);
+    } else {
+        attrs::fill_country(points, first, countries, paths, cols, counts);
+    }
+}
+
+// The middle of the stretch of segment a-b inside the box lo..=hi, rounded into it; None when it misses the box.
+fn stretch_middle(a: Pos, b: Pos, lo: Pos, hi: Pos) -> Option<Pos> {
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for i in 0..2 {
+        let (from, d) = (f64::from(a[i]), f64::from(b[i]) - f64::from(a[i]));
+        let (l, h) = (f64::from(lo[i]), f64::from(hi[i]));
+        if d == 0.0 {
+            if from < l || from > h {
+                return None;
+            }
+            continue;
+        }
+        let (s, e) = ((l - from) / d, (h - from) / d);
+        t0 = t0.max(s.min(e));
+        t1 = t1.min(s.max(e));
+    }
+    (t0 <= t1).then(|| {
+        let t = (t0 + t1) / 2.0;
+        [0, 1].map(|i| {
+            let v = f64::from(a[i]) + t * (f64::from(b[i]) - f64::from(a[i]));
+            (v.round() as u32).clamp(lo[i], hi[i])
+        })
+    })
 }
 
 // One point feature: a part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
@@ -1228,6 +1355,45 @@ fn cut_at_joins(
     None
 }
 
+// Rings cleaned in place and grouped by polygon (a polygon without its outer ring is dropped); false when none is left.
+pub(crate) fn clean(wkb: &mut Wkb, rings: &mut Vec<Ring>, polygons: &mut Vec<Polygon>) -> bool {
+    rings.clear();
+    polygons.clear();
+    let mut ring = 0;
+    for &polygon_end in &wkb.polygons {
+        let first = rings.len();
+        let (mut lo, mut hi) = ([u32::MAX; 2], [0; 2]);
+        for r in ring..polygon_end as usize {
+            let start = if r == 0 { 0 } else { wkb.rings[r - 1] };
+            let outer = r == ring;
+            let xy = &mut wkb.xy[start as usize..wkb.rings[r] as usize];
+            let Some((n, size, rlo, rhi)) = clean_ring(xy, outer) else {
+                if outer {
+                    break;
+                }
+                continue;
+            };
+            lo = [lo[0].min(rlo[0]), lo[1].min(rlo[1])];
+            hi = [hi[0].max(rhi[0]), hi[1].max(rhi[1])];
+            rings.push(Ring {
+                start,
+                end: start + n as u32,
+                outer,
+                size,
+            });
+        }
+        ring = polygon_end as usize;
+        if rings.len() > first {
+            polygons.push(Polygon {
+                rings: first..rings.len(),
+                lo,
+                hi,
+            });
+        }
+    }
+    !rings.is_empty()
+}
+
 // Unclosed, outer rings clockwise in y-down: length, planar size and extent; None under 3 distinct vertices.
 fn clean_ring(xy: &mut [Pos], outer: bool) -> Option<(usize, f64, Pos, Pos)> {
     let mut n = xy.len();
@@ -1272,7 +1438,7 @@ where
 }
 
 // Flat area times cos^2(lat) at mid Mercator y psi0: d ln(cos^2)/dpsi = -2 tanh psi, so |ln error| <= dpsi * tanh|psi|max <= dpsi * min(1, |psi|max).
-fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
+pub(crate) fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
     let psi = |y: u32| PI * (1.0 - f64::from(y) / f64::from(1u32 << (31 - GRID_SHIFT)));
     let (north, south) = (psi(polygon.lo[1]), psi(polygon.hi[1]));
     let sign = |r: &Ring| if r.outer { 1.0 } else { -1.0 };

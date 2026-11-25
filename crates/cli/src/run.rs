@@ -98,6 +98,7 @@ fn ingest_columns(settings: &IngestSettings) -> String {
             .iter()
             .chain(&ds.range_attributes)
             .map(|a| a.path.as_str())
+            .chain(ds.ancestors.iter().map(String::as_str))
             .collect();
         let label = if ds.label { " + label" } else { "" };
         let centre = if ds.centre.is_some() { " + centre" } else { "" };
@@ -130,6 +131,7 @@ fn store_lacks(
             .iter()
             .chain(&s.range_attributes)
             .map(|a| a.path.as_str())
+            .chain(s.ancestors.iter().map(String::as_str))
             .chain(derived)
             .collect();
         let Some(d) = stored.get(&id) else {

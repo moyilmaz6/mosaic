@@ -8,6 +8,7 @@ use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
 
 use crate::attrs::AttrPath;
+use crate::country::Need;
 use crate::filter::{self, ClassFilter};
 use crate::source::{OpenFile, SourceFile, list_files};
 use crate::{IngestCtx, IngestError, Result, Source};
@@ -21,6 +22,8 @@ pub(crate) struct IngestPlan {
     pub absent: BTreeMap<DatasetId, Vec<String>>,
     // Per type, the columns read as the subtype and the class.
     pub keys: BTreeMap<OvertureType, [&'static str; 2]>,
+    // What the listed ancestors need of the countries.
+    pub countries: Need,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -53,7 +56,7 @@ pub(crate) struct PlannedShard {
     pub name: String,
 }
 
-// A dataset a file is mapped for, with its listed attributes.
+// A dataset a file is mapped for, with its listed attributes, then its ancestors.
 #[derive(Clone, Debug)]
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
@@ -100,6 +103,13 @@ impl LineDataset {
 }
 
 const REQUIRED: [&str; 2] = ["id", "geometry"];
+// What a division's ancestors are chosen from: its hierarchies, and its own country where none is known.
+const HIERARCHY: [&str; 4] = [
+    "hierarchies.division_id",
+    "hierarchies.subtype",
+    "hierarchies.name",
+    "country",
+];
 
 // Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
@@ -119,12 +129,22 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         let mapped = |id: DatasetId| -> Result<MappedDataset> {
             let settings = &ctx.opts.settings.datasets[&id];
             let schema = filter::keyed(id, settings).map_err(IngestError::Source)?;
+            let ancestors = settings.ancestors.iter().map(|name| AttrPath {
+                root: name.clone(),
+                tail: Vec::new(),
+                kind: AttrKind::String,
+                ancestor: kiln_overture::ANCESTORS
+                    .iter()
+                    .position(|a| a == name)
+                    .map(|i| i as u8),
+            });
             Ok(MappedDataset {
                 id,
                 attrs: settings
                     .attributes
                     .iter()
                     .map(|a| AttrPath::new(&a.path, a.kind))
+                    .chain(ancestors)
                     .collect(),
                 key: schema.key().map(|p| AttrPath::new(p, AttrKind::String)),
                 filter: settings
@@ -220,11 +240,16 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             ]
             .map(AttrPath::dotted)
         });
+        let hierarchies = ty == OvertureType::Division
+            && datasets
+                .iter()
+                .any(|id| !ctx.opts.settings.datasets[id].ancestors.is_empty());
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
             .chain(key)
             .chain(matched.iter().flatten().map(String::as_str))
+            .chain(HIERARCHY.into_iter().filter(|_| hierarchies))
             .collect();
         let planned = list_files(&ctx.remote, &ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
@@ -280,12 +305,23 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             }
         }
     }
+    let listing = ctx
+        .opts
+        .settings
+        .datasets
+        .iter()
+        .filter(|(_, ds)| !ds.ancestors.is_empty());
+    let countries = listing.fold(Need::None, |need, (id, _)| match id.ty {
+        OvertureType::Division => need.max(Need::Codes),
+        _ => Need::Areas,
+    });
     Ok(IngestPlan {
         release: release(&ctx.opts.source),
         files,
         shards,
         absent,
         keys,
+        countries,
     })
 }
 
