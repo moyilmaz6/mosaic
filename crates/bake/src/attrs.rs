@@ -242,23 +242,26 @@ impl Columns {
         }
     }
 
-    // The attribute columns as the encoder reads them.
-    pub fn views<'a>(&'a self, layer: &'a LayerOut) -> Vec<AttrView<'a>> {
-        layer
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(ai, (name, ty))| {
-                let r = &self.dict_at[ai];
-                AttrView {
-                    name,
-                    ty: *ty,
-                    present: &self.present[ai * self.words..(ai + 1) * self.words],
-                    values: &self.values[ai * self.n..(ai + 1) * self.n],
-                    dict: &self.dict[r.start as usize..r.end as usize],
-                    bytes: &self.arena[..],
-                }
-            })
-            .collect()
+    // The attribute columns as the encoder reads them, in `out`'s allocation.
+    pub fn views<'a>(&'a self, layer: &'a LayerOut, out: Vec<AttrView<'_>>) -> Vec<AttrView<'a>> {
+        let mut out = recycle(out);
+        out.extend(layer.fields.iter().enumerate().map(|(ai, (name, ty))| {
+            let r = &self.dict_at[ai];
+            AttrView {
+                name,
+                ty: *ty,
+                present: &self.present[ai * self.words..(ai + 1) * self.words],
+                values: &self.values[ai * self.n..(ai + 1) * self.n],
+                dict: &self.dict[r.start as usize..r.end as usize],
+                bytes: &self.arena[..],
+            }
+        }));
+        out
     }
+}
+
+// The vector emptied, its allocation kept under another lifetime.
+pub(crate) fn recycle<'b>(mut v: Vec<AttrView<'_>>) -> Vec<AttrView<'b>> {
+    v.clear();
+    v.into_iter().map(|_| unreachable!()).collect()
 }

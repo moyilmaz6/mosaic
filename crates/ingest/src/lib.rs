@@ -497,13 +497,14 @@ fn write_held_types(
     let jobs: Vec<(usize, usize)> = (0..held.len())
         .flat_map(|g| (0..held[g].rgs.len()).map(move |i| (g, i)))
         .collect();
-    let mapped = budget.each(
+    let mapped = budget.each_with(
         &jobs,
         |&(g, i)| {
             let (f, rg) = held[g].rgs[i];
             map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
         },
-        |&(g, i)| map_held(ctx, plan, &held[g], i, clock),
+        map::Scratch::default,
+        |s, &(g, i)| map_held(ctx, plan, &held[g], i, s, clock),
     )?;
     let mut rgs: Vec<Vec<HeldRg>> = held
         .iter()
@@ -813,18 +814,14 @@ fn map_held(
     plan: &plan::IngestPlan,
     h: &Held,
     index: usize,
+    s: &mut map::Scratch,
     clock: &Clock,
 ) -> Result<HeldRg> {
     let (f, rg) = h.rgs[index];
     let file = &plan.files[f];
     let cpu = thread_cpu_s();
-    let map::Mapped { chunks, raw, lines } = map::map_row_group(
-        ctx,
-        file,
-        rg,
-        &mut map::Scratch::default(),
-        h.shared.is_some(),
-    )?;
+    let map::Mapped { chunks, raw, lines } =
+        map::map_row_group(ctx, file, rg, s, h.shared.is_some())?;
     // One pass maps every dataset of a type: its time goes to the file's lead.
     clock.mapped(file.lead(), thread_cpu_s() - cpu);
     let mut out = HeldRg::default();
