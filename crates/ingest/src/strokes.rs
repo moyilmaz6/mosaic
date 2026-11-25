@@ -124,7 +124,7 @@ struct Prep {
     // Vertices with the boundaries inserted.
     n: u32,
     class: u16,
-    // From each end's vertex to its neighbour: end 0 is the first vertex, end 1 the last.
+    // From each end's vertex to its source neighbour: end 0 is the first vertex, end 1 the last.
     away: [[i32; 2]; 2],
 }
 
@@ -773,7 +773,6 @@ fn prepare(
         s.fractions.sort_unstable_by(f64::total_cmp);
         s.fractions.dedup();
     }
-    let ins_start = out.ins.len();
     let n = insert_boundaries(xy, s, &mut out.ins);
     let last = n as u32 - 1;
     let PrepScratch {
@@ -867,23 +866,14 @@ fn prepare(
             out.tuples.push(id);
         }
     }
-    let ins = &out.ins[ins_start..];
     let m = xy.len();
-    let first = match ins.first() {
-        Some(p) if p.after == 0 => p.p,
-        _ => xy[1],
-    };
-    let second = match ins.last() {
-        Some(p) if p.after as usize == m - 2 => p.p,
-        _ => xy[m - 2],
-    };
     let away = |a: Pos, b: Pos| [b[0] as i32 - a[0] as i32, b[1] as i32 - a[1] as i32];
     out.lines.push(Prep {
         ins_end: out.ins.len() as u32,
         range_end: out.starts.len() as u32,
         n: n as u32,
         class,
-        away: [away(xy[0], first), away(xy[m - 1], second)],
+        away: [away(xy[0], xy[1]), away(xy[m - 1], xy[m - 2])],
     });
 }
 
