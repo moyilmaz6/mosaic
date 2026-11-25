@@ -6,11 +6,14 @@ use arrow_array::types::{
 use arrow_array::{Array, ArrayRef, ListArray, RecordBatch, StringViewArray, StructArray};
 use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::DataType;
+use kiln_core::{Counter, Counts, Pos};
 use kiln_settings::AttrKind;
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::chunk::{AttrColumn, AttrValues, RangedRec, Way};
+use crate::country::{Countries, Lookup};
 use crate::plan::CentrePlan;
 use crate::tuple::{self, put_str};
 
@@ -19,6 +22,8 @@ pub(crate) struct AttrPath {
     pub root: String,
     pub tail: Vec<String>,
     pub kind: AttrKind,
+    // An ancestor column, by its index in `kiln_overture::ANCESTORS`: derived, not read from the row.
+    pub ancestor: Option<u8>,
 }
 
 impl AttrPath {
@@ -28,6 +33,7 @@ impl AttrPath {
             root: names.next().unwrap_or_default(),
             tail: names.collect(),
             kind,
+            ancestor: None,
         }
     }
 
@@ -204,6 +210,191 @@ pub(crate) fn gather(
             });
         }
         _ => {}
+    }
+}
+
+// The hierarchy levels an ancestor after `country`, `country_name` and `country_id` names, two each.
+const LEVELS: [&[u8]; 3] = [b"region", b"county", b"locality"];
+
+// A batch's `hierarchies`: per row a list of hierarchies, each a list of entries (division_id, subtype, name).
+struct Hierarchies<'a> {
+    outer: &'a ListArray,
+    inner: &'a ListArray,
+    entries: &'a StructArray,
+    ids: &'a ArrayRef,
+    subtypes: &'a ArrayRef,
+    names: &'a ArrayRef,
+}
+
+impl<'a> Hierarchies<'a> {
+    fn new(batch: &'a RecordBatch) -> Option<Hierarchies<'a>> {
+        let outer = batch.column_by_name("hierarchies")?.as_list_opt::<i32>()?;
+        let inner = outer.values().as_list_opt::<i32>()?;
+        let entries = inner.values().as_struct_opt()?;
+        Some(Hierarchies {
+            outer,
+            inner,
+            entries,
+            ids: entries.column_by_name("division_id")?,
+            subtypes: entries.column_by_name("subtype")?,
+            names: entries.column_by_name("name")?,
+        })
+    }
+
+    // Row r's hierarchies as ranges of entries; a null one is empty.
+    fn of(&self, r: usize, out: &mut Vec<Range<usize>>) {
+        out.clear();
+        if self.outer.is_null(r) {
+            return;
+        }
+        let (o, e) = (self.outer.value_offsets(), self.inner.value_offsets());
+        out.extend((o[r] as usize..o[r + 1] as usize).map(|h| {
+            if self.inner.is_valid(h) {
+                e[h] as usize..e[h + 1] as usize
+            } else {
+                0..0
+            }
+        }));
+    }
+
+    // The first entry of `h` with `subtype`, or the last.
+    fn find(&self, h: &Range<usize>, subtype: &[u8], last: bool) -> Option<usize> {
+        let mut found = h
+            .clone()
+            .filter(|&e| self.entries.is_valid(e) && text(self.subtypes, e) == Some(subtype));
+        if last {
+            found.next_back()
+        } else {
+            found.next()
+        }
+    }
+
+    // The country-like entry: the deepest dependency, else the first country.
+    fn root(&self, h: &Range<usize>) -> Option<usize> {
+        self.find(h, b"dependency", true)
+            .or_else(|| self.find(h, b"country", false))
+    }
+}
+
+// Fills the ancestor columns among `paths` of `rows` (rows[0] is chunk feature `first`) from one hierarchy per row: the
+// first whose root's code comes earliest in `prefer`, else the first with a known code, else the first; `country` is
+// that code, or the row's own where none is known.
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn gather_hierarchy(
+    batch: &RecordBatch,
+    paths: &[AttrPath],
+    rows: &[u32],
+    first: usize,
+    countries: &Countries,
+    prefer: &[String],
+    cols: &mut [AttrColumn],
+    counts: &mut Counts,
+) {
+    let own = batch.column_by_name("country");
+    let tree = Hierarchies::new(batch);
+    for col in cols.iter_mut() {
+        col.valid.resize((first + rows.len()).div_ceil(64), 0);
+    }
+    let mut hierarchies = Vec::new();
+    for (i, &r) in (first..).zip(rows) {
+        let r = r as usize;
+        match &tree {
+            Some(t) => t.of(r, &mut hierarchies),
+            None => hierarchies.clear(),
+        }
+        let mut chosen = ((3, 0), 0, None);
+        let mut unknown = 0;
+        for (n, h) in hierarchies.iter().enumerate() {
+            let code = tree
+                .as_ref()
+                .and_then(|t| countries.code_of(text(t.ids, t.root(h)?)?));
+            let tier = match code {
+                Some(c) => prefer
+                    .iter()
+                    .position(|p| p.as_bytes() == c)
+                    .map_or((1, 0), |at| (0, at)),
+                None => {
+                    unknown += 1;
+                    (2, 0)
+                }
+            };
+            if tier < chosen.0 {
+                chosen = (tier, n, code);
+            }
+        }
+        let (_, n, code) = chosen;
+        if n != 0 {
+            counts[Counter::HierarchyPreferred] += 1;
+        }
+        if hierarchies.len() >= 2 && unknown > 0 {
+            counts[Counter::HierarchyUnknown] += 1;
+        }
+        let h = hierarchies.get(n);
+        for (path, col) in paths.iter().zip(cols.iter_mut()) {
+            let Some(k) = path.ancestor else {
+                continue;
+            };
+            let value = match (k, tree.as_ref().zip(h)) {
+                (0, _) => code
+                    .as_ref()
+                    .map(<[u8; 2]>::as_slice)
+                    .or_else(|| own.and_then(|o| text(o, r))),
+                (_, None) => None,
+                (k, Some((t, h))) => {
+                    let entry = match usize::from(k - 1) / 2 {
+                        0 => t.root(h),
+                        level => t.find(h, LEVELS[level - 1], true),
+                    };
+                    let field = if k % 2 == 1 { t.names } else { t.ids };
+                    entry.and_then(|e| text(field, e))
+                }
+            };
+            put(col, i, value);
+        }
+    }
+}
+
+// Fills the `country` column among `paths` with the code of the area holding each point (points[0] is chunk feature
+// `first`); null without a point or an area.
+pub(crate) fn fill_country(
+    points: &[Option<Pos>],
+    first: usize,
+    countries: &Countries,
+    paths: &[AttrPath],
+    cols: &mut [AttrColumn],
+    counts: &mut Counts,
+) {
+    let Some(col) = paths
+        .iter()
+        .zip(cols)
+        .find_map(|(p, c)| (p.ancestor == Some(0)).then_some(c))
+    else {
+        return;
+    };
+    col.valid.resize((first + points.len()).div_ceil(64), 0);
+    for (i, p) in (first..).zip(points) {
+        let area = match p.map_or(Lookup::None, |p| countries.country(p)) {
+            Lookup::None => {
+                counts[Counter::CountryNone] += 1;
+                None
+            }
+            Lookup::One(a) => Some(a),
+            Lookup::Disputed(a) => {
+                counts[Counter::CountryDisputed] += 1;
+                Some(a)
+            }
+        };
+        let code = area.map(|a| countries.code(a));
+        put(col, i, code.as_ref().map(<[u8; 2]>::as_slice));
+    }
+}
+
+// Sets value i of a string column; values come in order of i.
+fn put(col: &mut AttrColumn, i: usize, value: Option<&[u8]>) {
+    if let (Some(v), AttrValues::Str { lens, bytes }) = (value, &mut col.values) {
+        col.valid[i >> 6] |= 1 << (i & 63);
+        col.len += 1;
+        push_str(v, lens, bytes);
     }
 }
 
@@ -651,7 +842,7 @@ fn dedup_tail(v: &mut Vec<u64>, start: usize) -> u16 {
 }
 
 // The string at `i`, from a string view, string or string dictionary array.
-fn text(a: &ArrayRef, i: usize) -> Option<&[u8]> {
+pub(crate) fn text(a: &ArrayRef, i: usize) -> Option<&[u8]> {
     if a.is_null(i) {
         return None;
     }

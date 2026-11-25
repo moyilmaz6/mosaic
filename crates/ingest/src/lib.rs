@@ -5,6 +5,7 @@ mod cache;
 mod centre;
 mod check;
 mod chunk;
+mod country;
 mod filter;
 mod map;
 mod plan;
@@ -32,13 +33,17 @@ use kiln_core::{
     RemoveOnExit, Resources, Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
 use kiln_expr::Type;
-use kiln_settings::{AttrKind, AttributeSpec, IngestSettings, KeyColumns, SettingsError};
+use kiln_overture::LogicalSchema;
+use kiln_settings::{
+    AttrKind, AttributeSpec, DatasetSettings, IngestSettings, KeyColumns, SettingsError,
+};
 use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
 };
 
 use crate::cache::Cache;
 use crate::chunk::{Chunk, LineChunk};
+use crate::country::{Countries, Need};
 use crate::filter::ClassFilter;
 use crate::rejoin::CutEnd;
 use crate::remote::Remote;
@@ -159,9 +164,55 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                 kiln_overture::check_column(schema.spec(), &a.path, ty)
                     .map_err(|e| format!("dataset.\"{id}\": {e}"))?;
             }
+            check_ancestors(id, ds, schema)?;
         }
         Ok(())
     })
+}
+
+// Each ancestor is one the type may derive, and the key columns, attribute paths and ancestors name distinct columns.
+fn check_ancestors(
+    id: DatasetId,
+    ds: &DatasetSettings,
+    schema: LogicalSchema,
+) -> Result<(), String> {
+    let spec = schema.spec();
+    let own = kiln_overture::ancestors(spec);
+    if let Some(a) = ds.ancestors.iter().find(|a| !own.contains(&a.as_str())) {
+        let hint = if spec.columns.iter().any(|c| c.path == a) {
+            format!("{} has its own `{a}`; list it in `attributes`", spec.name)
+        } else if own.is_empty() {
+            format!("{} has no ancestors", spec.name)
+        } else {
+            format!("{} has {}", spec.name, own.join(", "))
+        };
+        return Err(format!(
+            "dataset.\"{id}\".ancestors: `{a}` is not an ancestor: {hint}"
+        ));
+    }
+    let attributes = ds.attributes.iter().chain(&ds.range_attributes);
+    let names = schema
+        .key()
+        .map(|k| ("the key", k))
+        .into_iter()
+        .chain(attributes.map(|a| ("attributes", a.path.as_str())))
+        .chain(ds.ancestors.iter().map(|a| ("ancestors", a.as_str())));
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for (group, name) in names {
+        let clash = seen
+            .iter()
+            .find(|&&(g, n)| n == name && (g != group || group == "ancestors"));
+        if let Some(&(first, _)) = clash {
+            let clash = match (first, group) {
+                ("attributes", "ancestors") => "is in both attributes and ancestors; drop it from attributes, as an ancestor it holds the chosen hierarchy's value".to_owned(),
+                _ if first == group => format!("is listed twice in {group}"),
+                _ => format!("is in both {first} and {group}"),
+            };
+            return Err(format!("dataset.\"{id}\": `{name}` {clash}"));
+        }
+        seen.push((group, name));
+    }
+    Ok(())
 }
 
 // Plan, then map and write shard by shard; the manifest last.
@@ -179,14 +230,19 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
             Some(Cache::open(dir, &plan::release(&opts.source))?)
         }
     };
-    let ctx = IngestCtx {
+    let mut ctx = IngestCtx {
         opts: opts.clone(),
         remote: Arc::new(Remote::new(cache)),
+        countries: None,
     };
     let plan = {
         let _stage = run.stage("ingest.plan");
         plan::build(&ctx, run)?
     };
+    if plan.countries != Need::None {
+        let _stage = run.stage("ingest.countries");
+        ctx.countries = Some(Countries::load(&ctx, run, plan.countries == Need::Areas)?);
+    }
     if plan.release != kiln_overture::RELEASE {
         run.add_note(format!(
             "release {:?}: `where` class and subtype names were checked against the vocabulary of {}",
@@ -254,13 +310,18 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                         _ => &[],
                     };
                     let [subtype, class] = plan.keys[&id.ty].map(|p| Some(p.to_owned()));
+                    let ancestors = s.ancestors.iter().map(|a| AttributeSpec {
+                        path: a.clone(),
+                        kind: AttrKind::String,
+                    });
                     let d = DatasetManifest {
                         features: 0,
                         attributes: s
                             .attributes
                             .iter()
-                            .chain(ranged)
                             .cloned()
+                            .chain(ancestors)
+                            .chain(ranged.cloned())
                             .chain(derived.iter().map(|&(path, kind)| AttributeSpec {
                                 path: path.to_owned(),
                                 kind,
@@ -527,7 +588,8 @@ fn write_store(
         read_order(plan, &held, &plain),
         PREFETCH_BYTES.min(memory / PREFETCH_SHARE),
     );
-    let budget = Budget::new(memory - io.reserved);
+    let countries = ctx.countries.as_ref().map_or(0, Countries::bytes);
+    let budget = Budget::new(memory.saturating_sub(io.reserved + countries));
     // Plain shards share the budget with the held phases instead of waiting at their barriers.
     let (plain, held_done) = std::thread::scope(|s| {
         let plain = s.spawn(|| {
@@ -1208,6 +1270,8 @@ impl Clock {
 pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
     pub remote: Arc<Remote>,
+    // Loaded when a dataset lists ancestors.
+    pub countries: Option<Countries>,
 }
 
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> IngestError + '_ {
