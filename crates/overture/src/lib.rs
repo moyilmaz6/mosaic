@@ -7,7 +7,7 @@ mod types;
 use kiln_core::{GeomKind, OvertureType};
 use kiln_expr::Type;
 
-pub use check::rejected_literals;
+pub use check::{check_column, rejected_literals};
 pub use schema::{LogicalSchema, UnionSchema};
 
 // The release whose vocabulary (types, subtypes, classes) this crate holds.
