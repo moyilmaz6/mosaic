@@ -46,6 +46,13 @@ pub struct JobBake {
     // None = the store's extent.
     #[serde(default, deserialize_with = "parsed")]
     pub bbox: Option<Bbox>,
+    // Every union result is checked for validity.
+    #[serde(default = "on")]
+    pub check_union: bool,
+}
+
+fn on() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -69,6 +76,7 @@ impl Job {
                 profile: BakeProfile::Default,
                 zooms: None,
                 bbox: None,
+                check_union: true,
             },
             resources: Resources::default(),
         }

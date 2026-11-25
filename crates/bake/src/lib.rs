@@ -42,6 +42,8 @@ pub struct BakeOptions {
     // None = the store's extent.
     pub bbox: Option<Bbox>,
     pub resources: Resources,
+    // Every union result is checked for validity.
+    pub check_union: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,7 +72,8 @@ pub fn bake(
 ) -> Result<()> {
     let stage = run.stage("bake.rules");
     let store = Store::open(&opts.store)?;
-    let rules = bind(profile, &store, registry)?;
+    let mut rules = bind(profile, &store, registry)?;
+    rules.check_union(opts.check_union);
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
@@ -124,10 +127,10 @@ pub fn bake(
          2^{MAX_SHIFT}) picked by a hash of the tile id, scaled by that rate (units.timed counts \
          them). find: window cells, block and piece box tests and interior records in units \
          (finding in all = window + find); polygons: class rules, common-path ring, clip, snap, \
-         validity; union: every union, in repair and merge; merge: merge groups without the \
-         union; lines: line class rules, strokes, chains, spans, clip, snap; points: point class \
-         rules, point tests, label grid; attributes: attribute columns and feature ids; order; \
-         encode. The phases partition the units' time; the rest of bake.ns.task is the window and \
+         validity; union: clustering and every union, in repair and merge; merge: merge groups \
+         without the union; lines: line class rules, strokes, chains, spans, clip, snap; points: \
+         point class rules, point tests, label grid; attributes: attribute columns and feature \
+         ids; order; encode. The phases partition the units' time; the rest of bake.ns.task is the window and \
          the quiet-node tests of the descent."
     ));
 

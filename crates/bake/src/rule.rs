@@ -29,6 +29,8 @@ pub(crate) struct Rule<'s> {
     pub tolerance_px: f64,
     // Polygon features with equal output attributes are unioned.
     pub merge: bool,
+    // Every union result is checked with `feature_valid`, and dropped when it fails.
+    pub check_union: bool,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.

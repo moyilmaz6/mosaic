@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use kiln_core::{Counter, Counts, GridXY};
 
+use crate::sweep::Sweep;
 use crate::valid::{SMALL, Wide, area2};
 use crate::{RingGroups, Rings, ValidScratch, feature_valid};
 
@@ -14,24 +15,59 @@ const UNSET: i32 = i32::MIN;
 #[derive(Default)]
 pub struct UnionScratch(Work);
 
-// One output feature per group, in group order; a result still invalid is dropped and counted.
-pub fn union(groups: &RingGroups, s: &mut UnionScratch, out: &mut Rings, counts: &mut Counts) {
+// What `union` made of one group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Done,
+    // Kept, but noding rounded a crossing after its first round: the boundary may have moved more than half a step.
+    Moved,
+    Empty,
+    Failed,
+}
+
+impl Status {
+    pub fn count(self, counts: &mut Counts) {
+        match self {
+            Status::Failed => counts[Counter::DroppedInvalidAfterUnion] += 1,
+            Status::Empty => counts[Counter::DroppedDegenerate] += 1,
+            Status::Done | Status::Moved => {}
+        }
+    }
+}
+
+// One output feature per group, in group order, empty unless `Done` or `Moved`; with `check` a
+// result failing `feature_valid` is `Failed`.
+pub fn union(
+    groups: &RingGroups,
+    check: bool,
+    s: &mut UnionScratch,
+    out: &mut Rings,
+    status: &mut Vec<Status>,
+) {
     out.clear();
+    status.clear();
     let work = &mut s.0;
     for group in &groups.groups {
         work.one.clear();
+        work.moved = false;
         let built = work.group(&groups.rings, group.clone());
         let start = out.polygons.len() as u32;
-        if !built {
-            counts[Counter::DroppedInvalidAfterUnion] += 1;
+        let st = if !built {
+            Status::Failed
         } else if work.one.polygons.is_empty() {
-            counts[Counter::DroppedDegenerate] += 1;
-        } else if !feature_valid(&work.one, 0, &mut work.valid) {
-            counts[Counter::DroppedInvalidAfterUnion] += 1;
+            Status::Empty
+        } else if check && !feature_valid(&work.one, 0, &mut work.valid) {
+            Status::Failed
+        } else if work.moved {
+            Status::Moved
         } else {
+            Status::Done
+        };
+        if matches!(st, Status::Done | Status::Moved) {
             append(&work.one, out);
         }
         out.features.push(start..out.polygons.len() as u32);
+        status.push(st);
     }
 }
 
@@ -98,6 +134,21 @@ struct Work {
     xy: Vec<GridXY>,
     one: Rings,
     valid: ValidScratch,
+    moved: bool,
+    qhalf: Vec<(u64, u32)>,
+    sweep: Sweep,
+    // The group's y extent; every fragment stays within its source segment's box.
+    y0: i32,
+    y1: i32,
+}
+
+// A point as one integer in (x, y) order.
+pub(crate) fn key(p: GridXY) -> u64 {
+    (u64::from(p.x as u32 ^ 1 << 31) << 32) | u64::from(p.y as u32 ^ 1 << 31)
+}
+
+fn seg_key(s: &Seg) -> u128 {
+    (u128::from(key(s.p)) << 64) | u128::from(key(s.q))
 }
 
 impl Work {
@@ -110,7 +161,7 @@ impl Work {
     }
 
     fn solve<T: Wide>(&mut self) -> bool {
-        self.segs.sort_unstable_by_key(|s| (s.p, s.q));
+        self.segs.sort_unstable_by_key(seg_key);
         cancel(&mut self.segs);
         if !self.node::<T>() {
             return false;
@@ -119,9 +170,10 @@ impl Work {
         self.windings::<T>() && self.trace::<T>() && self.assemble::<T>()
     }
 
-    // The group's segments; true when every coordinate keeps the predicates in i64.
+    // The group's segments and y extent; true when every coordinate keeps the predicates in i64.
     fn gather(&mut self, rings: &Rings, group: Range<u32>) -> bool {
         self.segs.clear();
+        (self.y0, self.y1) = (i32::MAX, i32::MIN);
         let mut small = true;
         for f in group {
             for p in rings.features[f as usize].clone() {
@@ -129,6 +181,7 @@ impl Work {
                     let ring = &rings.xy[span(&rings.rings[r as usize])];
                     for (i, &a) in ring.iter().enumerate() {
                         small &= a.x.unsigned_abs() < SMALL && a.y.unsigned_abs() < SMALL;
+                        (self.y0, self.y1) = (self.y0.min(a.y), self.y1.max(a.y));
                         let b = ring[(i + 1) % ring.len()];
                         if a != b {
                             self.segs.push(seg(a, b, 1));
@@ -140,50 +193,63 @@ impl Work {
         small
     }
 
+    // On success the grid indexes the final segments, for `below`.
     fn node<T: Wide>(&mut self) -> bool {
         for round in 0..MAX_ROUNDS {
             if self.segs.is_empty() {
                 return true;
             }
-            let segs = &self.segs;
-            self.grid.build(segs.len(), |i| bounds(&segs[i]));
-            self.splits.clear();
-            let mut rounded = false;
-            for cell in 0..self.grid.cells() {
-                let items = self.grid.items(cell);
-                for (k, &i) in items.iter().enumerate() {
-                    for &j in &items[k + 1..] {
-                        let (s, t) = (&segs[i as usize], &segs[j as usize]);
-                        if !(s.dirty || t.dirty) {
-                            continue;
-                        }
-                        let ((sa, sb), (ta, tb)) = (bounds(s), bounds(t));
-                        if sa.x > tb.x || ta.x > sb.x || sa.y > tb.y || ta.y > sb.y {
-                            continue;
-                        }
-                        if self.grid.cell(sa.x.max(ta.x), sa.y.max(ta.y)) == cell {
-                            rounded |= split_pair::<T>(s, t, i, j, &mut self.splits);
-                        }
-                    }
-                }
-            }
+            let rounded = self.pairs::<T>();
             // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
             let exact = round == 0 && !rounded;
+            self.moved |= rounded && round > 0;
             if rounded {
+                self.index();
                 self.snap::<T>();
             }
+            // Unchanged segments keep their order, so a grid built this round still indexes them.
             if !self.resplit::<T>() {
+                if !rounded {
+                    self.index();
+                }
                 return true;
             }
-            self.segs.sort_by_key(|s| (s.p, s.q));
-            cancel(&mut self.segs);
             if exact {
-                let segs = &self.segs;
-                self.grid.build(segs.len(), |i| bounds(&segs[i]));
+                self.index();
                 return true;
             }
         }
         false
+    }
+
+    // The split points of every pair of segments whose boxes meet, one of them dirty; true when one was rounded.
+    fn pairs<T: Wide>(&mut self) -> bool {
+        let Work {
+            segs,
+            splits,
+            sweep,
+            y0,
+            y1,
+            ..
+        } = self;
+        splits.clear();
+        sweep.reset(segs.len(), *y0, *y1);
+        let mut rounded = false;
+        for (i, s) in (0u32..).zip(segs.iter()) {
+            let (lo, hi) = bounds(s);
+            sweep.add(i, lo, hi, |j| {
+                let t = &segs[j as usize];
+                if s.dirty || t.dirty {
+                    rounded |= split_pair::<T>(t, s, j, i, splits);
+                }
+            });
+        }
+        rounded
+    }
+
+    fn index(&mut self) {
+        let segs = &self.segs;
+        self.grid.build(segs.len(), |i| bounds(&segs[i]));
     }
 
     // Hot pixels: the split points, then to a fixpoint the ends and passed vertices of each bent segment.
@@ -202,13 +268,13 @@ impl Work {
         } = self;
         verts.clear();
         verts.extend(segs.iter().flat_map(|s| [s.p, s.q]));
-        verts.sort_unstable();
+        verts.sort_unstable_by_key(|&v| key(v));
         verts.dedup();
         taken.clear();
         taken.resize(verts.len(), false);
         front.clear();
         front.extend(splits.iter().map(|s| s.1));
-        front.sort_unstable();
+        front.sort_unstable_by_key(|&v| key(v));
         front.dedup();
         for h in front.iter() {
             if let Ok(k) = verts.binary_search(h) {
@@ -269,7 +335,7 @@ impl Work {
                 .then_with(|| along::<T>(s, a.1).cmp(&along::<T>(s, b.1)))
                 .then(a.1.cmp(&b.1))
         });
-        // Uncut segments keep their sorted order; the pieces of cut ones follow, sorted.
+        // Uncut segments keep their sorted order; the sorted pieces of cut ones merge in after equals.
         self.next.clear();
         self.frags.clear();
         let mut k = 0;
@@ -289,11 +355,27 @@ impl Work {
                 self.next.push(Seg { dirty: false, ..*s });
             }
         }
-        let changed = !self.frags.is_empty();
-        self.frags.sort_unstable_by_key(|s| (s.p, s.q));
-        self.next.extend_from_slice(&self.frags);
-        std::mem::swap(&mut self.segs, &mut self.next);
-        changed
+        if self.frags.is_empty() {
+            std::mem::swap(&mut self.segs, &mut self.next);
+            return false;
+        }
+        self.frags.sort_unstable_by_key(seg_key);
+        let (clean, frags, segs) = (&self.next, &self.frags, &mut self.segs);
+        segs.clear();
+        let (mut i, mut j) = (0, 0);
+        while i < clean.len() && j < frags.len() {
+            if seg_key(&frags[j]) < seg_key(&clean[i]) {
+                segs.push(frags[j]);
+                j += 1;
+            } else {
+                segs.push(clean[i]);
+                i += 1;
+            }
+        }
+        segs.extend_from_slice(&clean[i..]);
+        segs.extend_from_slice(&frags[j..]);
+        cancel(segs);
+        true
     }
 
     // Vertices in point order, and each one's half-edges by angle; half-edge 2e leaves segment e's p.
@@ -306,12 +388,26 @@ impl Work {
             adj,
             adj_start,
             slot,
+            qhalf,
             ..
         } = self;
+        // The p sides are in order already: merge in the sorted q sides.
+        qhalf.clear();
+        qhalf.extend(
+            (0u32..)
+                .zip(segs.iter())
+                .map(|(e, s)| (key(s.q), 2 * e + 1)),
+        );
+        qhalf.sort_unstable();
         half.clear();
-        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.p, 2 * e)));
-        half.extend((0u32..).zip(segs.iter()).map(|(e, s)| (s.q, 2 * e + 1)));
-        half.sort_unstable();
+        let mut q = qhalf.iter().peekable();
+        for (e, s) in (0u32..).zip(segs.iter()) {
+            while let Some(&(_, h)) = q.next_if(|&&qh| qh < (key(s.p), 2 * e)) {
+                half.push((segs[h as usize / 2].q, h));
+            }
+            half.push((s.p, 2 * e));
+        }
+        half.extend(q.map(|&(_, h)| (segs[h as usize / 2].q, h)));
         pts.clear();
         adj.clear();
         adj_start.clear();
@@ -926,10 +1022,6 @@ impl Grid {
         (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| y * nx + x))
     }
 
-    fn cells(&self) -> usize {
-        self.start.len() - 1
-    }
-
     fn items(&self, cell: usize) -> &[u32] {
         &self.items[self.start[cell] as usize..self.start[cell + 1] as usize]
     }
@@ -960,8 +1052,15 @@ mod tests {
             rings,
             groups: std::iter::once(0..1).collect(),
         };
-        let (mut out, mut counts) = (Rings::default(), Counts::default());
-        union(&groups, &mut UnionScratch::default(), &mut out, &mut counts);
+        let (mut out, mut status, mut counts) = (Rings::default(), Vec::new(), Counts::default());
+        union(
+            &groups,
+            true,
+            &mut UnionScratch::default(),
+            &mut out,
+            &mut status,
+        );
+        status.iter().for_each(|s| s.count(&mut counts));
         (out, counts)
     }
 
