@@ -728,12 +728,12 @@ fn write_held_types(
                 entry.as_mut().expect("a patched shard was written").base = base;
                 *check = check.wrapping_add(delta);
             }
+            let cut = per_ds.get(&id.source()).map_or(0, |c| c[Counter::LineCuts]);
             let counts = per_ds.entry(id).or_default();
             counts[Counter::StrokesRejoined] += r.rejoined;
             counts[Counter::LineBorderEnds] += r.unpaired;
             run.add_note(format!(
-                "{id}: {} join-cell cuts, {} strokes rejoined, {} border ends unpaired; rejoin {:.3} s",
-                counts[Counter::LineCuts],
+                "{id}: {cut} join-cell cuts, {} strokes rejoined, {} border ends unpaired; rejoin {:.3} s",
                 r.rejoined,
                 r.unpaired,
                 start.elapsed().as_secs_f64()
