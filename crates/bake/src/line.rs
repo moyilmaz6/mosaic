@@ -186,6 +186,7 @@ pub(crate) fn unit(
         let l = &mut s.line;
         join(
             min_px,
+            rule.ids,
             rule.tolerance_px,
             rule.extent,
             edge,

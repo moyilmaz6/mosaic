@@ -44,6 +44,7 @@ pub(crate) struct JoinScratch {
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn join(
     min_px: f64,
+    ids: bool,
     tolerance_px: f64,
     extent: u32,
     edge: GridRect,
@@ -109,7 +110,7 @@ pub(crate) fn join(
                     continue;
                 }
                 walk(l, head_free || closed, j);
-                emit(extent, lines, feats, rows, j, counts);
+                emit(extent, ids, lines, feats, rows, j, counts);
             }
         }
     }
@@ -137,9 +138,10 @@ fn walk(l: u32, forward: bool, j: &mut JoinScratch) {
     }
 }
 
-// Appends the chain as one joined line and feature.
+// Appends the chain as one joined line and feature; with `ids`, the feature takes the chain's smallest id.
 fn emit(
     extent: u32,
+    ids: bool,
     lines: &Lines,
     feats: &[OutFeat],
     rows: &[u32],
@@ -176,7 +178,8 @@ fn emit(
         .chain
         .iter()
         .map(|&(l, _)| feats[j.feature[l as usize] as usize].id)
-        .min();
+        .min()
+        .filter(|_| ids);
     j.feats.push(OutFeat {
         id: smallest.unwrap_or(feats[f].id),
         ..feats[f]
