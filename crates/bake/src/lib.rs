@@ -29,7 +29,7 @@ use kiln_store::{Extent, Store, StoreError};
 pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
-use crate::plan::{bake_bound, plan, zoom_range};
+use crate::plan::{bake_bound, plan, run_order, zoom_range};
 use crate::task::{Drops, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
@@ -88,7 +88,12 @@ pub fn bake(
         })?;
     }
     let writer = ArchiveWriter::create(&opts.out)?;
-    let budget = Budget::new(opts.resources.memory_mb() << 20);
+    let memory = (opts.resources.memory_mb() << 20)
+        .saturating_sub(interiors.bytes())
+        .saturating_sub(writer.resident())
+        .max(1);
+    let budget = Budget::new(memory);
+    let alone = tasks.iter().filter(|t| t.bytes >= memory).count();
     let totals = Mutex::new(Totals {
         drops: vec![Drops::default(); rules.layers.len()],
         ..Totals::default()
@@ -96,7 +101,7 @@ pub fn bake(
     {
         let _stage = run.stage("bake.tasks");
         budget.each(
-            &tasks,
+            &run_order(&tasks),
             |t| t.bytes,
             |&t| {
                 let r = run_task(&rules, &interiors, t, bound, &writer)?;
@@ -120,6 +125,11 @@ pub fn bake(
     run.add_drops(drop_reports(&rules, &drops));
     run.add_zooms(zoom_reports(&zoom_counts));
     run.add_phases(phase_reports(&rules, &timed));
+    if alone > 0 {
+        run.add_note(format!(
+            "{alone} tasks estimated above the memory budget ran alone"
+        ));
+    }
     run.add_note(format!(
         "bake.ns.*: thread wall time. bake.ns.task covers whole tasks and bake.ns.window their \
          windows, both measured in every task; the unit phases are sampled: every unit at zooms \
@@ -228,10 +238,12 @@ fn center_zoom(b: &Bbox) -> u8 {
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
-const ZOOM_COUNTERS: [Counter; 31] = [
+const ZOOM_COUNTERS: [Counter; 33] = [
     Counter::Tasks,
     Counter::TilesOut,
     Counter::TaskBytes,
+    Counter::TaskPieces,
+    Counter::TaskEstimate,
     Counter::UnitsComputed,
     Counter::UnitsFill,
     Counter::UnitsEmpty,

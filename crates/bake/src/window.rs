@@ -148,6 +148,21 @@ impl Interiors {
         Interiors { datasets }
     }
 
+    // Its resident size.
+    pub fn bytes(&self) -> u64 {
+        let vec = |len: usize, item: usize| (len * item) as u64;
+        self.datasets
+            .iter()
+            .map(|d| {
+                let ix = &d.interiors;
+                vec(d.dir.capacity(), size_of::<u32>())
+                    + vec(ix.hilbert.capacity(), size_of::<u32>())
+                    + vec(ix.rows.capacity(), size_of::<InteriorRow>())
+                    + vec(ix.shards.capacity(), size_of::<u16>())
+            })
+            .sum()
+    }
+
     // Every dataset a rule reads is indexed.
     fn dataset(&self, ds: DatasetId) -> &DatasetIndex {
         self.datasets
