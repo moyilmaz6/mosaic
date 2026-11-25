@@ -1216,18 +1216,15 @@ fn cut_at_joins(
             owner = o;
         }
     }
-    // Windows on the measure `strokes::prepare` places range boundaries by, summed in piece order.
-    let mut ends = Vec::with_capacity(out.pieces.len());
     let mut at = 0.0;
-    for p in &out.pieces {
+    for p in &mut out.pieces {
         strokes::weighted_lengths(&out.xy[p.vertices.clone()], lengths);
+        let from = at;
         at += lengths.iter().sum::<f64>();
-        ends.push(at);
+        p.window = [from, at];
     }
-    let mut from = 0.0;
-    for (p, &to) in out.pieces.iter_mut().zip(&ends) {
-        p.window = [from / at, to / at];
-        from = to;
+    for p in &mut out.pieces {
+        p.window = p.window.map(|m| m / at);
     }
     None
 }
