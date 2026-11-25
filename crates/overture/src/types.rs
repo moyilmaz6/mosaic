@@ -69,6 +69,7 @@ const fn spec(
 const BUILDING_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("height", Float),
     col("num_floors", Int),
     col("num_floors_underground", Int),
@@ -92,6 +93,7 @@ const BUILDING_COLUMNS: &[Column] = &[
 const BUILDING_PART_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("height", Float),
     col("min_height", Float),
     col("is_underground", Bool),
@@ -114,6 +116,7 @@ const BUILDING_PART_COLUMNS: &[Column] = &[
 const WATER_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("level", Int),
     col("is_salt", Bool),
     col("is_intermittent", Bool),
@@ -125,6 +128,7 @@ const WATER_COLUMNS: &[Column] = &[
 const LAND_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("elevation", Int),
     col("surface", Str),
     col("level", Int),
@@ -136,6 +140,7 @@ const LAND_COLUMNS: &[Column] = &[
 const INFRASTRUCTURE_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("level", Int),
     col("height", Float),
     col("surface", Str),
@@ -177,6 +182,7 @@ const SEGMENT_COLUMNS: &[Column] = &[
 const DIVISION_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("country", Str),
     col("region", Str),
     col("admin_level", Int),
@@ -201,6 +207,7 @@ const DIVISION_COLUMNS: &[Column] = &[
 const DIVISION_AREA_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     col("country", Str),
     col("region", Str),
     col("admin_level", Int),
@@ -226,6 +233,7 @@ const DIVISION_BOUNDARY_COLUMNS: &[Column] = &[
 const PLACE_COLUMNS: &[Column] = &[
     col("names.primary", Str),
     col("names.common", StrMap),
+    col("names.rules", StrMap),
     one_of("basic_category", BASIC_CATEGORIES),
     one_of("taxonomy.primary", TAXONOMY_PRIMARY),
     col("taxonomy.hierarchy", StrList),
@@ -234,6 +242,7 @@ const PLACE_COLUMNS: &[Column] = &[
     col("operating_status", Str),
     col("brand.names.primary", Str),
     col("brand.names.common", StrMap),
+    col("brand.names.rules", StrMap),
     col("brand.wikidata", Str),
     col("websites", StrList),
     col("socials", StrList),
