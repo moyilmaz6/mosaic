@@ -263,9 +263,16 @@ impl<'s> Window<'s> {
                     found.dedup();
                     window.shards += found.len() as u64;
                     for &si in &found {
-                        let shard = &src.shards[usize::from(si)];
+                        let shard = &src.shards[usize::from(si)].view;
+                        let mut ahead = 0..0;
                         for h in &c.levels[usize::from(BASE_LEVEL)] {
-                            for view in shard.view.cells(h.clone()) {
+                            let span = shard.cell_span(h.clone());
+                            if span.start != ahead.end {
+                                shard.will_need(ahead);
+                                ahead = span.start..span.start;
+                            }
+                            ahead.end = span.end;
+                            for view in span.map(|i| shard.cell(i)) {
                                 let n = Node::from_hilbert(BASE_LEVEL, view.hilbert);
                                 w.cells.push(WinCell {
                                     y: n.y,
@@ -275,6 +282,7 @@ impl<'s> Window<'s> {
                                 });
                             }
                         }
+                        shard.will_need(ahead);
                     }
                     let ix = &index.interiors;
                     for (level, ranges) in (0..=BASE_LEVEL).zip(&c.levels) {
