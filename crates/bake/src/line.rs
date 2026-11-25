@@ -6,6 +6,7 @@ use kiln_geom::{Chains, Lines, TileGrid, clip_lines, snap_lines};
 use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
+use crate::attrs::recycle;
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::join::{JoinScratch, join};
@@ -205,7 +206,7 @@ pub(crate) fn unit(
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     s.clock.to(Phase::Encode);
     let out = &s.line.out;
-    let attrs = s.cols.views(layer);
+    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -219,6 +220,7 @@ pub(crate) fn unit(
         attrs: &attrs,
     };
     encode_layer(&view, &mut s.enc, bytes);
+    s.views = recycle(attrs);
     let n = s.order.len() as u64;
     let vertices = out.xy.len() as u64;
     counts[Counter::FeaturesOut] += n;

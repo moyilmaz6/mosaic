@@ -6,10 +6,10 @@ use kiln_geom::{
     Chains, ClipScratch, RingGroups, Rings, TileGrid, UnionScratch, ValidScratch, clip_close,
     feature_valid, reduce_ring, snap, union,
 };
-use kiln_mlt::{EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
+use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 
-use crate::attrs::{Columns, feature_id};
+use crate::attrs::{Columns, feature_id, recycle};
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
@@ -72,6 +72,8 @@ pub(crate) struct UnitScratch {
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
     pub(crate) enc: EncodeScratch,
+    // Empty between units: the allocation of a unit's attribute views.
+    pub(crate) views: Vec<AttrView<'static>>,
     // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
     pub(crate) points: Vec<GridXY>,
     pub(crate) cell_count: Vec<u32>,
@@ -412,7 +414,7 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Encode);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
-    let attrs = s.cols.views(layer);
+    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
     let view = LayerView {
         name: &layer.name,
         extent: rule.extent,
@@ -427,6 +429,7 @@ pub(crate) fn unit(
         attrs: &attrs,
     };
     encode_layer(&view, &mut s.enc, bytes);
+    s.views = recycle(attrs);
     counts[Counter::FeaturesOut] += s.order.len() as u64;
     counts[Counter::VerticesOut] += vertices(&s.out, &s.order);
     if fill { Unit::Fill } else { Unit::Data }
