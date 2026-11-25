@@ -176,6 +176,10 @@ pub(crate) fn gather(
                 bytes,
             },
         ) => {
+            if let Some(list) = leaf.as_list_opt::<i32>() {
+                variants(list, valid, &mut out, counts, lens, bytes);
+                return;
+            }
             let Some(m) = leaf.as_map_opt() else {
                 return;
             };
@@ -201,6 +205,50 @@ pub(crate) fn gather(
         }
         _ => {}
     }
+}
+
+// A list of name rules as a map from each rule's variant to its value, rules without a language first.
+fn variants(
+    list: &ListArray,
+    valid: Option<&NullBuffer>,
+    out: &mut Out,
+    counts: &mut Vec<u32>,
+    lens: &mut Vec<u32>,
+    bytes: &mut Vec<u8>,
+) {
+    let Some(items) = list.values().as_struct_opt() else {
+        return;
+    };
+    let (Some(variant), Some(value)) = (
+        items.column_by_name("variant"),
+        items.column_by_name("value"),
+    ) else {
+        return;
+    };
+    let language = items.column_by_name("language");
+    let offsets = list.value_offsets();
+    out.each(valid, |r, _| {
+        if list.is_null(r) {
+            return false;
+        }
+        let mut pairs = 0;
+        for neutral in [true, false] {
+            for i in offsets[r] as usize..offsets[r + 1] as usize {
+                if items.is_null(i) || language.is_none_or(|l| l.is_null(i)) != neutral {
+                    continue;
+                }
+                if let (Some(k), Some(v)) = (text(variant, i), text(value, i)) {
+                    push_str(k, lens, bytes);
+                    push_str(v, lens, bytes);
+                    pairs += 1;
+                }
+            }
+        }
+        pairs > 0 && {
+            counts.push(pairs);
+            true
+        }
+    });
 }
 
 struct Out<'a> {
