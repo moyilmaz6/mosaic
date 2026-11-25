@@ -988,11 +988,12 @@ struct Pending {
     kept: Range<u32>,
     single: Range<u32>,
     members: Range<u32>,
+    redo: bool,
 }
 
 impl Pending {
     // A union group that failed or moved redoes the merge group as one union, unless it was that union.
-    fn redo(&self, groups: &RingGroups, status: &[Status]) -> bool {
+    fn needs_redo(&self, groups: &RingGroups, status: &[Status]) -> bool {
         let whole = self.unions.len() == 1
             && groups.groups[self.unions.start as usize].len() == self.members.len();
         !whole
@@ -1137,6 +1138,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
             kept: a0..a1,
             single: a1..alone.len() as u32,
             members: m0..to_union.len() as u32,
+            redo: false,
         });
     }
     let check = rule.check_union;
@@ -1148,7 +1150,11 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
         counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
     }
     retry.clear();
-    for p in pending.iter().filter(|p| p.redo(groups, status)) {
+    for p in pending.iter_mut() {
+        p.redo = p.needs_redo(groups, status);
+        if !p.redo {
+            continue;
+        }
         let r0 = retry.rings.features.len() as u32;
         for &f in &to_union[span(&p.members)] {
             let polygons = copy_feature(out, f as usize, &mut retry.rings);
@@ -1167,7 +1173,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     let (mut redone, mut through) = (0, 0);
     for p in pending.iter() {
         let p0 = out.polygons.len() as u32;
-        let keep = if p.redo(groups, status) {
+        let keep = if p.redo {
             retry_status[redone].count(counts);
             copy_feature(retried, redone, out);
             redone += 1;
