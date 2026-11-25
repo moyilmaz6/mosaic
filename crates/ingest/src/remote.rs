@@ -546,3 +546,19 @@ impl Drop for Prefetch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Bytes are cached by the range asked for, so a full-file 200 or another range must be refused.
+    #[test]
+    fn a_range_response_names_exactly_the_range_asked_for() {
+        let ok = Some("bytes 10-19/100");
+        assert!(range_matches(206, ok, 10..=19, 100));
+        assert!(!range_matches(200, ok, 10..=19, 100));
+        assert!(!range_matches(206, None, 10..=19, 100));
+        assert!(!range_matches(206, Some("bytes 10-19/101"), 10..=19, 100));
+        assert!(!range_matches(206, Some("bytes 0-19/100"), 10..=19, 100));
+    }
+}

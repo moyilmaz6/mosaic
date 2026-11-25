@@ -209,3 +209,65 @@ fn walk(dir: &Path) -> u64 {
     }
     bytes
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::remote::Remote;
+
+    fn open(name: &str) -> (PathBuf, Cache, HttpFile) {
+        let root = std::env::temp_dir().join(format!("kiln-cache-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cache = Cache::open(&root, "2026-11-18.0").unwrap();
+        let file = HttpFile::new(
+            "https://example.invalid/a.parquet",
+            1000,
+            &Arc::new(Remote::new(None)),
+        );
+        (root, cache, file)
+    }
+
+    // A cached piece stands in for a download, so a short piece or a failed write must never be read as one.
+    #[test]
+    fn pieces_are_read_only_whole_and_failed_writes_leave_only_temps() {
+        let (root, cache, file) = open("pieces");
+        cache.put(&file, 10, b"abcd");
+        assert_eq!(cache.get(&file, 10..14).as_deref(), Some(&b"abcd"[..]));
+        let dir = cache.dir(&file);
+        fs::write(dir.join(piece(10, 4)), b"ab").unwrap();
+        assert_eq!(cache.get(&file, 10..14), None);
+        cache.put(&file, 10, b"abcd");
+        assert_eq!(cache.get(&file, 10..14).as_deref(), Some(&b"abcd"[..]));
+
+        fs::create_dir_all(dir.join(piece(20, 4)).join("blocked")).unwrap();
+        cache.put(&file, 20, b"efgh");
+        assert!(cache.failed().is_some());
+        cache.put(&file, 30, b"ijkl");
+        assert_eq!(cache.get(&file, 20..24), None);
+        assert_eq!(cache.get(&file, 30..34), None);
+        for entry in fs::read_dir(&dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(
+                ["url", "10-4", "20-4"].contains(&name.as_str()) || is_temp(&name),
+                "{name}"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // The ETag ties cached pieces to one version of the file; a changed file must stop the ingest.
+    #[test]
+    fn etag_keeps_the_first_value_and_rejects_another() {
+        let (root, cache, file) = open("etag");
+        cache.etag(&file, "\"a\"").unwrap();
+        cache.etag(&file, "\"a\"").unwrap();
+        assert!(cache.etag(&file, "\"b\"").is_err());
+        assert_eq!(
+            fs::read_to_string(cache.dir(&file).join("etag")).unwrap(),
+            "\"a\""
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
