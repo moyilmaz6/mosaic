@@ -113,3 +113,86 @@ fn expected(code: [u8; 2]) -> Option<Script> {
         _ => return None,
     })
 }
+
+// The writing systems `script()` names, in tie order, by their Unicode blocks' first and last code points.
+const WRITINGS: [(&str, &[(u32, u32)]); 13] = [
+    (
+        "Latin",
+        &[
+            (0x0000, 0x024F),
+            (0x1E00, 0x1EFF),
+            (0x2C60, 0x2C7F),
+            (0xA720, 0xA7FF),
+        ],
+    ),
+    ("Greek", &[(0x0370, 0x03FF), (0x1F00, 0x1FFF)]),
+    (
+        "Cyrillic",
+        &[
+            (0x0400, 0x052F),
+            (0x1C80, 0x1C8F),
+            (0x2DE0, 0x2DFF),
+            (0xA640, 0xA69F),
+        ],
+    ),
+    ("Armenian", &[(0x0530, 0x058F)]),
+    ("Georgian", &[(0x10A0, 0x10FF), (0x1C90, 0x1CBF)]),
+    ("Hebrew", &[(0x0590, 0x05FF)]),
+    (
+        "Arabic",
+        &[
+            (0x0600, 0x06FF),
+            (0x0750, 0x077F),
+            (0x08A0, 0x08FF),
+            (0xFB50, 0xFDFF),
+            (0xFE70, 0xFEFF),
+        ],
+    ),
+    ("Devanagari", &[(0x0900, 0x097F)]),
+    ("Thai", &[(0x0E00, 0x0E7F)]),
+    (
+        "Hangul",
+        &[(0x1100, 0x11FF), (0x3130, 0x318F), (0xAC00, 0xD7AF)],
+    ),
+    ("Hiragana", &[(0x3040, 0x309F)]),
+    (
+        "Katakana",
+        &[(0x30A0, 0x30FF), (0x31F0, 0x31FF), (0xFF66, 0xFF9F)],
+    ),
+    (
+        "Han",
+        &[
+            (0x3400, 0x4DBF),
+            (0x4E00, 0x9FFF),
+            (0xF900, 0xFAFF),
+            (0x20000, 0x3134F),
+        ],
+    ),
+];
+
+// The index in `WRITINGS` of a letter's writing system; None for other characters.
+pub(crate) fn classify(c: char) -> Option<usize> {
+    if !c.is_alphabetic() {
+        return None;
+    }
+    let cp = u32::from(c);
+    WRITINGS
+        .iter()
+        .position(|(_, blocks)| blocks.iter().any(|&(lo, hi)| (lo..=hi).contains(&cp)))
+}
+
+pub(crate) fn is_latin(c: char) -> bool {
+    classify(c).is_some_and(|i| WRITINGS[i].0 == "Latin")
+}
+
+// The writing system of most of the letters, ties by `WRITINGS` order; None when no letter has one.
+pub(crate) fn script_name(text: &[u8]) -> Option<&'static str> {
+    let mut counts = [0u32; WRITINGS.len()];
+    for chunk in text.utf8_chunks() {
+        for i in chunk.valid().chars().filter_map(classify) {
+            counts[i] += 1;
+        }
+    }
+    let max = counts.iter().copied().max().filter(|&n| n > 0)?;
+    counts.iter().position(|&n| n == max).map(|i| WRITINGS[i].0)
+}
