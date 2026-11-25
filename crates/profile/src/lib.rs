@@ -12,8 +12,8 @@ pub use builder::Builder;
 pub use gate::Check;
 pub use profile::{Keys, Layer, Profile, Table};
 pub use source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
-    Scalar, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, PolygonMerge,
+    ProfileSource, Scalar, ZoomValue,
 };
 pub use zoom::{ClassSchema, ZoomSchema};
 

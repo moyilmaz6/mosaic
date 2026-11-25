@@ -3,9 +3,9 @@ use std::ops::Range;
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    Chains, ClipScratch, ClusterScratch, RingGroups, Rings, SmoothScratch, Status, TileGrid,
-    UnionScratch, ValidScratch, clip_close, clusters, feature_valid, reduce_ring, smooth, snap,
-    union,
+    Chains, ClipScratch, ClusterScratch, GapScratch, RingGroups, Rings, SmoothScratch, Status,
+    TileGrid, UnionScratch, ValidScratch, clip_close, close_gaps, clusters, feature_valid,
+    reduce_ring, smooth, snap, union,
 };
 use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
@@ -87,6 +87,7 @@ pub(crate) struct UnitScratch {
     retry: RingGroups,
     retried: Rings,
     retry_status: Vec<Status>,
+    gap: GapScratch,
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
     pub(crate) enc: EncodeScratch,
@@ -1069,6 +1070,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
         retry,
         retried,
         retry_status,
+        gap: gaps,
         clock,
         ..
     } = s;
@@ -1102,6 +1104,18 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
         if let Some(&fill) = group.iter().find(|&&f| is_square(out, f as usize, corners)) {
             out.features[first as usize] = out.features[fill as usize].clone();
             fills += 1;
+            continue;
+        }
+        if let Some(gap) = rule.gap {
+            clock.to(Phase::Union);
+            let ps = close_gaps(out, group, gap, rule.check_union, gaps, us, counts);
+            clock.to(Phase::Merge);
+            if ps.is_empty() {
+                shown[first as usize] = false;
+            } else {
+                out.features[first as usize] = ps;
+            }
+            passed += 1;
             continue;
         }
         boxes.clear();

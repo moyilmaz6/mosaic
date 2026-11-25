@@ -1,5 +1,6 @@
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
+use kiln_geom::Gap;
 use kiln_mlt::OutType;
 use kiln_store::{Column, ShardView};
 
@@ -33,6 +34,8 @@ pub(crate) struct Rule<'s> {
     pub check_union: bool,
     // Polygon layers: kept rings get rounded corners before the clip.
     pub smooth: Option<Smooth>,
+    // Merge layers: gaps between members closed and small results dropped.
+    pub gap: Option<Gap>,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.
