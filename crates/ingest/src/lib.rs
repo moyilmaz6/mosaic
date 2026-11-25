@@ -29,6 +29,7 @@ use kiln_core::{
     BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType, Resources,
     Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
+use kiln_expr::Type;
 use kiln_settings::{AttrKind, AttributeSpec, IngestSettings, KeyColumns, SettingsError};
 use kiln_store::{
     DatasetManifest, Extent, Manifest, ShardEntry, SourceFile, Store, StoreBuilder, StoreError,
@@ -137,6 +138,18 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                         "dataset.\"{id}\": `{a}` is derived for centre lines, not read from the source"
                     ));
                 }
+            }
+            for a in ds.attributes.iter().chain(&ds.range_attributes) {
+                let ty = match a.kind.stored() {
+                    AttrKind::Bool => Type::Bool,
+                    AttrKind::Int => Type::Int,
+                    AttrKind::Float => Type::Float,
+                    AttrKind::StringList => Type::StrList,
+                    AttrKind::StringMap => Type::StrMap,
+                    _ => Type::Str,
+                };
+                kiln_overture::check_column(schema.spec(), &a.path, ty)
+                    .map_err(|e| format!("dataset.\"{id}\": {e}"))?;
             }
         }
         Ok(())

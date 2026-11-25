@@ -1,4 +1,4 @@
-use kiln_expr::{LiteralSite, Program};
+use kiln_expr::{LiteralSite, Program, Type};
 
 use crate::{LogicalSchema, TypeSpec};
 
@@ -37,6 +37,21 @@ pub(crate) fn check_value(spec: &TypeSpec, path: &str, value: &str) -> Result<()
         }
         None => format!("unknown {name} {path} '{value}'"),
     })
+}
+
+// Checks that the type has a column at `path` that holds `ty`.
+pub fn check_column(spec: &TypeSpec, path: &str, ty: Type) -> Result<(), String> {
+    let name = spec.name;
+    match spec.columns.iter().find(|c| c.path == path) {
+        Some(c) if c.ty == ty => Ok(()),
+        Some(c) => Err(format!("`{path}` is {} in {name}, not {ty}", c.ty)),
+        None => {
+            let near = nearest(spec.columns.iter().map(|c| c.path), path)
+                .map(|k| format!("; did you mean `{k}`?"))
+                .unwrap_or_default();
+            Err(format!("{name} has no column `{path}`{near}"))
+        }
+    }
 }
 
 // The literals compared with a name that has a vocabulary (the key's roles and columns, and
