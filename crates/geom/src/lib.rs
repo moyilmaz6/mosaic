@@ -17,5 +17,5 @@ pub use interior::{InteriorScratch, holds_cell, interior_nodes};
 pub use label::{LabelScratch, label_anchor};
 pub use snap::{TileGrid, reduce_ring, snap, snap_lines, snap_xy};
 pub use types::{Chain, Chains, Lines, RingGroups, Rings};
-pub use union::{UnionScratch, union};
+pub use union::{Status, UnionScratch, union};
 pub use valid::{ValidScratch, feature_valid, is_valid};

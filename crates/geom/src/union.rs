@@ -14,24 +14,59 @@ const UNSET: i32 = i32::MIN;
 #[derive(Default)]
 pub struct UnionScratch(Work);
 
-// One output feature per group, in group order; a result still invalid is dropped and counted.
-pub fn union(groups: &RingGroups, s: &mut UnionScratch, out: &mut Rings, counts: &mut Counts) {
+// What `union` made of one group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Done,
+    // Kept, but noding rounded a crossing after its first round: the boundary may have moved more than half a step.
+    Moved,
+    Empty,
+    Failed,
+}
+
+impl Status {
+    pub fn count(self, counts: &mut Counts) {
+        match self {
+            Status::Failed => counts[Counter::DroppedInvalidAfterUnion] += 1,
+            Status::Empty => counts[Counter::DroppedDegenerate] += 1,
+            Status::Done | Status::Moved => {}
+        }
+    }
+}
+
+// One output feature per group, in group order, empty unless `Done` or `Moved`; with `check` a
+// result failing `feature_valid` is `Failed`.
+pub fn union(
+    groups: &RingGroups,
+    check: bool,
+    s: &mut UnionScratch,
+    out: &mut Rings,
+    status: &mut Vec<Status>,
+) {
     out.clear();
+    status.clear();
     let work = &mut s.0;
     for group in &groups.groups {
         work.one.clear();
+        work.moved = false;
         let built = work.group(&groups.rings, group.clone());
         let start = out.polygons.len() as u32;
-        if !built {
-            counts[Counter::DroppedInvalidAfterUnion] += 1;
+        let st = if !built {
+            Status::Failed
         } else if work.one.polygons.is_empty() {
-            counts[Counter::DroppedDegenerate] += 1;
-        } else if !feature_valid(&work.one, 0, &mut work.valid) {
-            counts[Counter::DroppedInvalidAfterUnion] += 1;
+            Status::Empty
+        } else if check && !feature_valid(&work.one, 0, &mut work.valid) {
+            Status::Failed
+        } else if work.moved {
+            Status::Moved
         } else {
+            Status::Done
+        };
+        if matches!(st, Status::Done | Status::Moved) {
             append(&work.one, out);
         }
         out.features.push(start..out.polygons.len() as u32);
+        status.push(st);
     }
 }
 
@@ -98,6 +133,7 @@ struct Work {
     xy: Vec<GridXY>,
     one: Rings,
     valid: ValidScratch,
+    moved: bool,
 }
 
 impl Work {
@@ -169,6 +205,7 @@ impl Work {
             }
             // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
             let exact = round == 0 && !rounded;
+            self.moved |= rounded && round > 0;
             if rounded {
                 self.snap::<T>();
             }
@@ -960,8 +997,15 @@ mod tests {
             rings,
             groups: std::iter::once(0..1).collect(),
         };
-        let (mut out, mut counts) = (Rings::default(), Counts::default());
-        union(&groups, &mut UnionScratch::default(), &mut out, &mut counts);
+        let (mut out, mut status, mut counts) = (Rings::default(), Vec::new(), Counts::default());
+        union(
+            &groups,
+            true,
+            &mut UnionScratch::default(),
+            &mut out,
+            &mut status,
+        );
+        status.iter().for_each(|s| s.count(&mut counts));
         (out, counts)
     }
 

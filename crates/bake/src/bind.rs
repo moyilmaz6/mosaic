@@ -29,6 +29,12 @@ impl<'s> BoundProfile<'s> {
     pub(crate) fn at(&self, z: u8) -> &[Rule<'s>] {
         self.zooms.get(usize::from(z)).map_or(&[], Vec::as_slice)
     }
+
+    pub(crate) fn check_union(&mut self, on: bool) {
+        for rule in self.zooms.iter_mut().flatten() {
+            rule.check_union = on;
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -556,6 +562,7 @@ impl<'a, 's> Shape<'a, 's> {
             margin,
             tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
+            check_union: true,
             min_length: min_length.filter(|_| line),
             ids: layer.feature_ids,
             sources,

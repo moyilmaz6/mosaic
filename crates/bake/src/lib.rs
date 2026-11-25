@@ -42,6 +42,8 @@ pub struct BakeOptions {
     // None = the store's extent.
     pub bbox: Option<Bbox>,
     pub resources: Resources,
+    // Every union result is checked for validity.
+    pub check_union: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,7 +72,8 @@ pub fn bake(
 ) -> Result<()> {
     let stage = run.stage("bake.rules");
     let store = Store::open(&opts.store)?;
-    let rules = bind(profile, &store, registry)?;
+    let mut rules = bind(profile, &store, registry)?;
+    rules.check_union(opts.check_union);
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
