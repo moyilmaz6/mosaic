@@ -180,7 +180,6 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         }
     };
     let ctx = IngestCtx {
-        settings: opts.settings.clone(),
         opts: opts.clone(),
         remote: Arc::new(Remote::new(cache)),
     };
@@ -230,7 +229,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
             bounds,
             base_level: BASE_LEVEL,
             root: 0,
-            limits: ctx.settings.limits.clone(),
+            limits: ctx.opts.settings.limits.clone(),
             sources: plan
                 .files
                 .iter()
@@ -243,7 +242,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                 .absent
                 .iter()
                 .map(|(&id, absent)| {
-                    let s = &ctx.settings.datasets[&id.source()];
+                    let s = &ctx.opts.settings.datasets[&id.source()];
                     // A line dataset's attributes are its tuple fields, with centre lines then the derived ones.
                     let ranged = s
                         .range_attributes
@@ -643,7 +642,7 @@ fn write_held_types(
     drop(stage);
 
     let stage = run.stage("ingest.held.write");
-    let shard_bytes = ctx.settings.store.shard_bytes;
+    let shard_bytes = ctx.opts.settings.store.shard_bytes;
     let cuts: Vec<Vec<LineShard>> = held
         .iter()
         .zip(&rgs)
@@ -713,7 +712,7 @@ fn write_held_types(
     drop(stage);
 
     let stage = run.stage("ingest.held.chain");
-    let limits = &ctx.settings.limits;
+    let limits = &ctx.opts.settings.limits;
     let cos_limit = kiln_math::cos(limits.stroke_max_deflection_deg.to_radians());
     let at: BTreeMap<(DatasetId, String), usize> = (0..done.len())
         .map(|i| ((done[i].0, done[i].1.clone()), i))
@@ -833,7 +832,7 @@ fn held_groups<'p>(
     plan: &'p plan::IngestPlan,
     spill: &Path,
 ) -> Result<(Vec<Held<'p>>, Vec<bool>)> {
-    let limits = &ctx.settings.limits;
+    let limits = &ctx.opts.settings.limits;
     let shared_main = |file: &plan::PlannedFile| {
         file.mains
             .iter()
@@ -1049,7 +1048,7 @@ fn write_held(
             shared::get_marks(&h.marks.read(f)?, &mut all);
         }
         all.sort_unstable_by_key(|m| (m.rg, m.vertex));
-        let limits = &ctx.settings.limits;
+        let limits = &ctx.opts.settings.limits;
         shared::shape(
             limits,
             ds.id,
@@ -1208,7 +1207,6 @@ impl Clock {
 
 pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
-    pub settings: IngestSettings,
     pub remote: Arc<Remote>,
 }
 

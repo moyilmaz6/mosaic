@@ -514,7 +514,7 @@ pub(crate) fn map_row_group(
             })
             .collect(),
         label: file.mains.iter().position(|ds| ds.id.role == Role::Label),
-        store: KeepZoom::threshold(ctx.settings.limits.max_zoom, 1.0),
+        store: KeepZoom::threshold(ctx.opts.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
             ..Raw::default()
@@ -696,7 +696,7 @@ impl Mapper<'_> {
                             let class = classes
                                 .code(row, &mut self.s.classes[k], &mut line.chunk.classes)
                                 .ok_or_else(too_many)?;
-                            let join = self.ctx.settings.limits.stroke_join_level;
+                            let join = self.ctx.opts.settings.limits.stroke_join_level;
                             let s = &mut *self.s;
                             line.feature(&s.wkb, &mut s.join, &mut s.pieces, id, class, join);
                         }
@@ -892,7 +892,7 @@ impl Mapper<'_> {
     }
 
     fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
-        let limits = &self.ctx.settings.limits;
+        let limits = &self.ctx.opts.settings.limits;
         let store = self.store;
         let Mapper {
             mains,

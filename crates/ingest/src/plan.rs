@@ -103,12 +103,13 @@ const REQUIRED: [&str; 2] = ["id", "geometry"];
 
 // Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
-    let types: BTreeSet<OvertureType> = ctx.settings.datasets.keys().map(|ds| ds.ty).collect();
+    let types: BTreeSet<OvertureType> = ctx.opts.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
     let mut absent = BTreeMap::new();
     let mut keys = BTreeMap::new();
     for ty in types {
         let datasets: Vec<DatasetId> = ctx
+            .opts
             .settings
             .datasets
             .keys()
@@ -116,7 +117,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .filter(|ds| ds.ty == ty)
             .collect();
         let mapped = |id: DatasetId| -> Result<MappedDataset> {
-            let settings = &ctx.settings.datasets[&id];
+            let settings = &ctx.opts.settings.datasets[&id];
             let schema = filter::keyed(id, settings).map_err(IngestError::Source)?;
             Ok(MappedDataset {
                 id,
@@ -143,7 +144,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .collect::<Result<_>>()?;
         let labels: Vec<MappedDataset> = mains
             .iter()
-            .filter(|ds| ctx.settings.datasets[&ds.id].label)
+            .filter(|ds| ctx.opts.settings.datasets[&ds.id].label)
             .filter_map(|ds| {
                 Some(MappedDataset {
                     id: ds.id.label()?,
@@ -156,7 +157,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .iter()
             .find(|ds| ds.kind == GeomKind::Line)
             .map(|&id| -> Result<LineDataset> {
-                let settings = &ctx.settings.datasets[&id];
+                let settings = &ctx.opts.settings.datasets[&id];
                 let centre = settings.centre.as_ref().and_then(|centre| {
                     let divided = kiln_overture::of(ty).divided?;
                     let (link, value) = divided.link;
@@ -188,7 +189,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         let lists: Vec<(DatasetId, Vec<&str>)> = datasets
             .iter()
             .map(|&id| {
-                let s = &ctx.settings.datasets[&id];
+                let s = &ctx.opts.settings.datasets[&id];
                 let ranged = s
                     .range_attributes
                     .iter()
@@ -203,7 +204,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             })
             .collect();
         // The datasets of a type share their key.
-        let key = filter::keyed(datasets[0], &ctx.settings.datasets[&datasets[0]])
+        let key = filter::keyed(datasets[0], &ctx.opts.settings.datasets[&datasets[0]])
             .map_err(IngestError::Source)?
             .key();
         keys.insert(ty, key);
@@ -248,7 +249,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             for path in &missing {
                 run.add_note(format!("{id}: no source column for {path}"));
             }
-            if let Some(label) = id.label().filter(|_| ctx.settings.datasets[&id].label) {
+            if let Some(label) = id.label().filter(|_| ctx.opts.settings.datasets[&id].label) {
                 absent.insert(label, missing.clone());
             }
             if let Some(c) = centre.filter(|c| c.id.source() == id) {
@@ -257,7 +258,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             absent.insert(id, missing);
         }
     }
-    let shard_bytes = ctx.settings.store.shard_bytes;
+    let shard_bytes = ctx.opts.settings.store.shard_bytes;
     let mut shards = Vec::new();
     for (f, file) in files
         .iter()

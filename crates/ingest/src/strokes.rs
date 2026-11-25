@@ -321,7 +321,7 @@ pub(crate) fn run(
     builder: &StoreBuilder,
     clock: &Clock,
 ) -> Result<Written> {
-    let limits = &ctx.settings.limits;
+    let limits = &ctx.opts.settings.limits;
     if limits.stroke_join_level > 8 {
         return Err(IngestError::Source(
             "stroke_join_level above 8 does not fit the 16-bit join cell of an end key".into(),
