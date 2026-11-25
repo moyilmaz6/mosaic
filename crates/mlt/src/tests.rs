@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use kiln_core::GridXY;
@@ -75,14 +77,24 @@ struct Stream {
 }
 
 const PHYSICAL_NONE: u8 = 0;
+const PHYSICAL_FASTPFOR: u8 = 1;
 const PHYSICAL_VARINT: u8 = 2;
 const LOGICAL_NONE: u8 = 0;
 const LOGICAL_COMPONENTWISE_DELTA: u8 = 2;
 const LOGICAL_RLE: u8 = 3;
 
+thread_local! {
+    static SEEN: RefCell<BTreeSet<String>> = RefCell::default();
+}
+
+fn seen(what: String) {
+    SEEN.with_borrow_mut(|s| s.insert(what));
+}
+
 fn stream(r: &mut Reader<'_>, booleans: bool) -> Stream {
     let kind = r.byte();
     let encoding = r.byte();
+    seen(format!("encoding {encoding:#04x}"));
     let (logical, logical2, physical) = (encoding >> 5, encoding >> 2 & 7, encoding & 3);
     assert_eq!(logical2, LOGICAL_NONE);
     let n = r.varint() as usize;
@@ -114,31 +126,147 @@ fn stream(r: &mut Reader<'_>, booleans: bool) -> Stream {
                 .map(|i| u64::from(s.bytes[i / 8] >> (i % 8) & 1))
                 .collect();
         }
-        (LOGICAL_RLE, PHYSICAL_VARINT) => {
-            let (runs, expanded) = rle.expect("rle header");
-            assert_eq!(n as u64, 2 * runs);
-            let lengths: Vec<u64> = (0..runs).map(|_| p.varint()).collect();
-            for l in lengths {
-                let v = p.varint();
-                s.values.extend(std::iter::repeat_n(v, l as usize));
-            }
-            assert_eq!(s.values.len() as u64, expanded);
-        }
-        (LOGICAL_COMPONENTWISE_DELTA, PHYSICAL_VARINT) => {
-            assert_eq!(n % 2, 0);
-            let (mut x, mut y) = (0i64, 0i64);
-            for _ in 0..n / 2 {
-                x += unzigzag(p.varint());
-                y += unzigzag(p.varint());
-                s.values.extend([x as u64, y as u64]);
-            }
-        }
-        (LOGICAL_NONE, PHYSICAL_VARINT) => s.values = (0..n).map(|_| p.varint()).collect(),
         (LOGICAL_NONE, PHYSICAL_NONE) => s.bytes = p.take(len).to_vec(),
+        (_, PHYSICAL_VARINT | PHYSICAL_FASTPFOR) => {
+            let raw: Vec<u64> = if physical == PHYSICAL_VARINT {
+                (0..n).map(|_| p.varint()).collect()
+            } else {
+                fast_pfor(p.take(len), n)
+            };
+            s.values = match logical {
+                LOGICAL_NONE => raw,
+                LOGICAL_RLE => {
+                    let (runs, expanded) = rle.expect("rle header");
+                    assert_eq!(n as u64, 2 * runs);
+                    let (lengths, values) = raw.split_at(runs as usize);
+                    let values: Vec<u64> = lengths
+                        .iter()
+                        .zip(values)
+                        .flat_map(|(&l, &v)| std::iter::repeat_n(v, l as usize))
+                        .collect();
+                    assert_eq!(values.len() as u64, expanded);
+                    values
+                }
+                LOGICAL_COMPONENTWISE_DELTA => {
+                    assert_eq!(n % 2, 0);
+                    let (mut x, mut y) = (0i64, 0i64);
+                    raw.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .flat_map(|&[dx, dy]| {
+                            x += unzigzag(dx);
+                            y += unzigzag(dy);
+                            [x as u64, y as u64]
+                        })
+                        .collect()
+                }
+                other => panic!("unexpected logical encoding {other}"),
+            };
+        }
         other => panic!("unexpected encoding {other:?}"),
     }
     assert!(p.done(), "stream {kind:#x} has trailing bytes");
     s
+}
+
+// FastPFOR<256> + VariableByte as big-endian words: `aligned`, then pages of at most 65,536 values, then the tail.
+fn fast_pfor(payload: &[u8], n: usize) -> Vec<u64> {
+    let (words, rest) = payload.as_chunks::<4>();
+    assert!(rest.is_empty(), "FastPFOR payload is whole words");
+    let words: Vec<u32> = words.iter().map(|&w| u32::from_be_bytes(w)).collect();
+    let aligned = words[0] as usize;
+    assert!(aligned.is_multiple_of(256) && aligned <= n);
+    let mut out: Vec<u64> = Vec::with_capacity(n);
+    let mut at = 1;
+    while out.len() < aligned {
+        if !out.is_empty() {
+            seen("pfor page 2".to_owned());
+        }
+        let blocks = (aligned - out.len()).min(65_536) / 256;
+        let meta = at + words[at] as usize;
+        let mut packed = at + 1;
+        let byte_size = words[meta] as usize;
+        let container: Vec<u8> = words[meta + 1..meta + 1 + byte_size.div_ceil(4)]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        at = meta + 1 + byte_size.div_ceil(4);
+        let bitmap = words[at];
+        at += 1;
+        assert_eq!(bitmap & 1, 0, "width 1 exceptions are stored nowhere");
+        let mut exceptions: Vec<std::vec::IntoIter<u64>> = vec![Vec::new().into_iter(); 33];
+        for (w, e) in exceptions.iter_mut().enumerate().skip(2) {
+            if bitmap >> (w - 1) & 1 == 1 {
+                let size = words[at] as usize;
+                let len = (size * w).div_ceil(32);
+                *e = unpack(&words[at + 1..at + 1 + len], w, size).into_iter();
+                at += 1 + len;
+            }
+        }
+        let mut c = 0;
+        for _ in 0..blocks {
+            let (b, count) = (usize::from(container[c]), container[c + 1]);
+            c += 2;
+            let base = out.len();
+            out.extend(unpack(&words[packed..packed + 8 * b], b, 256));
+            packed += 8 * b;
+            if b == 32 {
+                seen("pfor b 32".to_owned());
+            }
+            if count > 0 {
+                let width = usize::from(container[c]) - b;
+                c += 1;
+                seen(format!("pfor exception width {width}"));
+                for &k in &container[c..c + usize::from(count)] {
+                    let high = if width == 1 {
+                        1
+                    } else {
+                        exceptions[width].next().expect("exception")
+                    };
+                    out[base + usize::from(k)] |= high << b;
+                }
+                c += usize::from(count);
+            }
+        }
+        assert_eq!(packed, meta, "packed blocks end at the page's metadata");
+        assert_eq!(c, byte_size, "byte container fully read");
+        assert!(container[c..].iter().all(|&b| b == 0));
+        assert!(exceptions.iter_mut().all(|e| e.next().is_none()));
+    }
+    let tail: Vec<u8> = words[at..].iter().flat_map(|w| w.to_le_bytes()).collect();
+    let mut i = 0;
+    while out.len() < n {
+        seen("pfor variable byte tail".to_owned());
+        let (mut v, mut shift) = (0u64, 0);
+        loop {
+            let byte = tail[i];
+            i += 1;
+            v |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 != 0 {
+                break;
+            }
+            shift += 7;
+        }
+        out.push(v);
+    }
+    assert!(tail.len() - i < 4 && tail[i..].iter().all(|&b| b == 0));
+    out
+}
+
+fn unpack(words: &[u32], b: usize, n: usize) -> Vec<u64> {
+    assert_eq!(words.len(), (n * b).div_ceil(32));
+    if b == 0 {
+        return vec![0; n];
+    }
+    let mask = (1u64 << b) - 1;
+    (0..n)
+        .map(|j| {
+            let (w, off) = (j * b / 32, j * b % 32);
+            let lo = u64::from(words[w]);
+            let hi = words.get(w + 1).map_or(0, |&h| u64::from(h));
+            (lo | hi << 32) >> off & mask
+        })
+        .collect()
 }
 
 fn unzigzag(v: u64) -> i64 {
@@ -298,8 +426,11 @@ fn property(r: &mut Reader<'_>, ty: u8, n: usize) -> Vec<Option<Value>> {
             let mut codes = None;
             let mut data = None;
             let mut plain = false;
+            let (mut symbol_lens, mut table) = (None, None);
+            let mut kinds = Vec::new();
             for _ in 0..streams.expect("stream count") - u64::from(ty & 1) {
                 let s = stream(r, false);
+                kinds.push(s.kind);
                 match s.kind {
                     0x36 => lengths = Some(s.values),
                     0x30 => {
@@ -308,10 +439,20 @@ fn property(r: &mut Reader<'_>, ty: u8, n: usize) -> Vec<Option<Value>> {
                     }
                     0x22 => codes = Some(s.values),
                     0x10 | 0x11 => data = Some(s.bytes),
+                    0x35 => symbol_lens = Some(s.values),
+                    0x15 => table = Some(s.bytes),
                     k => panic!("unexpected string stream {k:#x}"),
                 }
             }
-            let data = data.expect("string data");
+            let mut data = data.expect("string data");
+            if let Some(symbol_lens) = symbol_lens {
+                assert_eq!(
+                    kinds,
+                    [0x35, 0x15, 0x36, 0x11, 0x22],
+                    "FSST streams are positional"
+                );
+                data = fsst_decode(&symbol_lens, &table.expect("symbol table"), &data);
+            }
             let mut at = 0;
             let strings: Vec<String> = lengths
                 .expect("lengths")
@@ -341,6 +482,32 @@ fn property(r: &mut Reader<'_>, ty: u8, n: usize) -> Vec<Option<Value>> {
         .into_iter()
         .map(|p| if p { values.next() } else { None })
         .collect()
+}
+
+fn fsst_decode(lens: &[u64], table: &[u8], corpus: &[u8]) -> Vec<u8> {
+    assert!(lens.len() <= 255);
+    let mut at = 0;
+    let symbols: Vec<&[u8]> = lens
+        .iter()
+        .map(|&l| {
+            assert!((1..=8).contains(&l));
+            at += l as usize;
+            &table[at - l as usize..at]
+        })
+        .collect();
+    assert_eq!(at, table.len());
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < corpus.len() {
+        if corpus[i] == 255 {
+            seen("fsst escape".to_owned());
+            out.push(corpus[i + 1]);
+            i += 2;
+        } else {
+            out.extend_from_slice(symbols[usize::from(corpus[i])]);
+            i += 1;
+        }
+    }
+    out
 }
 
 fn xy(v: &[(i32, i32)]) -> Vec<GridXY> {
@@ -532,4 +699,102 @@ fn lines_and_polygons_round_trip_in_one_tile() {
         },
     ];
     assert_eq!(decode_all(&tile), expected);
+}
+
+// FastPFOR and FSST are our own encoders of a wire format MapLibre must read: pages, exceptions, tail and escapes.
+#[test]
+fn fastpfor_and_fsst_streams_round_trip() {
+    const N: usize = 70_000;
+    const ENTRIES: usize = 3_000;
+    let mut seed = 1u64;
+    let mut next = || {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) as i32 & 4095
+    };
+    let points: Vec<GridXY> = (0..N)
+        .map(|_| GridXY {
+            x: next(),
+            y: next(),
+        })
+        .collect();
+    let n: Vec<i64> = (0..N)
+        .map(|i| match i {
+            768..1024 => i64::from(if i == 800 { i32::MIN } else { 0 }),
+            1300 => 8,
+            1792..2048 => i64::from(i32::MIN),
+            _ if i == N - 1 => i64::from(i32::MIN),
+            _ => (i * 7 % 8) as i64,
+        })
+        .collect();
+    let words = [
+        "via", "piazza", "della", "santa", "maria", "corso", "vittorio", "emanuele",
+    ];
+    let names: Vec<String> = (0..ENTRIES)
+        .map(|e| match e {
+            0 => String::new(),
+            1 => "~".to_owned(),
+            _ => format!("{} {} {e}", words[e % 8], words[e / 8 % 8]),
+        })
+        .collect();
+    let dict = ranges(&names.iter().map(|s| s.len() as u32).collect::<Vec<_>>());
+    let bytes = names.concat().into_bytes();
+    let codes: Vec<u64> = (0..N).map(|i| (i % ENTRIES) as u64).collect();
+    let all = vec![u64::MAX; N.div_ceil(64)];
+    let values: Vec<u64> = n.iter().map(|&v| v as u64).collect();
+    let attrs = [
+        attr("n", OutType::I64, &all, &values),
+        AttrView {
+            dict: &dict,
+            bytes: &bytes,
+            ..attr("name", OutType::Str, &all, &codes)
+        },
+    ];
+    let order: Vec<u32> = (0..N as u32).collect();
+    let view = LayerView {
+        name: "dense",
+        extent: 4096,
+        order: &order,
+        ids: None,
+        geometry: Geometry::Points(&points),
+        attrs: &attrs,
+    };
+    let expected = Layer {
+        name: "dense".to_owned(),
+        extent: 4096,
+        ids: None,
+        geometry: points.iter().map(|&p| Shape::Point(p)).collect(),
+        props: vec![
+            (
+                "n".to_owned(),
+                0x10,
+                n.iter().map(|&v| Some(Value::Int(v))).collect(),
+            ),
+            (
+                "name".to_owned(),
+                0x1C,
+                (0..N)
+                    .map(|i| Some(Value::Str(names[i % ENTRIES].clone())))
+                    .collect(),
+            ),
+        ],
+    };
+    assert_eq!(decode_all(&encode(&view)), vec![expected]);
+    let seen = SEEN.take();
+    for path in [
+        "encoding 0x01",
+        "encoding 0x41",
+        "pfor page 2",
+        "pfor b 32",
+        "pfor exception width 1",
+        "pfor exception width 32",
+        "pfor variable byte tail",
+        "fsst escape",
+    ] {
+        assert!(
+            seen.contains(path),
+            "the fixture never reached {path}: {seen:?}"
+        );
+    }
 }
