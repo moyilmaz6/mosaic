@@ -11,7 +11,7 @@ use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
 use kiln_profile::{Keys, Profile};
 use kiln_settings::{IngestSettings, KeyColumns};
-use kiln_store::{Manifest, Store};
+use kiln_store::{DatasetManifest, Manifest, Store, StoreError};
 
 use crate::job::{BakeProfile, IngestColumns, Job, JobIngest};
 use crate::{Error, Result};
@@ -59,7 +59,14 @@ pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
         let reads = profile.reads(registry, &keys_of(loaded))?;
         let effective = effective(ingest, loaded, &reads);
         out += &ingest_columns(&effective);
-        let lacks = store_lacks(&effective, &Manifest::read(&job.store)?, &reads);
+        let stored = match Manifest::read(&job.store) {
+            Ok(manifest) => manifest.datasets,
+            Err(StoreError::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
+                BTreeMap::new()
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let lacks = store_lacks(&effective, &stored, &reads);
         if !lacks.is_empty() {
             out += &format!("store lacks {}; `kiln run` re-ingests\n", lacks.join(", "));
             return Ok(out);
@@ -100,7 +107,11 @@ fn ingest_columns(settings: &IngestSettings) -> String {
 }
 
 // The names the profile reads that the effective settings list and the store neither holds nor records as absent.
-fn store_lacks(settings: &IngestSettings, manifest: &Manifest, reads: &Reads) -> Vec<String> {
+fn store_lacks(
+    settings: &IngestSettings,
+    stored: &BTreeMap<DatasetId, DatasetManifest>,
+    reads: &Reads,
+) -> Vec<String> {
     let mut lacks = Vec::new();
     for (&id, names) in reads {
         let Some(s) = settings.datasets.get(&id.source()) else {
@@ -121,7 +132,7 @@ fn store_lacks(settings: &IngestSettings, manifest: &Manifest, reads: &Reads) ->
             .map(|a| a.path.as_str())
             .chain(derived)
             .collect();
-        let Some(d) = manifest.datasets.get(&id) else {
+        let Some(d) = stored.get(&id) else {
             if enabled {
                 lacks.push(id.to_string());
             }
