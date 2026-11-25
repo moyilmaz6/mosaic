@@ -314,7 +314,8 @@ fn collect(steps: &[Step], i: usize, lens: &mut Vec<u32>, bytes: &mut Vec<u8>) -
 }
 
 // Appends the entries of a rules or flags list column for `rows` (rows[0] is line row `first`): each non-null entry
-// with a non-null value, its value bytes untagged and its `between` when it has two fractions.
+// with a non-null value and, where entries have a variant, the common one, its value bytes untagged and its `between`
+// when it has two fractions.
 pub(crate) fn gather_rules(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -344,6 +345,7 @@ pub(crate) fn gather_rules(
     let Some(value) = items.column_by_name(field) else {
         return;
     };
+    let variant = items.column_by_name("variant");
     let between = items
         .column_by_name("between")
         .and_then(|b| b.as_list_opt::<i32>())
@@ -358,7 +360,10 @@ pub(crate) fn gather_rules(
             continue;
         }
         for i in offsets[r] as usize..offsets[r + 1] as usize {
-            if items.is_null(i) || value.is_null(i) {
+            if items.is_null(i)
+                || value.is_null(i)
+                || variant.is_some_and(|v| text(v, i).is_some_and(|t| t != b"common"))
+            {
                 continue;
             }
             let start = values.len();
