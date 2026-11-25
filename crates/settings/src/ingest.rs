@@ -12,6 +12,8 @@ use crate::SettingsError;
 pub struct IngestSettings {
     pub store: StoreSettings,
     pub limits: Limits,
+    #[serde(default, skip_serializing_if = "Disputes::is_empty")]
+    pub disputes: Disputes,
     // A dataset absent here is not ingested.
     #[serde(rename = "dataset")]
     pub datasets: BTreeMap<DatasetId, DatasetSettings>,
@@ -42,9 +44,10 @@ impl IngestSettings {
         toml::to_string(self).expect("ingest settings serialize to TOML")
     }
 
-    // Only the datasets, attributes, label points and centre lines `reads` (per dataset, as `Profile::reads`) can read.
+    // Only the datasets, attributes, ancestors, label points and centre lines `reads` (per dataset, as `Profile::reads`)
+    // can read; disputes only while a kept dataset has ancestors.
     pub fn for_profile(&self, reads: &BTreeMap<DatasetId, BTreeSet<String>>) -> IngestSettings {
-        let datasets = self
+        let datasets: BTreeMap<DatasetId, DatasetSettings> = self
             .datasets
             .iter()
             .filter_map(|(id, ds)| {
@@ -60,6 +63,12 @@ impl IngestSettings {
                 let ds = DatasetSettings {
                     attributes: keep(&ds.attributes),
                     range_attributes: keep(&ds.range_attributes),
+                    ancestors: ds
+                        .ancestors
+                        .iter()
+                        .filter(|a| read.contains(a.as_str()))
+                        .cloned()
+                        .collect(),
                     label: ds.label && has(id.label()),
                     centre: ds.centre.clone().filter(|_| centre),
                     ..ds.clone()
@@ -67,10 +76,30 @@ impl IngestSettings {
                 Some((*id, ds))
             })
             .collect();
+        let disputes = if datasets.values().any(|ds| !ds.ancestors.is_empty()) {
+            self.disputes.clone()
+        } else {
+            Disputes::default()
+        };
         IngestSettings {
             datasets,
+            disputes,
             ..self.clone()
         }
+    }
+}
+
+// Which side a feature takes where countries' claims overlap.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Disputes {
+    // ISO 3166-1 alpha-2 codes: among candidate hierarchies or areas, the earliest listed wins.
+    pub prefer: Vec<String>,
+}
+
+impl Disputes {
+    pub fn is_empty(&self) -> bool {
+        self.prefer.is_empty()
     }
 }
 
@@ -101,6 +130,9 @@ pub struct DatasetSettings {
     // Line datasets only: values along the segment, tuple fields.
     #[serde(default)]
     pub range_attributes: Vec<AttributeSpec>,
+    // Columns derived from the feature's country and, on divisions, its chosen hierarchy; stored as strings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ancestors: Vec<String>,
     #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
     pub key: KeyColumns,
     // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.
