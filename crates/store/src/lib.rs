@@ -8,7 +8,7 @@ mod view;
 use std::path::{Path, PathBuf};
 
 pub use build::{
-    AttrMut, AttrSize, KeepBuf, ShardBuf, ShardMut, ShardSizes, SparseMut, StoreBuilder,
+    AttrMut, AttrSize, Head, KeepBuf, ShardBuf, ShardMut, ShardSizes, SparseMut, StoreBuilder,
 };
 pub use format::{
     BLOCK, CellRow, ClassEntry, ClassRun, FeatureRow, InteriorRow, PartRole, PartRow, PieceRow,
