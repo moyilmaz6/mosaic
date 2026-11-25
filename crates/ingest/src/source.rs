@@ -310,8 +310,6 @@ pub(crate) struct Prefetcher {
     // (plan file, row group) to its fetch.
     index: HashMap<(usize, usize), usize>,
     pool: Prefetch,
-    // Bytes the fetched row groups may hold: `cap` when some file is remote, else 0.
-    pub reserved: u64,
 }
 
 impl Prefetcher {
@@ -330,11 +328,9 @@ impl Prefetcher {
             index.insert((f, rg), fetches.len());
             fetches.push(file.open.fetch(http, rg, &file.mask));
         }
-        let reserved = if fetches.is_empty() { 0 } else { cap };
         Prefetcher {
             index,
-            pool: Prefetch::new(fetches, reserved),
-            reserved,
+            pool: Prefetch::new(fetches, cap),
         }
     }
 

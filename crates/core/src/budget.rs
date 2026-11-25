@@ -1,5 +1,6 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 
@@ -50,15 +51,31 @@ pub struct Budget {
 
 struct State {
     used: u64,
-    // Tickets: permits are granted in the order they were asked for.
-    next: u64,
-    serving: u64,
+    // Queues whose head waits for the budget to drain until it fits; while any does, no other queue is granted.
+    draining: usize,
 }
 
 // Held bytes, returned on drop.
-pub struct Permit<'a> {
+struct Permit<'a> {
     budget: &'a Budget,
     bytes: u64,
+}
+
+// One `each` call's jobs not yet granted, as (cost clamped to the budget, job index).
+struct Queue {
+    // Jobs above a lane's share, ascending by (cost, descending index): the last is the largest, earliest.
+    big: Vec<(u64, usize)>,
+    // The others, in job order.
+    rest: VecDeque<(u64, usize)>,
+    // Jobs granted ahead of the head since it became the head.
+    passed: usize,
+    draining: bool,
+}
+
+enum Step {
+    Grant(u64, usize),
+    Wait,
+    Exit,
 }
 
 impl Budget {
@@ -67,35 +84,25 @@ impl Budget {
             total: total.max(1),
             state: Mutex::new(State {
                 used: 0,
-                next: 0,
-                serving: 0,
+                draining: 0,
             }),
             freed: Condvar::new(),
             pool: CURRENT.with(|c| c.borrow().clone()),
         }
     }
 
-    // Blocks until every earlier request is granted and `bytes` fit; more than the whole budget waits for all of it.
-    pub fn acquire(&self, bytes: u64) -> Permit<'_> {
-        let bytes = bytes.min(self.total);
-        let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let ticket = s.next;
-        s.next += 1;
-        while s.serving != ticket || s.used + bytes > self.total {
-            s = self.freed.wait(s).unwrap_or_else(PoisonError::into_inner);
-        }
-        s.used += bytes;
-        s.serving += 1;
-        self.freed.notify_all();
-        Permit {
-            budget: self,
-            bytes,
-        }
+    // The order `each` starts jobs of these costs in when each fits as it comes up: the jobs above a lane's
+    // share largest first, then the rest in job order.
+    pub fn order(&self, costs: &[u64]) -> Vec<usize> {
+        let q = self.queue(costs.iter().copied());
+        q.big.iter().rev().chain(&q.rest).map(|&(_, i)| i).collect()
     }
 
-    // Runs every job on its own lane thread, largest cost first, each under a permit of its cost; results
-    // in job order, or the first error, after which no new job starts. Jobs' parallel work goes to the
-    // rayon pool it was made in (the global one outside a `Pool`); call it from outside that pool, so no worker waits for a permit.
+    // Runs every job on a lane thread under a permit of its cost, in `order`; a head that does not fit lets
+    // up to a lane count of smaller jobs start ahead of it, then waits for the budget to drain. Results in
+    // job order, or the first error, after which no new job starts. Jobs' parallel work goes to the rayon
+    // pool it was made in (the global one outside a `Pool`); call it from outside that pool, so no worker
+    // waits for a permit.
     pub fn each<J: Sync, T: Send, E: Send>(
         &self,
         jobs: &[J],
@@ -113,29 +120,20 @@ impl Budget {
         init: impl Fn() -> S + Sync,
         run: impl Fn(&mut S, &J) -> Result<T, E> + Sync,
     ) -> Result<Vec<T>, E> {
-        let mut order: Vec<(u64, usize)> = jobs.iter().map(&cost).zip(0..).collect();
-        order.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        let next = AtomicUsize::new(0);
+        let lanes = self.lanes();
+        let queue = Mutex::new(self.queue(jobs.iter().map(cost)));
         let failed = AtomicBool::new(false);
-        let lanes = self
-            .pool
-            .as_ref()
-            .map_or_else(rayon::current_num_threads, |p| p.threads)
-            .min(jobs.len());
         let mut done: Vec<(usize, Result<T, E>)> = thread::scope(|s| {
-            let lanes: Vec<_> = (0..lanes)
+            let threads: Vec<_> = (0..lanes.min(jobs.len()))
                 .map(|_| {
                     s.spawn(|| {
                         let mut state = init();
                         let mut out = Vec::new();
-                        while !failed.load(Ordering::Relaxed)
-                            && let Some(&(bytes, i)) =
-                                order.get(next.fetch_add(1, Ordering::Relaxed))
-                        {
-                            let _permit = self.acquire(bytes);
-                            if failed.load(Ordering::Relaxed) {
-                                break;
-                            }
+                        while let Some((bytes, i)) = self.admit(&queue, lanes, &failed) {
+                            let _permit = Permit {
+                                budget: self,
+                                bytes,
+                            };
                             let r = match &self.pool {
                                 Some(shared) => shared.pool.install(|| run(&mut state, &jobs[i])),
                                 None => run(&mut state, &jobs[i]),
@@ -149,13 +147,121 @@ impl Budget {
                     })
                 })
                 .collect();
-            lanes
+            threads
                 .into_iter()
                 .flat_map(|l| l.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
                 .collect()
         });
         done.sort_unstable_by_key(|d| d.0);
         done.into_iter().map(|d| d.1).collect()
+    }
+
+    fn lanes(&self) -> usize {
+        self.pool
+            .as_ref()
+            .map_or_else(rayon::current_num_threads, |p| p.threads)
+    }
+
+    fn queue(&self, costs: impl Iterator<Item = u64>) -> Queue {
+        let share = self.total / self.lanes().max(1) as u64;
+        let (mut big, rest): (Vec<_>, Vec<_>) = costs
+            .map(|c| c.min(self.total))
+            .zip(0..)
+            .partition(|&(c, _)| c > share);
+        big.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        Queue {
+            big,
+            rest: rest.into(),
+            passed: 0,
+            draining: false,
+        }
+    }
+
+    // The next job of `queue` once it may start, with its cost now held; None when the queue is done or failed.
+    fn admit(
+        &self,
+        queue: &Mutex<Queue>,
+        lanes: usize,
+        failed: &AtomicBool,
+    ) -> Option<(u64, usize)> {
+        let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let draining = s.draining;
+            let step = {
+                let mut q = queue.lock().unwrap_or_else(PoisonError::into_inner);
+                q.step(&mut s, self.total, lanes, failed.load(Ordering::Relaxed))
+            };
+            match step {
+                Step::Grant(bytes, i) => {
+                    self.freed.notify_all();
+                    return Some((bytes, i));
+                }
+                Step::Exit => {
+                    if s.draining != draining {
+                        self.freed.notify_all();
+                    }
+                    return None;
+                }
+                Step::Wait => {
+                    if s.draining != draining {
+                        self.freed.notify_all();
+                    }
+                    s = self.freed.wait(s).unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+}
+
+impl Queue {
+    fn step(&mut self, s: &mut State, total: u64, lanes: usize, failed: bool) -> Step {
+        if failed {
+            self.undrain(s);
+            return Step::Exit;
+        }
+        let Some(&(cost, i)) = self.big.last().or(self.rest.front()) else {
+            return Step::Exit;
+        };
+        if s.draining > 0 && !self.draining {
+            return Step::Wait;
+        }
+        let room = total - s.used;
+        if cost <= room {
+            if self.big.pop().is_none() {
+                self.rest.pop_front();
+            }
+            self.passed = 0;
+            self.undrain(s);
+            s.used += cost;
+            return Step::Grant(cost, i);
+        }
+        if !self.draining && self.passed < lanes {
+            let below = &self.big[..self.big.len().saturating_sub(1)];
+            let fit = below.partition_point(|&(c, _)| c <= room);
+            let ahead = if fit > 0 {
+                Some(self.big.remove(fit - 1))
+            } else {
+                let k = self.rest.iter().take(lanes).position(|&(c, _)| c <= room);
+                k.and_then(|k| self.rest.remove(k))
+            };
+            if let Some((cost, i)) = ahead {
+                self.passed += 1;
+                s.used += cost;
+                return Step::Grant(cost, i);
+            }
+        }
+        if !self.draining {
+            self.draining = true;
+            s.draining += 1;
+        }
+        Step::Wait
+    }
+
+    fn undrain(&mut self, s: &mut State) {
+        if self.draining {
+            self.draining = false;
+            s.draining -= 1;
+        }
     }
 }
 
