@@ -1,6 +1,7 @@
 // The tile format is private to this crate: callers lend a unit's buffers and get one layer frame.
 
 mod encode;
+mod pfor;
 #[cfg(test)]
 mod tests;
 
