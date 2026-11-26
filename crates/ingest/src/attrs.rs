@@ -279,17 +279,18 @@ impl<'a> Hierarchies<'a> {
 // Fills the ancestor columns among `paths` of `rows` (rows[0] is chunk feature `first`) from one hierarchy per row: the
 // first whose root's code comes earliest in `prefer`, else the first with a known code, else the first; `country` is
 // that code, or the row's own where none is known.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn gather_hierarchy(
     batch: &RecordBatch,
     paths: &[AttrPath],
     rows: &[u32],
     first: usize,
     countries: &Countries,
-    prefer: &[String],
     cols: &mut [AttrColumn],
     counts: &mut Counts,
 ) {
+    if paths.iter().all(|p| p.ancestor.is_none()) {
+        return;
+    }
     let own = batch.column_by_name("country");
     let tree = Hierarchies::new(batch);
     for col in cols.iter_mut() {
@@ -302,27 +303,20 @@ pub(crate) fn gather_hierarchy(
             Some(t) => t.of(r, &mut hierarchies),
             None => hierarchies.clear(),
         }
-        let mut chosen = ((3, 0), 0, None);
         let mut unknown = 0;
-        for (n, h) in hierarchies.iter().enumerate() {
-            let code = tree
-                .as_ref()
-                .and_then(|t| countries.code_of(text(t.ids, t.root(h)?)?));
-            let tier = match code {
-                Some(c) => prefer
-                    .iter()
-                    .position(|p| p.as_bytes() == c)
-                    .map_or((1, 0), |at| (0, at)),
-                None => {
-                    unknown += 1;
-                    (2, 0)
-                }
-            };
-            if tier < chosen.0 {
-                chosen = (tier, n, code);
-            }
-        }
-        let (_, n, code) = chosen;
+        let (_, n, code) = hierarchies
+            .iter()
+            .enumerate()
+            .map(|(n, h)| {
+                let code = tree
+                    .as_ref()
+                    .and_then(|t| countries.code_of(text(t.ids, t.root(h)?)?));
+                unknown += usize::from(code.is_none());
+                let rank = code.map_or(usize::MAX, |c| countries.preference(c));
+                (rank, n, code)
+            })
+            .min_by_key(|&(rank, n, _)| (rank, n))
+            .unwrap_or((usize::MAX, 0, None));
         if n != 0 {
             counts[Counter::HierarchyPreferred] += 1;
         }

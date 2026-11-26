@@ -52,6 +52,8 @@ pub(crate) struct Countries {
     // Areas by (code, division id), each with its rank where areas overlap, lowest first.
     areas: Vec<([u8; 2], u16)>,
     grid: Grid,
+    // `[disputes] prefer`, earliest first.
+    prefer: Vec<[u8; 2]>,
 }
 
 // A country or dependency row: its division, code, whether it is a territorial area meeting the extent, and where it
@@ -130,11 +132,21 @@ impl Countries {
         found.dedup_by_key(|r| r.id);
         let (codes_of, shapes): (Vec<[u8; 2]>, Vec<Shape>) =
             read_areas(&budget, &files, &found)?.into_iter().unzip();
-        let ranks = ranks(&codes_of, &shapes, &ctx.opts.settings.disputes.prefer);
+        let prefer = &ctx.opts.settings.disputes.prefer;
+        let prefer: Vec<[u8; 2]> = prefer
+            .iter()
+            .filter_map(|p| p.as_bytes().try_into().ok())
+            .collect();
+        let ranks = ranks(&codes_of, &shapes, &prefer);
         let countries = Countries {
             codes,
             areas: codes_of.into_iter().zip(ranks).collect(),
-            grid: Grid::build(bbox, &shapes),
+            grid: if areas {
+                Grid::build(bbox, &shapes)
+            } else {
+                Grid::default()
+            },
+            prefer,
         };
         let g = &countries.grid;
         run.add_note(format!(
@@ -155,6 +167,11 @@ impl Countries {
         let id = GersId::parse(division_id)?.0;
         let i = self.codes.binary_search_by_key(&id, |c| c.0).ok()?;
         Some(self.codes[i].1)
+    }
+
+    // A code's place in `[disputes] prefer`; past every listed one when not listed.
+    pub fn preference(&self, code: [u8; 2]) -> usize {
+        place(&self.prefer, code)
     }
 
     pub fn code(&self, area: u16) -> [u8; 2] {
@@ -240,17 +257,11 @@ fn read_areas(budget: &Budget, files: &[OpenFile], found: &[Row]) -> Result<Vec<
 }
 
 // Each area's rank where areas overlap, lowest first: earliest code in `prefer`, then the smaller, then the lower code.
-fn ranks(codes: &[[u8; 2]], shapes: &[Shape], prefer: &[String]) -> Vec<u16> {
-    let preferred = |code: [u8; 2]| {
-        prefer
-            .iter()
-            .position(|p| p.as_bytes() == code)
-            .unwrap_or(prefer.len())
-    };
+fn ranks(codes: &[[u8; 2]], shapes: &[Shape], prefer: &[[u8; 2]]) -> Vec<u16> {
     let mut order: Vec<usize> = (0..codes.len()).collect();
     order.sort_by(|&a, &b| {
-        preferred(codes[a])
-            .cmp(&preferred(codes[b]))
+        place(prefer, codes[a])
+            .cmp(&place(prefer, codes[b]))
             .then(shapes[a].m2.total_cmp(&shapes[b].m2))
             .then((codes[a], a).cmp(&(codes[b], b)))
     });
@@ -259,6 +270,13 @@ fn ranks(codes: &[[u8; 2]], shapes: &[Shape], prefer: &[String]) -> Vec<u16> {
         ranks[a] = rank;
     }
     ranks
+}
+
+fn place(prefer: &[[u8; 2]], code: [u8; 2]) -> usize {
+    prefer
+        .iter()
+        .position(|&p| p == code)
+        .unwrap_or(prefer.len())
 }
 
 fn masks(files: &[OpenFile], paths: &[&str]) -> Vec<ProjectionMask> {

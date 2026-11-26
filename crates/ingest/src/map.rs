@@ -787,12 +787,16 @@ impl Mapper<'_> {
                     attrs::gather(batch, path, rows, first, col);
                 }
             }
-            let (points, chunk) = (&self.s.points[k], &mut main.chunk);
-            let (cols, counts) = (&mut chunk.attrs, &mut chunk.counts);
-            let paths = &main.ds.attrs;
-            ancestors(
-                self.ctx, file, batch, paths, rows, points, first, cols, counts,
-            );
+            if let Some(countries) = &self.ctx.countries {
+                let (paths, chunk) = (&main.ds.attrs, &mut main.chunk);
+                let (cols, counts) = (&mut chunk.attrs, &mut chunk.counts);
+                if file.open.file.ty == OvertureType::Division {
+                    attrs::gather_hierarchy(batch, paths, rows, first, countries, cols, counts);
+                } else {
+                    let points = &self.s.points[k];
+                    attrs::fill_country(points, first, countries, paths, cols, counts);
+                }
+            }
         }
         if let Some(line) = self.line.as_mut() {
             let k = GeomKind::Line as usize;
@@ -803,11 +807,11 @@ impl Mapper<'_> {
                     attrs::gather(batch, path, rows, first, col);
                 }
             }
-            let (points, paths) = (&self.s.points[k], &line.ds.ds.attrs);
-            let (cols, counts) = (&mut line.attrs, &mut line.chunk.counts);
-            ancestors(
-                self.ctx, file, batch, paths, rows, points, first, cols, counts,
-            );
+            if let Some(countries) = &self.ctx.countries {
+                let (points, paths) = (&self.s.points[k], &line.ds.ds.attrs);
+                let (cols, counts) = (&mut line.attrs, &mut line.chunk.counts);
+                attrs::fill_country(points, first, countries, paths, cols, counts);
+            }
             if let Some(centre) = &line.ds.centre {
                 let chunk = &mut line.chunk;
                 attrs::gather_ways(batch, centre, rows, &mut chunk.ways, &mut chunk.refs);
@@ -1072,35 +1076,6 @@ impl Mapper<'_> {
         let chunk = &mut self.mains[main].chunk;
         push_points(chunk, &self.s.wkb.xy, local, id, class, 0.0);
         chunk.counts[Counter::VerticesRead] += self.s.wkb.coords;
-    }
-}
-
-// The ancestor columns among `paths` of `rows` (rows[0] is feature or line row `first`): a division's from its
-// hierarchies, any other type's by the country at each row's point.
-#[expect(clippy::too_many_arguments)]
-fn ancestors(
-    ctx: &IngestCtx,
-    file: &PlannedFile,
-    batch: &RecordBatch,
-    paths: &[AttrPath],
-    rows: &[u32],
-    points: &[Option<Pos>],
-    first: usize,
-    cols: &mut [AttrColumn],
-    counts: &mut Counts,
-) {
-    if paths.iter().all(|p| p.ancestor.is_none()) {
-        return;
-    }
-    let countries = ctx
-        .countries
-        .as_ref()
-        .expect("listed ancestors load the countries");
-    if file.open.file.ty == OvertureType::Division {
-        let prefer = &ctx.opts.settings.disputes.prefer;
-        attrs::gather_hierarchy(batch, paths, rows, first, countries, prefer, cols, counts);
-    } else {
-        attrs::fill_country(points, first, countries, paths, cols, counts);
     }
 }
 
