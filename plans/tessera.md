@@ -1,5 +1,8 @@
 # Tessera
 
+Status: decided by MOY (level 1). Governs: the tile format, normative. Depends on: `pipeline.md`, `mosaic.md`.
+Not covered: byte layouts (the `tessera` crate's registry), Kiln's stages that produce it.
+
 Tessera is the tile format of the pipeline. Kiln writes it, Mosaic reads it, Check validates it. The shared crate
 `tessera` owns it: types, the section registry, encoder, decoder and validator. Baker and renderer are one system:
 every byte in a tile exists because the renderer draws it, and every expensive step happens once, in the baker.
@@ -62,7 +65,7 @@ Check fails when the tables here and the registry disagree. Decisions and their 
 - A feature in a draw kind (Area, Line, Volume) is not a row: everything a shader needs is written into each vertex
   (class, and for Volume and Line their heights and crossing order). There are no per-feature tables in draw kinds.
 - Model instances are rows: one instance is one row.
-- Stable ids exist where the renderer uses them: on labels, to remove duplicates across tile edges and zooms. Other
+- Label ids exist because the renderer uses them, to remove duplicates across tile edges and zooms. Other
   kinds carry none; a unioned area has no single source feature anyway.
 - There is no per-feature state (hover, selection, hide). Pins are the only thing tapped; the map reports a tapped
   place, not a tapped feature.
@@ -72,11 +75,12 @@ Check fails when the tables here and the registry disagree. Decisions and their 
 Every draw kind arrives as vertex streams plus triangle-list indices, local to the tile. Mosaic copies them into
 shared buffers, rebasing indices as it copies, so one layer draws across all tiles in about one draw, on WebGL2 too.
 
-- **Area:** triangulated.
+- **Area:** triangulated. Where Kiln emits lane-level detail (lane marks, crosswalks, medians), it also emits that
+  road's surface as an Area from the same source, so the marks fit the road. Lines stay width-free everywhere else.
 - **Line:** per vertex, the extrusion direction in half-width units, side and join flags, and distance along the
   line in metres from the line's own start in its source direction, measured before clipping and simplification.
   Ends made by clipping are marked as continuing and get no cap. No width. Bridges and overpasses carry a height
-  above ground and a crossing order.
+  above ground and a crossing level: physical order only; the order of classes is the style's.
 - **Volume:** the footprint, triangulated, plus its real outline edges (never edges made by clipping), with height
   and base height. Mosaic draws walls from those edges.
 - **Model:** instances: model index, position, rotation, scale.
@@ -88,27 +92,34 @@ shared buffers, rebasing indices as it copies, so one layer draws across all til
 
 ## 8. Labels and text
 
-- A label candidate is a point, a path or an area, with rank, class, stable id, names and an optional icon.
+- A label candidate is a point, a path or an area, with rank, class, label id, names and, where it has one, its
+  identity for artwork (a shield's network and number, a brand), as strings. The style picks the artwork.
 - Every candidate is owned by exactly one tile, the one holding its anchor, and its whole placement geometry lies
   within that tile plus one tile around it. A path is never cut at the tile edge. An area candidate carries its anchor
   and a guide bounded the same way.
 - Long roads get repeated candidates at spacings Kiln chooses, each with its own id.
-- Rank is a total order across the tileset, ties broken by stable id, so visibility never depends on which tile
-  arrived first.
-- Names: every name that exists is stored, per language; a missing language means no name in it. Equal strings share
+- Rank is data importance only (prominence, area, confidence), never taste, and a total order across the tileset,
+  ties broken by label id, so visibility never depends on which tile arrived first. Kiln caps candidates per tile
+  by bytes only, generously; density and first-visible zoom are the range builder's alone.
+- Names: each candidate has one local name, the name in the place's own language (Overture's primary name), marked
+  as local. Every other name that exists is stored per language; a missing language means no name in it. The board's
+  fallback (first name in the SDK's language order, then the local name) and two-language labels both use it. Equal strings share
   one entry in the tile's string table (UTF-8).
 - Mosaic shapes text and decides visibility. Kiln never shapes or measures text.
 
 ## 9. Small numbers index manifest lists
 
-Every small number in a tile is an index into a list in the manifest: class (16-bit, per layer), language, model and
-icon. Tiles hold no colour, width or other look; style tables are data textures on every backend.
+Every small number in a tile is an index into a list in the manifest: class (16-bit, per layer), language and model.
+Tiles hold no colour, width or other look; style tables are data textures on every backend.
 
 ## 10. The manifest
 
 - Plain JSON in the container's metadata, read once per tileset.
 - It holds: version, tileset digest, inflated-size limit, layers (kind and zoom range), each layer's class list,
-  languages, models, icons, extent per zoom, deepest zoom, and relief settings (grid size per zoom, height step).
+  languages, models, extent per zoom, deepest zoom, and relief settings (grid size per zoom, height step).
+- Each layer's class list is the profile's closed vocabulary, generated from the profile, never from the data seen,
+  so every bake of the same profile has the same classes. A layer's zoom range is the widest the profile allows,
+  chosen for tile bytes; the style may only narrow it.
 - A layer that draws at a zoom is present in every tile of that zoom that has its content; past its zoom range it
   does not draw. Relief, like any layer, runs as deep as it should draw, with its grid size per zoom.
 

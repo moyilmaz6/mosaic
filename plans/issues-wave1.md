@@ -1,5 +1,7 @@
 # Plan: issues wave 1 (accepted fixes and improvements)
 
+> Kiln history. Mosaic agents do not read this file; `plans/pipeline.md` is the index.
+
 Base: `main` at 2c61841. Read `AGENTS.md` and `plans/profile-engine.md` (Hard constraints, Architecture) first.
 Each piece below is owned by one Build agent in its own worktree; pieces are independent and do not share
 new names. Issue text: `gh issue view <n>`.

@@ -1,5 +1,7 @@
 # Plan: wave 2 (decisions recorded in plans/issues-wave1.md)
 
+> Kiln history. Mosaic agents do not read this file; `plans/pipeline.md` is the index.
+
 Base: `main` at 026b4a3. Read `AGENTS.md` (Principles, Trade-offs) and `plans/profile-engine.md` (Hard constraints,
 Architecture) first. Decisions and measurements: `plans/issues-wave1.md` sections "Decisions", "Italy measurement",
 "Union investigation".

@@ -1,5 +1,7 @@
 # Plan: an expressive, opinionated profile engine and a kiln library
 
+> Kiln history. Mosaic agents do not read this file; `plans/pipeline.md` is the index.
+
 Status: draft v2. Codex (gpt-6.2-astra) reviewed v1 and its findings are folded in; the review is
 at `work/review/codex-plan-review.md`. Nothing here is built yet.
 
