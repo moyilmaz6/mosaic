@@ -1106,7 +1106,6 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
             } else {
                 out.features[first as usize] = ps;
             }
-            passed += 1;
             continue;
         }
         boxes.clear();

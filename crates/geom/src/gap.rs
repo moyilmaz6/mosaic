@@ -74,7 +74,7 @@ pub fn close_gaps(
     s.normalize(rings, members, check, us, counts);
     s.cluster(gap.half);
     s.close(gap.half, check, us, counts);
-    s.emit(rings, gap)
+    s.emit(rings, gap, counts)
 }
 
 impl GapScratch {
@@ -282,7 +282,7 @@ impl GapScratch {
     }
 
     // Every cluster's result appended to `rings` as polygons, small parts dropped and small holes filled.
-    fn emit(&self, rings: &mut Rings, gap: Gap) -> Range<u32> {
+    fn emit(&self, rings: &mut Rings, gap: Gap, counts: &mut Counts) -> Range<u32> {
         let p0 = rings.polygons.len() as u32;
         for c in &self.clusters {
             let (src, f) = match c.how {
@@ -300,6 +300,9 @@ impl GapScratch {
                 let polygon = src.polygons[p as usize].clone();
                 if small(polygon.start) {
                     continue;
+                }
+                if c.how == How::Through {
+                    counts[Counter::MergePassThrough] += 1;
                 }
                 let r0 = rings.rings.len() as u32;
                 for r in polygon.clone() {
@@ -427,7 +430,6 @@ fn offset(ring: &[GridXY], d: i32, out: &mut Vec<GridXY>) {
     }
     let r = f64::from(d);
     let dir = f64::from(d.signum());
-    let arcs = r.abs() > ARC_TOL;
     let cos = 1.0 - ARC_TOL / r.abs();
     let sin = (1.0 - cos * cos).sqrt();
     let normal = |a: GridXY, b: GridXY| {
@@ -454,7 +456,7 @@ fn offset(ring: &[GridXY], d: i32, out: &mut Vec<GridXY>) {
         let opens = cross.signum() == i64::from(d.signum()) || cross == 0;
         if !opens {
             out.push(v);
-        } else if arcs {
+        } else {
             let mut u = n_in;
             loop {
                 u = [u[0] * cos - dir * u[1] * sin, dir * u[0] * sin + u[1] * cos];
