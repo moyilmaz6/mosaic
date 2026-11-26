@@ -1,0 +1,151 @@
+# Tessera
+
+Tessera is the tile format of the pipeline. Kiln writes it, Mosaic reads it, Check validates it. The shared crate
+`tessera` owns it: types, the section registry, encoder, decoder and validator. Baker and renderer are one system:
+every byte in a tile exists because the renderer draws it, and every expensive step happens once, in the baker.
+
+This document is normative and present tense. Byte layouts, ids and strides live only in the crate's registry;
+Check fails when the tables here and the registry disagree. Decisions and their history are in `plans/mosaic.md`.
+
+## 1. Version
+
+- One integer, `tessera::VERSION`, raised on any change to bytes or meaning. It is written in every tile envelope and
+  in the manifest. A reader accepts only its own version: no minor versions, no feature flags, no reserved fields, no
+  skipped unknown sections. Stage 7 freezes it at version 1.
+
+## 2. Where tiles are
+
+- The Web Mercator quadtree (z/x/y). Mosaic wraps each tile onto the sphere.
+- Tiles cover latitudes to about ±85.05°. Mosaic fills the polar caps with a look from the style; caps carry no
+  geographic detail.
+- The tileset has a deepest zoom. Past it, Mosaic over-zooms whole tiles up to the camera's zoom limit. It never
+  pairs one layer of a tile with another tile's layer.
+
+## 3. A tile
+
+- One blob per tile, little-endian, in two parts:
+  - **Envelope**, never compressed: magic, version, compression, inflated body size, and a short tileset digest.
+  - **Body**, compressed as one zlib stream: the section directory, then the sections.
+- Before allocating, a reader checks the inflated size against the manifest's limit. A digest that differs from the
+  manifest's refuses the tile: a stale manifest never draws fresh tiles.
+- A tile carries no key; the tile door already knows which tile it asked for. So identical tiles (open ocean, inland
+  fills) are byte-identical and the archive stores them once.
+- The container never compresses Tessera tiles (PMTiles compression "none"), so the format does not depend on it.
+- A tile holds layers. Each layer has exactly one kind: Area, Line, Volume, Label, Model or Relief.
+- A tile is complete for its square: every layer it has is whole there. A tile absent from the archive is empty,
+  never "not ready".
+- No property bags and no per-feature objects. Sections are copied to the GPU as they are.
+
+## 4. Sections
+
+- A section is identified by its layer (or the tile-wide namespace, for the string table) and a section id scoped to
+  the layer's kind. Each directory entry also names the kind, so a single tile can be checked or dumped alone.
+- The element type and stride of a section follow from its id; a tile never describes its own layout.
+- Canonical form: directory sorted; sections in directory order, each starting on a 4-byte boundary, zero padding,
+  no gaps, no overlaps, no unreferenced bytes; count × stride = length. Alignment serves GPU copies and JS typed
+  arrays.
+- Adding a kind is one enum variant, one module and one registry entry. Encoder, decoder and validator are all
+  driven by the registry.
+
+## 5. Positions and precision
+
+- Tile-local `int16` x and y on a power-of-two extent per zoom, given by the manifest, with headroom of at least one
+  tile on each side. The deepest extent comes from a stated error budget at the deepest over-zoom.
+- Neighbouring tiles agree exactly on shared edges: the same snapped coordinates, the same subdivision.
+- Kiln subdivides long edges at low zoom so geometry follows the sphere.
+- Mosaic places each tile on the sphere from an `f64` placement relative to the camera, computed on the CPU. The
+  shader sees tile-local offsets only. Mosaic tags vertices with their tile's slot in a stream of its own; wire
+  sections copy unchanged.
+
+## 6. Features
+
+- A feature in a draw kind (Area, Line, Volume) is not a row: everything a shader needs is written into each vertex
+  (class, and for Volume and Line their heights and crossing order). There are no per-feature tables in draw kinds.
+- Model instances are rows: one instance is one row.
+- Stable ids exist where the renderer uses them: on labels, to remove duplicates across tile edges and zooms. Other
+  kinds carry none; a unioned area has no single source feature anyway.
+- There is no per-feature state (hover, selection, hide). Pins are the only thing tapped; the map reports a tapped
+  place, not a tapped feature.
+
+## 7. Kinds
+
+Every draw kind arrives as vertex streams plus triangle-list indices, local to the tile. Mosaic copies them into
+shared buffers, rebasing indices as it copies, so one layer draws across all tiles in about one draw, on WebGL2 too.
+
+- **Area:** triangulated.
+- **Line:** per vertex, the extrusion direction in half-width units, side and join flags, and distance along the
+  line in metres from the line's own start in its source direction, measured before clipping and simplification.
+  Ends made by clipping are marked as continuing and get no cap. No width. Bridges and overpasses carry a height
+  above ground and a crossing order.
+- **Volume:** the footprint, triangulated, plus its real outline edges (never edges made by clipping), with height
+  and base height. Mosaic draws walls from those edges.
+- **Model:** instances: model index, position, rotation, scale.
+- **Relief:** a square grid of `int16` heights sampled on the tile's corners and edges, so neighbours share edge
+  samples exactly. One height step for the tileset, a per-tile offset in whole steps: a shared sample decodes to the
+  same height in every tile. Heights, not normals: exaggeration and light are style values, and Mosaic derives
+  normals at upload.
+- **Label:** see section 8.
+
+## 8. Labels and text
+
+- A label candidate is a point, a path or an area, with rank, class, stable id, names and an optional icon.
+- Every candidate is owned by exactly one tile, the one holding its anchor, and its whole placement geometry lies
+  within that tile plus one tile around it. A path is never cut at the tile edge. An area candidate carries its anchor
+  and a guide bounded the same way.
+- Long roads get repeated candidates at spacings Kiln chooses, each with its own id.
+- Rank is a total order across the tileset, ties broken by stable id, so visibility never depends on which tile
+  arrived first.
+- Names: every name that exists is stored, per language; a missing language means no name in it. Equal strings share
+  one entry in the tile's string table (UTF-8).
+- Mosaic shapes text and decides visibility. Kiln never shapes or measures text.
+
+## 9. Small numbers index manifest lists
+
+Every small number in a tile is an index into a list in the manifest: class (16-bit, per layer), language, model and
+icon. Tiles hold no colour, width or other look; style tables are data textures on every backend.
+
+## 10. The manifest
+
+- Plain JSON in the container's metadata, read once per tileset.
+- It holds: version, tileset digest, inflated-size limit, layers (kind and zoom range), each layer's class list,
+  languages, models, icons, extent per zoom, deepest zoom, and relief settings (grid size per zoom, height step).
+- A layer that draws at a zoom is present in every tile of that zoom that has its content; past its zoom range it
+  does not draw. Relief, like any layer, runs as deep as it should draw, with its grid size per zoom.
+
+## 11. Compression
+
+- Raw sections inside one zlib body. Any further codec is a decision for MOY, brought with measured tile sizes,
+  decode time and peak memory and the four-trade-off table.
+
+## 12. Container
+
+- PMTiles, with a second tile type `tessera` next to MLT, until the SDK's tile door decides otherwise.
+
+## 13. Validation
+
+One validator in `tessera`, three scopes, every invariant numbered; the error enum has one variant per invariant,
+carrying section and offset.
+
+- **Tile:** envelope, directory and canonical form; index < vertex count; every small number < its list's length;
+  string references; UTF-8.
+- **Tile against manifest:** version, digest, layers and kinds, inflated-size limit.
+- **Across tiles** (Check only): shared edges (section 5), shared relief samples (section 7), label ids unique per
+  zoom.
+
+`Tile::parse` validates envelope and directory fully; after it, accessors cannot fail or panic. The deep tile pass is
+always on in Check and a config switch in Mosaic. Index range matters for safety: a bad index would draw another
+tile's vertices from the shared buffer. Outcomes: a version or digest mismatch refuses the tileset, a tile that
+fails validation is skipped with an error event, a missing layer does not draw.
+
+## 14. The `tessera` crate
+
+- **Read:** `Tile<'a>` over `&'a [u8]`, then `Layer<'a>`, then per-kind views (`tessera::area::Area<'a>`, ...)
+  returning byte slices and counts. No allocation in the decode path; the caller owns the inflate buffer
+  (`inflate_into(&[u8], &mut Vec<u8>)`), so workers reuse scratch memory. Index rebasing reads with `as_chunks` and
+  `from_le_bytes`; no `unsafe`, no `bytemuck`.
+- **Write:** owned per-kind builders and `TileBuilder::finish(&mut Vec<u8>)`.
+- **Layouts:** vertex layouts exported as plain const data (stride, offsets, its own format enum), from which Mosaic's
+  kind modules derive their pipelines.
+- **Never in it:** wgpu types, PMTiles or any container, I/O, threads, clocks, logging, global state, `unsafe`,
+  geometry algorithms (triangulation, joins, subdivision), sphere math, style meaning, text shaping, MLT, any
+  `kiln_*` or `mosaic_*` dependency, Cargo features. Pure functions over bytes; builds for wasm32.

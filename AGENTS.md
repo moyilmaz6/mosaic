@@ -31,3 +31,13 @@ might be wanted on or off (checks, caches, trims) is a config switch.
 
 Byte-identical output is never a goal. We don't keep backwards compatibility: output may change
 whenever accuracy holds.
+
+## Future direction
+
+Exactly one idea is shelved on purpose: replacing the Web Mercator quadtree with a cube-sphere grid
+(six cube faces, S2-style quadratic projection, the whole Earth including the poles). It is built
+once Kiln and Mosaic work end to end, and A/B tested against the working Mercator pipeline.
+
+Only the owner shelves ideas. Agents never add to this section, never propose work as "later",
+and never leave "future" or "TODO" notes. What is needed now is built now; anything else goes to
+the owner as a question.
