@@ -9,6 +9,7 @@ mod parse;
 mod rebuild;
 mod script;
 mod text;
+mod translit;
 
 use std::fmt;
 use std::ops::Range;
@@ -17,6 +18,7 @@ pub use compile::Unit;
 pub use eval::{Eval, Frame, Saved, Scratch};
 pub use func::{Function, Param, Registry, Signature};
 pub use node::{Expr, LiteralSite, Program};
+pub use translit::{Position, Transliteration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Type {

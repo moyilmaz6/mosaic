@@ -82,6 +82,29 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         },
     },
     Builtin {
+        name: "script",
+        params: &[STR],
+        variadic: false,
+        returns: STR,
+        call: |args, _| match args {
+            [Value::Str(s)] => {
+                script::script_name(s).map_or(Value::Null, |n| Value::Str(n.as_bytes()))
+            }
+            _ => Value::Null,
+        },
+    },
+    Builtin {
+        name: "nullif",
+        params: &[STR, STR],
+        variadic: false,
+        returns: STR,
+        call: |args, _| match *args {
+            [Value::Str(a), Value::Str(b)] if a == b => Value::Null,
+            [a, _] => a,
+            _ => Value::Null,
+        },
+    },
+    Builtin {
         name: "min",
         params: &[Param::Number, Param::Number],
         variadic: true,

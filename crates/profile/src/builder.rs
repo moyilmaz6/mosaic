@@ -3,7 +3,7 @@ use kiln_expr::Registry;
 
 use crate::source::{
     Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, PolygonMerge,
-    ProfileSource, Scalar, ZoomValue,
+    ProfileSource, Scalar, TransliterationSource, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -16,9 +16,11 @@ impl Profile {
                 attribution: "© Overture Maps Foundation".to_owned(),
                 extent: 4096,
                 max_zoom: 15,
+                languages: Vec::new(),
                 metadata: toml::Table::new(),
                 tables: Default::default(),
                 lets: Vec::new(),
+                transliteration: None,
                 layers: Vec::new(),
             },
         }
@@ -67,6 +69,16 @@ impl Builder {
     // A shared let, any layer may read it; the TOML key is the top-level `let`.
     pub fn define(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
         self.source.lets.push((name.into(), expr.into()));
+        self
+    }
+
+    pub fn languages<S: Into<String>>(mut self, languages: impl IntoIterator<Item = S>) -> Self {
+        self.source.languages = languages.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn transliteration(mut self, transliteration: TransliterationSource) -> Self {
+        self.source.transliteration = Some(transliteration);
         self
     }
 

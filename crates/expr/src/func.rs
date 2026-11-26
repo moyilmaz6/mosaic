@@ -65,6 +65,9 @@ impl Registry {
         if matches!(name.as_str(), "has" | "first") {
             return fail(format!("`{name}` is built into the language"));
         }
+        if name == "transliterate" {
+            return fail("`transliterate` reads the profile's [transliteration] tables".into());
+        }
         if self.functions.contains_key(&name) {
             return fail(format!("`{name}` is already registered"));
         }

@@ -1,13 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use kiln_core::{DatasetId, GeomKind};
-use kiln_expr::{ExprError, Registry, Type, Unit, Value, check_syntax};
+use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 
 use crate::source::{
-    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, Scalar, ZoomValue,
+    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
+    TransliterationSource, ZoomValue,
 };
-use crate::{ProfileError, example, typed};
+use crate::{ProfileError, example, names, typed};
 
 const MAX_ZOOM: u8 = 30;
 
@@ -27,6 +29,7 @@ pub struct Profile {
     pub tables: Vec<Table>,
     // Shared lets in source order; a layer compiles the ones it reads.
     pub lets: Vec<(String, String)>,
+    pub transliteration: Option<Arc<Transliteration>>,
     pub layers: Vec<Layer>,
 }
 
@@ -121,11 +124,16 @@ impl Profile {
                     source,
                 })?,
         };
-        let source: ProfileSource =
+        let mut source: ProfileSource =
             toml::from_str(&text).map_err(|source| ProfileError::Parse {
                 origin: origin.clone(),
                 source,
             })?;
+        if let Some(path) = path
+            && let Some(t) = &mut source.transliteration
+        {
+            include(t, path)?;
+        }
         Profile::compile_with(source, &origin, registry, keys)
     }
 
@@ -159,6 +167,14 @@ impl Profile {
             check_syntax(source)
                 .map_err(|e| invalid(format!("let.{name}: {}", e.render(source))))?;
         }
+        let languages = source.languages;
+        names::check(&languages).map_err(invalid)?;
+        let translit = source
+            .transliteration
+            .as_ref()
+            .map(transliteration)
+            .transpose()
+            .map_err(invalid)?;
         if source.layers.iter().any(|l| l.name.is_empty()) {
             return Err(invalid("a layer has an empty name".to_owned()));
         }
@@ -180,8 +196,16 @@ impl Profile {
                 let name = l.name.clone();
                 let examples = l.examples.clone();
                 layer(l, &shared)
-                    .and_then(|layer| {
-                        let compiled = typed::compile(&tables, &shared, &layer, registry, keys)?;
+                    .and_then(|mut layer| {
+                        names::expand(&mut layer, &languages, &shared, translit.is_some())?;
+                        let compiled = typed::compile(
+                            &tables,
+                            &shared,
+                            translit.as_ref(),
+                            &layer,
+                            registry,
+                            keys,
+                        )?;
                         example::check(&layer, &compiled, &examples)?;
                         Ok(layer)
                     })
@@ -196,6 +220,7 @@ impl Profile {
             metadata: source.metadata,
             tables,
             lets: shared,
+            transliteration: translit,
             layers,
         })
     }
@@ -204,17 +229,20 @@ impl Profile {
     // sort key, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`,
     // `attributes.<name>` and `sort`.
     pub fn unit(&self, layer: &Layer) -> Unit {
-        layer_unit(&self.tables, &self.lets, layer)
+        let translit = self.transliteration.as_ref();
+        layer_unit(&self.tables, &self.lets, translit, layer)
     }
 
     // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn zoom_unit(&self, layer: &Layer) -> Unit {
-        zoom_unit(&self.tables, &self.lets, layer, false)
+        let translit = self.transliteration.as_ref();
+        zoom_unit(&self.tables, &self.lets, translit, layer, false)
     }
 
     // The layer's per-class numbers (`Layer::CLASS_KNOBS`) given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn class_unit(&self, layer: &Layer) -> Unit {
-        zoom_unit(&self.tables, &self.lets, layer, true)
+        let translit = self.transliteration.as_ref();
+        zoom_unit(&self.tables, &self.lets, translit, layer, true)
     }
 
     // The stored names each dataset in any layer's `from` resolves against `keys`, unused lets included.
@@ -224,12 +252,15 @@ impl Profile {
         keys: &Keys,
     ) -> Result<BTreeMap<DatasetId, BTreeSet<String>>, ProfileError> {
         let mut reads: BTreeMap<DatasetId, BTreeSet<String>> = BTreeMap::new();
+        let translit = self.transliteration.as_ref();
         for layer in &self.layers {
-            let compiled = typed::compile(&self.tables, &self.lets, layer, registry, keys)
-                .map_err(|e| ProfileError::Invalid {
-                    origin: format!("profile {:?}", self.name),
-                    message: format!("layer {:?}: {e}", layer.name),
-                })?;
+            let compiled =
+                typed::compile(&self.tables, &self.lets, translit, layer, registry, keys).map_err(
+                    |e| ProfileError::Invalid {
+                        origin: format!("profile {:?}", self.name),
+                        message: format!("layer {:?}: {e}", layer.name),
+                    },
+                )?;
             for c in compiled {
                 let names = reads.entry(c.dataset).or_default();
                 names.extend(c.reads.into_iter().map(str::to_owned));
@@ -245,9 +276,14 @@ impl Profile {
     }
 }
 
-pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &Layer) -> Unit {
+pub(crate) fn layer_unit(
+    tables: &[Table],
+    shared: &[(String, String)],
+    translit: Option<&Arc<Transliteration>>,
+    layer: &Layer,
+) -> Unit {
     let mut unit = Unit::new();
-    add_common(&mut unit, tables, shared);
+    add_common(&mut unit, tables, shared, translit);
     for (name, source) in &layer.lets {
         unit.define(name, source);
     }
@@ -277,11 +313,12 @@ pub(crate) fn layer_unit(tables: &[Table], shared: &[(String, String)], layer: &
 pub(crate) fn zoom_unit(
     tables: &[Table],
     shared: &[(String, String)],
+    translit: Option<&Arc<Transliteration>>,
     layer: &Layer,
     per_class: bool,
 ) -> Unit {
     let mut unit = Unit::new();
-    add_common(&mut unit, tables, shared);
+    add_common(&mut unit, tables, shared, translit);
     for (k, (key, value)) in Layer::KNOBS.into_iter().zip(layer.knobs()).enumerate() {
         if let Some(ZoomValue::Expr(source)) = value
             && Layer::CLASS_KNOBS.contains(&k) == per_class
@@ -292,7 +329,15 @@ pub(crate) fn zoom_unit(
     unit
 }
 
-fn add_common(unit: &mut Unit, tables: &[Table], shared: &[(String, String)]) {
+fn add_common(
+    unit: &mut Unit,
+    tables: &[Table],
+    shared: &[(String, String)],
+    translit: Option<&Arc<Transliteration>>,
+) {
+    if let Some(t) = translit {
+        unit.transliteration(Arc::clone(t));
+    }
     for (name, source) in shared {
         unit.share(name, source);
     }
@@ -317,6 +362,71 @@ fn zoom(key: &str, z: u8) -> Result<(), String> {
         return Err(format!("{key} = {z} is above the maximum zoom {MAX_ZOOM}"));
     }
     Ok(())
+}
+
+fn include(t: &mut TransliterationSource, profile: &Path) -> Result<(), ProfileError> {
+    let Some(file) = t.include.take() else {
+        return Ok(());
+    };
+    let path = profile.parent().unwrap_or(Path::new("")).join(file);
+    let origin = path.display().to_string();
+    let text = std::fs::read_to_string(&path).map_err(|source| ProfileError::Read {
+        path: path.clone(),
+        source,
+    })?;
+    let included: TransliterationSource =
+        toml::from_str(&text).map_err(|source| ProfileError::Parse {
+            origin: origin.clone(),
+            source,
+        })?;
+    let invalid = |message: String| ProfileError::Invalid {
+        origin: origin.clone(),
+        message,
+    };
+    if included.include.is_some() {
+        return Err(invalid(
+            "an included file cannot include another".to_owned(),
+        ));
+    }
+    for (code, table) in included.countries {
+        if t.countries.contains_key(&code) {
+            return Err(invalid(format!(
+                "countries.{code} is also in the profile; a name is defined once"
+            )));
+        }
+        t.countries.insert(code, table);
+    }
+    for (name, table) in included.tables {
+        if t.tables.contains_key(&name) {
+            return Err(invalid(format!(
+                "tables.{name} is also in the profile; a name is defined once"
+            )));
+        }
+        t.tables.insert(name, table);
+    }
+    Ok(())
+}
+
+fn transliteration(t: &TransliterationSource) -> Result<Arc<Transliteration>, String> {
+    if t.include.is_some() {
+        return Err("transliteration.include needs a profile loaded from a file".to_owned());
+    }
+    let rules = t.tables.iter().flat_map(|(name, table)| {
+        [
+            (Position::Anywhere, &table.map),
+            (Position::Initial, &table.initial),
+            (Position::Final, &table.word_final),
+        ]
+        .into_iter()
+        .flat_map(move |(at, keys)| {
+            keys.iter()
+                .map(move |(from, to)| (name.as_str(), at, from.as_str(), to.as_str()))
+        })
+    });
+    let countries = t.countries.iter().map(|(c, t)| (c.as_str(), t.as_str()));
+    Transliteration::new(rules, countries)
+        .map(Arc::new)
+        .map_err(|e| format!("transliteration.{e}"))
 }
 
 // The shape checks of one layer; expressions are checked by `typed::compile`.
