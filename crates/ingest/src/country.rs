@@ -13,9 +13,9 @@ use rayon::prelude::*;
 
 use crate::attrs::text;
 use crate::map::{self, Polygon, Ring};
-use crate::source::{OpenFile, list_files};
+use crate::source::{Fetched, OpenFile, Prefetcher, list_files};
 use crate::wkb::Wkb;
-use crate::{IngestCtx, IngestError, Result};
+use crate::{IngestCtx, IngestError, Result, prefetch_bytes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Need {
@@ -93,7 +93,12 @@ impl Countries {
         .into_par_iter()
         .map(|file| OpenFile::open(file, &[], &ctx.remote))
         .collect::<Result<_>>()?;
-        let budget = Budget::new(ctx.opts.resources.memory_mb() << 20);
+        let memory = ctx.opts.resources.memory_mb() << 20;
+        let cap = prefetch_bytes(memory, files.iter());
+        let reads = Reads {
+            budget: Budget::new(memory - cap),
+            cap,
+        };
         let groups: Vec<(usize, usize)> = files
             .iter()
             .enumerate()
@@ -104,11 +109,9 @@ impl Countries {
             })
             .collect();
         let meta = masks(&files, &META);
-        let read = budget.each(
-            &groups,
-            |&(f, rg)| fetched(&files[f], rg, &meta[f]) * 2,
-            |&(f, rg)| rows(&files[f], (f, rg), meta[f].clone(), bbox),
-        )?;
+        let read = reads.each(&files, &meta, &groups, |(f, rg), fetched| {
+            rows(&files[f], (f, rg), meta[f].clone(), fetched, bbox)
+        })?;
         let rows: Vec<Row> = read.into_iter().flatten().collect();
         let mut codes: Vec<(u128, [u8; 2])> = rows.iter().map(|r| (r.id, r.code)).collect();
         codes.sort_unstable();
@@ -117,7 +120,7 @@ impl Countries {
         found.sort_by_key(|r| (r.code, r.id));
         found.dedup_by_key(|r| r.id);
         let (codes_of, shapes): (Vec<[u8; 2]>, Vec<Shape>) =
-            read_areas(&budget, &files, &found)?.into_iter().unzip();
+            read_areas(&reads, &files, &found)?.into_iter().unzip();
         let prefer = &ctx.opts.settings.disputes.prefer;
         let prefer: Vec<[u8; 2]> = prefer
             .iter()
@@ -210,24 +213,20 @@ impl Countries {
     }
 }
 
-fn read_areas(budget: &Budget, files: &[OpenFile], found: &[Row]) -> Result<Vec<([u8; 2], Shape)>> {
+fn read_areas(reads: &Reads, files: &[OpenFile], found: &[Row]) -> Result<Vec<([u8; 2], Shape)>> {
     let mut groups: Vec<(usize, usize)> = found.iter().map(|r| (r.at.0, r.at.1)).collect();
     groups.sort_unstable();
     groups.dedup();
     let geometry = masks(files, &GEOMETRY);
-    let mut read = budget.each(
-        &groups,
-        |&(f, rg)| fetched(&files[f], rg, &geometry[f]) * 2,
-        |&(f, rg)| {
-            let mut wanted: Vec<u32> = found
-                .iter()
-                .filter(|r| (r.at.0, r.at.1) == (f, rg))
-                .map(|r| r.at.2)
-                .collect();
-            wanted.sort_unstable();
-            shapes(&files[f], rg, geometry[f].clone(), &wanted)
-        },
-    )?;
+    let mut read = reads.each(files, &geometry, &groups, |(f, rg), fetched| {
+        let mut wanted: Vec<u32> = found
+            .iter()
+            .filter(|r| (r.at.0, r.at.1) == (f, rg))
+            .map(|r| r.at.2)
+            .collect();
+        wanted.sort_unstable();
+        shapes(&files[f], rg, geometry[f].clone(), fetched, &wanted)
+    })?;
     Ok(found
         .iter()
         .filter_map(|r| {
@@ -237,6 +236,29 @@ fn read_areas(budget: &Budget, files: &[OpenFile], found: &[Row]) -> Result<Vec<
             Some((r.code, std::mem::take(&mut read[g][i].1)))
         })
         .collect())
+}
+
+// Row group reads under one memory budget, the remote ones fetched ahead on the I/O threads, at most `cap` bytes.
+struct Reads {
+    budget: Budget,
+    cap: u64,
+}
+
+impl Reads {
+    fn each<T: Send>(
+        &self,
+        files: &[OpenFile],
+        masks: &[ProjectionMask],
+        groups: &[(usize, usize)],
+        read: impl Fn((usize, usize), Option<Fetched>) -> Result<T> + Sync,
+    ) -> Result<Vec<T>> {
+        let cost = |&(f, rg): &(usize, usize)| fetched(&files[f], rg, &masks[f]) * 2;
+        let costs: Vec<u64> = groups.iter().map(cost).collect();
+        let order = self.budget.order(&costs).into_iter().map(|j| groups[j]);
+        let io = Prefetcher::new(order, |f| (&files[f], &masks[f]), self.cap);
+        self.budget
+            .each(groups, cost, |&(f, rg)| read((f, rg), io.take(f, rg)?))
+    }
 }
 
 fn ranks(codes: &[[u8; 2]], shapes: &[Shape], prefer: &[[u8; 2]]) -> Vec<u16> {
@@ -276,9 +298,10 @@ fn batches(
     file: &OpenFile,
     rg: usize,
     mask: ProjectionMask,
+    fetched: Option<Fetched>,
 ) -> Result<impl Iterator<Item = Result<RecordBatch>>> {
     let name = file.file.location.name();
-    let read = file.read(rg, mask, None)?;
+    let read = file.read(rg, mask, fetched)?;
     Ok(read.map(move |b| b.map_err(|e| IngestError::Source(format!("{name}: {e}")))))
 }
 
@@ -286,11 +309,12 @@ fn rows(
     file: &OpenFile,
     (f, rg): (usize, usize),
     mask: ProjectionMask,
+    fetched: Option<Fetched>,
     bbox: Option<Bbox>,
 ) -> Result<Vec<Row>> {
     let mut out = Vec::new();
     let mut at = 0;
-    for batch in batches(file, rg, mask)? {
+    for batch in batches(file, rg, mask, fetched)? {
         let batch = batch?;
         let column = |name: &str| batch.column_by_name(name);
         let territorial = column("is_territorial").and_then(|c| c.as_boolean_opt());
@@ -351,13 +375,14 @@ fn shapes(
     file: &OpenFile,
     rg: usize,
     mask: ProjectionMask,
+    fetched: Option<Fetched>,
     wanted: &[u32],
 ) -> Result<Vec<(u32, Shape)>> {
     let (mut wkb, mut rings, mut polygons) = (Wkb::default(), Vec::new(), Vec::new());
     let mut out = Vec::new();
     let mut wanted = wanted.iter().copied().peekable();
     let mut at = 0;
-    for batch in batches(file, rg, mask)? {
+    for batch in batches(file, rg, mask, fetched)? {
         let batch = batch?;
         let end = at + batch.num_rows() as u32;
         let geometry = batch

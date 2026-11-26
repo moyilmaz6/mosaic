@@ -19,7 +19,6 @@ use parquet::file::reader::{ChunkReader, Length};
 use parquet::file::statistics::Statistics;
 
 use crate::attrs::AttrPath;
-use crate::plan::PlannedFile;
 use crate::remote::{Fetch, HttpFile, Prefetch, Remote};
 use crate::{IngestError, Result, Source, io_error};
 
@@ -220,7 +219,7 @@ impl OpenFile {
             Some(http) => {
                 let fetched = match fetched {
                     Some(fetched) => fetched,
-                    None => Fetched(self.fetch(http.clone(), rg, &mask).run()?),
+                    None => Fetched(self.fetch(http.clone(), rg, &mask).run(u64::MAX)?),
                 };
                 Handle::Fetched(http, fetched)
             }
@@ -305,28 +304,29 @@ fn mark(dt: &DataType, names: &[&str], first: usize, leaves: &mut Vec<usize>) ->
     }
 }
 
-// Row groups of remote files fetched ahead of map, in the order map is expected to read them.
+// Row groups of remote files fetched ahead of their reader, in the order it is expected to read them.
 pub(crate) struct Prefetcher {
-    // (plan file, row group) to its fetch.
+    // (file, row group) to its fetch.
     index: HashMap<(usize, usize), usize>,
     pool: Prefetch,
 }
 
 impl Prefetcher {
-    pub fn new(
-        files: &[PlannedFile],
+    // `file(f)` is file `f` and the mask its row groups are read with.
+    pub fn new<'a>(
         order: impl IntoIterator<Item = (usize, usize)>,
+        file: impl Fn(usize) -> (&'a OpenFile, &'a ProjectionMask),
         cap: u64,
     ) -> Prefetcher {
         let mut index = HashMap::new();
         let mut fetches = Vec::new();
         for (f, rg) in order {
-            let file = &files[f];
-            let Some(http) = file.open.http() else {
+            let (open, mask) = file(f);
+            let Some(http) = open.http() else {
                 continue;
             };
             index.insert((f, rg), fetches.len());
-            fetches.push(file.open.fetch(http, rg, &file.mask));
+            fetches.push(open.fetch(http, rg, mask));
         }
         Prefetcher {
             index,

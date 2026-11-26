@@ -48,7 +48,7 @@ use crate::filter::ClassFilter;
 use crate::rejoin::CutEnd;
 use crate::remote::Remote;
 use crate::shared::{Mark, SegRec, VerRec};
-use crate::source::Prefetcher;
+use crate::source::{OpenFile, Prefetcher};
 use crate::spill::{BUCKETS, Buckets, Frame, Frames};
 use crate::strokes::LineShard;
 use rayon::prelude::*;
@@ -460,9 +460,20 @@ fn held_bytes(plan: &plan::IngestPlan, h: &Held, index: usize) -> u64 {
     map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
 }
 
-// Bytes of remote row groups read ahead of map, at most this share of the memory budget.
+// Bytes of remote row groups read ahead of their readers, at most this share of the memory budget.
 const PREFETCH_BYTES: u64 = 512 << 20;
 const PREFETCH_SHARE: u64 = 8;
+
+pub(crate) fn prefetch_bytes<'a>(
+    memory: u64,
+    mut files: impl Iterator<Item = &'a OpenFile>,
+) -> u64 {
+    if files.any(|f| f.http().is_some()) {
+        PREFETCH_BYTES.min(memory / PREFETCH_SHARE)
+    } else {
+        0
+    }
+}
 
 fn read_order(
     budget: &Budget,
@@ -586,17 +597,12 @@ fn write_store(
     let plain: Vec<usize> = (0..plan.shards.len())
         .filter(|&s| !is_held[plan.shards[s].file])
         .collect();
-    let remote = plan.files.iter().any(|f| f.open.http().is_some());
-    let reserved = if remote {
-        PREFETCH_BYTES.min(memory / PREFETCH_SHARE)
-    } else {
-        0
-    };
+    let reserved = prefetch_bytes(memory, plan.files.iter().map(|f| &f.open));
     let countries = ctx.countries.as_ref().map_or(0, Countries::bytes);
     let budget = Budget::new(memory.saturating_sub(reserved + countries));
     let io = Prefetcher::new(
-        &plan.files,
         read_order(&budget, plan, &held, &plain),
+        |f| (&plan.files[f].open, &plan.files[f].mask),
         reserved,
     );
     // Plain shards share the budget with the held phases instead of waiting at their barriers.
