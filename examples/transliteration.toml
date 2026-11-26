@@ -41,6 +41,7 @@ CY = "el"
 "ь" = "y"
 "ю" = "yu"
 "я" = "ya"
+"ʼ" = "'"     # U+02BC, a letter: an apostrophe typed as it, as in ОʼНийл
 [tables.bg.final]
 "ия" = "ia"
 "българия" = "bulgaria"
@@ -129,6 +130,7 @@ CY = "el"
 "ψ" = "ps"
 "ω" = "o"
 "ώ" = "o"
+"ʹ" = "'"     # U+02B9, the NFC form of the numeral sign U+0374, as in Αʹ Γυμνάσιο
 "γγ" = "ng"
 "γξ" = "nx"
 "γχ" = "nch"
