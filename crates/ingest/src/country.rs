@@ -620,3 +620,122 @@ fn holds(edges: &[[Pos; 2]], corner: bool, c: Pos, p: Pos) -> bool {
     }
     inside
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_geom::holds_point;
+
+    use super::*;
+
+    // `country` must give exactly `holds_point`'s one answer per point, also on edges, vertices and cell boundaries.
+    #[test]
+    fn grid_lookup_matches_holds_point_on_edges_vertices_and_cell_lines() {
+        const C: i64 = 1 << (32 - GRID_SHIFT - MAX_LEVEL as u32);
+        let bbox = Bbox {
+            min_lon: 12.0,
+            min_lat: 41.5,
+            max_lon: 12.5,
+            max_lat: 42.0,
+        };
+        let lo = project_pos(bbox.min_lon, bbox.max_lat);
+        let o = [0, 1].map(|i| (i64::from(lo[i]) / C + 2) * C);
+        let shapes: [&[&[[i64; 2]]]; 3] = [
+            &[
+                &[[0, 0], [4 * C, 0], [4 * C, 4 * C], [0, 4 * C]],
+                &[[2 * C, C], [C, 2 * C], [2 * C, 3 * C], [3 * C, 2 * C]],
+                &[
+                    [3 * C - 100, 3 * C - 100],
+                    [3 * C - 100, 3 * C + 100],
+                    [3 * C + 100, 3 * C + 100],
+                    [3 * C + 100, 3 * C - 100],
+                ],
+            ],
+            &[
+                &[
+                    [1000, 700],
+                    [5 * C + 333, 1500],
+                    [6 * C - 7, 4 * C],
+                    [3 * C, 5 * C + 999],
+                    [500, 3 * C + 1],
+                ],
+                &[
+                    [2 * C, 2 * C],
+                    [2 * C, 3 * C + 77],
+                    [4 * C - 9, 3 * C + 77],
+                    [4 * C - 9, 2 * C],
+                ],
+            ],
+            &[
+                &[[8 * C, C], [10 * C, C], [10 * C, 3 * C], [8 * C, 3 * C]],
+                &[
+                    [9 * C, 2 * C - 50],
+                    [8 * C + 300, 2 * C + 400],
+                    [9 * C, 2 * C + 800],
+                ],
+                &[[11 * C + 5, C], [13 * C, 3 * C - 3], [12 * C, 4 * C]],
+            ],
+        ];
+        let at = |[x, y]: [i64; 2]| -> Pos { [(o[0] + x) as u32, (o[1] + y) as u32] };
+        for rings in shapes {
+            let mut shape = Shape::default();
+            for ring in rings {
+                shape.xy.extend(ring.iter().map(|&p| at(p)));
+                shape.ends.push(shape.xy.len() as u32);
+            }
+            let grid = Grid::build(Some(bbox), std::slice::from_ref(&shape));
+            assert_eq!(grid.level, MAX_LEVEL);
+            let countries = Countries {
+                codes: Vec::new(),
+                areas: vec![(*b"XX", 0)],
+                grid,
+                prefer: Vec::new(),
+            };
+
+            let mut points: Vec<[i64; 2]> = Vec::new();
+            let near = |p: [i64; 2], out: &mut Vec<[i64; 2]>| {
+                for dy in -1..=1 {
+                    out.extend((-1..=1).map(|dx| [p[0] + dx, p[1] + dy]));
+                }
+            };
+            for ring in rings {
+                for (k, &a) in ring.iter().enumerate() {
+                    let b = ring[(k + 1) % ring.len()];
+                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                    let g = gcd(dx.abs(), dy.abs());
+                    for t in (0..g).step_by((g / 16).max(1) as usize) {
+                        points.push([a[0] + t * dx / g, a[1] + t * dy / g]);
+                    }
+                    near(a, &mut points);
+                }
+            }
+            let rel: Vec<[i64; 2]> = rings.iter().flat_map(|r| r.iter().copied()).collect();
+            let lo = [0, 1].map(|i| rel.iter().map(|p| p[i]).min().unwrap() / C * C - C);
+            let hi = [0, 1].map(|i| rel.iter().map(|p| p[i]).max().unwrap() / C * C + 2 * C);
+            let lines = |axis: usize| (lo[axis]..=hi[axis]).step_by(C as usize);
+            let along = |axis: usize| (lo[axis]..=hi[axis]).step_by((C / 7) as usize);
+            for x in lines(0) {
+                for y in lines(1).chain(along(1)) {
+                    near([x, y], &mut points);
+                }
+            }
+            for y in lines(1) {
+                for x in along(0) {
+                    near([x, y], &mut points);
+                }
+            }
+
+            for p in points.into_iter().map(at) {
+                let found = match countries.country(p) {
+                    Lookup::None => false,
+                    Lookup::One(0) => true,
+                    other => panic!("{other:?} at {p:?}"),
+                };
+                assert_eq!(found, holds_point(&shape.xy, &shape.ends, p), "at {p:?}");
+            }
+        }
+    }
+
+    fn gcd(a: i64, b: i64) -> i64 {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+}

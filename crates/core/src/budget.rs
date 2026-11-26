@@ -278,3 +278,46 @@ impl Drop for Permit<'_> {
         self.budget.freed.notify_all();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    // Ingest runs a plain and a held `each` on one budget at once; an oversized head or a failure must stall neither.
+    #[test]
+    fn two_calls_with_an_oversized_job_and_a_failure_both_finish_in_job_order() {
+        let budget = Budget::new(100);
+        let sizes: Vec<u64> = vec![10, 250, 30, 60, 5, 100, 40, 80, 20];
+        let ids: Vec<u64> = (0..24).collect();
+        let pause = || thread::sleep(Duration::from_millis(2));
+        let (sized, failing) = thread::scope(|s| {
+            let sized = s.spawn(|| {
+                budget.each(
+                    &sizes,
+                    |&c| c,
+                    |&c| {
+                        pause();
+                        Ok::<u64, u64>(c)
+                    },
+                )
+            });
+            let failing = s.spawn(|| {
+                budget.each(
+                    &ids,
+                    |_| 30,
+                    |&j| {
+                        pause();
+                        if j == 7 { Err(j) } else { Ok(j) }
+                    },
+                )
+            });
+            (sized.join().unwrap(), failing.join().unwrap())
+        });
+        assert_eq!(sized, Ok(sizes));
+        assert_eq!(failing, Err(7));
+        let state = budget.state.lock().unwrap();
+        assert_eq!((state.used, state.draining), (0, 0));
+    }
+}
