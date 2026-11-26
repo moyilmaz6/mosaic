@@ -14,7 +14,7 @@ const TASK_PIECES: u64 = 1 << 15;
 const CELL_BYTES: u64 = size_of::<WinCell<'_>>() as u64;
 const INTERIOR_BYTES: u64 = size_of::<WinInterior>() as u64;
 const PIECE_BYTES: u64 = 256; // ph
-const OUT_BYTES_PER_PIECE: u64 = 32; // ph
+const OUT_BYTES_PER_PIECE: u64 = 24;
 const TASK_BYTES: u64 = TASK_PIECES * (PIECE_BYTES + OUT_BYTES_PER_PIECE);
 
 // Every tile of zoom `zoom` under `node`.
