@@ -429,8 +429,7 @@ fn stroke(
         sc.rule.programs[prog as usize].cut.vertex_t,
         links,
         chains,
-        Some(index),
-        None,
+        |i, _| index.push(i),
     );
     let mut first = 0;
     for c in c0..chains.chains.len() {

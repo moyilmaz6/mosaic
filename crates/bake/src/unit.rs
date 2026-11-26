@@ -16,7 +16,7 @@ use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{Cut, LayerOut, Rule, ShardRule, Smooth};
+use crate::rule::{Cut, LayerOut, Rule, ShardRule};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -706,7 +706,7 @@ fn local_feature(
         kept,
         pins,
         links,
-        smooth,
+        smooth: rounding,
         clip,
         ..
     } = s;
@@ -724,8 +724,11 @@ fn local_feature(
                 cut.vertex_t,
                 links,
                 kept,
-                None,
-                pinned.then_some(&mut *pins),
+                |_, keep| {
+                    if pinned {
+                        pins.push(keep == KeepZoom::MIN);
+                    }
+                },
             );
             continue;
         }
@@ -757,38 +760,20 @@ fn local_feature(
                     KeepZoom::MAX,
                     links,
                     st,
-                    None,
-                    None,
+                    |_, _| {},
                 );
             }
         }
         Some(at.complete)
     };
-    let si = usize::from(c.src);
-    if close(rule, si, kept, pins, at, held, stored, smooth, clip, out) {
+    if let Some(sm) = rule.smooth {
+        let fixed = pinned.then_some(pins.as_slice());
+        smooth(kept, fixed, sm.radius, sm.tol, rounding);
+    }
+    if clip_close(kept, at.square, held, stored, clip, out) {
         counts[Counter::PathSlow] += 1;
     }
     finish(rule, found, f, false, at, s, counts);
-}
-
-// The kept chains of source `si`, smoothed when the rule smooths, then clipped and closed into `out` as `clip_close`.
-#[expect(clippy::too_many_arguments)]
-fn close(
-    rule: &Rule<'_>,
-    si: usize,
-    kept: &mut Chains,
-    pins: &[bool],
-    at: &At,
-    held: bool,
-    stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
-    sm: &mut SmoothScratch,
-    clip: &mut ClipScratch,
-    out: &mut Rings,
-) -> bool {
-    if let Some(Smooth { radius, tol }) = rule.smooth {
-        smooth(kept, rule.pins(si).then_some(pins), radius, tol, sm);
-    }
-    clip_close(kept, at.square, held, stored, clip, out)
 }
 
 enum Common {
@@ -1390,7 +1375,7 @@ fn general(
             kept,
             pins,
             links,
-            smooth,
+            smooth: rounding,
             clip,
             ..
         } = &mut *s;
@@ -1415,8 +1400,11 @@ fn general(
                     cut.vertex_t,
                     links,
                     kept,
-                    None,
-                    pinned.then_some(&mut *pins),
+                    |_, keep| {
+                        if pinned {
+                            pins.push(keep == KeepZoom::MIN);
+                        }
+                    },
                 );
             }
         }
@@ -1437,15 +1425,18 @@ fn general(
                         KeepZoom::MAX,
                         links,
                         st,
-                        None,
-                        None,
+                        |_, _| {},
                     );
                 }
             }
             Some(at.complete)
         };
         let f = out.features.len();
-        if close(rule, si, kept, pins, at, held, stored, smooth, clip, out) {
+        if let Some(sm) = rule.smooth {
+            let fixed = pinned.then_some(pins.as_slice());
+            smooth(kept, fixed, sm.radius, sm.tol, rounding);
+        }
+        if clip_close(kept, at.square, held, stored, clip, out) {
             counts[Counter::PathSlow] += 1;
         }
         let found = Found {
