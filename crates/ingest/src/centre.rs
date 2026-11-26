@@ -745,16 +745,16 @@ fn centre_line(
     if xy.len() < 2 {
         return None;
     }
-    let span = last.s - first.s;
     let head = a.segment(first.s) as u32;
     let range_at = |v: u32| a.ranges[a.ranges.partition_point(|r| r.0 <= v) - 1].1;
     let mut ranges = vec![(0u32, range_at(head))];
+    let first_inside = a.cum.partition_point(|&c| c <= first.s);
     for &(start, tuple) in &a.ranges {
         let s = a.cum[start as usize];
         if !(first.s < s && s < last.s) {
             continue;
         }
-        let t = (s - first.s) / span;
+        let t = fa[start as usize + 1 - first_inside];
         let k = (made.partition_point(|&m| m <= t) - 1) as u32;
         if k as usize + 1 >= xy.len() {
             break;
