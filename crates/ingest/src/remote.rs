@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::ops::{Range, RangeInclusive};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -238,11 +238,37 @@ impl HttpFile {
         }
     }
 
-    // Exactly `length` bytes from `start`; the response must name that range of the listed length.
     pub fn read(&self, start: u64, length: usize) -> Result<Vec<u8>> {
-        if length == 0 {
-            return Ok(Vec::new());
+        let mut bytes = vec![0; length];
+        self.read_into(start, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    // The bytes of `range`, read as parts of at most `part` bytes at once.
+    fn read_parts(&self, range: Range<u64>, part: u64) -> Result<Vec<u8>> {
+        let mut bytes = vec![0; (range.end - range.start) as usize];
+        let part = usize::try_from(part.max(1)).unwrap_or(usize::MAX);
+        std::thread::scope(|s| {
+            let mut parts = bytes.chunks_mut(part).zip((range.start..).step_by(part));
+            let first = parts.next();
+            let rest: Vec<_> = parts
+                .map(|(buf, start)| s.spawn(move || self.read_into(start, buf)))
+                .collect();
+            if let Some((buf, start)) = first {
+                self.read_into(start, buf)?;
+            }
+            rest.into_iter()
+                .try_for_each(|r| r.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+        })?;
+        Ok(bytes)
+    }
+
+    // Exactly `buf.len()` bytes from `start`; the response must name that range of the listed length.
+    fn read_into(&self, start: u64, buf: &mut [u8]) -> Result<()> {
+        if buf.is_empty() {
+            return Ok(());
         }
+        let length = buf.len();
         let end = start + length as u64 - 1;
         let response = fetch(&self.url, Some(&format!("bytes={start}-{end}")))
             .map_err(|e| http_error(&self.url, e))?;
@@ -266,22 +292,23 @@ impl HttpFile {
             ));
         }
         let etag = header("etag");
-        let bytes = response
+        response
             .into_body()
-            .with_config()
+            .into_with_config()
             .limit(length as u64)
-            .read_to_vec()
-            .map_err(|e| http_error(&self.url, e))?;
-        if bytes.len() != length {
-            return Err(http_error(&self.url, "short range read"));
-        }
+            .reader()
+            .read_exact(buf)
+            .map_err(|e| match e.kind() {
+                ErrorKind::UnexpectedEof => http_error(&self.url, "short range read"),
+                _ => http_error(&self.url, e),
+            })?;
         if let (Some(cache), Some(etag)) = (&self.remote.cache, etag) {
             cache.etag(self, &etag)?;
         }
         self.remote
             .network
             .fetch_add(length as u64, Ordering::Relaxed);
-        Ok(bytes)
+        Ok(())
     }
 
     pub fn read_cached(&self, start: u64, length: usize) -> Result<Bytes> {
@@ -367,7 +394,8 @@ impl Fetch {
         self.bytes
     }
 
-    pub fn run(&self) -> Result<Vec<(u64, Bytes)>> {
+    // A request longer than `part` bytes is read as parts of `part` at once.
+    pub fn run(&self, part: u64) -> Result<Vec<(u64, Bytes)>> {
         let cache = self.file.remote.cache.as_ref();
         let mut got: Vec<Option<Bytes>> = self
             .wanted
@@ -384,8 +412,7 @@ impl Fetch {
             .map(|(r, _)| r.clone())
             .collect();
         for request in coalesce(&misses) {
-            let len = (request.end - request.start) as usize;
-            let bytes = Bytes::from(self.file.read(request.start, len)?);
+            let bytes = Bytes::from(self.file.read_parts(request.clone(), part)?);
             let inside = |r: &Range<u64>| r.start >= request.start && r.end <= request.end;
             let slice = |r: &Range<u64>| {
                 let at = (r.start - request.start) as usize;
@@ -423,7 +450,7 @@ fn coalesce(ranges: &[Range<u64>]) -> Vec<Range<u64>> {
 }
 
 // Runs fetches in order on threads of its own, ahead of their readers, holding at most `cap` bytes no reader has
-// taken yet (a larger fetch runs alone).
+// taken yet (a larger fetch runs alone); requests longer than a thread's share of all bytes are read in parts at once.
 pub(crate) struct Prefetch {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -432,6 +459,7 @@ pub(crate) struct Prefetch {
 struct Shared {
     fetches: Vec<Fetch>,
     cap: u64,
+    part: u64,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -455,8 +483,10 @@ enum Slot {
 impl Prefetch {
     pub fn new(fetches: Vec<Fetch>, cap: u64) -> Prefetch {
         let threads = IO_THREADS.min(fetches.len());
+        let total: u64 = fetches.iter().map(Fetch::bytes).sum();
         let shared = Arc::new(Shared {
             cap,
+            part: (total / IO_THREADS as u64).max(COALESCE_GAP),
             state: Mutex::new(State {
                 slots: fetches.iter().map(|_| Slot::Queued).collect(),
                 next: 0,
@@ -483,7 +513,7 @@ impl Prefetch {
             match std::mem::replace(&mut s.slots[i], Slot::Taken) {
                 Slot::Queued | Slot::Taken => {
                     drop(s);
-                    return shared.fetches[i].run();
+                    return shared.fetches[i].run(shared.part);
                 }
                 Slot::Running => {
                     s.slots[i] = Slot::Running;
@@ -525,7 +555,7 @@ impl Shared {
             s.slots[i] = Slot::Running;
             s.held += bytes;
             drop(s);
-            let result = self.fetches[i].run();
+            let result = self.fetches[i].run(self.part);
             s = self.lock();
             s.slots[i] = Slot::Done(result);
             self.changed.notify_all();
