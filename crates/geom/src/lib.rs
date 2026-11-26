@@ -21,7 +21,7 @@ pub use cluster::{ClusterScratch, clusters};
 pub use cut::{CutPiece, CutScratch, Part, cut, walk};
 pub use gap::{Gap, GapScratch, close_gaps};
 pub use interior::{InteriorScratch, holds_cell, interior_nodes};
-pub use keep::{KeepScratch, keep_zooms};
+pub use keep::{KeepRule, KeepScratch, keep_zooms};
 pub use label::{LabelScratch, holds_point, label_anchor};
 pub use smooth::{SmoothScratch, smooth};
 pub use snap::{TileGrid, reduce_ring, snap, snap_lines, snap_xy};

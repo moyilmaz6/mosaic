@@ -6,9 +6,10 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Pos, Simplify, WorldXY,
-    grid_point, thread_cpu_s, tiebreak, unproject,
+    Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Pos, WorldXY, grid_point,
+    thread_cpu_s, tiebreak, unproject,
 };
+use kiln_geom::KeepRule;
 use kiln_math as math;
 use kiln_settings::AttrKind;
 use kiln_store::{PartRole, RangeRow, StoreBuilder};
@@ -437,12 +438,11 @@ pub(crate) fn run(
         blocks: &blocks,
         level,
     };
-    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
-    let simplify = ds.ds.simplify;
+    let rule = map::keep_rule(limits, ds.ds.simplify);
     let rules = ds
         .centre
         .as_ref()
-        .map(|plan| centre::Rules::new(&plan.settings, &dict, limits, simplify, store));
+        .map(|plan| centre::Rules::new(&plan.settings, &dict, rule));
     let per_cell: Vec<(Walked, CellTuples, Option<Matched>)> = cells
         .par_iter()
         .map(|cell| {
@@ -494,9 +494,7 @@ pub(crate) fn run(
                 let splits = matched.as_ref().map_or(&[][..], |m| m.splits(st as u32));
                 let chain = w.chain(st);
                 let tags = tagged.then_some(&mut tags);
-                a.stroke(
-                    &c, ct, chain, splits, limits, simplify, store, &mut chunk, tags,
-                );
+                a.stroke(&c, ct, chain, splits, limits, rule, &mut chunk, tags);
                 let row = chunk.features.len() - 1;
                 let f = &chunk.features[row];
                 ends.extend(
@@ -539,8 +537,7 @@ pub(crate) fn run(
                     line.key,
                     line.class,
                     limits,
-                    simplify,
-                    store,
+                    rule,
                     &mut chunk,
                     Some(&mut tags),
                 );
@@ -1295,8 +1292,7 @@ impl Assembly {
         chain: &[u32],
         splits: &[Split],
         limits: &kiln_settings::Limits,
-        simplify: Simplify,
-        store: KeepZoom,
+        rule: KeepRule,
         chunk: &mut Chunk,
         tags: Option<&mut Vec<u32>>,
     ) {
@@ -1304,7 +1300,7 @@ impl Assembly {
         self.split(splits);
         let key = stroke_key(c, chain);
         let class = c.class(chain[0]);
-        self.put(key, class, limits, simplify, store, chunk, tags);
+        self.put(key, class, limits, rule, chunk, tags);
     }
 
     // Tags every range with the zoom of the split covering it, cutting ranges at split ends.
@@ -1337,14 +1333,12 @@ impl Assembly {
     }
 
     // The line in `xy` with its ranges and tags, simplified and cut into `chunk` as one feature.
-    #[expect(clippy::too_many_arguments)]
     pub(crate) fn put(
         &mut self,
         key: (u64, u64, u32, u32),
         class: u16,
         limits: &kiln_settings::Limits,
-        simplify: Simplify,
-        store: KeepZoom,
+        rule: KeepRule,
         chunk: &mut Chunk,
         tags: Option<&mut Vec<u32>>,
     ) {
@@ -1365,11 +1359,9 @@ impl Assembly {
         let range = chunk.ranges.len() as u32;
         self.shaper.line(
             chunk,
-            simplify,
+            rule,
             xy,
             &mut self.starts,
-            limits.finest_tolerance_px,
-            store,
             [local, 0, u32::from(class)],
         );
         map::finish_pieces(chunk, first_piece);

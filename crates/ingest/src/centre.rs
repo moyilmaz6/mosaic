@@ -5,10 +5,10 @@
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use kiln_core::{KeepZoom, Node, Pos, Simplify, WorldXY, unproject};
-use kiln_geom::{KeepScratch, keep_zooms};
+use kiln_core::{KeepZoom, Node, Pos, WorldXY, unproject};
+use kiln_geom::{KeepRule, KeepScratch, keep_zooms};
 use kiln_math as math;
-use kiln_settings::{CentreSettings, Limits};
+use kiln_settings::CentreSettings;
 
 use crate::chunk::ClassDict;
 use crate::rejoin::CutEnd;
@@ -40,19 +40,11 @@ pub(crate) struct Rules {
     // Per class code: its name and widest gap in metres, None when the class has no centre lines.
     classes: Vec<Option<(String, f64)>>,
     min_run_m: f64,
-    tolerance_px: f64,
-    simplify: Simplify,
-    store: KeepZoom,
+    keep: KeepRule,
 }
 
 impl Rules {
-    pub fn new(
-        settings: &CentreSettings,
-        dict: &ClassDict,
-        limits: &Limits,
-        simplify: Simplify,
-        store: KeepZoom,
-    ) -> Rules {
+    pub fn new(settings: &CentreSettings, dict: &ClassDict, keep: KeepRule) -> Rules {
         let classes = class_keys(dict)
             .map(|[_, class]| {
                 let name = std::str::from_utf8(class?).ok()?;
@@ -63,9 +55,7 @@ impl Rules {
         Rules {
             classes,
             min_run_m: settings.min_run_m,
-            tolerance_px: limits.finest_tolerance_px,
-            simplify,
-            store,
+            keep,
         }
     }
 }
@@ -490,19 +480,10 @@ pub(crate) fn match_cell(
                 let cand = &cands[ci as usize];
                 let keep = keeps[ci as usize].get_or_insert_with(|| {
                     let mut keep = Vec::new();
-                    keep_zooms(
-                        rules.simplify,
-                        &cand.xy,
-                        false,
-                        &[],
-                        rules.tolerance_px,
-                        rules.store,
-                        &mut ks,
-                        &mut keep,
-                    );
+                    keep_zooms(rules.keep, &cand.xy, false, &[], &mut ks, &mut keep);
                     keep
                 });
-                if let Some((from, to)) = snap(cand, keep, rules.store, lo, hi) {
+                if let Some((from, to)) = snap(cand, keep, rules.keep.store, lo, hi) {
                     out.splits.push(Split {
                         stroke: cand.stroke,
                         from,

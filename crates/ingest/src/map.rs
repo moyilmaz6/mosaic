@@ -13,8 +13,8 @@ use kiln_core::{
     Node, OvertureType, Pos, Role, Simplify, project_pos, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
-    CutScratch, InteriorScratch, KeepScratch, LabelScratch, Part, cut, holds_cell, holds_point,
-    interior_nodes, keep_zooms, label_anchor,
+    CutScratch, InteriorScratch, KeepRule, KeepScratch, LabelScratch, Part, cut, holds_cell,
+    holds_point, interior_nodes, keep_zooms, label_anchor,
 };
 use kiln_math as math;
 use kiln_settings::{AttrKind, Limits};
@@ -222,29 +222,16 @@ impl Shaper {
     }
 
     // One ring: keep-zooms with its anchors, the vertices present at `store`, cut into z13 pieces; at = [local, part, class].
-    #[expect(clippy::too_many_arguments)]
     fn ring(
         &mut self,
         chunk: &mut Chunk,
-        simplify: Simplify,
+        rule: KeepRule,
         xy: &[Pos],
         anchors: &[u32],
-        tolerance_px: f64,
-        store: KeepZoom,
         at: [u32; 3],
         interiors: bool,
     ) {
-        self.part(
-            chunk,
-            simplify,
-            xy,
-            anchors,
-            &[],
-            true,
-            tolerance_px,
-            store,
-            at,
-        );
+        self.part(chunk, rule, xy, anchors, &[], true, at);
         if interiors {
             self.polygon_xy.extend_from_slice(&self.xy);
             self.polygon_ends.push(self.polygon_xy.len() as u32);
@@ -253,28 +240,15 @@ impl Shaper {
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
     // its vertices numbered as stored; `starts` (ascending) become stored numbers.
-    #[expect(clippy::too_many_arguments)]
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
-        simplify: Simplify,
+        rule: KeepRule,
         xy: &[Pos],
         starts: &mut [u32],
-        tolerance_px: f64,
-        store: KeepZoom,
         at: [u32; 3],
     ) {
-        self.part(
-            chunk,
-            simplify,
-            xy,
-            &[],
-            starts,
-            false,
-            tolerance_px,
-            store,
-            at,
-        );
+        self.part(chunk, rule, xy, &[], starts, false, at);
         for s in starts {
             *s = self.index.partition_point(|&i| i < *s) as u32;
         }
@@ -290,23 +264,19 @@ impl Shaper {
     fn part(
         &mut self,
         chunk: &mut Chunk,
-        simplify: Simplify,
+        rule: KeepRule,
         xy: &[Pos],
         anchors: &[u32],
         always: &[u32],
         closed: bool,
-        tolerance_px: f64,
-        store: KeepZoom,
         [local, part, class]: [u32; 3],
     ) {
         self.keep.clear();
         keep_zooms(
-            simplify,
+            rule,
             xy,
             closed,
             anchors,
-            tolerance_px,
-            store,
             &mut self.keep_scratch,
             &mut self.keep,
         );
@@ -317,7 +287,7 @@ impl Shaper {
         for ((i, &p), &k) in (0u32..).zip(xy).zip(&self.keep) {
             while always.next_if(|&&a| a < i).is_some() {}
             let forced = always.peek() == Some(&&i);
-            if k.present(store) || forced {
+            if k.present(rule.store) || forced {
                 self.xy.push(p);
                 self.index.push(i);
                 self.stored_keep.push(k);
@@ -430,12 +400,19 @@ fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
     });
 }
 
+// A dataset's keep rule: its `simplify` at the finest tolerance, stored at the deepest zoom.
+pub(crate) fn keep_rule(limits: &Limits, simplify: Simplify) -> KeepRule {
+    KeepRule {
+        simplify,
+        finest_tol_px: limits.finest_tolerance_px,
+        store: KeepZoom::threshold(limits.max_zoom, 1.0),
+    }
+}
+
 // Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change and at `pins` (raw vertices,
 // ascending), then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn shape_raw(
-    limits: &Limits,
-    simplify: Simplify,
+    rule: KeepRule,
     chunk: &mut Chunk,
     raw: &Raw,
     tokens: &[u64],
@@ -443,7 +420,6 @@ pub(crate) fn shape_raw(
     s: &mut Shaper,
     mut keep: Option<&mut Vec<KeepZoom>>,
 ) {
-    let store = KeepZoom::threshold(limits.max_zoom, 1.0);
     let mut anchors = std::mem::take(&mut s.anchors);
     chunk.xy.reserve(raw.xy.len());
     chunk.keep.reserve(raw.xy.len());
@@ -492,11 +468,9 @@ pub(crate) fn shape_raw(
             vertices += n as u64;
             s.ring(
                 chunk,
-                simplify,
+                rule,
                 xy,
                 &anchors,
-                limits.finest_tolerance_px,
-                store,
                 [local, part, u32::from(class)],
                 interiors,
             );
@@ -581,7 +555,6 @@ pub(crate) fn map_row_group(
             ]
         }),
         represent,
-        store: KeepZoom::threshold(ctx.opts.settings.limits.max_zoom, 1.0),
         raw: raw.then(|| Raw {
             xy: Vec::with_capacity(vertices),
             ..Raw::default()
@@ -704,7 +677,6 @@ struct Mapper<'a> {
     extent: Option<[Pos; 2]>,
     // By geometry kind: whether its dataset looks its rows' country up at a representative point.
     represent: [bool; 3],
-    store: KeepZoom,
     raw: Option<Raw>,
     line: Option<LineState<'a>>,
     s: &'a mut Scratch,
@@ -994,7 +966,6 @@ impl Mapper<'_> {
 
     fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
         let limits = &self.ctx.opts.settings.limits;
-        let store = self.store;
         let Mapper {
             mains,
             s,
@@ -1002,7 +973,7 @@ impl Mapper<'_> {
             label,
             ..
         } = self;
-        let simplify = mains[main].ds.simplify;
+        let rule = keep_rule(limits, mains[main].ds.simplify);
         let chunk = &mut mains[main].chunk;
         let Scratch {
             wkb,
@@ -1037,11 +1008,9 @@ impl Mapper<'_> {
                     }
                     None => shape.ring(
                         chunk,
-                        simplify,
+                        rule,
                         xy,
                         &[],
-                        limits.finest_tolerance_px,
-                        store,
                         [local, part, u32::from(class)],
                         interiors,
                     ),

@@ -12,16 +12,21 @@ pub struct KeepScratch {
     vw: vw::Scratch,
 }
 
+// How a dataset is simplified: the method, the finest zoom's tolerance in px and the keep-zoom it is stored at.
+#[derive(Clone, Copy, Debug)]
+pub struct KeepRule {
+    pub simplify: Simplify,
+    pub finest_tol_px: f64,
+    pub store: KeepZoom,
+}
+
 // Appends one keep-zoom per vertex: anchors and line ends MIN, the ring rule's pins ANCHOR, each stretch between pins
-// simplified in its canonical direction; exact where present at `store`, else maybe NEVER.
-#[expect(clippy::too_many_arguments)]
+// simplified in its canonical direction; exact where present at `rule.store`, else maybe NEVER.
 pub fn keep_zooms(
-    simplify: Simplify,
+    rule: KeepRule,
     xy: &[Pos],
     closed: bool,
     anchors: &[u32],
-    finest_tol_px: f64,
-    store: KeepZoom,
     s: &mut KeepScratch,
     out: &mut Vec<KeepZoom>,
 ) {
@@ -56,7 +61,7 @@ pub fn keep_zooms(
     pins.sort_unstable();
     pins.dedup();
 
-    let tol0 = finest_tol_px * world_per_px(0);
+    let tol0 = rule.finest_tol_px * world_per_px(0);
     let stretches = if closed { pins.len() } else { pins.len() - 1 };
     for t in 0..stretches {
         let from = pins[t] as usize;
@@ -76,8 +81,8 @@ pub fn keep_zooms(
         s.keep.resize(last + 1, KeepZoom::NEVER);
         let mut stretch = |lo: usize, hi: usize| {
             let (pts, k) = (&s.pts[lo..=hi], &mut s.keep[lo..=hi]);
-            match simplify {
-                Simplify::Dp => dp::stretch(pts, tol0, store, &mut s.dp, k),
+            match rule.simplify {
+                Simplify::Dp => dp::stretch(pts, tol0, rule.store, &mut s.dp, k),
                 Simplify::Vw => vw::stretch(pts, tol0, &mut s.vw, k),
             }
         };
@@ -141,17 +146,13 @@ mod tests {
             for anchors in [&[][..], &[3][..], &[2, 4][..]] {
                 let back: Vec<u32> = anchors.iter().rev().map(|&a| (n - 1) as u32 - a).collect();
                 let (mut a, mut b) = (Vec::new(), Vec::new());
+                let rule = KeepRule {
+                    simplify,
+                    finest_tol_px: 0.1,
+                    store: KeepZoom::MAX,
+                };
                 let mut run = |xy: &[Pos], anchors: &[u32], out: &mut Vec<KeepZoom>| {
-                    keep_zooms(
-                        simplify,
-                        xy,
-                        false,
-                        anchors,
-                        0.1,
-                        KeepZoom::MAX,
-                        &mut s,
-                        out,
-                    );
+                    keep_zooms(rule, xy, false, anchors, &mut s, out);
                 };
                 run(&forward, anchors, &mut a);
                 run(&reverse, &back, &mut b);

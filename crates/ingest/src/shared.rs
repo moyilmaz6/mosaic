@@ -281,6 +281,7 @@ pub(crate) fn shape(
     verify: Option<&Buckets>,
     clock: &Clock,
 ) -> Result<Vec<Chunk>> {
+    let rule = map::keep_rule(limits, ds.simplify);
     let shaped: Vec<(Chunk, Vec<VerRec>)> = raws
         .into_par_iter()
         .enumerate()
@@ -303,8 +304,7 @@ pub(crate) fn shape(
                 s.keep.reserve_exact(raw.xy.len());
             }
             map::shape_raw(
-                limits,
-                ds.simplify,
+                rule,
                 &mut chunk,
                 &raw,
                 &s.tokens,
