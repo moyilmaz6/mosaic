@@ -148,7 +148,6 @@ impl Interiors {
         Interiors { datasets }
     }
 
-    // Its resident size.
     pub fn bytes(&self) -> u64 {
         let vec = |len: usize, item: usize| (len * item) as u64;
         self.datasets

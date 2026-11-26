@@ -213,10 +213,8 @@ pub(crate) fn gather(
     }
 }
 
-// The hierarchy levels an ancestor after `country`, `country_name` and `country_id` names, two each.
 const LEVELS: [&[u8]; 3] = [b"region", b"county", b"locality"];
 
-// A batch's `hierarchies`: per row a list of hierarchies, each a list of entries (division_id, subtype, name).
 struct Hierarchies<'a> {
     outer: &'a ListArray,
     inner: &'a ListArray,
@@ -241,7 +239,6 @@ impl<'a> Hierarchies<'a> {
         })
     }
 
-    // Row r's hierarchies as ranges of entries; a null one is empty.
     fn of(&self, r: usize, out: &mut Vec<Range<usize>>) {
         out.clear();
         if self.outer.is_null(r) {
@@ -257,7 +254,6 @@ impl<'a> Hierarchies<'a> {
         }));
     }
 
-    // The first entry of `h` with `subtype`, or the last.
     fn find(&self, h: &Range<usize>, subtype: &[u8], last: bool) -> Option<usize> {
         let mut found = h
             .clone()
@@ -269,16 +265,12 @@ impl<'a> Hierarchies<'a> {
         }
     }
 
-    // The country-like entry: the deepest dependency, else the first country.
     fn root(&self, h: &Range<usize>) -> Option<usize> {
         self.find(h, b"dependency", true)
             .or_else(|| self.find(h, b"country", false))
     }
 }
 
-// Fills the ancestor columns among `paths` of `rows` (rows[0] is chunk feature `first`) from one hierarchy per row: the
-// first whose root's code comes earliest in `prefer`, else the first with a known code, else the first; `country` is
-// that code, or the row's own where none is known.
 pub(crate) fn gather_hierarchy(
     batch: &RecordBatch,
     paths: &[AttrPath],
@@ -348,8 +340,6 @@ pub(crate) fn gather_hierarchy(
     }
 }
 
-// Fills the `country` column among `paths` with the code of the area holding each point (points[0] is chunk feature
-// `first`); null without a point or an area.
 pub(crate) fn fill_country(
     points: &[Option<Pos>],
     first: usize,
@@ -383,7 +373,6 @@ pub(crate) fn fill_country(
     }
 }
 
-// Sets value i of a string column; values come in order of i.
 fn put(col: &mut AttrColumn, i: usize, value: Option<&[u8]>) {
     if let (Some(v), AttrValues::Str { lens, bytes }) = (value, &mut col.values) {
         col.valid[i >> 6] |= 1 << (i & 63);

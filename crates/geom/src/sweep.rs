@@ -2,7 +2,7 @@ use kiln_core::GridXY;
 
 const MAX_BANDS: usize = 1024;
 
-// An x-sweep over closed boxes in y-bands: add by non-decreasing lo.x, stab between the last added lo.x and the next.
+// An x-sweep over closed boxes in y-bands: add by non-decreasing lo.x, stab between adds.
 #[derive(Default)]
 pub(crate) struct Sweep {
     y0: i64,
@@ -20,7 +20,6 @@ struct Act {
 }
 
 impl Sweep {
-    // For about n boxes within y0..=y1.
     pub(crate) fn reset(&mut self, n: usize, y0: i32, y1: i32) {
         let bands = (n.isqrt() + 1).min(MAX_BANDS) as u64;
         let span = (i64::from(y1) - i64::from(y0) + 1).max(1) as u64;
@@ -42,7 +41,6 @@ impl Sweep {
         self.y0 + b as i64 * self.height
     }
 
-    // Calls `f(j)` once for every box added before that meets [lo, hi], then adds box i.
     pub(crate) fn add(&mut self, i: u32, lo: GridXY, hi: GridXY, mut f: impl FnMut(u32)) {
         let (b0, b1) = (self.band(lo.y), self.band(hi.y));
         for b in b0..=b1 {
@@ -69,7 +67,6 @@ impl Sweep {
         }
     }
 
-    // Calls `f(j)` once for every added box with x <= hi.x and lo.y <= y.
     pub(crate) fn stab(&mut self, x: i32, y: i32, mut f: impl FnMut(u32)) {
         if i64::from(y) < self.y0 {
             return;

@@ -44,8 +44,7 @@ impl IngestSettings {
         toml::to_string(self).expect("ingest settings serialize to TOML")
     }
 
-    // Only the datasets, attributes, ancestors, label points and centre lines `reads` (per dataset, as `Profile::reads`)
-    // can read; disputes only while a kept dataset has ancestors.
+    // Keeps only what `reads` can read, as `Profile::reads`; disputes only while a kept dataset has ancestors.
     pub fn for_profile(&self, reads: &BTreeMap<DatasetId, BTreeSet<String>>) -> IngestSettings {
         let datasets: BTreeMap<DatasetId, DatasetSettings> = self
             .datasets
@@ -89,7 +88,6 @@ impl IngestSettings {
     }
 }
 
-// Which side a feature takes where countries' claims overlap.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Disputes {
@@ -144,7 +142,7 @@ pub struct DatasetSettings {
     // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<CentreSettings>,
-    // Line and polygon datasets: how the vertices kept at each zoom are picked; centre lines follow their line dataset.
+    // Line and polygon datasets: how kept vertices are picked; centre lines follow their line dataset.
     #[serde(default, skip_serializing_if = "Simplify::is_dp")]
     pub simplify: Simplify,
 }

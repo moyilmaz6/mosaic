@@ -6,7 +6,6 @@ const PAGE: usize = 65_536;
 pub(crate) struct Pfor {
     words: Vec<u32>,
     container: Vec<u8>,
-    // Exception high bits by their width, `maxBits - b`.
     exceptions: [Vec<u32>; 33],
 }
 
@@ -21,7 +20,6 @@ impl Default for Pfor {
 }
 
 impl Pfor {
-    // The stream's u32 words, to be written big-endian.
     pub(crate) fn encode(&mut self, values: &[u32]) -> &[u32] {
         let Pfor {
             words,
@@ -39,7 +37,6 @@ impl Pfor {
     }
 }
 
-// The length in words of what `Pfor::encode` returns for `values`, without packing them.
 pub(crate) fn words(values: &[u32]) -> usize {
     let aligned = values.len() - values.len() % BLOCK;
     let mut words = 1;
@@ -114,7 +111,6 @@ fn encode_page(
     }
 }
 
-// Lemire's cost in bits, from the widest value down; the first minimum wins.
 fn best_bits(block: &[u32]) -> (u8, u8, u8) {
     let mut freqs = [0u32; 33];
     for &v in block {
@@ -140,7 +136,6 @@ fn best_bits(block: &[u32]) -> (u8, u8, u8) {
     (best as u8, max as u8, best_count as u8)
 }
 
-// The low `b` bits of each value, LSB first, into `ceil(len * b / 32)` words.
 fn pack(values: &[u32], b: u8, words: &mut Vec<u32>) {
     if b == 0 {
         return;
@@ -161,7 +156,6 @@ fn pack(values: &[u32], b: u8, words: &mut Vec<u32>) {
     }
 }
 
-// 7 bits per byte, low first, the last byte of a value marked with 0x80; bytes fill words little-endian.
 fn variable_byte(values: &[u32], words: &mut Vec<u32>) {
     let (mut acc, mut at) = (0u32, 0);
     let mut push = |byte: u8| {

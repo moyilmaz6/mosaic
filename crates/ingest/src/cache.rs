@@ -13,7 +13,6 @@ use crate::{IngestError, Result, io_error};
 
 const STALE: Duration = Duration::from_secs(3600);
 
-// Downloaded byte ranges of one release's files on disk: each column chunk or footer read once, by exact range.
 pub(crate) struct Cache {
     root: PathBuf,
     temps: AtomicU64,
@@ -40,7 +39,6 @@ impl Cache {
         Ok(cache)
     }
 
-    // The first write error, after which nothing more was cached.
     pub fn failed(&self) -> Option<&str> {
         self.failed.get().map(String::as_str)
     }
@@ -70,7 +68,7 @@ impl Cache {
         }
     }
 
-    // Records the first ETag seen for `file`; a different one later means the cached pieces may be of another file.
+    // Records the first ETag seen for `file`; a different one later is an error.
     pub fn etag(&self, file: &HttpFile, seen: &str) -> Result<()> {
         let dir = self.dir(file);
         let path = dir.join("etag");

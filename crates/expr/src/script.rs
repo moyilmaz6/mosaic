@@ -114,7 +114,6 @@ fn expected(code: [u8; 2]) -> Option<Script> {
     })
 }
 
-// The writing systems `script()` names, in tie order, by their Unicode blocks' first and last code points.
 const WRITINGS: [(&str, &[(u32, u32)]); 13] = [
     (
         "Latin",

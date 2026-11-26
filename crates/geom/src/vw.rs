@@ -8,13 +8,11 @@ use kiln_math as math;
 pub(crate) struct Scratch {
     prev: Vec<u32>,
     next: Vec<u32>,
-    // Per vertex: a bound in world units on how far the original vertices under the chord starting there lie from it.
     dev: Vec<f64>,
     generation: Vec<u32>,
     heap: BinaryHeap<Reverse<(u64, u32, u32)>>,
 }
 
-// Hierarchical Visvalingam-Whyatt over one stretch, floored at DP's displacement bound; each interior vertex's keep-zoom.
 pub(crate) fn stretch(pts: &[Pos], tol0: f64, s: &mut Scratch, keep: &mut [KeepZoom]) {
     let n = pts.len();
     if n < 3 {
@@ -63,7 +61,6 @@ pub(crate) fn stretch(pts: &[Pos], tol0: f64, s: &mut Scratch, keep: &mut [KeepZ
     }
 }
 
-// Vertex v's removal key and the deviation bound of the chord its removal leaves, in world units.
 fn cost(pts: &[Pos], s: &Scratch, v: usize) -> (f64, f64) {
     let g = |i: u32| {
         let p = pts[i as usize];

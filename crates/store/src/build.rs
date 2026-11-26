@@ -11,7 +11,6 @@ use crate::format::{
 use crate::manifest::{self, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err, view};
 
-// The leading fields of a `FeatureRow`: what `StoreBuilder::patch_heads` rewrites.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Head {
     pub id: [u64; 2],
@@ -514,7 +513,7 @@ impl StoreBuilder {
         })
     }
 
-    // Sets id, tiebreak and fact of the given feature rows of a written shard in place; returns its new base hash.
+    // Sets id, tiebreak and fact of the given rows of a written shard in place; returns its new base hash.
     #[expect(unsafe_code)]
     pub fn patch_heads(&self, ds: DatasetId, name: &str, rows: &[(u32, Head)]) -> Result<u128> {
         let path = manifest::shard_path(&self.dir, ds, name);
@@ -558,7 +557,6 @@ fn hash(bytes: &[u8]) -> u128 {
     u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
 }
 
-// Marks a store being written, from before anything is removed or created until its manifest is written.
 const PARTIAL: &str = ".partial";
 
 fn clear_store(dir: &Path) -> Result<()> {

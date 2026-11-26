@@ -31,7 +31,7 @@ pub struct JobIngest {
     pub settings: Option<PathBuf>,
     #[serde(default)]
     pub verify: bool,
-    // Keep downloaded byte ranges under `resources.cache_dir`, so a re-ingest of the same files reads them locally.
+    // Keeps downloaded byte ranges under `resources.cache_dir`, so a re-ingest reads them locally.
     #[serde(default)]
     pub cache: bool,
     #[serde(default)]
@@ -60,7 +60,6 @@ pub struct JobBake {
     // None = the store's extent.
     #[serde(default, deserialize_with = "parsed")]
     pub bbox: Option<Bbox>,
-    // Every union result is checked for validity.
     #[serde(default = "on")]
     pub check_union: bool,
 }
@@ -156,7 +155,6 @@ fn validate(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-// The cache and the store may not contain one another: a rebuild would delete the cache, or a first run refuse its store.
 fn apart(job: &Job) -> Result<(), String> {
     let Some(cache) = &job.resources.cache_dir else {
         return Ok(());

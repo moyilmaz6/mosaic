@@ -26,7 +26,6 @@ pub struct LogicalSchema {
     // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
     fact: Option<&'static str>,
-    // The split zoom and gap ingest derives for a line dataset, before the ancestors the type has no column of.
     centre: &'static [(&'static str, Type)],
     // The columns read as the subtype and the class; each reads by its role's name and by its own.
     key: [&'static str; 2],
@@ -137,7 +136,6 @@ impl LogicalSchema {
         }
     }
 
-    // The names ingest derives after the type's columns: the centre line fields, then the ancestors it has no column of.
     fn derived(&self) -> impl Iterator<Item = (&'static str, Type)> + use<> {
         let columns = self.spec.columns;
         let own = ancestors(self.spec)
@@ -149,7 +147,6 @@ impl LogicalSchema {
             .chain(own.map(|&a| (a, Type::Str)))
     }
 
-    // The level of a row's own values: a line's are all range tuple fields, as a stroke keeps only dataset and class.
     fn row_level(&self) -> Level {
         match self.kind {
             GeomKind::Line => RANGE_LEVEL,

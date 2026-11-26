@@ -33,7 +33,6 @@ pub(crate) struct DirEntry {
 pub(crate) const ENTRY_LEN: usize = 24;
 
 impl DirEntry {
-    // `tile_id`, `offset`, `len`, `run`, little-endian.
     pub(crate) fn to_le_bytes(self) -> [u8; ENTRY_LEN] {
         let mut b = [0; ENTRY_LEN];
         b[0..8].copy_from_slice(&self.tile_id.to_le_bytes());

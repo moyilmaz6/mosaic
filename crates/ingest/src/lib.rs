@@ -63,7 +63,6 @@ pub struct IngestOptions {
     pub bbox: Option<Bbox>,
     // Checked by `load_settings`, possibly narrowed to what a profile reads.
     pub settings: IngestSettings,
-    // Keep downloaded byte ranges under `resources.cache_dir`.
     pub cache: bool,
     // Read the store back and compare its checksum with the chunks'.
     pub verify: bool,
@@ -170,7 +169,6 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
     })
 }
 
-// Each ancestor is one the type may derive, and the key columns, attribute paths and ancestors name distinct columns.
 fn check_ancestors(
     id: DatasetId,
     ds: &DatasetSettings,
@@ -466,8 +464,6 @@ fn held_bytes(plan: &plan::IngestPlan, h: &Held, index: usize) -> u64 {
 const PREFETCH_BYTES: u64 = 512 << 20;
 const PREFETCH_SHARE: u64 = 8;
 
-// (plan file, row group) in the order map starts them: the held jobs and the plain shards each in their
-// `Budget::each` order, interleaved.
 fn read_order(
     budget: &Budget,
     plan: &plan::IngestPlan,
@@ -525,7 +521,6 @@ struct Held<'p> {
     touches: Mutex<Vec<u64>>,
     // The line dataset's centre line matching, over all its shards.
     centre: Mutex<centre::Tally>,
-    // Per line or centre dataset, its stroke ends on join cell borders, `shard` indexing the line shards.
     cut_ends: Mutex<BTreeMap<DatasetId, Vec<CutEnd>>>,
 }
 
@@ -1141,7 +1136,6 @@ fn write_held(
     Ok((ds.id, (*name).to_owned(), w))
 }
 
-// Line shard `shard`: the line records of the row groups with lines in its join cells, decoded, joined and written.
 fn write_lines(
     ctx: &IngestCtx,
     builder: &StoreBuilder,
@@ -1284,7 +1278,6 @@ impl Clock {
 pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
     pub remote: Arc<Remote>,
-    // Loaded when a dataset lists ancestors.
     pub countries: Option<Countries>,
 }
 

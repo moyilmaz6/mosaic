@@ -12,7 +12,6 @@ pub struct KeepScratch {
     vw: vw::Scratch,
 }
 
-// How a dataset is simplified: the method, the finest zoom's tolerance in px and the keep-zoom it is stored at.
 #[derive(Clone, Copy, Debug)]
 pub struct KeepRule {
     pub simplify: Simplify,
@@ -20,8 +19,7 @@ pub struct KeepRule {
     pub store: KeepZoom,
 }
 
-// Appends one keep-zoom per vertex: anchors and line ends MIN, the ring rule's pins ANCHOR, each stretch between pins
-// simplified in its canonical direction; exact where present at `rule.store`, else maybe NEVER.
+// Appends one keep-zoom per vertex: pins MIN or ANCHOR, exact where present at `rule.store`, else maybe NEVER.
 pub fn keep_zooms(
     rule: KeepRule,
     xy: &[Pos],
@@ -86,7 +84,6 @@ pub fn keep_zooms(
                 Simplify::Vw => vw::stretch(pts, tol0, &mut s.vw, k),
             }
         };
-        // A stretch that closes on itself pins its farthest point, as a ring with one pin does.
         if s.pts[0] == s.pts[last] && last >= 2 {
             let far = farthest(&s.pts, s.pts[0], 1..last);
             stretch(0, far);
@@ -101,7 +98,6 @@ pub fn keep_zooms(
     }
 }
 
-// The vertex of `range` farthest from `from`, ties to the smaller coordinate, then the first.
 fn farthest(xy: &[Pos], from: Pos, range: std::ops::Range<usize>) -> usize {
     range
         .max_by(|&i, &j| {
@@ -128,7 +124,6 @@ mod tests {
     #[test]
     fn a_stretch_and_its_reverse_keep_the_same_points() {
         const U: u32 = 1 << 16;
-        // Mirror-image bumps give equal distances, so the tie rule decides.
         let shape = [
             (0, 0),
             (40, 50),

@@ -61,7 +61,6 @@ fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
     Ok((mmap, header, table))
 }
 
-// The header and section table of a store file, every section inside it.
 pub(crate) fn sections(
     bytes: &[u8],
     path: &Path,
@@ -433,7 +432,7 @@ impl<'a> ShardView<'a> {
         }
     }
 
-    // Rows without the closing row; written in (tiebreak, id) order, which a head patched in place leaves.
+    // Rows without the closing row, in (tiebreak, id) order, which a head patched in place leaves.
     #[inline]
     pub fn features(&self) -> &'a [FeatureRow] {
         &self.features[..self.features.len() - 1]

@@ -100,7 +100,6 @@ pub(crate) fn histogram(lc: &LineChunk) -> Vec<(u32, u64)> {
     out
 }
 
-// A line record after dedupe, in (join cell, id, source part, piece) order: its index is the line's number.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct LineKey {
     join: u32,
@@ -127,7 +126,6 @@ struct Prep {
     // Vertices with the boundaries inserted.
     n: u32,
     class: u16,
-    // From each end's vertex to its source neighbour: end 0 is the first vertex, end 1 the last.
     away: [[i32; 2]; 2],
 }
 
@@ -275,7 +273,6 @@ impl Ctx<'_> {
         &lc.refs[way.refs as usize..way.refs as usize + usize::from(way.n_refs)]
     }
 
-    // The id, source part and piece of a chain entry's line, as (high word, low word, part, piece).
     #[inline]
     pub(crate) fn line_key(&self, entry: u32) -> (u64, u64, u32, u32) {
         let k = &self.keys[(entry >> 1) as usize];
@@ -304,7 +301,6 @@ impl Ctx<'_> {
     }
 }
 
-// A line shard as written: line and centre shards, the matching's tally, and each dataset's border ends.
 pub(crate) struct Written {
     pub shards: Vec<(DatasetId, Shard)>,
     pub tally: Option<Tally>,
@@ -339,7 +335,6 @@ pub(crate) fn run(
         dict.code(key);
     }
 
-    // Every record in `joins`, sorted once by (join cell, id, source part, piece); copies of one are dropped.
     let (lo, hi) = (joins.start, joins.end);
     let mut keys: Vec<LineKey> = chunks
         .par_iter()
@@ -378,8 +373,7 @@ pub(crate) fn run(
         cells
     };
 
-    // Lines prepared in blocks, each block's tuples interned once; each line's two end keys (join, class, x, y, end),
-    // one sort for every cell. An end on a join cell border gets a node of its own: rejoin pairs it.
+    // An end on a join cell border gets a node of its own: rejoin pairs it.
     let level = limits.stroke_join_level;
     let mut ends = vec![0u128; 2 * keys.len()];
     let blocks: Vec<PrepBlock> = keys
@@ -964,7 +958,6 @@ fn delta(a: WorldXY, b: WorldXY) -> (f64, f64) {
     (b.x as f64 - a.x as f64, f64::from(b.y) - f64::from(a.y))
 }
 
-// The cos-latitude-scaled length of each segment: the measure range fractions are placed by.
 pub(crate) fn weighted_lengths(xy: &[Pos], out: &mut Vec<f64>) {
     out.clear();
     out.extend(xy.windows(2).map(|w| {
@@ -978,7 +971,6 @@ pub(crate) fn weighted_lengths(xy: &[Pos], out: &mut Vec<f64>) {
     }));
 }
 
-// Whether a point lies on a border of the `level` cells.
 pub(crate) fn on_border(p: Pos, level: u8) -> bool {
     let side = GRID_STEPS >> level;
     p[0].is_multiple_of(side) || p[1].is_multiple_of(side)
@@ -1076,7 +1068,6 @@ fn pair_ends(
     partner.into_iter().map(AtomicU32::into_inner).collect()
 }
 
-// The partner of each of `n` ends at one point, or NONE: two pair; more pair greedily by straightest `cos`, ties by index.
 pub(crate) fn pair_group(
     n: usize,
     cos: impl Fn(usize, usize) -> f64,
@@ -1107,7 +1098,6 @@ pub(crate) fn pair_group(
     }
 }
 
-// Cosine of the deflection when arriving along an end with `away` vector `a` and leaving along `b`: 1 is straight on.
 pub(crate) fn straightness(a: [i32; 2], b: [i32; 2]) -> f64 {
     let ([ax, ay], [bx, by]) = (a.map(i64::from), b.map(i64::from));
     let dot = -(ax * bx + ay * by) as f64;
@@ -1115,7 +1105,6 @@ pub(crate) fn straightness(a: [i32; 2], b: [i32; 2]) -> f64 {
     dot / norms
 }
 
-// A stroke's start and end when they lie on a join cell border, with its terminal lines' geometry fields set.
 pub(crate) fn cut_ends(c: &Ctx, chain: &[u32]) -> [Option<CutEnd>; 2] {
     let terminal = |entry: u32, leaving: bool| {
         let l = (entry >> 1) as usize;
@@ -1406,7 +1395,6 @@ impl Assembly {
     }
 }
 
-// The smallest (id, source part, piece) of a chain's lines, as (high word, low word, part, piece).
 pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32, u32) {
     chain
         .iter()

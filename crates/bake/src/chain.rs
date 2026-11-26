@@ -63,10 +63,6 @@ impl PieceRef<'_> {
     }
 }
 
-// Appends the kept chains of one part read in one world copy, its pieces in part order: consecutive
-// pieces joined along the part, inside vertices with keep <= t, and at each open end the innermost
-// staircase vertex with keep <= t. `vertex` gets each vertex's part-vertex index, a staircase end's
-// being just outside its piece's inside run, and its keep-zoom.
 pub(crate) fn join_part<'s>(
     n: usize,
     piece: impl Fn(usize) -> PieceRef<'s>,

@@ -169,7 +169,6 @@ fn stream(r: &mut Reader<'_>, booleans: bool) -> Stream {
     s
 }
 
-// FastPFOR<256> + VariableByte as big-endian words: `aligned`, then pages of at most 65,536 values, then the tail.
 fn fast_pfor(payload: &[u8], n: usize) -> Vec<u64> {
     let (words, rest) = payload.as_chunks::<4>();
     assert!(rest.is_empty(), "FastPFOR payload is whole words");

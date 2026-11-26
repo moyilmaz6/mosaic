@@ -8,7 +8,6 @@ use crate::{Type, Value, script};
 
 const MAX_KEY: usize = 8;
 
-// Where a key may match: anywhere, only at a word start, or only where it ends a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Position {
     Anywhere,
@@ -34,7 +33,7 @@ impl Position {
     }
 }
 
-// `transliterate(text, country)`: null where a non-Latin letter has no rule in the country's table.
+// `transliterate(text, country)` is null where a non-Latin letter has no rule in the country's table.
 #[derive(Debug, PartialEq)]
 pub struct Transliteration {
     tables: Vec<Table>,
@@ -58,7 +57,6 @@ struct Rule {
 type Key<'a> = (Vec<char>, Position, &'a str);
 
 impl Transliteration {
-    // Rules as (table, position, key, value); an error names its entry, as `tables.bg.map."щ": ...`.
     pub fn new<'a>(
         rules: impl IntoIterator<Item = (&'a str, Position, &'a str, &'a str)>,
         countries: impl IntoIterator<Item = (&'a str, &'a str)>,

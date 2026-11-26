@@ -28,7 +28,6 @@ pub struct ArchiveWriter {
     _cleanup: RemoveOnExit,
     file: File,
     placed: Mutex<Placed>,
-    // Every task's directory entries, with offsets in the data section, on disk until `finish`.
     spill: Mutex<Spill>,
     spill_file: File,
     spill_path: PathBuf,
@@ -37,7 +36,6 @@ pub struct ArchiveWriter {
 
 struct Spill {
     len: u64,
-    // (task, byte offset, entry count).
     tasks: Vec<(usize, u64, u32)>,
 }
 
@@ -75,7 +73,7 @@ struct Span {
 }
 
 impl ArchiveWriter {
-    // Creates `<out>.tmp` and, for the directory entries, `<out>.entries.tmp`.
+    // Creates `<out>.tmp` and `<out>.entries.tmp`.
     pub fn create(out: &Path) -> Result<ArchiveWriter> {
         let part = suffixed(out, ".tmp");
         let file = File::create(&part).map_err(io_err(&part))?;
@@ -104,12 +102,11 @@ impl ArchiveWriter {
         })
     }
 
-    // Bytes it holds in memory while tasks run: the dedupe cache.
     pub fn resident(&self) -> u64 {
         (DEDUPE_SLOTS * size_of::<([u8; 16], u64)>()) as u64
     }
 
-    // Writes the task's bytes and spills its directory entries; `task` is its position in TileID order.
+    // `task` is its position in TileID order.
     pub fn append(&self, task: usize, out: TaskOut) -> Result<()> {
         let mut entries = Vec::with_capacity(out.entries.len() * ENTRY_LEN);
         let mut spans: Vec<Span> = Vec::new();

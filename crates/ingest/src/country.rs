@@ -17,7 +17,6 @@ use crate::source::{OpenFile, list_files};
 use crate::wkb::Wkb;
 use crate::{IngestCtx, IngestError, Result};
 
-// What the listed ancestors need: nothing, the codes of hierarchy roots, or also the areas to look points up in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Need {
     None,
@@ -25,7 +24,6 @@ pub(crate) enum Need {
     Areas,
 }
 
-// The area a point lies in, by index: one, or the winner among several by `[disputes] prefer`, then the smaller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lookup {
     None,
@@ -41,23 +39,16 @@ const META: [&str; 5] = [
     "bbox",
 ];
 const GEOMETRY: [&str; 1] = ["geometry"];
-// The lookup grid: the finest level up to this one with at most `MAX_CELLS` cells over the extent.
 const MAX_LEVEL: u8 = 14;
 const MAX_CELLS: u64 = 1 << 24;
 
-// Overture's country and dependency divisions in the extent: their codes by division id and their territorial areas.
 pub(crate) struct Countries {
-    // By division id.
     codes: Vec<(u128, [u8; 2])>,
-    // Areas by (code, division id), each with its rank where areas overlap, lowest first.
     areas: Vec<([u8; 2], u16)>,
     grid: Grid,
-    // `[disputes] prefer`, earliest first.
     prefer: Vec<[u8; 2]>,
 }
 
-// A country or dependency row: its division, code, whether it is a territorial area meeting the extent, and where it
-// is: (file, row group, row).
 struct Row {
     id: u128,
     code: [u8; 2],
@@ -65,7 +56,6 @@ struct Row {
     at: (usize, usize, u32),
 }
 
-// One area's cleaned, unclosed rings and its size in m².
 #[derive(Default)]
 struct Shape {
     xy: Vec<Pos>,
@@ -76,18 +66,14 @@ struct Shape {
 #[derive(Default)]
 struct Grid {
     level: u8,
-    // The extent's cells: the first one and how many across and down.
     origin: [u32; 2],
     size: [u32; 2],
-    // 0 none; 1..=N wholly inside area n - 1; else mixed cell n - N - 1.
     cells: Vec<u32>,
-    // Per mixed cell, its candidates.
     mixed: Vec<Range<u32>>,
     candidates: Vec<Candidate>,
     edges: Vec<[Pos; 2]>,
 }
 
-// An area in a mixed cell: whether the cell's corner is inside it, and its edges with a point in the cell.
 struct Candidate {
     area: u16,
     corner: bool,
@@ -95,7 +81,7 @@ struct Candidate {
 }
 
 impl Countries {
-    // Reads the division areas of the extent's row groups: codes always, the territorial areas' geometry when `areas`.
+    // Codes always, the territorial areas' geometry only when `areas`.
     pub fn load(ctx: &IngestCtx, run: &Run, areas: bool) -> Result<Countries> {
         let bbox = ctx.opts.bbox;
         let files: Vec<OpenFile> = list_files(
@@ -162,7 +148,7 @@ impl Countries {
         Ok(countries)
     }
 
-    // The code of a country or dependency division; None for any other or one outside the extent's row groups.
+    // None for a division that is no country or dependency, or lies outside the extent's row groups.
     pub fn code_of(&self, division_id: &[u8]) -> Option<[u8; 2]> {
         let id = GersId::parse(division_id)?.0;
         let i = self.codes.binary_search_by_key(&id, |c| c.0).ok()?;
@@ -213,7 +199,6 @@ impl Countries {
         }
     }
 
-    // Resident bytes: the code table, the areas and the grid with its mixed cells' edges.
     pub fn bytes(&self) -> u64 {
         let g = &self.grid;
         (size_of_val(self.codes.as_slice())
@@ -225,8 +210,6 @@ impl Countries {
     }
 }
 
-// The areas `found` with their codes, in order, from the geometry of the row groups holding them; one without a
-// polygon is left out.
 fn read_areas(budget: &Budget, files: &[OpenFile], found: &[Row]) -> Result<Vec<([u8; 2], Shape)>> {
     let mut groups: Vec<(usize, usize)> = found.iter().map(|r| (r.at.0, r.at.1)).collect();
     groups.sort_unstable();
@@ -256,7 +239,6 @@ fn read_areas(budget: &Budget, files: &[OpenFile], found: &[Row]) -> Result<Vec<
         .collect())
 }
 
-// Each area's rank where areas overlap, lowest first: earliest code in `prefer`, then the smaller, then the lower code.
 fn ranks(codes: &[[u8; 2]], shapes: &[Shape], prefer: &[[u8; 2]]) -> Vec<u16> {
     let mut order: Vec<usize> = (0..codes.len()).collect();
     order.sort_by(|&a, &b| {
@@ -300,7 +282,6 @@ fn batches(
     Ok(read.map(move |b| b.map_err(|e| IngestError::Source(format!("{name}: {e}")))))
 }
 
-// The country and dependency rows of row group `(f, rg)`.
 fn rows(
     file: &OpenFile,
     (f, rg): (usize, usize),
@@ -366,7 +347,6 @@ fn float(a: &ArrayRef, i: usize) -> Option<f64> {
         })
 }
 
-// The shapes of rows `wanted` (ascending) of a row group, by row; a row without a polygon is left out.
 fn shapes(
     file: &OpenFile,
     rg: usize,
@@ -437,7 +417,6 @@ fn cell(level: u8, p: Pos) -> [u32; 2] {
 }
 
 impl Grid {
-    // Over the extent (the world without one) at the finest level whose cells fit; areas in index order.
     fn build(bbox: Option<Bbox>, shapes: &[Shape]) -> Grid {
         let (lo, hi) = match bbox {
             Some(b) => (
@@ -544,8 +523,6 @@ impl Grid {
     }
 }
 
-// Whether each boundary cell's corner (its least x and y) is inside the shape, by the crossings of its row line right
-// of it: `holds_point`'s rule. `hits` are the shape's, by cell.
 fn corners(
     shape: &Shape,
     shift: u32,
@@ -581,8 +558,6 @@ fn corners(
     }
 }
 
-// Whether p, in the cell whose corner is `c`, is inside: the corner's side, flipped by each edge crossed going down the
-// cell's left side to p's row, then along it to p; exact, as `holds_point` with p nudged right, then far less down.
 fn holds(edges: &[[Pos; 2]], corner: bool, c: Pos, p: Pos) -> bool {
     let (cx, cy, px, py) = (
         i64::from(c[0]),

@@ -8,7 +8,6 @@ pub(crate) struct Scratch {
     stack: Vec<(u32, u32, f64)>,
 }
 
-// Douglas-Peucker over one stretch: each interior vertex's keep-zoom, descending only while present at `store`.
 pub(crate) fn stretch(
     pts: &[Pos],
     tol0: f64,

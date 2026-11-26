@@ -54,7 +54,6 @@ pub fn latest_release() -> Result<Release> {
     })
 }
 
-// The source's network side: the byte-range cache when on, and the bytes read from each.
 pub(crate) struct Remote {
     pub cache: Option<Cache>,
     pub network: AtomicU64,
@@ -239,7 +238,7 @@ impl HttpFile {
         }
     }
 
-    // Exactly `length` bytes from `start`, from the network; the response must name that range of the listed length.
+    // Exactly `length` bytes from `start`; the response must name that range of the listed length.
     pub fn read(&self, start: u64, length: usize) -> Result<Vec<u8>> {
         if length == 0 {
             return Ok(Vec::new());
@@ -285,7 +284,6 @@ impl HttpFile {
         Ok(bytes)
     }
 
-    // As `read`, from the cache when it holds the range, else read and cached.
     pub fn read_cached(&self, start: u64, length: usize) -> Result<Bytes> {
         let Some(cache) = self.remote.cache.as_ref().filter(|_| length > 0) else {
             return self.read(start, length).map(Bytes::from);
@@ -344,7 +342,6 @@ impl Read for RangeReader {
     }
 }
 
-// One row group's wanted chunks: cache hits, then misses coalesced into requests whose whole chunks are cached.
 pub(crate) struct Fetch {
     file: HttpFile,
     wanted: Vec<Range<u64>>,
@@ -370,7 +367,6 @@ impl Fetch {
         self.bytes
     }
 
-    // Each wanted chunk's start and bytes, by start.
     pub fn run(&self) -> Result<Vec<(u64, Bytes)>> {
         let cache = self.file.remote.cache.as_ref();
         let mut got: Vec<Option<Bytes>> = self
@@ -479,7 +475,7 @@ impl Prefetch {
         Prefetch { shared, threads }
     }
 
-    // Fetch `i`'s chunks, waiting while it runs; one no thread has started runs on the caller's thread.
+    // Waits while chunk `i` is fetched; one no thread has started runs on the caller's thread.
     pub fn take(&self, i: usize) -> Result<Vec<(u64, Bytes)>> {
         let shared = &self.shared;
         let mut s = shared.lock();

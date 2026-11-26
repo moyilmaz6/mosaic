@@ -43,7 +43,6 @@ impl CutEnd {
     }
 }
 
-// Per shard, (row, class hash, old head, new head) of every stroke whose head changes.
 #[derive(Default)]
 pub(crate) struct Rejoined {
     pub patches: BTreeMap<u32, Vec<(u32, u64, Head, Head)>>,
@@ -51,7 +50,6 @@ pub(crate) struct Rejoined {
     pub unpaired: u64,
 }
 
-// Pairs ends per (class, point), cut halves first; a chain takes the summed length and its least (id, tiebreak) head.
 pub(crate) fn rejoin(ends: &mut [CutEnd], cos_limit: f64) -> Rejoined {
     ends.sort_unstable_by_key(CutEnd::order);
     let mut features: Vec<(u32, u32)> = ends.iter().map(|e| (e.shard, e.row)).collect();
@@ -147,7 +145,6 @@ pub(crate) fn rejoin(ends: &mut [CutEnd], cos_limit: f64) -> Rejoined {
     out
 }
 
-// The patched shards rewritten in parallel: per shard its index, new base hash and the change of its check.
 pub(crate) fn patch(
     builder: &StoreBuilder,
     ds: DatasetId,

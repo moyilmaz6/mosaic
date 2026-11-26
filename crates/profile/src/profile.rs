@@ -245,7 +245,7 @@ impl Profile {
         zoom_unit(&self.tables, &self.lets, translit, layer, true)
     }
 
-    // The stored names each dataset in any layer's `from` resolves against `keys`, unused lets included.
+    // The stored names each dataset resolves against `keys`, unused lets included.
     pub fn reads(
         &self,
         registry: &Registry,

@@ -6,7 +6,6 @@ use crate::sweep::Sweep;
 use crate::valid::area2;
 use crate::{RingGroups, Rings, Status, UnionScratch, ValidScratch, feature_valid, union};
 
-// How far, in tile units, an arc's chords may cut inside its circle.
 const ARC_TOL: f64 = 0.5;
 const NONE: u32 = u32::MAX;
 
@@ -18,7 +17,6 @@ pub struct Gap {
     pub whole: i32,
 }
 
-// One thread's buffers for `close_gaps`; nothing in them outlives a call but capacity.
 #[derive(Default)]
 pub struct GapScratch {
     valid: ValidScratch,
@@ -26,7 +24,6 @@ pub struct GapScratch {
     repair: RingGroups,
     repaired: Rings,
     status: Vec<Status>,
-    // The members left after repair, one feature each, in member order.
     members: Rings,
     boxes: Vec<[i32; 4]>,
     by_x: Vec<u32>,
@@ -38,30 +35,25 @@ pub struct GapScratch {
     dilated: Rings,
     shrunk: RingGroups,
     closed: Rings,
-    // Per grown group: its feature in `closed`, or NONE when its closing failed.
     at: Vec<u32>,
     retry: RingGroups,
     retried: Rings,
 }
 
 struct Cluster {
-    // Indexes `order`.
     members: Range<u32>,
     how: How,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum How {
-    // One convex ring, its own closing.
     Through,
     Closed(u32),
-    // The plain union of the members, after the closing failed.
     Retried(u32),
     Dropped,
 }
 
-// Appends the closing by `gap.half` of the members' union as one feature's polygons, parts and holes under
-// `gap.min_area2` dropped where their box fits `gap.whole`; returns their range.
+// Appends the union of the members closed by `gap.half` as one feature's polygons; returns their range.
 pub fn close_gaps(
     rings: &mut Rings,
     members: &[u32],
@@ -78,7 +70,6 @@ pub fn close_gaps(
 }
 
 impl GapScratch {
-    // Members that fail `feature_valid` replaced by their union, dropped when it leaves nothing.
     fn normalize(
         &mut self,
         rings: &Rings,
@@ -127,7 +118,6 @@ impl GapScratch {
         }
     }
 
-    // Members whose boxes grown by `half` meet, transitively, as clusters in order of their first member.
     fn cluster(&mut self, half: i32) {
         let m = &self.members;
         let n = m.features.len();
@@ -181,8 +171,6 @@ impl GapScratch {
         }
     }
 
-    // Every cluster but the convex ones dilated, then eroded, in one batched union each; a failed closing falls back
-    // to the plain union of the cluster's members.
     fn close(&mut self, half: i32, check: bool, us: &mut UnionScratch, counts: &mut Counts) {
         self.grown.clear();
         for c in self.clusters.iter().filter(|c| c.how != How::Through) {
@@ -281,7 +269,6 @@ impl GapScratch {
         }
     }
 
-    // Every cluster's result appended to `rings` as polygons, small parts dropped and small holes filled.
     fn emit(&self, rings: &mut Rings, gap: Gap, counts: &mut Counts) -> Range<u32> {
         let p0 = rings.polygons.len() as u32;
         for c in &self.clusters {
@@ -350,7 +337,6 @@ fn span(r: &Range<u32>) -> Range<usize> {
     r.start as usize..r.end as usize
 }
 
-// Appends feature `f`'s polygons, rings and vertices to `dst`; returns its new polygon range.
 fn copy(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
     let p0 = dst.polygons.len() as u32;
     for p in src.features[f].clone() {
@@ -373,7 +359,6 @@ fn ring_box(ring: &[GridXY]) -> [i32; 4] {
         })
 }
 
-// The box of feature `f`'s outer rings.
 fn outer_box(m: &Rings, f: usize) -> [i32; 4] {
     m.features[f]
         .clone()
@@ -394,7 +379,6 @@ fn turn(a: GridXY, v: GridXY, b: GridXY) -> (i64, i64) {
     (ex * fy - ey * fx, ex * fx + ey * fy)
 }
 
-// Feature `f` one polygon of one ring that never turns right.
 fn convex(m: &Rings, f: usize) -> bool {
     let ps = &m.features[f];
     let polygon = &m.polygons[ps.start as usize];
@@ -406,7 +390,6 @@ fn convex(m: &Rings, f: usize) -> bool {
     (0..n).all(|i| turn(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]).0 >= 0)
 }
 
-// Each ring of feature `f` offset by `d` as its own polygon, one feature in `dst`.
 fn offset_feature(src: &Rings, f: usize, d: i32, dst: &mut Rings) {
     let p0 = dst.polygons.len() as u32;
     for p in src.features[f].clone() {
@@ -421,8 +404,6 @@ fn offset_feature(src: &Rings, f: usize, d: i32, dst: &mut Rings) {
     dst.features.push(p0..dst.polygons.len() as u32);
 }
 
-// The raw offset of a ring by `d` along its right normals (outward for an outer ring): an arc around each corner the
-// offset opens, a path back through the vertex at each corner it folds; a positive-winding union cleans it up.
 fn offset(ring: &[GridXY], d: i32, out: &mut Vec<GridXY>) {
     if d == 0 {
         out.extend_from_slice(ring);

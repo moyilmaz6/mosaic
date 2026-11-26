@@ -45,7 +45,6 @@ const MULTI_POLYGON: u32 = 5;
 
 const UNSET: u32 = u32::MAX;
 
-// FastPFOR packs blocks of this many values; below it the stream is all VariableByte tail.
 const PFOR_BLOCK: usize = 256;
 
 // One thread's buffers for `encode_layer`; cleared, never freed.
@@ -63,7 +62,6 @@ pub struct EncodeScratch {
     streams: Streams,
 }
 
-// What every integer stream encodes through: FastPFOR, and run lengths then run values.
 #[derive(Default)]
 struct Streams {
     pfor: Pfor,
@@ -76,7 +74,7 @@ struct Bits {
     rle: Vec<u8>,
 }
 
-// Appends one MLT v1 layer frame, its length first; each stream takes its smallest encoding, dictionaries in first-use order.
+// Appends one MLT v1 layer frame, its length first; each stream takes its smallest encoding.
 pub fn encode_layer(v: &LayerView<'_>, s: &mut EncodeScratch, out: &mut Vec<u8>) {
     let EncodeScratch {
         body,
@@ -152,7 +150,6 @@ fn full(order: &[u32], a: &AttrView<'_>) -> bool {
     order.iter().all(|&f| bit(a.present, f))
 }
 
-// An integer column whose values in the unit all fit 32 bits is typed INT_32.
 fn narrow(order: &[u32], a: &AttrView<'_>) -> bool {
     order
         .iter()
@@ -160,7 +157,6 @@ fn narrow(order: &[u32], a: &AttrView<'_>) -> bool {
         .all(|&f| i32::try_from(a.values[f as usize] as i64).is_ok())
 }
 
-// The zigzag componentwise deltas of `xy`, carried on from the last vertex pushed.
 fn push_deltas(deltas: &mut Vec<u32>, last: &mut GridXY, xy: &[GridXY]) {
     for q in xy {
         deltas.push(zigzag32(q.x.wrapping_sub(last.x)));
@@ -459,12 +455,10 @@ fn property(
     }
 }
 
-// An integer stream's encoding, chosen before it is written.
 #[derive(Clone, Copy)]
 struct Plan {
     encoding: u8,
     runs: usize,
-    // The payload, and the whole stream with its header.
     bytes: usize,
     size: usize,
 }
@@ -474,7 +468,6 @@ fn int_stream(out: &mut Vec<u8>, s: &mut Streams, kind: u8, values: &[u32]) {
     int_write(out, s, kind, values, plan);
 }
 
-// The smallest of {plain, run-length} × {varint, FastPFOR}, ties in that order.
 fn int_plan(values: &[u32], runs: &mut Vec<u32>) -> Plan {
     let n = values.len();
     let (mut run_count, mut plain, mut rle) = (0, 0, 0);
@@ -522,7 +515,6 @@ fn int_plan(values: &[u32], runs: &mut Vec<u32>) -> Plan {
     best
 }
 
-// Run-length streams hold the run lengths first, then the values; the header counts both halves.
 fn int_write(out: &mut Vec<u8>, s: &mut Streams, kind: u8, values: &[u32], plan: Plan) {
     let Plan {
         encoding,
@@ -568,7 +560,6 @@ fn run_halves(values: &[u32], runs: &mut Vec<u32>) {
     runs.extend(chunks().map(|r| r[0]));
 }
 
-// Vertex deltas as varints or FastPFOR, ties varint; two values per vertex.
 fn vertex_stream(out: &mut Vec<u8>, s: &mut Streams, deltas: &[u32]) {
     let n = deltas.len();
     let plain: usize = deltas.iter().map(|&v| vlen(v.into())).sum();
@@ -587,7 +578,6 @@ fn vertex_stream(out: &mut Vec<u8>, s: &mut Streams, deltas: &[u32]) {
     }
 }
 
-// Plain varints or run-length, whichever is smaller: 64-bit streams take no FastPFOR.
 fn long_stream(out: &mut Vec<u8>, kind: u8, values: &[u64]) {
     let runs = || values.chunk_by(|a, b| a == b);
     let (mut run_count, mut plain, mut rle) = (0, 0, 0);
@@ -615,7 +605,6 @@ fn long_stream(out: &mut Vec<u8>, kind: u8, values: &[u64]) {
     }
 }
 
-// The size of a stream header with these counts, RLE counts aside.
 fn header(num_values: usize, bytes: usize) -> usize {
     2 + vlen(num_values as u64) + vlen(bytes as u64)
 }
@@ -684,7 +673,6 @@ fn stream(
     out.extend_from_slice(payload);
 }
 
-// A stream header for a payload of `bytes` bytes written next.
 fn head(
     out: &mut Vec<u8>,
     kind: u8,

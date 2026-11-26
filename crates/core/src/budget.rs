@@ -51,7 +51,6 @@ pub struct Budget {
 
 struct State {
     used: u64,
-    // Queues whose head waits for the budget to drain until it fits; while any does, no other queue is granted.
     draining: usize,
 }
 
@@ -61,13 +60,9 @@ struct Permit<'a> {
     bytes: u64,
 }
 
-// One `each` call's jobs not yet granted, as (cost clamped to the budget, job index).
 struct Queue {
-    // Jobs above a lane's share, ascending by (cost, descending index): the last is the largest, earliest.
     big: Vec<(u64, usize)>,
-    // The others, in job order.
     rest: VecDeque<(u64, usize)>,
-    // Jobs granted ahead of the head since it became the head.
     passed: usize,
     draining: bool,
 }
@@ -91,18 +86,13 @@ impl Budget {
         }
     }
 
-    // The order `each` starts jobs of these costs in when each fits as it comes up: the jobs above a lane's
-    // share largest first, then the rest in job order.
+    // The order `each` starts jobs of these costs in: those above a lane's share largest first, then the rest in job order.
     pub fn order(&self, costs: &[u64]) -> Vec<usize> {
         let q = self.queue(costs.iter().copied());
         q.big.iter().rev().chain(&q.rest).map(|&(_, i)| i).collect()
     }
 
-    // Runs every job on a lane thread under a permit of its cost, in `order`; a head that does not fit lets
-    // up to a lane count of smaller jobs start ahead of it, then waits for the budget to drain. Results in
-    // job order, or the first error, after which no new job starts. Jobs' parallel work goes to the rayon
-    // pool it was made in (the global one outside a `Pool`); call it from outside that pool, so no worker
-    // waits for a permit.
+    // Results in job order, or the first error; call it from outside the rayon pool its jobs use, so no worker waits for a permit.
     pub fn each<J: Sync, T: Send, E: Send>(
         &self,
         jobs: &[J],
@@ -173,7 +163,6 @@ impl Budget {
         }
     }
 
-    // The next job of `queue` once it may start, under a permit of its cost; None when the queue is done or failed.
     fn admit(
         &self,
         queue: &Mutex<Queue>,

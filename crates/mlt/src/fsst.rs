@@ -7,27 +7,20 @@ const MAX_SYMBOLS: usize = 255;
 const ESCAPE: u8 = 255;
 const SAMPLE_BYTES: usize = 16 * 1024;
 const GENERATIONS: usize = 5;
-// Codes 256 + b stand for the byte b where no symbol matches.
 const PSEUDO: usize = 256;
 const BIGRAMS: usize = 65_536;
 
 pub(crate) struct Fsst {
-    // Symbol bytes little-endian in a word, by code.
     symbols: Vec<u64>,
     lens: Vec<u8>,
-    // In training, codes by first byte b, longest first, are `starts[b]..starts[b + 1]`.
     starts: [u16; 257],
-    // Candidate indices, longest first.
     longest: Vec<u8>,
     counts: [u32; 512],
-    // `prev << 9 | code` per adjacent pair, and room to sort them.
     pairs: Vec<u32>,
     sorted: Vec<u32>,
-    // (gain, length, symbol)
     cands: Vec<(u64, u8, u64)>,
     strings: Vec<Range<u32>>,
     corpus: Vec<u8>,
-    // Bigrams seen by `floor`, one bit each.
     bigrams: Vec<u64>,
 }
 
@@ -50,7 +43,6 @@ impl Default for Fsst {
 }
 
 impl Fsst {
-    // Trains on a stride sample of `strings` (ranges of `bytes`), then compresses all of them, in order.
     pub(crate) fn build(&mut self, bytes: &[u8], strings: impl Iterator<Item = Range<u32>>) {
         self.strings.clear();
         self.strings.extend(strings);
@@ -107,7 +99,6 @@ impl Fsst {
         lens.extend(cands.iter().map(|c| c.1));
     }
 
-    // At most the table plus corpus bytes `build` makes: a code per string and new bigram.
     pub(crate) fn floor<'b>(&mut self, strings: impl Iterator<Item = &'b [u8]>) -> usize {
         self.bigrams.clear();
         self.bigrams.resize(BIGRAMS / 64, 0);
@@ -139,8 +130,6 @@ impl Fsst {
         &self.corpus
     }
 
-    // Parses the sample with the current table and replaces it by the 255 candidates of most gain:
-    // the used symbols and, while `pairs`, each adjacent pair joined.
     fn generation(&mut self, bytes: &[u8], stride: usize, pairs: bool) {
         self.counts.fill(0);
         self.pairs.clear();
@@ -204,7 +193,6 @@ impl Fsst {
         self.adopt();
     }
 
-    // The candidates become the table, grouped by first byte and longest first.
     fn adopt(&mut self) {
         let Fsst {
             symbols,
@@ -246,7 +234,6 @@ impl Fsst {
         }
     }
 
-    // Greedy longest match: `each(self, code, first byte)` per symbol or pseudo-code, in order.
     fn parse(&mut self, s: &[u8], mut each: impl FnMut(&mut Fsst, usize, u8)) {
         let mut i = 0;
         while i < s.len() {
@@ -276,7 +263,6 @@ impl Fsst {
     }
 }
 
-// Two counting passes, by code then by the code before it.
 fn sort_pairs(pairs: &mut Vec<u32>, sorted: &mut Vec<u32>) {
     for shift in [0, 9] {
         let mut at = [0; 513];

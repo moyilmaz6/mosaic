@@ -91,7 +91,6 @@ pub(crate) struct Scratch {
     wkb: Wkb,
     rings: Vec<Ring>,
     polygons: Vec<Polygon>,
-    // By geometry kind: a batch's rows mapped to its dataset, their points when looked up, and its class code table.
     rows: [Vec<u32>; 3],
     points: [Vec<Option<Pos>>; 3],
     classes: [Vec<u16>; 3],
@@ -116,7 +115,6 @@ struct Labeler {
 }
 
 impl Labeler {
-    // The anchor of the largest polygon.
     fn anchor(&mut self, xy: &[Pos], rings: &[Ring], polygons: &[Polygon]) -> Pos {
         let largest = self
             .largest(xy, rings, polygons, None)
@@ -125,7 +123,6 @@ impl Labeler {
         label_anchor(&self.xy, &self.ends, &mut self.scratch)
     }
 
-    // The largest polygon whose box meets the extent, by area, ties to the smaller Hilbert index of its first vertex.
     fn largest(
         &self,
         xy: &[Pos],
@@ -149,7 +146,6 @@ impl Labeler {
         Some(largest)
     }
 
-    // The polygon's rings into `xy` and `ends`, outer first.
     fn gather(&mut self, xy: &[Pos], rings: &[Ring], polygon: &Polygon) {
         self.xy.clear();
         self.ends.clear();
@@ -400,7 +396,6 @@ fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
     });
 }
 
-// A dataset's keep rule: its `simplify` at the finest tolerance, stored at the deepest zoom.
 pub(crate) fn keep_rule(limits: &Limits, simplify: Simplify) -> KeepRule {
     KeepRule {
         simplify,
@@ -673,9 +668,7 @@ struct Mapper<'a> {
     mains: Vec<Main<'a>>,
     // The main of the polygon's label dataset, whose chunk gets one point per polygon feature.
     label: Option<usize>,
-    // The job's bbox in grid steps, inclusive.
     extent: Option<[Pos; 2]>,
-    // By geometry kind: whether its dataset looks its rows' country up at a representative point.
     represent: [bool; 3],
     raw: Option<Raw>,
     line: Option<LineState<'a>>,
@@ -834,8 +827,6 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    // A point of the feature just mapped inside the extent: a point's first; a line's middle vertex, else the middle of
-    // its first stretch; a polygon's largest part's box centre, else its label anchor, else its middle outer vertex.
     fn representative(&mut self, kind: GeomKind) -> Option<Pos> {
         let extent = self.extent;
         let inside =
@@ -1079,7 +1070,6 @@ impl Mapper<'_> {
     }
 }
 
-// The middle of the stretch of segment a-b inside the box lo..=hi, rounded into it; None when it misses the box.
 fn stretch_middle(a: Pos, b: Pos, lo: Pos, hi: Pos) -> Option<Pos> {
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for i in 0..2 {
@@ -1163,7 +1153,6 @@ fn push_points(chunk: &mut Chunk, xy: &[Pos], local: u32, id: GersId, class: u16
 }
 
 impl LineState<'_> {
-    // One record per piece of each source part of at least 2 vertices, all sharing the row.
     fn feature(
         &mut self,
         wkb: &Wkb,
@@ -1230,7 +1219,6 @@ pub(crate) struct JoinScratch {
     lengths: Vec<f64>,
 }
 
-// A part cut into pieces: its vertices with the cut vertices inserted, and per piece its vertices, owning cell and window.
 #[derive(Default)]
 pub(crate) struct JoinPieces {
     xy: Vec<Pos>,
@@ -1243,7 +1231,6 @@ struct JoinPiece {
     window: [f64; 2],
 }
 
-// The `level` cell holding a part in one cell; else None, and `out` holds its runs owned by one cell each.
 fn cut_at_joins(
     xy: &[Pos],
     level: u8,

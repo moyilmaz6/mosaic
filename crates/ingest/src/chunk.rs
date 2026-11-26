@@ -38,7 +38,6 @@ pub(crate) struct Tuples {
 }
 
 // id: low word first. fact: area_m2 (polygon), length_m (line), 0 (point). class: chunk-local code.
-// source_part, piece: a stroke's source part and its piece of it; with id and tiebreak they name the feature.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct FeatDesc {
@@ -261,9 +260,7 @@ impl Chunk {
     }
 }
 
-// One piece of a source line part for strokes; its vertices run from `start` to the next line's start.
-// row: the source row in the chunk, whose head and ranged values every part shares. join: z8 Hilbert index of the
-// cell owning the piece. cut: its `LineChunk::cuts` entry, NO_CUT for a whole part.
+// join: z8 Hilbert index of the owning cell; cut: `LineChunk::cuts` entry, NO_CUT for a whole part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct LineRec {
@@ -279,7 +276,6 @@ pub(crate) struct LineRec {
 
 pub(crate) const NO_CUT: u32 = u32::MAX;
 
-// A piece of a part cut at join cell borders: its extent as fractions of the part, and its number along the part.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct LineCut {

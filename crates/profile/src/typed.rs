@@ -17,7 +17,6 @@ pub(crate) struct Compiled {
     // The dataset's own names: a name only another dataset has is not in it.
     pub schema: LogicalSchema,
     pub program: Program,
-    // The stored columns and derived names the program resolves for the dataset, unused lets included.
     pub reads: BTreeSet<&'static str>,
 }
 

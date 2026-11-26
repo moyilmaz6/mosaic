@@ -107,7 +107,6 @@ fn ingest_columns(settings: &IngestSettings) -> String {
     out
 }
 
-// The names the profile reads that the effective settings list and the store neither holds nor records as absent.
 fn store_lacks(
     settings: &IngestSettings,
     stored: &BTreeMap<DatasetId, DatasetManifest>,
@@ -267,7 +266,6 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     }
 }
 
-// Everything that decides the store's bytes: store format, store-crate code, effective settings, source and bbox.
 fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
     // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {

@@ -15,11 +15,9 @@ const UNSET: i32 = i32::MIN;
 #[derive(Default)]
 pub struct UnionScratch(Work);
 
-// What `union` made of one group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Done,
-    // Kept, but noding rounded a crossing after its first round: the boundary may have moved more than half a step.
     Moved,
     Empty,
     Failed,
@@ -136,12 +134,10 @@ struct Work {
     moved: bool,
     qhalf: Vec<(u64, u32)>,
     sweep: Sweep,
-    // The group's y extent; every fragment stays within its source segment's box.
     y0: i32,
     y1: i32,
 }
 
-// A point as one integer in (x, y) order.
 pub(crate) fn key(p: GridXY) -> u64 {
     (u64::from(p.x as u32 ^ 1 << 31) << 32) | u64::from(p.y as u32 ^ 1 << 31)
 }
@@ -169,7 +165,6 @@ impl Work {
         self.windings::<T>() && self.trace::<T>() && self.assemble::<T>()
     }
 
-    // The group's segments and y extent; true when every coordinate keeps the predicates in i64.
     fn gather(&mut self, rings: &Rings, group: Range<u32>) -> bool {
         self.segs.clear();
         (self.y0, self.y1) = (i32::MAX, i32::MIN);
@@ -192,7 +187,6 @@ impl Work {
         small
     }
 
-    // On success the grid indexes the final segments, for `below`.
     fn node<T: Wide>(&mut self) -> bool {
         for round in 0..MAX_ROUNDS {
             if self.segs.is_empty() {
@@ -220,7 +214,6 @@ impl Work {
         false
     }
 
-    // The split points of every pair of segments whose boxes meet, one of them dirty; true when one was rounded.
     fn pairs<T: Wide>(&mut self) -> bool {
         let Work {
             segs,

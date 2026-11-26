@@ -104,7 +104,7 @@ impl Unit {
         self
     }
 
-    // The tables `transliterate(text, country)` reads; without them the unit cannot call it.
+    // Without the tables the unit cannot call `transliterate(text, country)`.
     pub fn transliteration(&mut self, t: Arc<Transliteration>) -> &mut Self {
         self.transliteration = Some(t);
         self

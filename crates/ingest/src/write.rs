@@ -360,7 +360,6 @@ struct FeatKey {
     src: u64,
 }
 
-// Features in (tiebreak, id, source_part, piece) order; of rows equal in all four the first in source order stays.
 struct FeatureOrder {
     // [chunk, index] per row.
     order: Vec<[u32; 2]>,

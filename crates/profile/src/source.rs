@@ -49,7 +49,7 @@ impl ProfileSource {
     }
 }
 
-// Tables by name and the countries using them; `include` is a file of this shape, relative to the profile.
+// `include` is a file of this shape, relative to the profile.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransliterationSource {
@@ -61,7 +61,7 @@ pub struct TransliterationSource {
     pub tables: BTreeMap<String, TransliterationTable>,
 }
 
-// Lowercase source text to output: `map` anywhere, `initial` at a word start, `final` where it ends a word.
+// `map` matches anywhere, `initial` at a word start, `final` where a word ends.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransliterationTable {
@@ -180,10 +180,7 @@ pub struct LabelGrid {
     pub limit: ZoomValue,
 }
 
-// `merge = true` in a polygon layer unions the features of equal attributes; `merge = { min_length_px = N }`
-// in a line layer joins the lines of equal attributes and sort key that meet end to end, within the tile
-// and its buffer, then drops joined lines shorter than N px that are spurs or stand apart from the network;
-// `merge = { gap_px = G, min_size_px = M }` in a polygon layer also closes gaps under G px, drops results under M px.
+// `merge`: true unions equal-attribute polygons; `min_length_px` (lines), `gap_px` and `min_size_px` (polygons) tune it.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Merge {
@@ -341,7 +338,6 @@ fn one_or_many_out<S: Serializer>(from: &[DatasetId], s: S) -> Result<S::Ok, S::
     }
 }
 
-// A table of name = value pairs in document order.
 fn ordered<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
     d: D,
 ) -> Result<Vec<(String, V)>, D::Error> {

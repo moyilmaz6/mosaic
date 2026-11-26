@@ -1,4 +1,4 @@
-// `--verify`: an order-independent checksum, keyed by [shard hash, row], over the chunks and the store's views.
+// `--verify`: an order-independent checksum over the chunks and over what the store's views return.
 
 use kiln_core::{DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;
@@ -75,7 +75,6 @@ fn feature(key: [u64; 2], head: Head, class: u64, parts: u64) -> u128 {
         .finish()
 }
 
-// The change of a shard's check when the head of stroke `row` (one part) goes from `old` to `new`.
 pub(crate) fn head_delta(shard: u64, row: u32, class: u64, old: Head, new: Head) -> u128 {
     let key = [shard, u64::from(row)];
     feature(key, new, class, 1).wrapping_sub(feature(key, old, class, 1))
@@ -221,7 +220,6 @@ fn sum(items: impl Iterator<Item = u128>) -> u128 {
     items.fold(0, u128::wrapping_add)
 }
 
-// The kept features of a shard's chunks, as the store should return them; `shard` is the shard's `shard_hash`.
 pub(crate) fn chunks(
     attrs: &[AttrKind],
     tuples: &[AttrKind],

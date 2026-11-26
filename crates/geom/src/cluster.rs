@@ -7,10 +7,8 @@ use crate::sweep::Sweep;
 use crate::union::key;
 use crate::valid::{Meet, SMALL, Seg, Wide, conflict, meet, orient, ring_checks, ring_xy, seg};
 
-// The winding step of an edge the query point lies on.
 const ON: i32 = i32::MIN;
 
-// One thread's buffers for `clusters`.
 #[derive(Default)]
 pub struct ClusterScratch {
     edges: Vec<Edge>,
@@ -25,7 +23,6 @@ struct Edge {
     member: u32,
 }
 
-// A ring's first vertex; `shell` is the first ring of its polygon.
 struct Query {
     p: GridXY,
     member: u32,
@@ -33,7 +30,7 @@ struct Query {
     shell: u32,
 }
 
-// cluster[i]: the least member transitively within one step of or nested in member i; valid[i]: i is valid and nests.
+// cluster[i]: the least member within one step of or nested in member i; valid[i]: i is valid and nests.
 pub fn clusters(
     rings: &Rings,
     members: &[u32],
@@ -85,7 +82,6 @@ pub fn clusters(
 }
 
 impl ClusterScratch {
-    // Every pair of edges whose boxes meet, and every query against the edges reaching its x.
     fn sweep<T: Wide>(&mut self, valid: &mut [bool], y0: i32, y1: i32) {
         let ClusterScratch {
             edges,
@@ -127,7 +123,6 @@ impl ClusterScratch {
     }
 }
 
-// Joins q's member to each member winding nonzero at q or under it; q's own must wind 0 at a shell, 1 at a hole.
 fn wind<T: Wide>(
     q: &Query,
     edges: &[Edge],
@@ -177,7 +172,6 @@ fn wind<T: Wide>(
     }
 }
 
-// Within one step (Chebyshev) of each other: an end of one reaches the other, or they meet.
 fn near<T: Wide>(s: &Seg, t: &Seg) -> bool {
     reaches::<T>(s, t.a)
         || reaches::<T>(s, t.b)
@@ -186,7 +180,6 @@ fn near<T: Wide>(s: &Seg, t: &Seg) -> bool {
         || meet::<T>(s, t) != Meet::None
 }
 
-// `s` meets the closed square c ± 1.
 fn reaches<T: Wide>(s: &Seg, c: GridXY) -> bool {
     let (x0, x1) = (c.x.saturating_sub(1), c.x.saturating_add(1));
     let (y0, y1) = (c.y.saturating_sub(1), c.y.saturating_add(1));
@@ -207,7 +200,6 @@ fn find(root: &mut [u32], mut i: u32) -> u32 {
     i
 }
 
-// The larger root joins the smaller, so a cluster's root is its smallest member.
 fn unite(root: &mut [u32], a: u32, b: u32) {
     let (a, b) = (find(root, a), find(root, b));
     root[a.max(b) as usize] = a.min(b);

@@ -353,7 +353,6 @@ impl<'a, 's> Shape<'a, 's> {
         }
     }
 
-    // Gap closing at zoom `z` in tile units, within the buffer; None when it closes and drops nothing.
     fn gap(
         &self,
         z: u8,

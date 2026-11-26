@@ -65,7 +65,7 @@ pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     found.unwrap_or_else(|| widest_span(xy, ends, lo, hi, &mut s.xs))
 }
 
-// Even-odd over every unclosed ring, exact; p reads as nudged right, then far less down, so an edge point has one answer.
+// Even-odd over every unclosed ring; p reads as nudged right, then far less down, so an edge point has one answer.
 pub fn holds_point(xy: &[Pos], ends: &[u32], p: Pos) -> bool {
     let (px, py) = (i64::from(p[0]), i64::from(p[1]));
     let mut inside = false;

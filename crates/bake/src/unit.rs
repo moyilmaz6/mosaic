@@ -56,7 +56,6 @@ pub(crate) struct UnitScratch {
     skipped: Vec<(u8, u16, u32)>,
     pub(crate) hits: Vec<u32>,
     kept: Chains,
-    // Parallel to `kept.xy` when the rule smooths a source with pins: whether each vertex is one.
     pins: Vec<bool>,
     links: Vec<bool>,
     smooth: SmoothScratch,
@@ -76,7 +75,6 @@ pub(crate) struct UnitScratch {
     sweep: Vec<u32>,
     touched: Vec<bool>,
     shown: Vec<bool>,
-    // Merge groups: full-group union members, touched members and their clusters, and the groups redone in full.
     to_union: Vec<u32>,
     touch: Vec<u32>,
     touch_at: Vec<u32>,
@@ -553,7 +551,6 @@ fn scan_cell(
     }
 }
 
-// One feature's pieces `pieces` of the cell, for `general`.
 fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mut Vec<Gathered>) {
     let cell = &c.wc.view;
     let copy = c.wc.x.div_euclid(CELLS);
@@ -1001,7 +998,6 @@ fn copy_feature(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
     p0..dst.polygons.len() as u32
 }
 
-// A merge group settled after the unit's unions: its union groups' results, then `kept` and `single` as they are.
 struct Pending {
     first: u32,
     unions: Range<u32>,
@@ -1012,7 +1008,6 @@ struct Pending {
 }
 
 impl Pending {
-    // A union group that failed or moved redoes the merge group as one union, unless it was that union.
     fn needs_redo(&self, groups: &RingGroups, status: &[Status]) -> bool {
         let whole = self.unions.len() == 1
             && groups.groups[self.unions.start as usize].len() == self.members.len();
@@ -1027,10 +1022,6 @@ fn span(r: &Range<u32>) -> Range<usize> {
     r.start as usize..r.end as usize
 }
 
-// Groups the unit's features by equal attribute rows, nulls included, and leaves one feature per
-// group in `order`: its first member in layer order, with the group's union as its geometry. A
-// valid member in contact with no other member passes through, each cluster of members in contact
-// is unioned on its own, and a group holding a fill is the square, without a union.
 fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
     let UnitScratch {
         out,

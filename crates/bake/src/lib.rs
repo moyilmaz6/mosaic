@@ -42,7 +42,6 @@ pub struct BakeOptions {
     // None = the store's extent.
     pub bbox: Option<Bbox>,
     pub resources: Resources,
-    // Every union result is checked for validity.
     pub check_union: bool,
 }
 

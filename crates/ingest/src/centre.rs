@@ -29,10 +29,8 @@ const SPLIT_PX: f64 = 1.5;
 // px per grid step at zoom z: 2^(z - 20).
 const STEP_PX_SHIFT: i32 = 20;
 const WORLD_STEPS: f64 = (1u64 << 28) as f64;
-// A stretch end this many class gaps from a border end of both sides continues across the join cell border.
 const CUT_REACH: f64 = 4.0;
 
-// A border end: its point and its source line (id_hi, id_lo, part).
 type BorderEnd = (Pos, (u64, u64, u32));
 
 // The settings in shard class codes, with the shaping parameters the strokes are stored with.
@@ -69,9 +67,6 @@ pub(crate) struct Split {
     pub zoom: u8,
 }
 
-// One centre line: its vertices, ranges (start, cell tuple id) and id from the side with the lower
-// stroke id, the zoom from which the sides draw instead, and the sides' mean gap; per end on a join
-// cell border, the source line (id_hi, id_lo, part) its halves pair by.
 pub(crate) struct CentreLine {
     pub xy: Vec<Pos>,
     pub ranges: Vec<(u32, u32)>,
@@ -83,7 +78,6 @@ pub(crate) struct CentreLine {
 }
 
 impl CentreLine {
-    // Its ends on join cell borders as cut ends, geometry fields set.
     pub(crate) fn cut_ends(&self) -> [Option<CutEnd>; 2] {
         let n = self.xy.len();
         [
@@ -150,7 +144,6 @@ struct Cand {
     stroke: u32,
     key: (u64, u64, u32, u32),
     class: u16,
-    // The stroke's start and end when they lie on a join cell border: that end's source line (id_hi, id_lo, part).
     border: [Option<(u64, u64, u32)>; 2],
     // The class gap in grid steps.
     gap: f64,
@@ -217,7 +210,6 @@ impl Cand {
         lerp(self.at(i), self.at(i + 1), t)
     }
 
-    // The vertex and source line of the border end within CUT_REACH gaps of arc position `s`, the nearer of two.
     fn border_end(&self, s: f64) -> Option<BorderEnd> {
         let n = self.xy.len();
         let from = [s, self.cum[n - 1] - s];
@@ -696,8 +688,6 @@ fn at_fraction(xy: &[[f64; 2]], fr: &[f64], t: f64) -> [f64; 2] {
     lerp(xy[i], xy[i + 1], u)
 }
 
-// The midpoints of a stretch's two sides at every vertex fraction of either, with the ranges and id
-// of side `a`; an end continuing across a join cell border ends at the sides' border points' midpoint.
 #[expect(clippy::too_many_arguments)]
 fn centre_line(
     c: &Ctx,

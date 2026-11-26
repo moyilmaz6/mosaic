@@ -184,7 +184,6 @@ impl LayerSource {
         self
     }
 
-    // Polygon layers: as `merge`, closing gaps under `gap_px` and dropping results under `min_size_px`.
     pub fn merge_gap(
         mut self,
         gap_px: impl Into<ZoomValue>,
@@ -205,7 +204,7 @@ impl LayerSource {
         self
     }
 
-    // Polygon layers: rounds corners with a radius of `px`.
+    // Polygon layers only.
     pub fn smooth(mut self, px: impl Into<ZoomValue>) -> Self {
         self.smooth = Some(px.into());
         self

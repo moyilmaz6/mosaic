@@ -209,7 +209,7 @@ impl OpenFile {
             .collect()
     }
 
-    // Record batches of one row group with the masked columns; a remote file with nothing fetched fetches it here.
+    // A remote file with nothing fetched fetches the row group here.
     pub fn read(
         &self,
         rg: usize,
@@ -365,8 +365,6 @@ impl Fetched {
     }
 }
 
-// The one handle type parquet reads a source file through: a local file, a remote one by range
-// requests (two for the footer, both through the cache), or a remote one's fetched ranges.
 pub(crate) enum Handle {
     Local(File),
     Remote(HttpFile),

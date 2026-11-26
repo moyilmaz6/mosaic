@@ -10,7 +10,6 @@ use crate::bind::BoundProfile;
 use crate::rule::{Rule, ShardRule};
 use crate::window::{WinCell, WinInterior};
 
-// A task's estimated work, in pieces its units may gather, stays under this.
 const TASK_PIECES: u64 = 1 << 15;
 const CELL_BYTES: u64 = size_of::<WinCell<'_>>() as u64;
 const INTERIOR_BYTES: u64 = size_of::<WinInterior>() as u64;
@@ -27,12 +26,9 @@ pub(crate) struct Task {
     pub index: usize,
     // Estimated memory while it runs.
     pub bytes: u64,
-    // Estimated pieces its units gather.
     pub pieces: u64,
 }
 
-// The tasks of every zoom in TileID order: per zoom the quadtree is split until a node's estimate
-// fits a task or the node is a tile.
 pub(crate) fn plan(
     rules: &BoundProfile<'_>,
     zooms: ZoomRange,
@@ -69,8 +65,6 @@ fn split(index: &PieceIndex, bound: Option<WorldRect>, node: Node, zoom: u8, out
     }
 }
 
-// The order tasks run in: tiles holding more than a task's pieces, most first, then one Hilbert
-// sweep across zooms.
 pub(crate) fn run_order(tasks: &[Task]) -> Vec<Task> {
     let (mut heavy, mut rest): (Vec<Task>, Vec<Task>) = tasks
         .iter()
@@ -81,20 +75,14 @@ pub(crate) fn run_order(tasks: &[Task]) -> Vec<Task> {
     heavy
 }
 
-// The node's first position on the z31 Hilbert curve.
 fn curve(node: Node) -> u64 {
     node.hilbert() << (2 * (31 - u32::from(node.z)))
 }
 
-// One zoom's pieces its units may gather and its window bytes, per node at the index level, in
-// Hilbert order.
 struct PieceIndex {
-    // min(zoom, BASE_LEVEL).
     level: u8,
-    // How far the zoom's rules read beyond a node, in world units.
     reach: i64,
     keys: Vec<u64>,
-    // pieces[i], window[i]: the sums over the keys before keys[i].
     pieces: Vec<u64>,
     window: Vec<u64>,
 }
@@ -146,7 +134,6 @@ impl PieceIndex {
         }
     }
 
-    // The key range of the nodes under `node`; below the index level, of its ancestor there.
     fn range(&self, node: Node) -> (usize, usize) {
         let n = node.ancestor(self.level);
         let shift = 2 * u32::from(self.level - n.z);
@@ -161,7 +148,6 @@ impl PieceIndex {
         self.pieces[j] - self.pieces[i]
     }
 
-    // Window bytes grown by the halo the rules read around the node, plus the pieces' working and output bytes.
     fn bytes(&self, node: Node) -> u64 {
         let (i, j) = self.range(node);
         let side = 1u128 << (32 - u32::from(node.z));
@@ -173,9 +159,6 @@ impl PieceIndex {
     }
 }
 
-// One shard's (key, pieces, window bytes) per key `up / 2` levels above its cells, ascending: the
-// pieces units of `rule` may gather, and when `window`, its window cells with their share of its
-// interior records.
 fn shard_cells(
     rule: &Rule<'_>,
     shard: &ShardRule<'_>,
@@ -201,8 +184,6 @@ fn shard_cells(
     out
 }
 
-// The cell's pieces a unit of `rule` may gather, by the scan's block filter: the ordinary pieces of
-// blocks present at the class's part threshold, and every other piece of a taken class.
 fn gathered(rule: &Rule<'_>, shard: &ShardRule<'_>, cell: &CellView<'_>) -> u64 {
     let (mut start, mut block, mut n) = (0usize, 0usize, 0usize);
     for run in cell.runs {

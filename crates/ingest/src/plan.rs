@@ -22,7 +22,6 @@ pub(crate) struct IngestPlan {
     pub absent: BTreeMap<DatasetId, Vec<String>>,
     // Per type, the columns read as the subtype and the class.
     pub keys: BTreeMap<OvertureType, [&'static str; 2]>,
-    // What the listed ancestors need of the countries.
     pub countries: Need,
 }
 
@@ -56,7 +55,6 @@ pub(crate) struct PlannedShard {
     pub name: String,
 }
 
-// A dataset a file is mapped for, with its listed attributes, then its ancestors.
 #[derive(Clone, Debug)]
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
@@ -104,7 +102,6 @@ impl LineDataset {
 }
 
 const REQUIRED: [&str; 2] = ["id", "geometry"];
-// What a division's ancestors are chosen from: its hierarchies, and its own country where none is known.
 const HIERARCHY: [&str; 4] = [
     "hierarchies.division_id",
     "hierarchies.subtype",

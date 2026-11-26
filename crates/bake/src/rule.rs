@@ -32,9 +32,8 @@ pub(crate) struct Rule<'s> {
     pub merge: bool,
     // Every union result is checked with `feature_valid`, and dropped when it fails.
     pub check_union: bool,
-    // Polygon layers: kept rings get rounded corners before the clip.
+    // Polygon layers only; applied before the clip.
     pub smooth: Option<Smooth>,
-    // Merge layers: gaps between members closed and small results dropped.
     pub gap: Option<Gap>,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
@@ -150,7 +149,6 @@ pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
 }
 
 impl Rule<'_> {
-    // Whether the kept chains of source `si` carry their pins: smoothing keeps them fixed.
     #[inline]
     pub fn pins(&self, si: usize) -> bool {
         self.smooth.is_some() && self.sources[si].pins

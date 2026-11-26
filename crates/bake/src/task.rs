@@ -116,7 +116,6 @@ thread_local! {
     static SCRATCH: RefCell<UnitScratch> = RefCell::default();
 }
 
-// A task estimated above this leaves its lane's scratch empty, so no lane keeps a large task's capacity.
 const SCRATCH_KEEP: u64 = 64 << 20;
 
 // The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
