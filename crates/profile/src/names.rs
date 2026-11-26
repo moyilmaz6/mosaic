@@ -21,7 +21,6 @@ pub(crate) fn check(languages: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-// For `name = "L"`: the let `L_en` the app shows in English, then `name:<lang>` per language and `name_script`.
 pub(crate) fn expand(
     layer: &mut Layer,
     languages: &[String],

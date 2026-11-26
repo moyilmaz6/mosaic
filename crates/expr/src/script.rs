@@ -170,7 +170,6 @@ const WRITINGS: [(&str, &[(u32, u32)]); 13] = [
     ),
 ];
 
-// The index in `WRITINGS` of a letter's writing system; None for other characters.
 pub(crate) fn classify(c: char) -> Option<usize> {
     if !c.is_alphabetic() {
         return None;
@@ -185,7 +184,6 @@ pub(crate) fn is_latin(c: char) -> bool {
     classify(c).is_some_and(|i| WRITINGS[i].0 == "Latin")
 }
 
-// The writing system of most of the letters, ties by `WRITINGS` order; None when no letter has one.
 pub(crate) fn script_name(text: &[u8]) -> Option<&'static str> {
     let mut counts = [0u32; WRITINGS.len()];
     for chunk in text.utf8_chunks() {

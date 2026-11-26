@@ -25,7 +25,6 @@ impl Position {
         }
     }
 
-    // At equal key length: initial, then final, then anywhere.
     fn rank(self) -> u8 {
         match self {
             Position::Initial => 0,
@@ -39,17 +38,13 @@ impl Position {
 #[derive(Debug, PartialEq)]
 pub struct Transliteration {
     tables: Vec<Table>,
-    // Upper-case ISO 3166-1 alpha-2 codes, sorted, with the index of their table.
     countries: Vec<(Box<[u8]>, u32)>,
 }
 
 #[derive(Debug, PartialEq)]
 struct Table {
-    // Each key's first character, sorted, with the range of its rules.
     starts: Vec<(char, u32, u32)>,
-    // By first character, then key length descending, then initial, final, anywhere.
     rules: Vec<Rule>,
-    // The characters with a one-character letter key in `map`, sorted.
     letters: Box<[char]>,
 }
 
@@ -207,7 +202,6 @@ impl Table {
         }
     }
 
-    // False when a letter outside the Latin script has no rule here.
     fn write(&self, s: &str, out: &mut Vec<u8>) -> bool {
         let mut i = 0;
         while let Some(c) = s[i..].chars().next() {
@@ -225,7 +219,6 @@ impl Table {
         true
     }
 
-    // The first rule matching at byte `i`, whose first character is `c`, with the byte its match ends at.
     fn find(&self, s: &str, i: usize, c: char) -> Option<(&Rule, usize)> {
         let (lo, hi) = self.rules_of(c)?;
         if !c.is_alphabetic() && !self.joins(s, i, c) {
@@ -256,14 +249,12 @@ impl Table {
         self.letters.binary_search(&fold(c)).is_ok()
     }
 
-    // The non-letter `c` at byte `i` sits between two table letters.
     fn joins(&self, s: &str, i: usize, c: char) -> bool {
         let before = s[..i].chars().next_back();
         let after = s[i + c.len_utf8()..].chars().next();
         before.is_some_and(|b| self.letter(b)) && after.is_some_and(|a| self.letter(a))
     }
 
-    // A letter, or a non-letter key joining two table letters.
     fn in_word(&self, s: &str, i: usize, c: char) -> bool {
         c.is_alphabetic() || (self.rules_of(c).is_some() && self.joins(s, i, c))
     }
@@ -283,7 +274,6 @@ impl Table {
     }
 }
 
-// The byte after `rest` read from `from`, compared lowercased.
 fn follows(s: &str, from: usize, rest: &[char]) -> Option<usize> {
     let mut chars = s[from..].chars();
     let mut end = from;
@@ -294,7 +284,6 @@ fn follows(s: &str, from: usize, rest: &[char]) -> Option<usize> {
     Some(end)
 }
 
-// `to` in all caps, title case or lower case, as the matched text and its neighbours are cased.
 fn emit(s: &str, matched: Range<usize>, to: &str, out: &mut Vec<u8>) {
     let text = &s[matched.clone()];
     let mut chars = text.chars();
@@ -328,7 +317,6 @@ fn put(out: &mut Vec<u8>, chars: impl Iterator<Item = char>) {
     }
 }
 
-// The one-character lower case of `c`, or `c` where lower-casing gives several characters.
 fn fold(c: char) -> char {
     let mut lower = c.to_lowercase();
     match (lower.next(), lower.next()) {

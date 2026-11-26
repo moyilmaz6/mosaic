@@ -364,7 +364,6 @@ fn zoom(key: &str, z: u8) -> Result<(), String> {
     Ok(())
 }
 
-// Merges the file `t.include` names, read relative to the profile at `profile`, into `t`.
 fn include(t: &mut TransliterationSource, profile: &Path) -> Result<(), ProfileError> {
     let Some(file) = t.include.take() else {
         return Ok(());
