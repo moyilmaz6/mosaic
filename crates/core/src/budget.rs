@@ -129,11 +129,7 @@ impl Budget {
                     s.spawn(|| {
                         let mut state = init();
                         let mut out = Vec::new();
-                        while let Some((bytes, i)) = self.admit(&queue, lanes, &failed) {
-                            let _permit = Permit {
-                                budget: self,
-                                bytes,
-                            };
+                        while let Some((_permit, i)) = self.admit(&queue, lanes, &failed) {
                             let r = match &self.pool {
                                 Some(shared) => shared.pool.install(|| run(&mut state, &jobs[i])),
                                 None => run(&mut state, &jobs[i]),
@@ -177,13 +173,13 @@ impl Budget {
         }
     }
 
-    // The next job of `queue` once it may start, with its cost now held; None when the queue is done or failed.
+    // The next job of `queue` once it may start, under a permit of its cost; None when the queue is done or failed.
     fn admit(
         &self,
         queue: &Mutex<Queue>,
         lanes: usize,
         failed: &AtomicBool,
-    ) -> Option<(u64, usize)> {
+    ) -> Option<(Permit<'_>, usize)> {
         let mut s = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             let draining = s.draining;
@@ -194,7 +190,13 @@ impl Budget {
             match step {
                 Step::Grant(bytes, i) => {
                     self.freed.notify_all();
-                    return Some((bytes, i));
+                    return Some((
+                        Permit {
+                            budget: self,
+                            bytes,
+                        },
+                        i,
+                    ));
                 }
                 Step::Exit => {
                     if s.draining != draining {
