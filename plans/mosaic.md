@@ -2,7 +2,8 @@
 
 The north star for the renderer, written with MOY on 27 November 2026. Every line is MOY's word.
 
-This file, `plans/tessera.md` (the tile format) and `AGENTS.md` are the only sources of decisions for Mosaic. The board
+This file, `plans/tessera.md` (the tile format), `plans/look.md` (the look), `plans/sdk.md` (the SDK) and
+`AGENTS.md` are the only sources of decisions for Mosaic. The board
 (https://claude.ai/artifact/BP9oU9A4VhWhEvtv4cZGA2) shows the same thing as a picture and holds the Apple Maps
 reference captures; where they differ, this file wins. Anything not written here is not decided. It goes to MOY as a
 question and is never assumed, however reasonable it seems. The other files in `plans/` are Kiln's history and say
@@ -27,20 +28,21 @@ what we do differently, what we add and what we leave out.
 
 ## The pipeline
 
-One path. Five things go in and the pipeline does the rest.
+One path. Four things go in and the pipeline does the rest.
 
 | Input | Says |
 | --- | --- |
 | Data | What the world is: Overture, plus elevation for the shaded relief |
 | Bake profile | What Kiln puts in the tiles |
-| Style | How everything looks |
-| Asset bundle | Fonts, icons and 3D models |
+| Look | How everything looks: the style file, plus the fonts, icons and 3D models it names. The app supplies it and can swap it at any time |
 | App config | Pins, language order, border view, day or night, limits; set through the SDK |
 
 Data and the bake profile go into Kiln, the baker that exists today. Kiln writes tiles in our own format, Tessera. Mosaic,
-the renderer, draws those tiles with the style, the asset bundle and the app config.
+the renderer, draws those tiles with the look and the app config.
 
 - We control both ends, so the tile format is our own, made for this renderer.
+- Kiln bakes tiles and nothing else. The bake is the slow, heavy part, so nothing that changes often passes
+  through it. All art belongs to the look.
 - There are no modes, no alternatives and no second way of doing anything.
 - On this branch Kiln writes Tessera only. MLT is removed as part of building the Tessera writer, with no switch
   and no second output. `main` stays the working MLT pipeline for today's apps.
@@ -72,7 +74,7 @@ The renderer draws kinds of things, not specific things. Each is built once.
 ### Who decides what shows
 
 - Data decides what exists. Whether trees, landmarks or other businesses are in the tiles is the bake's side.
-- The style and the app config decide what shows and how it looks. Hiding something is a setting.
+- The look and the app config decide what shows and how it looks. Hiding something is a setting.
 - The renderer hard-codes nothing in and nothing out.
 
 ## Out
@@ -80,7 +82,7 @@ The renderer draws kinds of things, not specific things. Each is built once.
 - Raised 3D terrain. The ground is flat; relief is shading.
 - Raised bridges. Bridges are flat and cross in the true order from Overture's levels.
 - Routing, search, traffic and UI widgets.
-- An editor or a style tool.
+- A style editor, or any tool that becomes a product of its own.
 - Experiments.
 
 ## Build order
@@ -97,13 +99,34 @@ is never a format without a renderer, or the reverse, and every step ends in som
 | 5 | Volumes, models, light and shadows, tilt | The 3D city |
 | 6 | Relief, stars, atmosphere, polish against the Apple captures | The finished look |
 
+What Kiln gains at each step follows from `plans/tessera.md`:
+
+| Step | Kiln gains | MOY decides, when the step arrives |
+| --- | --- | --- |
+| 1 | A bake profile that writes classes; triangulating; curving for the globe; the Tessera writer and checker. MLT is removed here | Nothing |
+| 2 | Distance along lines, end marks, levels, tunnel and bridge classes, border classes and the view tables | Nothing |
+| 3 | Nothing. Pins come from the app | Nothing |
+| 4 | Label candidates: points and paths, rank, names per language, short codes, ids | Which languages a tileset carries, and which fonts the look ships |
+| 5 | Volumes: roofs, heights, real edges. Model placements | Where model placements come from: a landmark list, generated trees, or none yet |
+| 6 | Reading elevation data, and the height grid per tile | Which elevation source, and how Kiln reads its files |
+
+- After step 1 this branch's tiles hold only land and water. Roads return at step 2 and text at step 4.
 - Pins come before labels: the product's skeleton runs on a phone first.
 - It runs first in a browser page on the Mac, which is also MOY's viewer. The web is the most restricted target, so
   its limits are met from step 1. Phones join at step 3.
-- Agents check their work one way: render a view to an image, without a device, with the same drawing code. MOY
-  judges the look. There are no other tools.
 - Step 1 needs only wgpu from outside, with the browser binding it brings on the web. Any other library is MOY's
   decision when its step arrives.
+
+## Internal tooling
+
+Internal tooling is welcome. It makes manual steps automatic and lets MOY and agents see what changed.
+
+- It stays tooling: small, and never the product.
+- It follows the renderer. A tool is built in the step that needs it, never before the thing it looks at exists.
+- The viewer page reloads on its own when the look or the tiles change, so MOY can watch changes as agents make
+  them.
+- Agents check their work by rendering a view to an image without a device, with the same drawing code, or by
+  opening the viewer page and taking a screenshot. MOY judges the look.
 
 ## For agents
 
@@ -118,7 +141,6 @@ is never a format without a renderer, or the reverse, and every step ends in som
 Each of these is MOY's decision, made with MOY before anything is built on it.
 
 - Each Tessera kind's exact field widths, fixed as that kind is built (`plans/tessera.md` holds the agreed format)
-- The style format. Step 1 needs its smallest part: a class to a colour
-- What Kiln changes to write Tessera, step by step
-- The SDK surface, including whether the renderer or the app groups pins. Step 3 needs it
-- The asset bundle's format. Step 4 needs it for fonts
+- The look's exact entries, fixed as each kind is built (`plans/look.md` holds the agreed rules). Step 1 needs the
+  smallest part: a class to a colour
+- The SDK's exact calls, fixed at step 3 (`plans/sdk.md` holds the agreed rules)

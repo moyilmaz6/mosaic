@@ -101,7 +101,7 @@ A model layer carries one row per placed model and nothing else.
 
 | Field | Holds |
 | --- | --- |
-| Which model | An index into the manifest's list of model names. The model itself is in the asset bundle |
+| Which model | An index into the manifest's list of model names. The model itself comes with the look |
 | Placement | Where it stands, which way it faces, its size |
 
 - A model belongs to the one tile that holds its anchor point, even if it overhangs the edge.
