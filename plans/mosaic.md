@@ -83,6 +83,28 @@ The renderer draws kinds of things, not specific things. Each is built once.
 - An editor or a style tool.
 - Experiments.
 
+## Build order
+
+Each step is one slice through the whole pipeline: Kiln writes one more kind into Tessera and Mosaic draws it. There
+is never a format without a renderer, or the reverse, and every step ends in something MOY can look at.
+
+| Step | Builds | MOY sees |
+| --- | --- | --- |
+| 1 | Shapes, the globe, the camera, the smallest possible style | Land and water on a globe that spins and zooms |
+| 2 | Lines, border views, day and night | A styled map from globe to street |
+| 3 | Pins and the three SDKs | The venues on the map, on an iPhone and an Android phone |
+| 4 | Labels in every script, language order | A readable map |
+| 5 | Volumes, models, light and shadows, tilt | The 3D city |
+| 6 | Relief, stars, atmosphere, polish against the Apple captures | The finished look |
+
+- Pins come before labels: the product's skeleton runs on a phone first.
+- It runs first in a browser page on the Mac, which is also MOY's viewer. The web is the most restricted target, so
+  its limits are met from step 1. Phones join at step 3.
+- Agents check their work one way: render a view to an image, without a device, with the same drawing code. MOY
+  judges the look. There are no other tools.
+- Step 1 needs only wgpu from outside, with the browser binding it brings on the web. Any other library is MOY's
+  decision when its step arrives.
+
 ## For agents
 
 - Build what is written here. Add nothing: no extra feature, tool, format, document or step. Anything extra goes to
@@ -96,9 +118,7 @@ The renderer draws kinds of things, not specific things. Each is built once.
 Each of these is MOY's decision, made with MOY before anything is built on it.
 
 - Each Tessera kind's exact field widths, fixed as that kind is built (`plans/tessera.md` holds the agreed format)
-- The style format
-- The asset bundle's format
-- The SDK surface, including whether the renderer or the app groups pins
-- What Kiln changes to write Tessera
-- The build order
-- How agents check the renderer's output
+- The style format. Step 1 needs its smallest part: a class to a colour
+- What Kiln changes to write Tessera, step by step
+- The SDK surface, including whether the renderer or the app groups pins. Step 3 needs it
+- The asset bundle's format. Step 4 needs it for fonts
