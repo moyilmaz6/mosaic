@@ -387,7 +387,6 @@ impl<'a, 's> Shape<'a, 's> {
         frame: &mut Frame,
     ) -> Result<(Option<Rule<'s>>, Option<ZoomNote>), BindError> {
         let (layer, limits) = (self.layer, self.limits);
-        let point = layer.kind == GeomKind::Point;
         let line = layer.kind == GeomKind::Line;
         // Numbers that read the class are evaluated for each class kept, the others once.
         let uniform = [TOLERANCE, MIN_SIZE]
@@ -612,29 +611,26 @@ impl<'a, 's> Shape<'a, 's> {
             return Ok((None, note));
         }
 
-        // A point shows in the one tile whose half-open square holds it: no buffer, no margin.
-        let (buffer, margin) = if point {
-            (0, 0)
-        } else {
-            (
-                if line {
-                    (buffer_px * world_per_px(z)).ceil() as i64
-                } else {
-                    0
-                },
-                programs
-                    .iter()
-                    .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
-                    .max()
-                    .unwrap_or(0),
-            )
-        };
         let steps_per_px = world_per_px(z) / f64::from(1u32 << GRID_SHIFT);
         let smooth = smooth_px.map(|px| Smooth {
             radius: px * steps_per_px,
             tol: tolerance * steps_per_px,
         });
-        let margin = margin + smooth.map_or(0, |s| (s.radius.ceil() as i64 + 1) << GRID_SHIFT);
+        // A point shows in the one tile whose half-open square holds it, and a shape is read from the
+        // tile's own cells: no buffer, no margin.
+        let (buffer, margin) = if line {
+            let tolerance = programs
+                .iter()
+                .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
+                .max()
+                .unwrap_or(0);
+            (
+                (buffer_px * world_per_px(z)).ceil() as i64,
+                tolerance + smooth.map_or(0, |s| (s.radius.ceil() as i64 + 1) << GRID_SHIFT),
+            )
+        } else {
+            (0, 0)
+        };
         let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,

@@ -463,6 +463,26 @@ pub(crate) fn turn_order(r: [i64; 2], a: [i64; 2], b: [i64; 2]) -> Ordering {
     half(a).cmp(&half(b)).then_with(|| 0.cmp(&cross(a, b)))
 }
 
+pub(crate) fn flat(ring: &[GridXY]) -> bool {
+    let Some(&a) = ring.first() else {
+        return true;
+    };
+    let Some(&b) = ring.iter().find(|&&p| p != a) else {
+        return true;
+    };
+    let d = |p: GridXY| {
+        (
+            i128::from(p.x) - i128::from(a.x),
+            i128::from(p.y) - i128::from(a.y),
+        )
+    };
+    let u = d(b);
+    ring.iter().all(|&p| {
+        let v = d(p);
+        u.0 * v.1 == u.1 * v.0
+    })
+}
+
 // Twice the signed area; positive for an outer ring (clockwise with y down).
 pub(crate) fn area2(ring: &[GridXY]) -> i128 {
     let n = ring.len();

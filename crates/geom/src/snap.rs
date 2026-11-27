@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 
-use crate::valid::area2;
+use crate::valid::flat;
 use crate::{Lines, Rings};
 
 // Frame grid steps -> the tile extent grid by `TileGrid::shape_point`; features from `first` on, dropping what collapses.
@@ -30,7 +30,7 @@ pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
             let first_ring = n_rings;
             for r in polygons[p as usize].clone() {
                 let n = reduce(xy, to_usize(rings[r as usize].clone()), n_xy);
-                if n >= 3 && area2(&xy[n_xy..n_xy + n]) != 0 {
+                if n >= 3 && !flat(&xy[n_xy..n_xy + n]) {
                     rings[n_rings] = n_xy as u32..(n_xy + n) as u32;
                     n_rings += 1;
                     n_xy += n;
@@ -55,7 +55,7 @@ pub fn reduce_ring(xy: &mut Vec<GridXY>, start: usize) -> bool {
     let end = xy.len();
     let n = reduce(xy, start..end, start);
     xy.truncate(start + n);
-    if n >= 3 && area2(&xy[start..]) != 0 {
+    if n >= 3 && !flat(&xy[start..]) {
         return true;
     }
     xy.truncate(start);

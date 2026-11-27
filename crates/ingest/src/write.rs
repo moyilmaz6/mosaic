@@ -703,8 +703,9 @@ fn walk_pieces(
             vertex: (v - cell_v) as u32,
             left: p.left,
             right: p.right,
-            flags: p.flags as u8,
-            _0: [0; 3],
+            flags: p.flags,
+            corner: p.corner,
+            _0: [0; 2],
         };
         out.bbox[j] = p.bbox;
         let first = chunk.features[i as usize].part as usize;

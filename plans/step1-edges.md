@@ -1,10 +1,10 @@
 # Step 1: exact tile edges in Kiln
 
-A working design for the open item in `plans/step1.md`: Italy and the world fail `check_seams`. It decides nothing;
-`plans/tessera.md` principle 4 ("Exact at the edges") is the decision it serves. It trades Efficiency for Accuracy,
-so it is built only after MOY agrees to the table below.
+A working design for the open item in `plans/step1.md`: Italy and the world fail `check_seams`.
+`plans/tessera.md` principle 4 ("Exact at the edges") is the decision it serves. It trades Efficiency for Accuracy;
+MOY agreed to the table below on 27 November 2026, with the size cost to be measured and reported.
 
-## Waiting on MOY
+## Agreed by MOY
 
 | Trade-off | Effect of this design, against today |
 | --- | --- |
@@ -139,13 +139,48 @@ the stored polygon's own. Simplification happens only between a tile's edges, so
   and corners) and random keep subsets over 3 by 3 tiles, through `tile_part`, `clip_close`, snap, repair,
   `triangulate` and `tessera::check_seam`; and `corner_windings` against a plain `winding_at`.
 
+## Found while building
+
+- A linked ring that simplification turns inside out was dropped as a hole. Rule: the linked result is used only
+  when it is what the union at winding above zero would give; a ring linked from open chains with area at or below
+  zero, or a hole lying in no outer, goes the signed way and is repaired by union. The same holds in `snap`: only
+  flat rings are dropped, never a ring whose lobes cancel.
+- `union`'s `Work::snap` cleared a crossing's own splits when `keep` moved the rounded point; it now keeps them.
+  This was also behind the old silent drops after union.
+- Overture data has boundaries lying exactly on tile edge lines (Italy's land cover, zoom 8). There the two sides
+  really differ. Kiln's seam comparison excuses exactly those stretches, per layer and class, recorded by the tiles
+  from the stored segments on the edge; everything else on the seam is compared as before. `tessera::check_seam` is
+  unchanged. The bake counts the excused stretches.
+
 ## What stays inexact
 
 - A data boundary lying exactly on a tile edge with different coverage on its two sides: coverage there really
   differs and the checker says so. A split polygon whose other half exists, such as at the date line, is fine.
 - A union that fails in one tile. It stops the bake; it is not excluded by construction.
 
-## Not known yet
+- `clip.rs` built its rings one after another in one buffer and dropped a ring's first point when it equalled the
+  previous ring's last. A ring's first point is now always kept (`extend_ring`).
 
-- The data behind cause B, and whether the date-line corners are really unpinned.
-- The real cost in corners of the forced edge points.
+## Measured
+
+Rome, Italy and the world bake with `check_seams` on. Against commit `10090ca` baked with the check off:
+
+| Job | Corners | Archive bytes | Bake time |
+| --- | --- | --- | --- |
+| Rome | 1,169,308 to 1,173,256 (+0.34%) | 5,792,169 to 5,811,690 (+0.34%) | 1.43 s to 1.44 s |
+| Italy | 78,783,419 to 79,284,000 (+0.64%) | 406,048,082 to 408,514,257 (+0.61%) | 97.5 s to 100.6 s |
+| World | 1,556,002 to 1,562,713 (+0.43%) | 8,814,080 to 8,849,324 (+0.40%) | 11.0 s to 9.2 s |
+
+- The cost sits at the lowest zooms of a layer: Italy zoom 5 +25.6%, zoom 7 +10.6% (land cover's first zoom),
+  zooms 8 to 10 under 2%, zoom 11 +0.01%.
+- Stores after the neighbour trim: `italy` 2980 MB to 2871 MB, `world-land` 5075 MB to 4346 MB.
+- Excused seam steps: Italy 212 of 128,779,087, scattered single features, growing with zoom, so not a systematic
+  cut in Overture's data. The world 188,009 of 73,719,808, nearly all on the date line.
+
+## Open with MOY
+
+- The date line. Edge corners are pinned, but the two halves of a polygon split at ±180 are separate stored rings,
+  and each is dropped by size on its own at low zoom. Without the excuse, 0/0/0 fails against itself at 1728
+  (half of Wrangel Island on one side only) and 1/1/1 against 1/0/1 at Fiji. The excuse rule hides this, since the
+  stored data lies on the edge there.
+- The data behind cause B was not examined; its tiles bake clean.

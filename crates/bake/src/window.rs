@@ -31,16 +31,6 @@ impl CellBox {
             y1: ((r.max_y - 1) >> CELL_SHIFT) as u32,
         }
     }
-
-    // The cells' rectangle in world units.
-    pub fn rect(self) -> WorldRect {
-        WorldRect {
-            min_x: self.x0 << CELL_SHIFT,
-            min_y: i64::from(self.y0) << CELL_SHIFT,
-            max_x: (self.x1 + 1) << CELL_SHIFT,
-            max_y: (i64::from(self.y1) + 1) << CELL_SHIFT,
-        }
-    }
 }
 
 // One base cell of a shard at one world copy.

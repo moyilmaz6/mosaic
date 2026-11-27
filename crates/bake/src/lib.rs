@@ -74,6 +74,8 @@ pub enum BakeError {
     },
     #[error("tile {}: {source}", address(.tile))]
     Tile { tile: Node, source: tessera::Error },
+    #[error("tile {}, layer {layer}: a union of its shapes failed", address(.tile))]
+    Union { tile: Node, layer: String },
     #[error("tiles {} and {} ({side:?} of the first) do not meet exactly: {source}", address(.a), address(.b))]
     Seam {
         a: Node,
@@ -297,7 +299,7 @@ fn center_zoom(b: &Bbox) -> u8 {
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
-const ZOOM_COUNTERS: [Counter; 36] = [
+const ZOOM_COUNTERS: [Counter; 40] = [
     Counter::Tasks,
     Counter::TilesOut,
     Counter::TaskBytes,
@@ -334,6 +336,10 @@ const ZOOM_COUNTERS: [Counter; 36] = [
     Counter::NsEncode,
     Counter::NsSeams,
     Counter::FeaturesRepaired,
+    Counter::SeamsCompared,
+    Counter::SeamSteps,
+    Counter::SeamsExcused,
+    Counter::SeamExcusedSteps,
 ];
 
 fn zoom_reports(per: &BTreeMap<u8, Counts>) -> Vec<ZoomReport> {

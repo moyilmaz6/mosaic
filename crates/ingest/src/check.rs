@@ -97,6 +97,7 @@ struct Piece<'a> {
     left: u16,
     right: u16,
     flags: u8,
+    corner: i8,
     bbox: [i16; 4],
     class: u64,
     keep: KeepZoom,
@@ -111,6 +112,7 @@ fn piece(key: [u64; 2], p: Piece) -> u128 {
         .add(u64::from(p.offset))
         .add(u64::from(p.left) << 16 | u64::from(p.right))
         .add(u64::from(p.flags))
+        .add(p.corner as u64)
         .add(u64::from_le_bytes(bytemuck::cast(p.bbox)))
         .add(p.class)
         .add(p.keep.0 as u64)
@@ -315,7 +317,8 @@ pub(crate) fn chunks(
                         offset: p.offset,
                         left: p.left,
                         right: p.right,
-                        flags: p.flags as u8,
+                        flags: p.flags,
+                        corner: p.corner,
                         bbox: p.bbox,
                         class: classes[usize::from(p.class)],
                         keep: own.keep.max(outer.keep),
@@ -448,6 +451,7 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
                         left: p.left,
                         right: p.right,
                         flags: p.flags,
+                        corner: p.corner,
                         bbox: cell.bbox[j],
                         class: classes[usize::from(cell.runs[run].class)],
                         keep: cell.piece_keep[j],

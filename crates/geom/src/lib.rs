@@ -17,8 +17,9 @@ mod types;
 mod union;
 mod valid;
 mod vw;
+mod winding;
 
-pub use clip::{ClipScratch, clip_close, clip_lines};
+pub use clip::{ClipScratch, Span, TileSquare, clip_close, clip_lines};
 pub use cluster::{ClusterScratch, clusters};
 pub use curve::{CellScratch, cut_cells};
 pub use cut::{CutPiece, CutScratch, Part, cut, walk};
@@ -32,3 +33,4 @@ pub use tri::{TriScratch, triangulate};
 pub use types::{Chain, Chains, Lines, RingGroups, Rings};
 pub use union::{Status, UnionScratch, union};
 pub use valid::{ValidScratch, feature_valid, is_valid};
+pub use winding::{WindingScratch, corner_windings, winding_at, winding_step};

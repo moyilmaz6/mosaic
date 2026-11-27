@@ -70,11 +70,12 @@ pub fn cut(
         return;
     }
 
-    // Positions run over three turns of a ring so every staircase window is one plain range.
-    let len = if part.closed { 3 * n } else { n };
-    let key = |p: usize| part.keep[p % n];
-    nearest_smaller(0..len, key, -1, stack, prev);
-    nearest_smaller((0..len).rev(), key, len as i32, stack, next);
+    // A ring's piece takes only its immediate neighbours; a line's staircases run over its kept neighbours.
+    if !part.closed {
+        let key = |p: usize| part.keep[p];
+        nearest_smaller(0..n, key, -1, stack, prev);
+        nearest_smaller((0..n).rev(), key, n as i32, stack, next);
+    }
     let mut out = Out {
         part,
         prev,
@@ -135,10 +136,11 @@ impl Out<'_, '_> {
             out.keep.push(out.part.keep[p % n]);
         };
 
+        let closed = self.part.closed;
         let mut p = a as i32 - 1;
         while p >= lo as i32 {
             push(self, p as usize);
-            p = self.prev[p as usize];
+            p = if closed { -1 } else { self.prev[p as usize] };
         }
         let left = self.xy.len() - first;
         self.xy[first..].reverse();
@@ -150,7 +152,11 @@ impl Out<'_, '_> {
         let mut p = (a + count) as i32;
         while p <= hi as i32 {
             push(self, p as usize);
-            p = self.next[p as usize];
+            p = if closed {
+                i32::MAX
+            } else {
+                self.next[p as usize]
+            };
         }
         self.pieces.push(CutPiece {
             cell,

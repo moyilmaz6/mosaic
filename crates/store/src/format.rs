@@ -3,7 +3,7 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 4;
+pub(crate) const VERSION: u32 = 5;
 
 // counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -131,7 +131,9 @@ pub struct PieceRow {
     pub left: u16,
     pub right: u16,
     pub flags: u8,
-    pub _0: [u8; 3],
+    // A ring's `winding_at` the north-west corner of its cell; 0 for lines and points.
+    pub corner: i8,
+    pub _0: [u8; 2],
 }
 
 impl PieceRow {

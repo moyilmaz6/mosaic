@@ -10,7 +10,7 @@ use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
 use crate::plan::{Task, contains, overlaps};
 use crate::rule::Rule;
-use crate::seams::{Block, Seams, edges};
+use crate::seams::{Block, Edges, Seams, edges};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
 use crate::{BakeError, line, points};
@@ -177,7 +177,7 @@ pub(crate) fn run_task(
     })?;
     if let Some(seams) = seams {
         let t1 = Instant::now();
-        seams.add(blocks)?;
+        seams.add(blocks, &mut res.counts)?;
         res.counts[Counter::NsSeams] += t1.elapsed().as_nanos() as u64;
     }
     res.counts[Counter::TaskBytes] = out.bytes.len() as u64;
@@ -217,7 +217,7 @@ impl Walk<'_, '_> {
         node: Node,
         s: &mut TileScratch,
         out: &mut TaskOut,
-        blocks: &mut Vec<(Block, Arc<Tile>)>,
+        blocks: &mut Vec<(Block, Arc<Edges>)>,
         res: &mut TaskResult,
     ) -> Result<(), BakeError> {
         let whole = match self.bound {
@@ -236,7 +236,10 @@ impl Walk<'_, '_> {
             self.tile(first, 1 << up, s, out, res)?;
             if self.seams {
                 let t0 = Instant::now();
-                blocks.push((Block::of(node, self.zoom), Arc::new(edges(&s.tile))));
+                blocks.push((
+                    Block::of(node, self.zoom),
+                    Arc::new(edges(&s.tile, &s.unit.on_edge)),
+                ));
                 res.counts[Counter::NsSeams] += t0.elapsed().as_nanos() as u64;
             }
             return Ok(());
@@ -266,6 +269,7 @@ impl Walk<'_, '_> {
             bytes,
         } = s;
         shapes.layers.clear();
+        s.on_edge.clear();
         for rule in self.zr {
             let layer = &self.rules.layers[usize::from(rule.layer)];
             let before = shapes.layers.len();

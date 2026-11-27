@@ -1,7 +1,7 @@
 use kiln_core::{GridRect, GridXY};
 
 use crate::clip::{ClipScratch, clip_cell};
-use crate::{Chain, Chains, Rings};
+use crate::{Chain, Chains, RingGroups, Rings, Status, UnionScratch, union, winding_at};
 
 #[derive(Default)]
 pub struct CellScratch {
@@ -9,9 +9,14 @@ pub struct CellScratch {
     strip: Rings,
     strip_chains: Chains,
     clip: ClipScratch,
+    groups: RingGroups,
+    unioned: Rings,
+    status: Vec<Status>,
+    union: UnionScratch,
 }
 
-// Feature `f` of `rings` (tile units, 0..=extent) cut along a grid of `cells` x `cells`: one feature per cell it covers, appended.
+// Feature `f` of `rings` (tile units, 0..=extent) cut along a grid of `cells` x `cells`: one feature per
+// cell it covers, appended. False when a cell's rings are signed and their union fails.
 pub fn cut_cells(
     rings: &Rings,
     f: usize,
@@ -19,22 +24,26 @@ pub fn cut_cells(
     extent: i32,
     s: &mut CellScratch,
     out: &mut Rings,
-) {
+) -> bool {
     let side = extent / cells.max(1) as i32;
     let Some(b) = bounds(rings, f) else {
-        return;
+        return true;
     };
     let span = |lo: i32, hi: i32| (lo / side).max(0)..=((hi - 1) / side).min(cells as i32 - 1);
     let (columns, rows) = (span(b.min_x, b.max_x), span(b.min_y, b.max_y));
     if columns.start() == columns.end() && rows.start() == rows.end() {
         copy_feature(rings, f, out);
-        return;
+        return true;
     }
     let CellScratch {
         feature,
         strip,
         strip_chains,
         clip,
+        groups,
+        unioned,
+        status,
+        union: us,
     } = s;
     chains_of(rings, f, feature);
     let tile = GridRect {
@@ -50,17 +59,12 @@ pub fn cut_cells(
             ..tile
         };
         strip.clear();
-        clip_cell(
-            feature,
-            column,
-            tile,
-            |st| {
-                st.clone_from(feature);
-                Some(grow(tile))
-            },
-            clip,
-            strip,
-        );
+        let w = winding_at(corner(column), segments(rings, f));
+        if clip_cell(feature, column, tile, w, clip, strip)
+            && !resolve(strip, tile, groups, us, unioned, status)
+        {
+            return false;
+        }
         let Some(sb) = bounds(strip, 0) else {
             continue;
         };
@@ -71,22 +75,64 @@ pub fn cut_cells(
                 max_y: (j + 1) * side,
                 ..column
             };
-            clip_cell(
-                strip_chains,
-                cell,
-                tile,
-                |st| {
-                    st.clone_from(strip_chains);
-                    Some(grow(column))
-                },
-                clip,
-                out,
-            );
+            let w = winding_at(corner(cell), segments(strip, 0));
+            if clip_cell(strip_chains, cell, tile, w, clip, out)
+                && !resolve(out, tile, groups, us, unioned, status)
+            {
+                return false;
+            }
             if out.features.last().is_some_and(|p| p.is_empty()) {
                 out.features.pop();
             }
         }
     }
+    true
+}
+
+fn corner(r: GridRect) -> GridXY {
+    GridXY {
+        x: r.min_x,
+        y: r.min_y,
+    }
+}
+
+// Every directed segment of feature `f`'s rings.
+fn segments(rings: &Rings, f: usize) -> impl Iterator<Item = (GridXY, GridXY)> + '_ {
+    rings.features[f].clone().flat_map(move |p| {
+        rings.polygons[p as usize].clone().flat_map(move |r| {
+            let r = &rings.rings[r as usize];
+            let xy = &rings.xy[r.start as usize..r.end as usize];
+            (0..xy.len()).map(move |i| (xy[i], xy[(i + 1) % xy.len()]))
+        })
+    })
+}
+
+// Replaces the last feature of `out`, signed rings, by their union; false when the union fails.
+fn resolve(
+    out: &mut Rings,
+    tile: GridRect,
+    groups: &mut RingGroups,
+    us: &mut UnionScratch,
+    unioned: &mut Rings,
+    status: &mut Vec<Status>,
+) -> bool {
+    let f = out.features.len() - 1;
+    groups.clear();
+    copy_feature(out, f, &mut groups.rings);
+    groups.groups.push(0..1);
+    union(groups, false, Some(tile), us, unioned, status);
+    let p0 = out.features[f].start as usize;
+    let r0 = out
+        .polygons
+        .get(p0)
+        .map_or(out.rings.len(), |p| p.start as usize);
+    let x0 = out.rings.get(r0).map_or(out.xy.len(), |r| r.start as usize);
+    out.features.truncate(f);
+    out.polygons.truncate(p0);
+    out.rings.truncate(r0);
+    out.xy.truncate(x0);
+    copy_feature(unioned, 0, out);
+    status[0] != Status::Failed
 }
 
 fn bounds(rings: &Rings, f: usize) -> Option<GridRect> {
@@ -126,15 +172,6 @@ fn bounds(rings: &Rings, f: usize) -> Option<GridRect> {
         max_x: hi.x,
         max_y: hi.y,
     })
-}
-
-fn grow(r: GridRect) -> GridRect {
-    GridRect {
-        min_x: r.min_x - 1,
-        min_y: r.min_y - 1,
-        max_x: r.max_x + 1,
-        max_y: r.max_y + 1,
-    }
 }
 
 fn chains_of(rings: &Rings, f: usize, out: &mut Chains) {

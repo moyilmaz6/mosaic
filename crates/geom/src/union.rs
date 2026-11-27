@@ -281,7 +281,7 @@ impl Work {
         }
         bent.clear();
         bent.resize(segs.len(), false);
-        splits.clear();
+        splits.retain(|&(e, h)| !passes::<T>(&segs[e as usize], h));
         while !front.is_empty() {
             newly.clear();
             for &h in front.iter() {

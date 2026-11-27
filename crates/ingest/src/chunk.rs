@@ -79,15 +79,16 @@ pub(crate) struct PieceDesc {
     pub left: u16,
     pub right: u16,
     pub class: u16,
-    pub flags: u16,
+    pub flags: u8,
+    pub corner: i8,
     pub bbox: [i16; 4],
 }
 
 impl PieceDesc {
     // The piece is its whole part: no staircase.
-    pub const WHOLE: u16 = 1;
+    pub const WHOLE: u8 = 1;
     // Every piece of the feature is in this cell.
-    pub const LOCAL: u16 = 2;
+    pub const LOCAL: u8 = 2;
 }
 
 // key: the node's first z13 Hilbert index << 8 | its level.
@@ -540,8 +541,6 @@ impl Chunk {
         let raw = raw.unwrap_or(&empty);
         put_xy(out, &raw.xy);
         put(out, &raw.ends);
-        let holds: Vec<u8> = raw.holds.iter().map(|&h| u8::from(h)).collect();
-        put(out, &holds);
     }
 
     pub fn decode(bytes: &[u8]) -> (Chunk, Raw) {
@@ -569,7 +568,6 @@ impl Chunk {
         let raw = Raw {
             xy: get_xy(&mut r.0),
             ends: r.vec(),
-            holds: r.vec::<u8>().into_iter().map(|h| h != 0).collect(),
         };
         debug_assert!(r.0.is_empty());
         (chunk, raw)

@@ -1,24 +1,28 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
+use kiln_core::{
+    BASE_LEVEL, Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect,
+};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
     CellScratch, Chains, ClipScratch, ClusterScratch, GapScratch, RingGroups, Rings, SmoothScratch,
-    Status, TileGrid, TriScratch, UnionScratch, ValidScratch, clip_close, close_gaps, clusters,
-    cut_cells, feature_valid, reduce_ring, smooth, snap, triangulate, union,
+    Status, TileGrid, TileSquare, TriScratch, UnionScratch, ValidScratch, clip_close, close_gaps,
+    clusters, cut_cells, feature_valid, reduce_ring, smooth, snap, triangulate, union,
+    winding_step,
 };
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 use tessera::ShapeLayer;
 
 use crate::BakeError;
 use crate::attrs::{Columns, feature_id, part_gers};
-use crate::chain::{PieceRef, join_part};
+use crate::chain::{PartScratch, PieceRef, tile_part};
 use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::row::StoreRow;
 use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
+use crate::seams::OnEdge;
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -60,12 +64,12 @@ pub(crate) struct UnitScratch {
     out: Rings,
     pub(crate) feats: Vec<OutFeat>,
     gather: Vec<Gathered>,
-    // Single-copy units: the features passed over because their box misses the square, with repeats.
+    // The features passed over because their box misses the square, with repeats.
     skipped: Vec<(u8, u16, u32)>,
     pub(crate) hits: Vec<u32>,
     kept: Chains,
     pins: Vec<bool>,
-    links: Vec<bool>,
+    part: PartScratch,
     smooth: SmoothScratch,
     clip: ClipScratch,
     valid: ValidScratch,
@@ -113,6 +117,12 @@ pub(crate) struct UnitScratch {
     pub(crate) frame: ExprFrame,
     // The lets the gates of this unit's features computed.
     pub(crate) saved: Saved,
+    // The selected features with on-edge stretches, the stretches by feature, and their classes' columns;
+    // then the tile's stretches, of every polygon layer so far.
+    edge_found: Vec<Found>,
+    edge_feat: Vec<(u32, u8, u16, u16)>,
+    edge_cols: Columns,
+    pub(crate) on_edge: Vec<OnEdge>,
 }
 
 impl UnitScratch {
@@ -146,18 +156,56 @@ impl UnitScratch {
             feats.len(),
             |i| {
                 let f = &feats[i];
-                let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
-                let feature = shard.view.feature(f.row);
-                let row = StoreRow {
-                    columns: &shard.columns,
-                    row: f.row,
-                    fact: feature.fact,
-                    tiebreak: feature.tiebreak,
-                };
-                (f.prog, f.saved, row)
+                store_row(rule, f.src, f.shard, f.row, f.prog, f.saved)
             },
         );
     }
+
+    // The on-edge stretches of the selected features, with their classes, into `on_edge`.
+    fn edge_classes(&mut self, rule: &Rule<'_>, layer: &LayerOut) {
+        let found = &self.edge_found;
+        self.edge_cols.fill(
+            rule,
+            &mut self.frame,
+            &self.saved,
+            &mut Counts::default(),
+            found.len(),
+            |i| {
+                let f = &found[i];
+                store_row(rule, f.src, f.shard, f.row, f.prog, f.saved)
+            },
+        );
+        for &(f, side, lo, hi) in &self.edge_feat {
+            if let Some(class) = class_of(layer, &self.edge_cols, f) {
+                self.on_edge.push(OnEdge {
+                    side,
+                    layer: rule.layer,
+                    class: class as u32,
+                    lo,
+                    hi,
+                });
+            }
+        }
+    }
+}
+
+fn store_row<'r, 's>(
+    rule: &'r Rule<'s>,
+    src: u8,
+    shard: u16,
+    row: u32,
+    prog: u32,
+    saved: u32,
+) -> (u32, u32, StoreRow<'r, 's>) {
+    let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
+    let feature = shard.view.feature(row);
+    let row = StoreRow {
+        columns: &shard.columns,
+        row,
+        fact: feature.fact,
+        tiebreak: feature.tiebreak,
+    };
+    (prog, saved, row)
 }
 
 // A selected feature: where it is stored, its class program and its saved lets.
@@ -179,14 +227,13 @@ struct ScanCell<'a, 's> {
 }
 
 // A piece or interior record of a feature the scan could not settle in its cell, keyed so that a
-// sort groups features, then world copies and parts, with each part's pieces in offset order.
+// sort groups features, then parts, with each part's pieces in offset order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Gathered {
     src: u8,
     shard: u16,
     row: u32,
     interior: bool,
-    copy: i64,
     part: u32,
     offset: u32,
     inside: bool,
@@ -215,23 +262,30 @@ pub(crate) fn grow(r: WorldRect, by: i64) -> WorldRect {
     }
 }
 
-fn shares_area(a: GridRect, b: GridRect) -> bool {
-    a.min_x < b.max_x && b.min_x < a.max_x && a.min_y < b.max_y && b.min_y < a.max_y
-}
-
 // What every feature of one unit is measured against, in the unit's frame (the tile's origin).
-struct At {
+struct At<'a> {
     frame: Frame,
     square: GridRect,
-    tile: GridRect,
-    // Where the read cells' stored geometry is complete: their rectangle.
-    complete: GridRect,
+    edge: TileSquare,
     region: WorldRect,
     grid: TileGrid,
-    single_copy: bool,
+    // The z13 cell holding the tile's north-west corner, that corner of the cell in the frame, and
+    // whether the tile lies inside the cell.
+    cell: (i64, u32),
+    cell_corner: GridXY,
+    deep: bool,
+    tile: Node,
+    layer: &'a str,
 }
 
-impl At {
+impl At<'_> {
+    fn union_failed(&self) -> BakeError {
+        BakeError::Union {
+            tile: self.tile,
+            layer: self.layer.to_owned(),
+        }
+    }
+
     // A feature's stored box, moved by a copy's offset, shares no point with the closed square:
     // nothing of it can reach the square (4.3 D's winding at the centre is 0).
     #[inline]
@@ -257,7 +311,7 @@ pub(crate) struct Probe {
 }
 
 impl Probe {
-    fn new(at: &At, x: i64, y: u32) -> Probe {
+    fn new(at: &At<'_>, x: i64, y: u32) -> Probe {
         Probe::at(at.frame, at.square, x, y)
     }
 
@@ -331,25 +385,6 @@ impl Probe {
             && i32::from(b[3]) < m[3]
     }
 
-    // The piece box in frame grid steps, or None when saturated.
-    fn bounds(&self, b: [i16; 4]) -> Option<[i64; 4]> {
-        let (min, max) = (i16::MIN, i16::MAX);
-        if b[0] == min || b[1] == min || b[2] == max || b[3] == max {
-            return None;
-        }
-        let half = 1i64 << (CELL_STEPS - 1);
-        let (cx, cy) = (
-            i64::from(self.rect.min_x) + half,
-            i64::from(self.rect.min_y) + half,
-        );
-        Some([
-            cx + 2 * i64::from(b[0]),
-            cy + 2 * i64::from(b[1]),
-            cx + 2 * i64::from(b[2]),
-            cy + 2 * i64::from(b[3]),
-        ])
-    }
-
     pub(crate) fn piece<'s>(&self, cell: &CellView<'s>, k: usize) -> PieceRef<'s> {
         let v = cell.vertices(k);
         let p = &cell.pieces[k];
@@ -379,8 +414,8 @@ fn copy_offset(frame: Frame, copy: i64) -> (i64, i64) {
     )
 }
 
-// One shape layer of one tile: scan the window cells, settle each feature on the common or the
-// general path, cut exactly at the tile edge, then class, order, cells and triangles pushed to `tile`. Pure.
+// One shape layer of one tile: scan the tile's cells, settle each feature on the common or the general
+// path, cut exactly at the tile edge, then class, order, cells and triangles pushed to `tile`. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -397,18 +432,30 @@ pub(crate) fn unit(
         y: r.min_y,
     };
     let b = CellBox::of(region);
-    let at = At {
+    let square = frame.rect(r);
+    let home = CellBox::of(r);
+    let mut at = At {
         frame,
-        square: frame.rect(r),
-        tile: frame.rect(r),
-        complete: frame.rect(b.rect()),
+        square,
+        edge: TileSquare::new(square),
         region,
         grid: TileGrid::new(tile, frame, EXTENT),
-        single_copy: b.x0.div_euclid(CELLS) == b.x1.div_euclid(CELLS),
+        cell: (home.x0, home.y0),
+        cell_corner: GridXY::default(),
+        deep: tile.z > BASE_LEVEL,
+        tile,
+        layer: &layer.name,
+    };
+    let corner = Probe::new(&at, home.x0, home.y0).rect;
+    at.cell_corner = GridXY {
+        x: corner.min_x,
+        y: corner.min_y,
     };
     s.out.clear();
     s.feats.clear();
     s.saved.clear();
+    s.edge_found.clear();
+    s.edge_feat.clear();
     s.gather.clear();
     s.skipped.clear();
     for (si, src) in rule.sources.iter().enumerate() {
@@ -417,7 +464,7 @@ pub(crate) fn unit(
         };
         for y in b.y0..=b.y1 {
             for (wi, wc) in dw.row(y, b.x0, b.x1) {
-                scan_cell(rule, si, wi, wc, &at, s, counts);
+                scan_cell(rule, si, wi, wc, &at, s, counts)?;
             }
         }
         gather_interiors(rule, si, dw, &at, &mut s.gather, &mut s.skipped);
@@ -427,7 +474,11 @@ pub(crate) fn unit(
     counts[Counter::PathSkippedFeatures] += s.skipped.len() as u64;
     if !s.gather.is_empty() {
         s.clock.to(Phase::Polygons);
-        general(rule, window, &at, s, counts);
+        general(rule, window, &at, s, counts)?;
+    }
+    if !s.edge_found.is_empty() {
+        s.clock.to(Phase::Attributes);
+        s.edge_classes(rule, layer);
     }
     if s.feats.is_empty() {
         return Ok(Unit::Empty);
@@ -440,14 +491,14 @@ pub(crate) fn unit(
     let corners = square_corners(&at);
     if rule.merge {
         s.clock.to(Phase::Merge);
-        merge(rule, &corners, s, counts);
+        merge(rule, &corners, &at, s, counts)?;
         if s.order.is_empty() {
             return Ok(Unit::Empty);
         }
     }
     s.clock.to(Phase::Shapes);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
-    let out = triangles(rule.layer, layer, tile, s)?;
+    let out = triangles(rule.layer, layer, &at, s)?;
     if out.indices.is_empty() {
         return Ok(Unit::Empty);
     }
@@ -456,6 +507,11 @@ pub(crate) fn unit(
     counts[Counter::TrianglesOut] += (out.indices.len() / 3) as u64;
     shapes.layers.push(out);
     Ok(if fill { Unit::Fill } else { Unit::Data })
+}
+
+fn class_of(layer: &LayerOut, cols: &Columns, f: u32) -> Option<usize> {
+    let value = cols.text(0, f)?;
+    layer.classes.iter().position(|c| c.as_bytes() == value)
 }
 
 // Cells across a tile for the globe's curve: 64 at zoom 0, halving every two zooms, 1 from zoom 12.
@@ -467,9 +523,10 @@ fn cells_across(z: u8) -> u32 {
 fn triangles(
     index: u16,
     layer: &LayerOut,
-    tile: Node,
+    at: &At<'_>,
     s: &mut UnitScratch,
 ) -> Result<ShapeLayer, BakeError> {
+    let tile = at.tile;
     let UnitScratch {
         out,
         order,
@@ -488,13 +545,13 @@ fn triangles(
     corners.clear();
     let across = cells_across(tile.z);
     for &f in order.iter() {
-        let value = cols.text(0, f);
-        let Some(class) = value.and_then(|v| layer.classes.iter().position(|c| c.as_bytes() == v))
-        else {
+        let Some(class) = class_of(layer, cols, f) else {
             return Err(BakeError::Class {
                 tile,
                 layer: layer.name.clone(),
-                class: value.map(|v| String::from_utf8_lossy(v).into_owned()),
+                class: cols
+                    .text(0, f)
+                    .map(|v| String::from_utf8_lossy(v).into_owned()),
             });
         };
         let class = class as u32;
@@ -502,7 +559,9 @@ fn triangles(
             (&*out, f as usize..f as usize + 1)
         } else {
             pieces.clear();
-            cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces);
+            if !cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces) {
+                return Err(at.union_failed());
+            }
             (&*pieces, 0..pieces.features.len())
         };
         for g in features {
@@ -539,10 +598,10 @@ fn scan_cell(
     si: usize,
     wi: usize,
     wc: &WinCell<'_>,
-    at: &At,
+    at: &At<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-) {
+) -> Result<(), BakeError> {
     let shard = &rule.sources[si].shards[usize::from(wc.shard)];
     let cell = &wc.view;
     let c = ScanCell {
@@ -571,7 +630,7 @@ fn scan_cell(
             &mut hits,
             counts,
         );
-        if at.single_copy && !hits.is_empty() {
+        if !hits.is_empty() {
             s.clock.to(Phase::Polygons);
         }
         let mut done = first;
@@ -593,11 +652,9 @@ fn scan_cell(
                     .iter()
                     .take_while(|p| same(p))
                     .count();
-            if at.single_copy {
-                local_feature(rule, &c, i..done, cut, at, s, counts);
-            } else {
-                // A feature read in two world copies is settled whole in `general`.
-                gather_pieces(&c, wi, i..done, &mut s.gather);
+            if let Err(e) = local_feature(rule, &c, i..done, cut, at, s, counts) {
+                s.hits = hits;
+                return Err(e);
             }
         }
         s.clock.to(Phase::Find);
@@ -607,11 +664,10 @@ fn scan_cell(
             let pieces = next..next + run.len();
             next = pieces.end;
             let row = run[0].feature;
-            if at.single_copy
-                && shard
-                    .view
-                    .wide_box(row)
-                    .is_some_and(|b| at.misses(b, (c.probe.ox, c.probe.oy)))
+            if shard
+                .view
+                .wide_box(row)
+                .is_some_and(|b| at.misses(b, (c.probe.ox, c.probe.oy)))
             {
                 s.skipped.push((si as u8, wc.shard, row));
                 continue;
@@ -619,11 +675,11 @@ fn scan_cell(
             gather_pieces(&c, wi, pieces, &mut s.gather);
         }
     }
+    Ok(())
 }
 
 fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mut Vec<Gathered>) {
     let cell = &c.wc.view;
-    let copy = c.wc.x.div_euclid(CELLS);
     for k in pieces {
         let p = &cell.pieces[k];
         let inside = cell.vertices(k).len() > usize::from(p.left) + usize::from(p.right);
@@ -632,7 +688,6 @@ fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mu
             shard: c.wc.shard,
             row: p.feature,
             interior: false,
-            copy,
             part: p.part,
             offset: p.offset,
             inside,
@@ -684,7 +739,7 @@ fn gather_interiors(
     rule: &Rule<'_>,
     si: usize,
     dw: &DatasetWindow<'_>,
-    at: &At,
+    at: &At<'_>,
     out: &mut Vec<Gathered>,
     skipped: &mut Vec<(u8, u16, u32)>,
 ) {
@@ -701,11 +756,10 @@ fn gather_interiors(
         {
             continue;
         }
-        if at.single_copy
-            && shards[usize::from(w.shard)]
-                .view
-                .wide_box(w.row.feature)
-                .is_some_and(|b| at.misses(b, copy_offset(at.frame, w.copy)))
+        if shards[usize::from(w.shard)]
+            .view
+            .wide_box(w.row.feature)
+            .is_some_and(|b| at.misses(b, copy_offset(at.frame, w.copy)))
         {
             skipped.push((si as u8, w.shard, w.row.feature));
             continue;
@@ -715,7 +769,6 @@ fn gather_interiors(
             shard: w.shard,
             row: w.row.feature,
             interior: true,
-            copy: w.copy,
             part: w.row.part,
             offset: 0,
             inside: false,
@@ -726,23 +779,22 @@ fn gather_interiors(
     }
 }
 
-// A feature whose every piece is a whole ring of this cell, read in one world copy, with a present
-// piece that may meet the square.
+// A feature whose every piece is a whole ring of this cell, with a present piece that may meet the square.
 fn local_feature(
     rule: &Rule<'_>,
     c: &ScanCell<'_, '_>,
     g: Range<usize>,
     cut: Cut,
-    at: &At,
+    at: &At<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-) {
+) -> Result<(), BakeError> {
     let (shard, probe) = (c.shard, &c.probe);
     let cell = &c.wc.view;
     let row = cell.pieces[g.start].feature;
     let Some((prog, saved)) = rule.select(shard, row, &mut s.frame, Some(&mut s.saved), counts)
     else {
-        return;
+        return Ok(());
     };
     let found = Found {
         src: c.src,
@@ -756,13 +808,12 @@ fn local_feature(
         match common(&probe.piece(cell, g.start), cut.vertex_t, at, &mut s.out) {
             Common::Ring => {
                 counts[Counter::PathCommon] += 1;
-                finish(rule, found, f, true, at, s, counts);
-                return;
+                return finish(rule, found, f, true, false, at, s, counts);
             }
-            Common::Collapsed | Common::Nothing => {
+            Common::Collapsed => {
                 counts[Counter::PathCommon] += 1;
                 counts[Counter::DroppedEmptyAfterClip] += 1;
-                return;
+                return Ok(());
             }
             Common::Undecided => {}
         }
@@ -772,117 +823,96 @@ fn local_feature(
         out,
         kept,
         pins,
-        links,
+        part,
         smooth: rounding,
         clip,
         ..
     } = s;
     kept.clear();
     pins.clear();
-    let pinned = rule.pins(usize::from(c.src));
-    let mut held = false;
-    let view = &shard.view;
-    for k in g.clone() {
-        if cell.piece_keep[k].present(cut.part_t) {
-            join_part(
-                1,
-                |_| probe.piece(cell, k),
-                true,
-                cut.vertex_t,
-                links,
-                kept,
-                |_, keep| {
-                    if pinned {
-                        pins.push(keep == KeepZoom::MIN);
-                    }
-                },
-            );
-            continue;
+    part.on.clear();
+    let (pinned, smoothing) = (rule.pins(usize::from(c.src)), rule.smooth.is_some());
+    let present = |k: &usize| cell.piece_keep[*k].present(cut.part_t);
+    let home = (c.wc.x, c.wc.y) == at.cell;
+    let mut w = 0;
+    for k in g.clone().filter(present) {
+        if home {
+            w += i32::from(cell.pieces[k].corner);
         }
-        // A hole too small to show lies inside its polygon.
-        let part = cell.pieces[k].part;
-        let polygon = view.parts(row)[part as usize].polygon;
-        if polygon != part && view.part_keep(row)[polygon as usize].present(cut.part_t) {
-            held |= shares_area(probe.rect, at.tile);
-        }
+        tile_part(
+            1,
+            |_| probe.piece(cell, k),
+            true,
+            &at.edge,
+            cut.vertex_t,
+            part,
+            kept,
+            |forced, keep| {
+                if smoothing {
+                    pins.push(forced || (pinned && keep == KeepZoom::MIN));
+                }
+            },
+        );
     }
-    let stored = |st: &mut Chains| {
-        let parts = view.parts(row);
-        let mut extent = Extent::new();
-        for k in g.clone() {
-            if cell.piece_keep[k].present(cut.part_t) {
-                let role = parts[cell.pieces[k].part as usize].role();
-                extent.add(probe, cell.bbox[k], role);
-            }
-        }
-        if extent.outside(at) {
-            return None;
-        }
-        for k in g.clone() {
-            if cell.piece_keep[k].present(cut.part_t) {
-                join_part(
-                    1,
-                    |_| probe.piece(cell, k),
-                    true,
-                    KeepZoom::MAX,
-                    links,
-                    st,
-                    |_, _| {},
-                );
-            }
-        }
-        Some(at.complete)
-    };
+    if at.deep {
+        let segments = g
+            .clone()
+            .filter(present)
+            .flat_map(|k| probe.piece(cell, k).segments(true));
+        w = winding_step(w, at.cell_corner, GridXY::default(), segments);
+    }
+    if kept.chains.is_empty() && w <= 0 {
+        keep_edges(at, found, s);
+        return Ok(());
+    }
     if let Some(sm) = rule.smooth {
-        let fixed = pinned.then_some(pins.as_slice());
-        smooth(kept, fixed, sm.radius, sm.tol, rounding);
+        smooth(kept, Some(pins), sm.radius, sm.tol, rounding);
     }
-    if clip_close(kept, at.square, at.complete, held, stored, clip, out) {
+    let signed = clip_close(kept, at.square, w, clip, out);
+    if signed {
         counts[Counter::PathSlow] += 1;
     }
-    finish(rule, found, f, false, at, s, counts);
+    finish(rule, found, f, false, signed, at, s, counts)?;
+    keep_edges(at, found, s);
+    Ok(())
+}
+
+// The on-edge stretches `tile_part` found for a selected feature, in tile units along their edge.
+fn keep_edges(at: &At<'_>, found: Found, s: &mut UnitScratch) {
+    let f = s.edge_found.len() as u32;
+    for &(bit, a, b) in &s.part.on {
+        let (p, q) = (at.grid.shape_point(a), at.grid.shape_point(b));
+        let (u, v) = if bit & 3 != 0 { (p.y, q.y) } else { (p.x, q.x) };
+        let (lo, hi) = (u.min(v) as u16, u.max(v) as u16);
+        if lo < hi {
+            s.edge_feat.push((f, bit, lo, hi));
+        }
+    }
+    if s.edge_feat.last().is_some_and(|e| e.0 == f) {
+        s.edge_found.push(found);
+    }
 }
 
 enum Common {
     Ring,
-    // Snapped to nothing.
+    // Snapped to nothing, or a kept ring without area.
     Collapsed,
-    // The square's side decided without a ring: outside.
-    Nothing,
     // The general path decides.
     Undecided,
 }
 
 // One ring strictly inside the square, in one fused pass: keep filter, rebase, snap, drop repeats
-// and spikes, start at the smallest vertex; equal to clip_close then snap. A kept ring without
-// area leaves the side to the stored ring at the square's centre (4.3 D), settled here when the
-// stored ring is wound as an outer and cannot hold the centre.
-fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At, out: &mut Rings) -> Common {
+// and spikes, start at the smallest vertex; equal to clip_close then snap.
+fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) -> Common {
     let t = vertex_t;
     let n = p.xy.len();
-    let (mut kept, mut stored) = (Shoelace::default(), Shoelace::default());
+    let mut kept = Shoelace::default();
     let (mut min, mut min_at) = (GridXY::default(), 0);
-    let (mut lo, mut hi) = (
-        GridXY {
-            x: i32::MAX,
-            y: i32::MAX,
-        },
-        GridXY {
-            x: i32::MIN,
-            y: i32::MIN,
-        },
-    );
     for k in 0..n {
-        let keep = p.keep[k];
-        if !keep.present(KeepZoom::MAX) {
+        if !p.keep[k].present(t) {
             continue;
         }
         let q = p.at(k);
-        stored.add(q);
-        (lo.x, lo.y, hi.x, hi.y) = (lo.x.min(q.x), lo.y.min(q.y), hi.x.max(q.x), hi.y.max(q.y));
-        if !keep.present(t) {
-            continue;
-        }
         if kept.first.is_none() || q < min {
             (min, min_at) = (q, k);
         }
@@ -890,21 +920,7 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At, out: &mut Rings) -> Com
     }
     let area = kept.area();
     if area == 0 {
-        let sq = at.square;
-        let probe = [
-            (i64::from(sq.min_x) + i64::from(sq.max_x)) | 1,
-            (i64::from(sq.min_y) + i64::from(sq.max_y)) | 1,
-        ];
-        let holds = 2 * i64::from(lo.x) < probe[0]
-            && probe[0] < 2 * i64::from(hi.x)
-            && 2 * i64::from(lo.y) < probe[1]
-            && probe[1] < 2 * i64::from(hi.y);
-        let stored = stored.area();
-        return if stored == 0 || (stored > 0 && !holds) {
-            Common::Nothing
-        } else {
-            Common::Undecided
-        };
+        return Common::Collapsed;
     }
     if area < 0 {
         return Common::Undecided;
@@ -970,16 +986,18 @@ impl Shoelace {
 }
 
 // Feature `f` of the unit buffer, just appended: snapped unless done, dropped when empty, repaired
-// when invalid, and recorded when it survives.
+// when signed or invalid, and recorded when it survives.
+#[expect(clippy::too_many_arguments)]
 fn finish(
     rule: &Rule<'_>,
     found: Found,
     f: usize,
     snapped: bool,
-    at: &At,
+    signed: bool,
+    at: &At<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-) {
+) -> Result<(), BakeError> {
     let out = &mut s.out;
     if !snapped {
         snap(out, f, &at.grid);
@@ -987,16 +1005,19 @@ fn finish(
     if out.features[f].is_empty() {
         out.features.pop();
         counts[Counter::DroppedEmptyAfterClip] += 1;
-        return;
+        return Ok(());
     }
-    // A merge layer's features are checked, and repaired, in their groups.
-    if !rule.merge && !feature_valid(out, f, &mut s.valid) {
+    // A merge layer's valid features are checked, and repaired, in their groups.
+    if signed || (!rule.merge && !feature_valid(out, f, &mut s.valid)) {
         counts[Counter::FeaturesRepaired] += 1;
         s.clock.to(Phase::Union);
-        repair(rule.check_union, f, s, counts);
+        let done = repair(rule.check_union, f, s, counts);
         s.clock.to(Phase::Polygons);
+        if !done {
+            return Err(at.union_failed());
+        }
         if s.out.features.len() == f {
-            return;
+            return Ok(());
         }
     }
     let Found {
@@ -1018,10 +1039,12 @@ fn finish(
         shard,
         row,
     });
+    Ok(())
 }
 
-// Replaces feature `f`, the last one, by its union; drops it when the union leaves nothing valid.
-fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) {
+// Replaces feature `f`, the last one, by its union; drops it when the union leaves nothing. False when
+// the union fails.
+fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) -> bool {
     let UnitScratch {
         out,
         groups,
@@ -1037,6 +1060,9 @@ fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) {
     union(groups, check, Some(TILE_GRID), us, unioned, status);
     counts[Counter::UnionCalls] += 1;
     counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
+    if status[0] == Status::Failed {
+        return false;
+    }
     status[0].count(counts);
     let p0 = out.features[f].start as usize;
     let r0 = out.polygons[p0].start as usize;
@@ -1049,6 +1075,7 @@ fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) {
         let polygons = copy_feature(unioned, 0, out);
         out.features.push(polygons);
     }
+    true
 }
 
 // Appends feature `f`'s polygons, rings and vertices to `dst`; returns its new polygon range.
@@ -1092,7 +1119,13 @@ fn span(r: &Range<u32>) -> Range<usize> {
     r.start as usize..r.end as usize
 }
 
-fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &mut Counts) {
+fn merge(
+    rule: &Rule<'_>,
+    corners: &[GridXY; 4],
+    at: &At<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> Result<(), BakeError> {
     let UnitScratch {
         out,
         cols,
@@ -1265,12 +1298,18 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     for p in pending.iter() {
         let p0 = out.polygons.len() as u32;
         let keep = if p.redo {
+            if retry_status[redone] == Status::Failed {
+                return Err(at.union_failed());
+            }
             retry_status[redone].count(counts);
             copy_feature(retried, redone, out);
             redone += 1;
             span(&p.kept)
         } else {
             for g in span(&p.unions) {
+                if status[g] == Status::Failed {
+                    return Err(at.union_failed());
+                }
                 status[g].count(counts);
                 copy_feature(unioned, g, out);
             }
@@ -1297,6 +1336,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     counts[Counter::MergeFills] += fills;
     counts[Counter::FeaturesRepaired] += repaired;
     counts[Counter::MergeFeaturesOut] += order.len() as u64;
+    Ok(())
 }
 
 // The box of feature `f`'s outer rings: [min x, min y, max x, max y].
@@ -1333,17 +1373,31 @@ fn touching(boxes: &[[i32; 4]], sweep: &mut Vec<u32>, touched: &mut Vec<bool>) {
     }
 }
 
-// The features the scan handed on, grouped and settled as 4.3 D says, over every piece and interior
-// record of the feature in the read cells.
+// The features the scan handed on, grouped, each settled from its pieces in the tile's cells and its
+// winding just inside the tile's north-west corner.
 fn general(
     rule: &Rule<'_>,
     window: &Window<'_>,
-    at: &At,
+    at: &At<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-) {
+) -> Result<(), BakeError> {
     let mut gather = std::mem::take(&mut s.gather);
     gather.sort_unstable();
+    let done = settle(rule, window, at, &gather, s, counts);
+    gather.clear();
+    s.gather = gather;
+    done
+}
+
+fn settle(
+    rule: &Rule<'_>,
+    window: &Window<'_>,
+    at: &At<'_>,
+    gather: &[Gathered],
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> Result<(), BakeError> {
     for group in gather.chunk_by(|a, b| (a.src, a.shard, a.row) == (b.src, b.shard, b.row)) {
         let (si, shard_index, row) = (usize::from(group[0].src), group[0].shard, group[0].row);
         let src = &rule.sources[si];
@@ -1356,17 +1410,6 @@ fn general(
         let parts = view.parts(row);
         let part_keep = view.part_keep(row);
         let cell = |e: &Gathered| &dw.cells[e.at as usize];
-        // Read in two world copies, each copy's box misses the square: as the scan's skip.
-        if !at.single_copy
-            && view.wide_box(row).is_some_and(|b| {
-                group
-                    .iter()
-                    .all(|e| at.misses(b, copy_offset(at.frame, e.copy)))
-            })
-        {
-            counts[Counter::PathSkippedFeatures] += 1;
-            continue;
-        }
         // Every piece is a whole outer ring whose box shares no area with the square: the feature
         // adds nothing, whatever its keeps (a hole would put the square inside its polygon).
         let apart = group.iter().all(|e| {
@@ -1378,7 +1421,7 @@ fn general(
             let p = &c.view.pieces[k];
             p.left == 0
                 && p.right == 0
-                && parts[p.part as usize].role() == kiln_store::PartRole::Outer
+                && parts[p.part as usize].role() == PartRole::Outer
                 && !Probe::new(at, c.x, c.y).meets(c.view.bbox[k])
         });
         if apart {
@@ -1389,115 +1432,80 @@ fn general(
             part_keep[p as usize].present(cut.part_t)
                 && (polygon == p || part_keep[polygon as usize].present(cut.part_t))
         };
-        let mut extent = Extent::new();
-        for e in group {
-            if e.interior {
-                extent.known = false;
-                break;
-            }
-            if present(e.part) {
-                let c = cell(e);
-                let probe = Probe::new(at, c.x, c.y);
-                extent.add(
-                    &probe,
-                    c.view.bbox[e.piece as usize],
-                    parts[e.part as usize].role(),
-                );
-            }
-        }
-        if extent.miss && extent.outside(at) {
-            counts[Counter::DroppedEmptyAfterClip] += 1;
-            continue;
-        }
         let Some((prog, saved)) = rule.select(shard, row, &mut s.frame, Some(&mut s.saved), counts)
         else {
             continue;
-        };
-        let in_tile = |e: &Gathered| {
-            let rect = if e.interior {
-                let w = &dw.interiors[e.at as usize];
-                at.frame.world_copy(w.copy).rect(w.node.rect())
-            } else {
-                let c = cell(e);
-                Probe::new(at, c.x, c.y).rect
-            };
-            shares_area(rect, at.tile)
-        };
-        let same_part = |a: &Gathered, b: &Gathered| {
-            (a.interior, a.copy, a.part) == (b.interior, b.copy, b.part)
         };
         let piece = |e: &Gathered| {
             let c = cell(e);
             Probe::new(at, c.x, c.y).piece(&c.view, e.piece as usize)
         };
+        let home = |e: &Gathered| {
+            let c = cell(e);
+            (c.x, c.y) == at.cell
+        };
+        // An interior record of the ring holds the cell of the tile's north-west corner.
+        let holds = |e: &Gathered| {
+            let w = &dw.interiors[e.at as usize];
+            let (x, y) = at.cell;
+            let up = BASE_LEVEL - w.node.z;
+            x.div_euclid(CELLS) == w.copy
+                && (x.rem_euclid(CELLS) as u32) >> up == w.node.x
+                && y >> up == w.node.y
+        };
         let UnitScratch {
             out,
             kept,
             pins,
-            links,
+            part,
             smooth: rounding,
             clip,
             ..
         } = &mut *s;
         kept.clear();
         pins.clear();
-        let pinned = rule.pins(si);
-        let mut held = false;
-        for part in group.chunk_by(same_part) {
-            let p = part[0].part;
+        part.on.clear();
+        let (pinned, smoothing) = (rule.pins(si), rule.smooth.is_some());
+        let mut w = 0;
+        for ring in group.chunk_by(|a, b| (a.interior, a.part) == (b.interior, b.part)) {
+            let p = ring[0].part;
             if !present(p) {
-                let polygon = parts[p as usize].polygon;
-                if polygon != p && present(polygon) {
-                    held |= part.iter().any(in_tile);
+                continue;
+            }
+            if ring[0].interior {
+                if ring.iter().any(holds) {
+                    w += if parts[p as usize].role() == PartRole::Inner {
+                        -1
+                    } else {
+                        1
+                    };
                 }
-            } else if part[0].interior {
-                held |= part.iter().any(in_tile);
-            } else {
-                join_part(
-                    part.len(),
-                    |i| piece(&part[i]),
-                    true,
-                    cut.vertex_t,
-                    links,
-                    kept,
-                    |_, keep| {
-                        if pinned {
-                            pins.push(keep == KeepZoom::MIN);
-                        }
-                    },
-                );
+                continue;
             }
-        }
-        if kept.chains.is_empty() && !held {
-            continue;
-        }
-        counts[Counter::PathGeneral] += 1;
-        let stored = |st: &mut Chains| {
-            if extent.outside(at) {
-                return None;
+            if let Some(e) = ring.iter().find(|e| home(e)) {
+                w += i32::from(cell(e).view.pieces[e.piece as usize].corner);
             }
-            for part in group.chunk_by(same_part) {
-                if present(part[0].part) && !part[0].interior {
-                    join_part(
-                        part.len(),
-                        |i| piece(&part[i]),
-                        true,
-                        KeepZoom::MAX,
-                        links,
-                        st,
-                        |_, _| {},
-                    );
-                }
-            }
-            Some(at.complete)
-        };
-        let f = out.features.len();
-        if let Some(sm) = rule.smooth {
-            let fixed = pinned.then_some(pins.as_slice());
-            smooth(kept, fixed, sm.radius, sm.tol, rounding);
+            tile_part(
+                ring.len(),
+                |i| piece(&ring[i]),
+                true,
+                &at.edge,
+                cut.vertex_t,
+                part,
+                kept,
+                |forced, keep| {
+                    if smoothing {
+                        pins.push(forced || (pinned && keep == KeepZoom::MIN));
+                    }
+                },
+            );
         }
-        if clip_close(kept, at.square, at.complete, held, stored, clip, out) {
-            counts[Counter::PathSlow] += 1;
+        if at.deep {
+            let segments = group
+                .iter()
+                .filter(|e| !e.interior && present(e.part))
+                .flat_map(|e| piece(e).segments(true));
+            w = winding_step(w, at.cell_corner, GridXY::default(), segments);
         }
         let found = Found {
             src: si as u8,
@@ -1506,80 +1514,27 @@ fn general(
             prog,
             saved,
         };
-        finish(rule, found, f, false, at, s, counts);
-    }
-    gather.clear();
-    s.gather = gather;
-}
-
-// The boxes of a feature's present rings in the unit frame, in grid steps: what 4.3 D's rule would
-// find at the square's centre when no kept ring reaches the square, without the stored rings.
-struct Extent {
-    b: [i64; 4],
-    // The smallest min x of an outer ring's box, and of a hole's.
-    outer_x: i64,
-    hole_x: i64,
-    // No present ring's box meets the square.
-    miss: bool,
-    // Every present ring is a polygon ring with an unsaturated box, and no interior record is read.
-    known: bool,
-}
-
-impl Extent {
-    fn new() -> Extent {
-        Extent {
-            b: [i64::MAX, i64::MAX, i64::MIN, i64::MIN],
-            outer_x: i64::MAX,
-            hole_x: i64::MAX,
-            miss: true,
-            known: true,
+        if kept.chains.is_empty() && w <= 0 {
+            keep_edges(at, found, s);
+            continue;
         }
-    }
-
-    fn add(&mut self, probe: &Probe, bbox: [i16; 4], role: PartRole) {
-        self.miss &= !probe.meets(bbox);
-        let (Some(r), PartRole::Outer | PartRole::Inner) = (probe.bounds(bbox), role) else {
-            self.known = false;
-            return;
-        };
-        let b = &mut self.b;
-        *b = [
-            b[0].min(r[0]),
-            b[1].min(r[1]),
-            b[2].max(r[2]),
-            b[3].max(r[3]),
-        ];
-        let x = if role == PartRole::Outer {
-            &mut self.outer_x
-        } else {
-            &mut self.hole_x
-        };
-        *x = (*x).min(r[0]);
-    }
-
-    // The stored rings cannot hold the square's centre: each closes inside the read cells, no ring's
-    // box holds the centre, and an outer ring lies left of every hole, so the outermost ring is an
-    // outer and no background winding is added.
-    fn outside(&self, at: &At) -> bool {
-        let b = self.b;
-        if !self.known || b[0] > b[2] {
-            return self.known;
+        counts[Counter::PathGeneral] += 1;
+        let f = out.features.len();
+        if let Some(sm) = rule.smooth {
+            smooth(kept, Some(pins), sm.radius, sm.tol, rounding);
         }
-        let q = at.complete;
-        let inside = i64::from(q.min_x) < b[0]
-            && i64::from(q.min_y) < b[1]
-            && b[2] < i64::from(q.max_x)
-            && b[3] < i64::from(q.max_y);
-        let sq = at.square;
-        let px = i64::from(sq.min_x) + i64::from(sq.max_x);
-        let py = i64::from(sq.min_y) + i64::from(sq.max_y);
-        let holds = 2 * b[0] <= px && px <= 2 * b[2] && 2 * b[1] <= py && py <= 2 * b[3];
-        inside && !holds && self.outer_x.saturating_add(2) <= self.hole_x
+        let signed = clip_close(kept, at.square, w, clip, out);
+        if signed {
+            counts[Counter::PathSlow] += 1;
+        }
+        finish(rule, found, f, false, signed, at, s, counts)?;
+        keep_edges(at, found, s);
     }
+    Ok(())
 }
 
 // The clip square in tile units, sorted: the corners of a fill's one ring.
-fn square_corners(at: &At) -> [GridXY; 4] {
+fn square_corners(at: &At<'_>) -> [GridXY; 4] {
     let s = at.square;
     let mut corners = [
         (s.min_x, s.min_y),

@@ -13,8 +13,8 @@ use kiln_core::{
     Node, OvertureType, Pos, Role, Simplify, project_pos, thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::{
-    CutScratch, InteriorScratch, KeepRule, KeepScratch, LabelScratch, Part, cut, holds_cell,
-    holds_point, interior_nodes, keep_zooms, label_anchor,
+    CutScratch, InteriorScratch, KeepRule, KeepScratch, LabelScratch, Part, WindingScratch,
+    corner_windings, cut, holds_cell, holds_point, interior_nodes, keep_zooms, label_anchor,
 };
 use kiln_math as math;
 use kiln_settings::{AttrKind, Limits};
@@ -177,14 +177,11 @@ struct LineState<'a> {
 pub(crate) struct Raw {
     pub xy: Vec<Pos>,
     pub ends: Vec<u32>,
-    // Per part: an outer ring whose polygon holds a whole z13 cell.
-    pub holds: Vec<bool>,
 }
 
 impl Raw {
     pub fn bytes(&self) -> u64 {
-        (size_of_val(self.xy.as_slice()) + size_of_val(self.ends.as_slice()) + self.holds.len())
-            as u64
+        (size_of_val(self.xy.as_slice()) + size_of_val(self.ends.as_slice())) as u64
     }
 
     #[inline]
@@ -201,23 +198,19 @@ pub(crate) struct Shaper {
     xy: Vec<Pos>,
     index: Vec<u32>,
     stored_keep: Vec<KeepZoom>,
-    polygon_xy: Vec<Pos>,
-    polygon_ends: Vec<u32>,
     nodes: Vec<Node>,
     keep_scratch: KeepScratch,
     cut: CutScratch,
     interior: InteriorScratch,
+    winding: WindingScratch,
+    corners: Vec<i8>,
     anchors: Vec<u32>,
     numbers: Vec<u32>,
 }
 
 impl Shaper {
-    fn polygon_start(&mut self) {
-        self.polygon_xy.clear();
-        self.polygon_ends.clear();
-    }
-
-    // One ring: keep-zooms with its anchors, the vertices present at `store`, cut into z13 pieces; at = [local, part, class].
+    // One ring: keep-zooms with its anchors, the vertices present at `store`, cut into z13 pieces, and the
+    // nodes wholly inside it; at = [local, part, class].
     fn ring(
         &mut self,
         chunk: &mut Chunk,
@@ -225,13 +218,9 @@ impl Shaper {
         xy: &[Pos],
         anchors: &[u32],
         at: [u32; 3],
-        interiors: bool,
     ) {
         self.part(chunk, rule, xy, anchors, &[], true, at);
-        if interiors {
-            self.polygon_xy.extend_from_slice(&self.xy);
-            self.polygon_ends.push(self.polygon_xy.len() as u32);
-        }
+        self.interiors(chunk, at[0], at[1]);
     }
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
@@ -321,7 +310,19 @@ impl Shaper {
         } else {
             0
         };
-        for piece in pieces {
+        self.corners.clear();
+        if closed {
+            corner_windings(
+                &self.xy,
+                pieces.iter().map(|p| p.cell),
+                BASE_LEVEL,
+                &mut self.winding,
+                &mut self.corners,
+            );
+        } else {
+            self.corners.resize(pieces.len(), 0);
+        }
+        for (piece, &corner) in pieces.iter().zip(&self.corners) {
             counts[Counter::StaircaseEntries] += u64::from(piece.left + piece.right);
             let (start, end) = (piece.start as usize, piece.end as usize);
             chunk.pieces.push(PieceDesc {
@@ -335,16 +336,30 @@ impl Shaper {
                 right: piece.right,
                 class: class as u16,
                 flags,
+                corner,
                 bbox: piece_bbox(piece.cell, &chunk.xy[start..end]),
             });
         }
     }
 
-    fn interiors(&mut self, chunk: &mut Chunk, local: u32, outer_part: u32) {
+    // The nodes wholly inside the stored ring of the last `part`, when its box can hold a cell.
+    fn interiors(&mut self, chunk: &mut Chunk, local: u32, part: u32) {
+        let Some(&first) = self.xy.first() else {
+            return;
+        };
+        let (lo, hi) = self.xy.iter().fold((first, first), |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            )
+        });
+        if !holds_cell(lo, hi, BASE_LEVEL) {
+            return;
+        }
         self.nodes.clear();
         interior_nodes(
-            &self.polygon_xy,
-            &self.polygon_ends,
+            &self.xy,
+            &[self.xy.len() as u32],
             BASE_LEVEL,
             &mut self.interior,
             &mut self.nodes,
@@ -355,7 +370,7 @@ impl Shaper {
             .extend(self.nodes.iter().map(|n| InteriorDesc {
                 key: (n.hilbert() << (2 * (BASE_LEVEL - n.z)) << 8) | u64::from(n.z),
                 local,
-                part: outer_part,
+                part,
             }));
     }
 }
@@ -428,17 +443,8 @@ pub(crate) fn shape_raw(
             ..
         } = chunk.features[f];
         let first_piece = chunk.pieces.len();
-        let mut open: Option<u32> = None;
         for p in first..first + parts {
-            let PartDesc { polygon, .. } = chunk.parts[p as usize];
             let part = p - first;
-            if polygon == part {
-                if let Some(outer) = open.take() {
-                    s.interiors(chunk, local, outer);
-                }
-                s.polygon_start();
-            }
-            let interiors = raw.holds[(first + polygon) as usize];
             let span = raw.span(p);
             let n = span.len() - 1;
             let xy = &raw.xy[span.start..span.start + n];
@@ -461,24 +467,11 @@ pub(crate) fn shape_raw(
             junctions += anchors.len() as u64;
             bare += u64::from(anchors.is_empty());
             vertices += n as u64;
-            s.ring(
-                chunk,
-                rule,
-                xy,
-                &anchors,
-                [local, part, u32::from(class)],
-                interiors,
-            );
+            s.ring(chunk, rule, xy, &anchors, [local, part, u32::from(class)]);
             if let Some(keep) = keep.as_deref_mut() {
                 keep.extend_from_slice(&s.keep);
                 keep.push(s.keep[0]);
             }
-            if interiors && polygon == part {
-                open = Some(part);
-            }
-        }
-        if let Some(outer) = open {
-            s.interiors(chunk, local, outer);
         }
         finish_pieces(chunk, first_piece);
         record_wide(chunk, f, first_piece);
@@ -988,8 +981,6 @@ impl Mapper<'_> {
             let polygon_m2 = polygon_area(&wkb.xy, rings, polygon);
             area += polygon_m2;
             labeler.areas.push(polygon_m2);
-            let interiors = holds_cell(polygon.lo, polygon.hi, BASE_LEVEL);
-            shape.polygon_start();
             let outer_part = chunk.parts.len() as u32 - first_part;
             for ring in rings {
                 let part = chunk.parts.len() as u32 - first_part;
@@ -999,16 +990,8 @@ impl Mapper<'_> {
                         raw.xy.extend_from_slice(xy);
                         raw.xy.push(xy[0]);
                         raw.ends.push(raw.xy.len() as u32);
-                        raw.holds.push(interiors && ring.outer);
                     }
-                    None => shape.ring(
-                        chunk,
-                        rule,
-                        xy,
-                        &[],
-                        [local, part, u32::from(class)],
-                        interiors,
-                    ),
+                    None => shape.ring(chunk, rule, xy, &[], [local, part, u32::from(class)]),
                 }
                 chunk.parts.push(PartDesc {
                     size: ring.size,
@@ -1021,9 +1004,6 @@ impl Mapper<'_> {
                     } as u8,
                     _0: 0,
                 });
-            }
-            if interiors && raw.is_none() {
-                shape.interiors(chunk, local, outer_part);
             }
         }
         if raw.is_none() {
@@ -1115,6 +1095,7 @@ fn push_points(chunk: &mut Chunk, xy: &[Pos], local: u32, id: GersId, class: u16
             right: 0,
             class,
             flags: PieceDesc::WHOLE,
+            corner: 0,
             bbox: piece_bbox(cell, &[p]),
         });
         chunk.parts.push(PartDesc {
