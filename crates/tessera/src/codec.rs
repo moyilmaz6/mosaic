@@ -44,9 +44,9 @@ fn write_layer(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
         body.extend_from_slice(&corner[1].wrapping_sub(prev[1]).to_le_bytes());
         prev = corner;
     }
-    let mut prev = 0u8;
+    let mut prev = 0u32;
     for &class in &layer.classes {
-        body.push(class.wrapping_sub(prev));
+        body.extend_from_slice(&class.wrapping_sub(prev).to_le_bytes());
         prev = class;
     }
     let mut prev = 0u32;
@@ -133,12 +133,12 @@ fn read_layer(cursor: &mut Cursor, layer: &mut ShapeLayer) -> Result<(), Error> 
             prev
         }));
 
-    let mut prev = 0u8;
+    let mut prev = 0u32;
     layer.classes.clear();
     layer
         .classes
-        .extend(cursor.take(corners, 1)?.iter().map(|&c| {
-            prev = prev.wrapping_add(c);
+        .extend(cursor.take(corners, 4)?.as_chunks::<4>().0.iter().map(|c| {
+            prev = prev.wrapping_add(u32::from_le_bytes(*c));
             prev
         }));
 

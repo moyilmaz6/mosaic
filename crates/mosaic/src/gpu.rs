@@ -12,13 +12,6 @@ pub(crate) type Palette = [[f32; 4]; PALETTE_LEN];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct Vertex {
-    pub corner: [u16; 2],
-    pub paint: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct Globals {
     pub centre: [u32; 4],
     pub frame: [f32; 4],
@@ -33,7 +26,8 @@ pub(crate) struct DrawUniform {
 }
 
 pub(crate) struct Mesh {
-    vertices: wgpu::Buffer,
+    corners: wgpu::Buffer,
+    classes: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
 }
@@ -111,11 +105,18 @@ impl Gpu {
                     module: &module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: size_of::<Vertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0 => Uint16x2, 1 => Uint32],
-                    })],
+                    buffers: &[
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 4,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![0 => Uint16x2],
+                        }),
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: 4,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![1 => Uint32],
+                        }),
+                    ],
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -169,7 +170,7 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn mesh(&self, vertices: &[Vertex], indices: &[u32]) -> Mesh {
+    pub(crate) fn mesh(&self, corners: &[[u16; 2]], classes: &[u32], indices: &[u32]) -> Mesh {
         let buffer = |contents: &[u8], usage| {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -179,7 +180,8 @@ impl Gpu {
                 })
         };
         Mesh {
-            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX),
+            corners: buffer(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX),
+            classes: buffer(bytemuck::cast_slice(classes), wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
             count: indices.len() as u32,
         }
@@ -302,7 +304,8 @@ impl Gpu {
                 }
                 pass.set_bind_group(0, &self.frame_group, &[(i as u64 * self.stride) as u32]);
                 pass.set_bind_group(1, call.paint, &[]);
-                pass.set_vertex_buffer(0, call.mesh.vertices.slice(..));
+                pass.set_vertex_buffer(0, call.mesh.corners.slice(..));
+                pass.set_vertex_buffer(1, call.mesh.classes.slice(..));
                 pass.set_index_buffer(call.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..call.mesh.count, 0, 0..1);
             }
@@ -311,14 +314,13 @@ impl Gpu {
     }
 }
 
-pub(crate) fn grid(cols: u16, rows: u16, step: [u16; 2], paint: u32) -> (Vec<Vertex>, Vec<u32>) {
-    let mut vertices = Vec::with_capacity(usize::from(cols + 1) * usize::from(rows + 1));
+pub(crate) type Grid = (Vec<[u16; 2]>, Vec<u32>, Vec<u32>);
+
+pub(crate) fn grid(cols: u16, rows: u16, step: [u16; 2], paint: u32) -> Grid {
+    let mut corners = Vec::with_capacity(usize::from(cols + 1) * usize::from(rows + 1));
     for j in 0..=rows {
         for i in 0..=cols {
-            vertices.push(Vertex {
-                corner: [i * step[0], j * step[1]],
-                paint,
-            });
+            corners.push([i * step[0], j * step[1]]);
         }
     }
     let at = |i: u16, j: u16| u32::from(j) * u32::from(cols + 1) + u32::from(i);
@@ -329,7 +331,8 @@ pub(crate) fn grid(cols: u16, rows: u16, step: [u16; 2], paint: u32) -> (Vec<Ver
             indices.extend_from_slice(&[a, b, c, b, d, c]);
         }
     }
-    (vertices, indices)
+    let classes = vec![paint; corners.len()];
+    (corners, classes, indices)
 }
 
 fn draw_buffer(device: &wgpu::Device, stride: u64, slots: u64) -> wgpu::Buffer {

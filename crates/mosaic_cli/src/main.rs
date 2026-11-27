@@ -82,7 +82,8 @@ fn shot(
     let style = fs::read_to_string(style).map_err(|e| format!("{}: {e}", style.display()))?;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let (device, queue) = block_on(adapter.request_device(&mosaic::device_descriptor()))?;
+    let (device, queue) =
+        block_on(adapter.request_device(&mosaic::device_descriptor(&adapter.limits())))?;
     let most = device.limits().max_texture_dimension_2d;
     if size.width > most || size.height > most {
         return Err(format!("--size is at most {most}x{most}").into());

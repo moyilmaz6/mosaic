@@ -24,11 +24,15 @@ pub enum Report {
     Tile { key: TileKey, error: tessera::Error },
 }
 
-// The device every host asks for: WebGL2's limits and no optional features, on every backend.
-pub fn device_descriptor() -> wgpu::DeviceDescriptor<'static> {
+// The device every host asks for: WebGL2's limits and no optional features, except the largest 2D texture, which is the adapter's.
+pub fn device_descriptor(adapter: &wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
+    let floor = wgpu::Limits::downlevel_webgl2_defaults();
     wgpu::DeviceDescriptor {
         label: Some("mosaic"),
-        required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
+        required_limits: wgpu::Limits {
+            max_texture_dimension_2d: adapter.max_texture_dimension_2d,
+            ..floor
+        },
         ..Default::default()
     }
 }

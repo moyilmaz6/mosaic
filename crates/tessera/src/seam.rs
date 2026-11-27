@@ -9,7 +9,7 @@ pub enum Side {
 }
 
 // A segment of the seam covered by one class: class, start, end along the seam.
-type Run = (u8, u16, u16);
+type Run = (u32, u16, u16);
 
 // `a` and `b` are decoded tiles; `side` is the side of `a` that touches `b`.
 pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result<(), SeamError> {
@@ -32,7 +32,7 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
         if let Some((class, at)) = first_difference(&runs_a, &runs_b) {
             return Err(SeamError::Coverage {
                 layer: name(),
-                class: info.classes[usize::from(class)].clone(),
+                class: info.classes[class as usize].clone(),
                 at,
             });
         }
@@ -76,7 +76,7 @@ fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec
     Ok(merged)
 }
 
-fn first_difference(a: &[Run], b: &[Run]) -> Option<(u8, u16)> {
+fn first_difference(a: &[Run], b: &[Run]) -> Option<(u32, u16)> {
     let mut a = a.iter();
     let mut b = b.iter();
     loop {

@@ -44,7 +44,7 @@ pub enum Error {
     Class {
         layer: String,
         corner: usize,
-        class: u8,
+        class: u32,
     },
     #[error("layer {layer}: triangle {triangle} has no area")]
     Flat { layer: String, triangle: usize },

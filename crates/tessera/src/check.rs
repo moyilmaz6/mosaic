@@ -35,7 +35,7 @@ fn check_layer(name: &str, classes: &[String], layer: &ShapeLayer) -> Result<(),
         }
     }
     for (corner, &class) in layer.classes.iter().enumerate() {
-        if usize::from(class) >= classes.len() {
+        if class as usize >= classes.len() {
             return Err(Error::Class {
                 layer: own(),
                 corner,

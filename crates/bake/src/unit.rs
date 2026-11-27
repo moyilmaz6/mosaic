@@ -497,7 +497,7 @@ fn triangles(
                 class: value.map(|v| String::from_utf8_lossy(v).into_owned()),
             });
         };
-        let class = class as u8;
+        let class = class as u32;
         let (src, features) = if across == 1 {
             (&*out, f as usize..f as usize + 1)
         } else {

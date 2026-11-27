@@ -4,7 +4,7 @@ pub struct ShapeLayer {
     // Index into the manifest's layer list.
     pub layer: u16,
     pub corners: Vec<[u16; 2]>,
-    pub classes: Vec<u8>,
+    pub classes: Vec<u32>,
     pub indices: Vec<u32>,
 }
 

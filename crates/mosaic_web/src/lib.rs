@@ -76,7 +76,7 @@ impl Viewer {
             .await
             .map_err(fail)?;
         let (device, queue) = adapter
-            .request_device(&mosaic::device_descriptor())
+            .request_device(&mosaic::device_descriptor(&adapter.limits()))
             .await
             .map_err(fail)?;
         let backend = match adapter.get_info().backend {

@@ -6,7 +6,7 @@ use tessera::{Decoder, GRID, Manifest, Tile};
 use crate::Report;
 use crate::camera::{Camera, View};
 use crate::globe::{MAX_LAT, TileKey};
-use crate::gpu::{DrawCall, DrawUniform, Gpu, Mesh, Shape, Vertex, grid};
+use crate::gpu::{DrawCall, DrawUniform, Gpu, Mesh, Shape, grid};
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
 
@@ -64,13 +64,13 @@ impl Map {
         let grids = (0..7)
             .map(|i| {
                 let cells = 64u16 >> i;
-                let (v, ix) = grid(cells, cells, [GRID / cells; 2], GLOBE);
-                gpu.mesh(&v, &ix)
+                let (c, k, ix) = grid(cells, cells, [GRID / cells; 2], GLOBE);
+                gpu.mesh(&c, &k, &ix)
             })
             .collect();
         let cap = |paint| {
-            let (v, ix) = grid(CAP_COLS, CAP_ROWS, [GRID / CAP_COLS, 1], paint);
-            gpu.mesh(&v, &ix)
+            let (c, k, ix) = grid(CAP_COLS, CAP_ROWS, [GRID / CAP_COLS, 1], paint);
+            gpu.mesh(&c, &k, &ix)
         };
         let caps = [cap(NORTH_CAP), cap(SOUTH_CAP)];
         Map {
@@ -344,18 +344,7 @@ impl Map {
                     .layers
                     .iter()
                     .filter(|l| !l.indices.is_empty())
-                    .map(|l| {
-                        let vertices: Vec<Vertex> = l
-                            .corners
-                            .iter()
-                            .zip(&l.classes)
-                            .map(|(&corner, &class)| Vertex {
-                                corner,
-                                paint: u32::from(class),
-                            })
-                            .collect();
-                        (l.layer, self.gpu.mesh(&vertices, &l.indices))
-                    })
+                    .map(|l| (l.layer, self.gpu.mesh(&l.corners, &l.classes, &l.indices)))
                     .collect(),
             ),
             Err(error) => {
