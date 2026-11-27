@@ -7,7 +7,7 @@ levels of detail, the Compare tolerance). Depends on: `pipeline.md`, `tessera.md
 column).
 
 Every target is checked by the Measure tool on recorded paths. A number marked *measured* is fixed from the result
-of the experiment or bake named, by the rule given; the rule is the decision.
+of the bake named, by the rule given; the rule is the decision.
 
 ## N1. Target devices
 

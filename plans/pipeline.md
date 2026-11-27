@@ -25,7 +25,6 @@ the **asset bundle** (fonts, artwork and models, baked by Kiln) comes through th
 | `ground.md` | The ground everything sits on (accepted, decision 25) |
 | `sdk.md` | The SDK surface, the tile door and the byte source (accepted) |
 | `numbers.md` | Targets and the numbers the contracts leave open (proposed) |
-| `experiments.md` | The six risky ideas, each with its smallest test and pass or fail (proposed) |
 | `decisions.md` | The log of MOY's decisions, append only |
 | `profile-engine.md`, `wave2.md`, `issues-wave1.md` | Kiln history: Mosaic agents do not read them |
 
@@ -56,15 +55,11 @@ Seven stages. Each ends in something you can see and check.
 
 ### Before building
 
-These three things come first in the building session.
+These two things come first in the building session.
 
 1. **Write the four contracts in full.** Tessera, the style format, the asset bundle and the SDK surface. These are
    specifications, not code
-2. **Prove the six risky ideas,** each with a pass or fail result: one sphere at street-level precision; label
-   visibility decided ahead of time; identical pixels from the headless renderer; wgpu holding up on phones and on
-   WebGL2; the engine off the page's main thread on the web; raised terrain at street precision, with every layer
-   sitting on it. These experiments are the one exception to no throwaway code
-3. **Set the numbers.** Targets for frame time, memory, startup and restyling
+2. **Set the numbers.** Targets for frame time, memory, startup and restyling
 
 On the bar itself: the engine design can reach Apple Maps' rendering techniques. The overall impression also depends
 on the data, the style, and the tuning in stages 6 and 7.

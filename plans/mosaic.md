@@ -10,8 +10,7 @@ with MOY's yes. Where a plan and the board disagree, the board wins and the disa
 ## Working rules for every agent
 
 - Write the whole piece first, then compile once; fix everything it reports in one pass, then build again.
-- No throwaway code in `crates/`. Experiments live in `experiments/`, outside the workspace, and are deleted once
-  their result is recorded in `plans/experiments.md`.
+- No throwaway code.
 - Names fixed in the plans are built to exactly, never renamed.
 - No backwards compatibility and no shims while in development; never hold back a better change to keep output
   identical to an earlier session.
@@ -28,7 +27,6 @@ sdk/
   swift/          Swift package (iOS)
   kotlin/         Gradle library (Android)
   web/            TypeScript package (WebAssembly)
-experiments/      risky-idea experiments; not workspace members
 plans/            plans and specs
 tools/            scripts
 examples/         job files

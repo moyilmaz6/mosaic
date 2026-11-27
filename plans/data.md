@@ -99,7 +99,7 @@ false bumps in the raised ground under the drawn buildings and trees.
 | Elegance | Nothing to explain | One rule, from data we have | Two rules, the second a filter with a tuned radius |
 
 Recommended: flatten under building footprints (each footprint takes the lowest height on its outline), and judge
-forests in the experiment scenes before adding a second rule.
+forests in the stage 6 scenes before adding a second rule.
 
 **Size.** Open-ocean Relief at deep zooms defeats the archive's deduplication of identical ocean tiles. The ocean
 floor's deepest zoom and every grid size are set in `numbers.md` from measured planet estimates, before Relief's

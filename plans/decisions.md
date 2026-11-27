@@ -134,3 +134,6 @@ Every decision here was made by MOY, one at a time. Agents never re-ask them. Ne
     the SDK however they like. Agents look at the map through the quality tools (Render, Compare, Look).
 43. Replaces 35: no `classes_at` query. It existed only for the style tool, which decision 42 removed; the map
     reports a tapped place, never what is drawn under it.
+44. Replaces 40: no experiments before stage 1. Precision on one sphere, headless pixels, wgpu's WebGL2 features and
+    rendering in a web worker are known facts, checked online; labels decided ahead of time and raised terrain are
+    settled by their own stage's code; speed on the floor devices is measured in stage 2. No throwaway code at all.

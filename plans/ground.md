@@ -7,7 +7,7 @@ decisions 20–22. Not covered: the numbers (grid sizes, height step, error budg
 Relief module's shading look (`style.md`).
 
 From the Codex and Fable end-to-end reviews (November 2026). Its amendments are made in `tessera.md`, `mosaic.md` and
-`data.md`; experiment six goes into `experiments.md`.
+`data.md`.
 
 ## G1. Two surfaces: the ground and the seabed
 
@@ -111,12 +111,3 @@ Three placements, nothing else:
   interpolation done in the shader is the one version, WebGL2 included.
 - It is built in stage 2, returning flat, so Area, Line, Label and pins sit on it from the start; real heights arrive
   with Relief in stage 6 without changing those modules.
-
-## G8. The sixth experiment
-
-The smallest thing that proves raised terrain at street precision: one hilly city, a ground pyramid from the merged
-surface, one road and park set split by G3, drawn on the sphere with ancestor ground and stitching.
-
-- **Pass:** no cracks at any tile edge or zoom mix; no draped vertex off the ground beyond the vertical error budget;
-  stable through a zoom tour; vertex growth from splitting measured and stated.
-- **Fail:** any of those.
