@@ -46,6 +46,10 @@ A shared crate depends on no `kiln_*` or `mosaic_*` crate and builds for `wasm32
 | --- | --- |
 | `tessera` | The tile format: types, manifest, section registry, encoder, decoder, validator (`plans/tessera.md`). |
 | `math` | Deterministic `f64` functions (today's `kiln_math`) and vector and matrix math, so camera paths are identical on every platform. |
+| `bundle` | The asset bundle: types, index, encoder, decoder, validator (`plans/assets.md`). |
+| `door` | The tile door under all three SDKs: archive, bundle parts, cache, requests (`plans/sdk.md` K8). Depends on `tessera` and `bundle`. |
+
+Kiln bakes the bundle in `kiln_assets` (`plans/assets.md` A2).
 
 `kiln_mlt` stays Kiln's own until today's apps move to Mosaic, then it is deleted.
 
@@ -72,7 +76,7 @@ Modules, depending only on the core layer:
 - Effects: `mosaic_stars`, `mosaic_atmosphere`, `mosaic_haze`, `mosaic_night_lights`, `mosaic_contact_shadow`,
   `mosaic_cast_shadow`
 - Gestures: `mosaic_pan`, `mosaic_zoom`, `mosaic_rotate`, `mosaic_tilt`
-- `mosaic_pins`: talks to labels and 3D only through the core's scene (obstacles).
+- `mosaic_pins`: writes its screen areas into the core's obstacles, which labels and 3D read; it never talks to them directly.
 
 On top:
 
@@ -93,6 +97,7 @@ On top:
 | Bidi, script runs | `unicode-bidi`, `unicode-script` |
 | Web binding | `wasm-bindgen`, `web-sys` |
 | Style document, errors | `serde`, `toml`, `thiserror` |
+| Manifest, glTF | `serde_json` (decision 41) |
 | Compression | `flate2` |
 | Own | glyph distance fields, vector math, the worker pool, the PNG writer, the Swift and Kotlin bindings (C ABI; Swift over the header, Kotlin over JNI) |
 
@@ -126,5 +131,40 @@ Pin images arrive from the SDK as RGBA. Any other library is MOY's decision.
   platform type.
 - **Determinism, three scopes.** Camera and event replay: identical on every platform (CPU only, `math`, time from
   the ticks given, never a clock). Pixels: identical run to run on the same machine and backend. Across backends:
-  equal within the Compare tolerance, since WGSL allows float reassociation.
-- **Relief** is a kind module only.
+  equal within the Compare tolerance (`numbers.md` N12), since WGSL allows float reassociation.
+- **The frame** (decisions 28 and 36). One fixed order per frame, owned by the core. Each module declares at
+  startup which step each of its pipelines runs in and which core pieces it reads and writes; the core refuses
+  anything else.
+
+  | Step | Writes | Reads |
+  | --- | --- | --- |
+  | 1 Snapshot: camera, settings, style revision, resident tiles | One consistent world for the frame | |
+  | 2 Light: the one light, from the style and `daylight` | Light: direction, colour, ambient, the shadow's projection | |
+  | 3 Obstacles: pins place themselves on the CPU | Obstacles: screen areas and a GPU mask | Camera |
+  | 4 Shadow: casters (buildings, models, trees) hand the core depth-only draws; the core renders one shadow map | Shadow | Light |
+  | 5 Ground and 3D: draped kinds in style order (the core owns the ground's draw order, never depth), then volumes and models with depth | Colour, depth | Ground, light, shadow, obstacle mask |
+  | 6 Effects on depth: contact shadow, haze, atmosphere, night lights | Colour | Depth, light |
+  | 7 Labels and pins: collision against obstacles, hidden behind buildings and terrain | Colour | Depth, obstacles |
+  | 8 Present | | |
+
+  - The core owns the cast shadow's map and pass; receivers sample it through one WGSL function, `shadow_at`.
+    `mosaic_cast_shadow` sets only how it is drawn (cascades, softness, effect level). `mosaic_contact_shadow` is a
+    step 6 effect.
+  - Every piece lives for one frame, except the shadow map, kept while the light and the casters in view are
+    unchanged.
+- **The ground** (`ground.md` G5–G7). `mosaic_core` owns it: the resident ground tiles, stitching, morphing, the CPU
+  sampler and the ground query. Every module places its geometry on it; the Relief module only shades it.
+  - Per frame, each drawn tile takes the finest `ground` tile at or above it, never finer than its geometry. The
+    ancestors of everything drawn stay resident and the zoom-0 ground loads at startup, so the ground is never
+    missing; a ground tile that fails validation falls back to its parent.
+  - Where neighbours use different ground levels, the shared edge takes the coarser side's heights; the ground and
+    everything draped on it sample the same stitched grid, so nothing cracks. Finer ground morphs in over a short
+    fade, timed by the ticks given.
+  - Modules read heights through one WGSL function, `ground_height(slot, xy)`, over a height texture array indexed
+    by tile slot, with a sub-rectangle per slot for ancestor ground: integer `texelFetch` with the Tessera
+    interpolation in the shader, WebGL2 included.
+  - Gestures, the camera's floor and picking use the ground query, with the same interpolation; each answer is
+    recorded in the replay stream as an input.
+  - Exaggeration scales every height above the datum, never an object's own size. Flat ground is exaggeration zero:
+    the ground, bridges and overpasses lie flat. The ground returns flat from stage 2; real heights arrive in
+    stage 6 without changing the modules on it.
