@@ -1,4 +1,4 @@
-# Plan: an expressive, opinionated profile engine and a kiln library
+> Kiln history. It says nothing about Mosaic; `plans/mosaic.md` is the north star for the renderer.
 
 > Kiln history. Mosaic agents do not read this file; `plans/pipeline.md` is the index.
 

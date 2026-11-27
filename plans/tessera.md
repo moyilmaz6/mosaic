@@ -1,187 +1,203 @@
 # Tessera
 
-Status: decided by MOY (level 1). Governs: the tile format, normative. Depends on: `pipeline.md`, `mosaic.md`, `ground.md`.
-Not covered: byte layouts (the `tessera` crate's registry), Kiln's stages that produce it.
+The tile format Kiln writes and Mosaic reads. Written with MOY from 27 November 2026, one part at a time. Every part
+here was agreed by MOY before it was written. A part that is not here is not designed: it goes to MOY as a question
+and is never assumed. `plans/mosaic.md` is the north star this file serves.
 
-Tessera is the tile format of the pipeline. Kiln writes it, Mosaic reads it, Check validates it. The shared crate
-`tessera` owns it: types, the section registry, encoder, decoder and validator. Baker and renderer are one system:
-every byte in a tile exists because the renderer draws it, and every expensive step happens once, in the baker.
+## Principles
 
-This document is normative and present tense. Byte layouts, ids and strides live only in the crate's registry;
-Check fails when the tables here and the registry disagree. Decisions and their history are in `plans/decisions.md`.
+1. **Ready to draw.** Kiln does all the heavy geometry once. Mosaic copies tile data to the GPU and does no geometry
+   work on the device.
+2. **Facts, never looks.** A tile says what each thing is, never its colour, width or font. A restyle never touches
+   tiles.
+3. **One layer, one kind.** The kinds match what Mosaic draws: shapes, lines, extruded volumes, placed models,
+   labels and relief.
+4. **Exact at the edges.** Neighbouring tiles meet exactly, and the same inputs always give the same tiles.
+5. **Global built in.** Every label carries its name in every language of the tileset, and every disputed border
+   carries each country's view.
+6. **One exact version.** Mosaic reads only its own version. There is no backwards compatibility.
+7. **Same grid and archive as today.** Web Mercator tiles in a PMTiles file.
 
-## 1. Version
+## A tileset
 
-- One integer, `tessera::VERSION`, raised on any change to bytes or meaning. It is written in every tile envelope and
-  in the manifest. A reader accepts only its own version: no minor versions, no feature flags, no reserved fields, no
-  skipped unknown sections. Stage 7 freezes it at version 1.
+- One archive file.
+- One manifest, read once. It lists the format version, the layers, each layer's classes, the languages, the border
+  views, the model names and the credits.
+- Tiles. A tile is a short header and its layers. A layer is a few plain arrays.
 
-## 2. Where tiles are
+## The four ideas
 
-- The Web Mercator quadtree (z/x/y). Mosaic wraps each tile onto the sphere.
-- Tiles cover latitudes to about ±85.05°. Mosaic fills the polar caps with a look from the style; caps carry no
-  geographic detail.
-- The tileset has a deepest zoom. Past it, Mosaic over-zooms whole tiles up to the camera's zoom limit. It never
-  pairs one layer of a tile with another tile's layer, with one exception: the ground. Where a tile has no Relief,
-  Mosaic takes the ground's heights from the nearest ancestor tile that has it (`ground.md` G5).
+1. **Tile arrays are the GPU's arrays.** Mosaic never rebuilds features as objects. It decompresses a tile and hands
+   the arrays to the GPU.
+2. **Kiln does the expensive geometry; the GPU does the cheap geometry.** Kiln simplifies, merges, triangulates
+   shapes and curves them for the globe. The GPU widens lines and raises walls. So tiles carry centre lines and
+   footprints, never ribbons or wall triangles.
+3. **Small numbers, not words.** A feature's class, a label's language, a border's view and a model are each an index
+   into a manifest list. Geometry holds no strings.
+4. **Labels are offers, not decisions.** A tile offers label candidates: where, how important, and the names. Mosaic
+   chooses which to show. Names are stored per language, so a device touches only the languages it uses.
 
-## 3. A tile
+## Class only
 
-- One blob per tile, little-endian, in two parts:
-  - **Envelope**, never compressed: magic, version, compression, inflated body size, and a short tileset digest.
-  - **Body**, compressed as one zlib stream: the section directory, then the sections.
-- Before allocating, a reader checks the inflated size against the manifest's limit. A digest that differs from the
-  manifest's refuses that tile with an error event, and its stand-in stays: a stale manifest never draws fresh tiles.
-- A tile carries no key; the tile door already knows which tile it asked for. So identical tiles (open ocean, inland
-  fills) are byte-identical and the archive stores them once.
-- The container never compresses Tessera tiles (PMTiles compression "none"), so the format does not depend on it.
-- A tile holds layers. Each layer has exactly one kind: Area, Line, Volume, Label, Model or Relief.
-- A tile is complete for its square: every layer it has is whole there. A tile absent from the archive is empty,
-  never "not ready".
-- No property bags and no per-feature objects. Sections are copied to the GPU as they are.
+Class is the only thing a shape or a line knows about itself. A park does not know its name; a road does not know
+its speed limit. There are no free attributes and no per-feature records.
 
-## 4. Sections
+- Anything the style should react to is a class, set in the bake profile. Adding one is a profile change and a
+  rebake.
+- Mosaic finds a look by looking the class up in a small table. A restyle swaps the table.
+- Another project that wants, say, areas coloured by a number bakes those as classes in its own profile.
 
-- A section is identified by its layer (or the tile-wide namespace, for the string table) and a section id scoped to
-  the layer's kind. Each directory entry also names the kind, so a single tile can be checked or dumped alone.
-- The element type and stride of a section follow from its id; a tile never describes its own layout.
-- Canonical form: directory sorted; sections in directory order, each starting on a 4-byte boundary, zero padding,
-  no gaps, no overlaps, no unreferenced bytes; count × stride = length. Alignment serves GPU copies and JS typed
-  arrays.
-- Adding a kind is one enum variant, one module and one registry entry. Encoder, decoder and validator are all
-  driven by the registry.
+## Positions
 
-## 5. Positions and precision
+Positions are whole numbers on the tile's own grid. At the deepest zoom the tile grid matches the grid Kiln stores
+the world on (2^28 steps across the world, about 15 cm at the equator), so nothing is lost.
 
-- Tile-local `int16` x and y on a power-of-two extent per zoom, given by the manifest, with the tile's centre at 0
-  (decision 39): a tile spans minus half the extent to plus half, with headroom of at least one tile on each side. The deepest extent comes from a stated error budget at the deepest over-zoom.
-- Neighbouring tiles agree exactly on shared edges: the same snapped coordinates, the same subdivision.
-- Across zooms too (decision 31): Kiln finds where each feature crosses a tile edge on the full-detail geometry and
-  pins that point; generalisation at every zoom keeps it, so a parent and its child meet exactly on their shared edges.
-- Kiln subdivides long edges at low zoom so geometry follows the sphere.
-- Mosaic places each tile on the sphere from an `f64` placement relative to the camera, computed on the CPU. The
-  shader sees tile-local offsets only. Mosaic tags vertices with their tile's slot in a stream of its own; wire
-  sections copy unchanged.
+## Shapes
 
-## 6. Features
+A shape layer carries three arrays and nothing else.
 
-- A feature in a draw kind (Area, Line, Volume) is not a row: everything a shader needs is written into each vertex
-  (class, and for Volume and raised Lines and Areas their heights and crossing order). There are no per-feature tables in draw kinds.
-- Model instances are rows: one instance is one row.
-- Label ids exist because the renderer uses them, to remove duplicates across tile edges and zooms. Other
-  kinds carry none; a unioned area has no single source feature anyway.
-- There is no per-feature state (hover, selection, hide). Pins are the only thing tapped; the map reports a tapped
-  place, not a tapped feature.
+| Array | Holds |
+| --- | --- |
+| Corners | Positions |
+| Triangles | The three corners of each triangle |
+| Class | One class per corner |
 
-## 7. Kinds
+- Kiln merges neighbouring shapes of the same class, triangulates them, and at low zoom adds corners so flat
+  triangles follow the globe.
+- An outline is not a special feature. Where a look needs one, Kiln writes it as a line layer made from the same
+  shape.
 
-Every draw kind arrives as vertex streams plus triangle-list indices, local to the tile. Mosaic copies them into
-shared buffers, rebasing indices as it copies, so one layer draws across all tiles in about one draw, on WebGL2 too.
+## Lines
 
-- **Area:** triangulated. Where Kiln emits lane-level detail (lane marks, crosswalks, medians), it also emits that
-  road's surface as an Area from the same source, so the marks fit the road. Lines stay width-free everywhere else.
-  A bridge's road surface Area is raised: it carries its deck's absolute height per vertex.
-- **Line:** per vertex, the extrusion direction in half-width units, side and join flags, and distance along the
-  line in metres from the line's own start in its source direction, measured before clipping and simplification.
-  Ends made by clipping are marked as continuing and get no cap. No width. Bridges and overpasses are raised: each
-  vertex carries its deck's absolute height in metres above the datum, and the line a crossing level: physical order
-  only; the order of classes is the style's.
-- **Volume:** the footprint, triangulated, plus its real outline edges (never edges made by clipping), with height
-  and base height above the building's ground height. Each vertex carries that ground height, the same for the whole
-  building: the lowest drawn ground on its outline. Mosaic draws walls from those edges, starting below the ground
-  height by the vertical error budget.
-- **Model:** instances: model index, position, rotation, scale.
-- **Relief:** two layers (`ground.md` G1). `ground` is where things stand: land at its true height, every water
-  surface flat at its own level. `seabed` is the depth of water below its surface, zero on land, and is only shaded.
-  Each is a grid of (2ⁿ + 1)² `int16` heights on the tile's corners and edges, n per zoom in the manifest, so
-  neighbours share edge samples exactly. Every cell splits into two triangles along the south-west to north-east
-  diagonal, everywhere and at every zoom, and the height inside a cell is linear on its triangle: one rule for Kiln,
-  the CPU sampler and WGSL. Every sample position of a tile is a sample position of its children, with the same
-  decoded height. One height step per layer for the tileset, a per-tile offset in whole steps: a shared sample decodes to the
-  same height in every tile. Heights, not normals: exaggeration and light are style values, and Mosaic derives
-  normals at upload.
-- **Placement** (`ground.md` G4): Area, Line, Label anchors and pins are draped: they carry x and y, and Mosaic lifts
-  each vertex to the ground. Bridges and overpasses, their road surfaces and their label paths are raised, with
-  absolute heights from one deck profile per bridge, so all three agree. Volume carries its ground height; a Model
-  stands on the ground at its anchor.
-- **Label:** see section 8.
+A line layer carries one array of points along the centre line. Each point has:
 
-## 8. Labels and text
+| Field | Holds |
+| --- | --- |
+| Position | On the same grid as shapes |
+| Class | Motorway, rail, ferry, border. A tunnel or a bridge is its own class |
+| Level | Which line is physically on top, from Overture |
+| Distance along the line | So dashes line up across tile edges |
+| End mark | Whether an end is the line's real end or a cut at the tile edge; a cut gets no cap |
 
-- A label candidate is a point, a path or an area, with rank, class, label id, names and, where it has one, its
-  identity for artwork (a shield's network and number, a brand), as strings. The style picks the artwork.
-- Every candidate is owned by exactly one tile, the one holding its anchor, and its whole placement geometry lies
-  within that tile plus one tile around it. A path is never cut at the tile edge. An area candidate carries its anchor
-  and a guide bounded the same way. A path on a bridge or overpass carries its deck's absolute height per point.
-- Long roads get repeated candidates at spacings Kiln chooses, each with its own id.
-- Rank is data importance only (prominence, area, confidence), never taste, and a total order across the tileset,
-  ties broken by label id, so visibility never depends on which tile arrived first. Kiln caps candidates per tile
-  by bytes only, generously; density and first-visible zoom are the range builder's alone.
-- Names: each candidate has one local name, the name in the place's own language (Overture's primary name), marked
-  as local. Every other name that exists is stored per language; a missing language means no name in it. The board's
-  fallback (first name in the SDK's language order, then the local name) and two-language labels both use it. Equal strings share
-  one entry in the tile's string table (UTF-8).
-- Mosaic shapes text and decides visibility. Kiln never shapes or measures text.
+- Width, edge lines, dashes and colour come from the style. The GPU widens the line.
 
-## 9. Small numbers index manifest lists
+## Volumes
 
-Every small number in a tile is an index into a list in the manifest: class (16-bit, per layer), language, model
-and view.
-Tiles hold no colour, width or other look; style tables are data textures on every backend.
+A volume is a footprint raised to a height. A volume layer carries:
 
-- **Views** (`data.md` D12): every disputed boundary Line and division Area carries a view index. Each entry in the
-  manifest's view list says how each country sees that feature: accepted, disputed or not drawn. The SDK's border
-  view picks a column at runtime, with no rebake; undisputed features carry the one entry everyone accepts.
+| Part | Holds |
+| --- | --- |
+| The roof | The footprint as triangles, like a shape, with a class per corner |
+| Two heights per corner | Where the volume starts and where it ends. A tower on a podium is two volumes |
+| The real outline edges | The GPU raises each edge into a wall |
 
-## 10. The manifest
+- Edges made by a tile cut are left out, so no wall appears where a building crosses two tiles.
+- Every roof is flat. A building that deserves its real shape is a model.
+- Light, shadow and the roof and wall materials come from the style.
 
-- Plain JSON in the container's metadata, read once per tileset.
-- It holds: version, tileset digest, inflated-size limit, layers (kind and zoom range), each layer's class list,
-  languages, models, views, credits, extent per zoom, deepest zoom, and relief settings (grid size per zoom for `ground` and `seabed`, height step per layer).
-- Each layer's class list is the profile's closed vocabulary, generated from the profile, never from the data seen,
-  so every bake of the same profile has the same classes. A layer's zoom range is the widest the profile allows,
-  chosen for tile bytes; the style may only narrow it.
-- A layer that draws at a zoom is present in every tile of that zoom that has its content; past its zoom range it
-  does not draw. `ground` is present in every tile of its zoom range and runs as deep as its detail is worth the
-  bytes; below that the ground comes from the nearest ancestor (section 2). Open-ocean `ground` tiles are flat zero
-  and byte-identical, stored once. `seabed` ends at the zoom where its detail stops.
+## Models
 
-## 11. Compression
+A model layer carries one row per placed model and nothing else.
 
-- Raw sections inside one zlib body. Any further codec is a decision for MOY, brought with measured tile sizes,
-  decode time and peak memory and the four-trade-off table.
+| Field | Holds |
+| --- | --- |
+| Which model | An index into the manifest's list of model names. The model itself is in the asset bundle |
+| Placement | Where it stands, which way it faces, its size |
 
-## 12. Container
+- A model belongs to the one tile that holds its anchor point, even if it overhangs the edge.
+- A tree and a landmark are the same thing to the format.
+- Where a model replaces a building, Kiln leaves that building's volume out.
 
-- PMTiles, with a second tile type `tessera` next to MLT, read by our own code in `door` (decision 32).
+## Labels
 
-## 13. Validation
+A label layer carries candidates. Each candidate has:
 
-One validator in `tessera`, three scopes, every invariant numbered; the error enum has one variant per invariant,
-carrying section and offset.
+| Field | Holds |
+| --- | --- |
+| A place for the text | A point (a city, a peak) or a path (a road, a river, a mountain range). Kiln reduces the name of an area, such as a park or a sea, to one of those two |
+| Class | City, country, road name, peak. The style picks the type style and any icon from it. A road shield's network is a class |
+| Rank | How important it is in the data, as one order across the whole tileset |
+| Names | The local name, and the name in every language of the tileset, stored per language |
+| A short code | Where it has one: the road number in a shield, a state code, a peak's height as text in metres |
+| An id | So a label stays put, and shows once, as tiles swap during a zoom |
 
-- **Tile:** envelope, directory and canonical form; index < vertex count; every small number < its list's length;
-  string references; UTF-8.
-- **Tile against manifest:** version, digest, layers and kinds, inflated-size limit.
-- **Across tiles** (Kiln on every bake, and Check): shared edges with neighbours and with the parent tile, every
-  pinned crossing at the same point (section 5), shared relief samples with neighbours and the same decoded height
-  at every sample shared with the parent (section 7), `ground` in every tile of its zoom range, label ids unique per
-  zoom.
+- Every candidate belongs to exactly one tile.
+- A path is never cut: it may run past the tile edge, so curved text is never broken.
+- Kiln offers and Mosaic chooses. Kiln caps the number of candidates generously. Mosaic decides which show, because
+  that depends on the language, the rotation and the style's density.
 
-`Tile::parse` validates envelope and directory fully; after it, accessors cannot fail or panic. The deep tile pass is
-always on in Check and a config switch in Mosaic. Index range matters for safety: a bad index would draw another
-tile's vertices from the shared buffer. Outcomes: a manifest of another version refuses the tileset, a tile whose digest differs is refused (section 3), a tile that
-fails validation is skipped with an error event and its stand-in stays, a missing layer does not draw.
+## Relief
 
-## 14. The `tessera` crate
+A relief layer carries one thing: a small grid of heights for the tile, land above zero and the seabed below.
 
-- **Read:** `Tile<'a>` over `&'a [u8]`, then `Layer<'a>`, then per-kind views (`tessera::area::Area<'a>`, ...)
-  returning byte slices and counts. No allocation in the decode path; the caller owns the inflate buffer
-  (`inflate_into(&[u8], &mut Vec<u8>)`), so workers reuse scratch memory. Index rebasing reads with `as_chunks` and
-  `from_le_bytes`; no `unsafe`, no `bytemuck`.
-- **Write:** owned per-kind builders and `TileBuilder::finish(&mut Vec<u8>)`.
-- **Layouts:** vertex layouts exported as plain const data (stride, offsets, its own format enum), from which Mosaic's
-  kind modules derive their pipelines.
-- **Never in it:** wgpu types, PMTiles or any container, I/O, threads, clocks, logging, global state, `unsafe`,
-  geometry algorithms (triangulation, joins, subdivision), sphere math, style meaning, text shaping, MLT, any
-  `kiln_*` or `mosaic_*` dependency, Cargo features. Pure functions over bytes; builds for wasm32.
+- Heights, never a shaded picture. The style sets the light's direction and strength, the ocean's depth tint, and
+  day and night.
+- Relief is light, not paint. It draws no colour of its own; it shades the land and water shapes drawn over it.
+- Neighbouring tiles share their edge heights, so there is no seam.
+- The ground stays flat.
+
+## Languages
+
+- The bake profile lists the languages a tileset carries, and the manifest repeats the list. How many is a profile
+  choice; the format fixes none.
+- Every label has its local name, always. Its name in each listed language is stored where one exists.
+- The app gives a language order, most preferred first. Mosaic shows the first name that exists and falls back to the
+  local name.
+- Switching language needs no new tiles. One tileset serves every user.
+
+## Border views
+
+A disputed border is an ordinary line whose class depends on who is looking.
+
+- Kiln gives each disputed border a class of its own, recording which countries accept it and which dispute it, from
+  Overture.
+- The manifest holds one small table per country's view. It says what each of those classes becomes for that
+  viewer: a normal border, a disputed border, or not drawn.
+- The app picks the view. Mosaic applies the table before the style, so the style only ever sees "border" and
+  "disputed border".
+- Switching view is instant and needs no new tiles.
+- Geometry carries nothing extra for borders.
+- The same table covers lines, shapes and labels, so a territory's fill and its name follow the same view as its
+  border.
+- With no view chosen, every disputed border is drawn as disputed.
+
+## A tile's bytes
+
+- A short header, never compressed: the format mark, the version, the stamp of the bake it came from, and its
+  unpacked size.
+- A compressed body: a list of what the tile holds, then the arrays.
+- Each kind's arrays have one fixed layout, arranged the way the GPU wants them. Nothing is optional, nothing is
+  reserved, and a tile never describes its own layout.
+- The same content always gives exactly the same bytes. A tile does not hold its own address, so identical tiles,
+  such as open ocean, are stored once.
+
+## Compression
+
+- Kiln stores numbers as differences from their neighbours, then compresses the body with Deflate, which is already
+  in the repository. No new library, in Kiln or in Mosaic.
+- Changing the compressor is a version change, made only on real measurements.
+
+## Version and stamp
+
+- The version is one number, in every tile and in the manifest. Mosaic refuses anything but its own.
+- A tile whose bake stamp differs from the manifest's is refused, so the screen never mixes two bakes.
+
+## Checks
+
+- One checker, used by Kiln and by Mosaic.
+- Kiln checks every tile it writes, and that neighbours agree on their edges, on every bake. A bad tile stops the
+  bake.
+- Mosaic checks what it needs to draw safely. A bad tile is skipped and reported, and the map keeps what it was
+  showing.
+
+## Zooms, gaps and poles
+
+- The manifest gives each layer its zoom range. Past the deepest zoom, Mosaic magnifies the deepest tiles.
+- A missing tile is empty, never "not ready".
+- Tiles stop near 85° north and south. Mosaic fills the polar caps from the style.
+
+## Field widths
+
+The exact width and order of every field is fixed when its kind is built, proven against the real GPU code, agreed
+by MOY, and then written into this file. Until a kind's widths are here, nobody assumes them. The rules above bound
+them.

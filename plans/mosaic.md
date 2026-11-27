@@ -1,168 +1,104 @@
-# Mosaic architecture
+# Mosaic
 
-Status: decided by MOY. Governs: Mosaic's crates, libraries, toolchain and engine boundaries. Depends on:
-`AGENTS.md`, the board, `plans/pipeline.md`. Not covered: the tile format (`tessera.md`), the style format
-(`style.md`), who owns what across the pipeline (`pipeline.md`), why each decision was made (`decisions.md`).
+The north star for the renderer, written with MOY on 27 November 2026. Every line is MOY's word.
 
-North Star: the "Mosaic Architecture" whiteboard (https://claude.ai/artifact/Mqd8rrfev2ztkq3HhSS836). It changes only
-with MOY's yes. Where a plan and the board disagree, the board wins and the disagreement goes to MOY.
+This file, `plans/tessera.md` (the tile format) and `AGENTS.md` are the only sources of decisions for Mosaic. The board
+(https://claude.ai/artifact/BP9oU9A4VhWhEvtv4cZGA2) shows the same thing as a picture and holds the Apple Maps
+reference captures; where they differ, this file wins. Anything not written here is not decided. It goes to MOY as a
+question and is never assumed, however reasonable it seems. The other files in `plans/` are Kiln's history and say
+nothing about Mosaic.
 
-## Working rules for every agent
+## What we are building
 
-- Write the whole piece first, then compile once; fix everything it reports in one pass, then build again.
-- No throwaway code.
-- Names fixed in the plans are built to exactly, never renamed.
-- No backwards compatibility and no shims while in development; never hold back a better change to keep output
-  identical to an earlier session.
-- Comments, tests and docs follow `~/.claude/CLAUDE.md` (Coding).
+A world map that shows our partner venues (cafes, restaurants, bars, venues; tens of thousands of them, worldwide) as
+pins, and looks as good as Apple Maps.
 
-## Repository layout
+- It is visual. Nobody uses it for directions.
+- It is accurate enough that people recognise their own neighbourhood. It does not have to be exact.
+- It is one map from the whole globe down to the street: pan, zoom, rotate, tilt.
+- It is deployed globally: every script, the app's choice of language, and each country's own view of disputed
+  borders.
+- The venue map is the first use. The renderer is ours to use in other projects.
 
-```
-crates/           every Rust crate, flat; folder name = crate name
-  kiln_*          the baker
-  mosaic_*        the renderer
-  tessera, math   shared: no product prefix
-sdk/
-  swift/          Swift package (iOS)
-  kotlin/         Gradle library (Android)
-  web/            TypeScript package (WebAssembly)
-plans/            plans and specs
-tools/            scripts
-examples/         job files
-```
+## The bar
 
-Today's Kiln folders are renamed to their crate names (`crates/core` becomes `crates/kiln_core`); no Kiln code
-changes. `sdk/swift` moves to the repository root only if apps consume it by git URL.
+Apple Maps' rendering is the baseline. The bar is its polish, not a look to copy: the style is ours. Only MOY decides
+what we do differently, what we add and what we leave out.
 
-## Shared crates
+## The pipeline
 
-A shared crate depends on no `kiln_*` or `mosaic_*` crate and builds for `wasm32-unknown-unknown` (no `libc`, no
-`mmap`, no `rayon`).
+One path. Five things go in and the pipeline does the rest.
 
-| Crate | Holds |
+| Input | Says |
 | --- | --- |
-| `tessera` | The tile format: types, manifest, section registry, encoder, decoder, validator (`plans/tessera.md`). |
-| `math` | Deterministic `f64` functions (today's `kiln_math`) and vector and matrix math, so camera paths are identical on every platform. |
-| `bundle` | The asset bundle: types, index, encoder, decoder, validator (`plans/assets.md`). |
-| `door` | The tile door under all three SDKs: archive, bundle parts, cache, requests (`plans/sdk.md` K8). Depends on `tessera` and `bundle`. |
+| Data | What the world is: Overture, plus elevation for the shaded relief |
+| Bake profile | What Kiln puts in the tiles |
+| Style | How everything looks |
+| Asset bundle | Fonts, icons and 3D models |
+| App config | Pins, language order, border view, day or night, limits; set through the SDK |
 
-Kiln bakes the bundle in `kiln_assets` (`plans/assets.md` A2).
+Data and the bake profile go into Kiln, the baker that exists today. Kiln writes tiles in our own format, Tessera. Mosaic,
+the renderer, draws those tiles with the style, the asset bundle and the app config.
 
-`kiln_mlt` stays Kiln's own until today's apps move to Mosaic, then it is deleted.
+- We control both ends, so the tile format is our own, made for this renderer.
+- There are no modes, no alternatives and no second way of doing anything.
+- On this branch Kiln writes Tessera only. MLT is removed as part of building the Tessera writer, with no switch
+  and no second output. `main` stays the working MLT pipeline for today's apps.
 
-## Crates
+## The renderer
 
-The board: a small core, feature modules plugged in at named points, modules depend on the core and never on each
-other, fixed per build. Every module is its own crate; Check enforces the allowed dependency graph.
+- Display only. It shows the world and the pins.
+- One Rust codebase, with SDKs in Swift, Kotlin and TypeScript.
+- Written for WebGPU, aiming for the best. Where a device has no WebGPU it falls back gracefully to WebGL2.
+- One way of each thing: one sphere at every zoom, flat ground, one tile format, one style format.
+- Small and opinionated in how it is set up, as `AGENTS.md` says. General only in what it can draw.
+- We own most of the code. Every outside library is MOY's decision.
 
-A module hands the core its pipeline descriptions (WGSL source, vertex layout, blend, the style table it reads) and
-its style properties as plain data at startup; `mosaic_gpu` builds every pipeline before the first frame. Adding a
-kind or an effect touches no core crate.
+### What it draws
 
-Core layer, depending on each other only in this order:
+The renderer draws kinds of things, not specific things. Each is built once.
 
-| Crate | Holds |
+| Kind | Serves |
 | --- | --- |
-| `mosaic_gpu` | The GPU layer, the only crate that depends on `wgpu`. Pipelines, buffers and the draw list are plain data. |
-| `mosaic_text` | Fonts, shaping, glyph atlas. Core because labels and pin labels both use it. |
-| `mosaic_core` | Frame loop and executor, camera and projection, tile pipeline, style system, scene, plug-in points. |
+| Flat shapes and lines | Land, water, land cover, parks, roads, rails, ferry lines, borders, building footprints |
+| Extruded buildings | 3D buildings |
+| Placed 3D models | Landmarks, trees, anything else |
+| One light, with shadows | Buildings and models |
+| Shaded relief | Land and the ocean floor |
+| Labels | Straight and curved text in every script, with an optional icon: places, roads, shields, badges |
+| Pins | The venues; tappable |
+| Globe and sky | Stars, atmosphere, day and night |
 
-Modules, depending only on the core layer:
+### Who decides what shows
 
-- Kinds: `mosaic_area`, `mosaic_line`, `mosaic_volume`, `mosaic_label`, `mosaic_model`, `mosaic_relief`
-- Effects: `mosaic_stars`, `mosaic_atmosphere`, `mosaic_haze`, `mosaic_night_lights`, `mosaic_contact_shadow`,
-  `mosaic_cast_shadow`
-- Gestures: `mosaic_pan`, `mosaic_zoom`, `mosaic_rotate`, `mosaic_tilt`
-- `mosaic_pins`: writes its screen areas into the core's obstacles, which labels and 3D read; it never talks to them directly.
+- Data decides what exists. Whether trees, landmarks or other businesses are in the tiles is the bake's side.
+- The style and the app config decide what shows and how it looks. Hiding something is a setting.
+- The renderer hard-codes nothing in and nothing out.
 
-On top:
+## Out
 
-| Crate | Holds |
-| --- | --- |
-| `mosaic` | Core and every module assembled; the Map object; the one Rust API the bindings wrap. |
-| `mosaic_ffi` | The C ABI under the Swift and Kotlin SDKs. |
-| `mosaic_web` | The WebAssembly binding under the TypeScript SDK. |
-| `mosaic_tools` | The quality tools: `render`, `compare`, `look`, `measure`, `replay`, `check`, `pair`. |
+- Raised 3D terrain. The ground is flat; relief is shading.
+- Raised bridges. Bridges are flat and cross in the true order from Overture's levels.
+- Routing, search, traffic and UI widgets.
+- An editor or a style tool.
+- Experiments.
 
-## Libraries
+## For agents
 
-| Need | Choice |
-| --- | --- |
-| GPU, shaders | `wgpu`, WGSL |
-| Text shaping | `harfrust` |
-| Fonts, outlines | `read-fonts`, `skrifa` |
-| Bidi, script runs | `unicode-bidi`, `unicode-script` |
-| Web binding | `wasm-bindgen`, `web-sys` |
-| Style document, errors | `serde`, `toml`, `thiserror` |
-| Manifest, glTF | `serde_json` (decision 41) |
-| Compression | `flate2` |
-| Own | glyph distance fields, vector math, the worker pool, the PNG writer, the Swift and Kotlin bindings (C ABI; Swift over the header, Kotlin over JNI) |
+- Build what is written here. Add nothing: no extra feature, tool, format, document or step. Anything extra goes to
+  MOY first.
+- MOY decides what is built. A plan records only what MOY decided, in MOY's words.
+- Planning happens with MOY, in short steps, top down. Long planning without MOY is the failure this file exists to
+  prevent.
 
-Pin images arrive from the SDK as RGBA. Any other library is MOY's decision.
+## Not decided
 
-## Toolchain and builds
+Each of these is MOY's decision, made with MOY before anything is built on it.
 
-- Latest stable of everything: Rust 1.100, edition 2024, every dependency at its latest stable release; move with
-  each new stable release.
-- Targets: macOS and Linux hosts, `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `aarch64-linux-android`,
-  `x86_64-linux-android`, `wasm32-unknown-unknown`.
-- `unsafe_code = "deny"`; only `mosaic_gpu` (surface creation) and the binding crates allow it, each with a one-line
-  reason.
-- A device build is only the binding crate's dependency closure (`-p mosaic_web`, `-p mosaic_ffi`). `--workspace`
-  builds everything on hosts.
-
-## Engine boundaries
-
-- **GPU.** Written for WebGPU, WGSL once through wgpu. Quality on modern devices is never lowered to fit WebGL2: a
-  technique that looks and feels the same within WebGL2's limits is the one version everywhere; one that needs more
-  is written the best way and the WebGL2 fallback drops or simplifies it. Decided per technique when it is designed.
-  Phones always run Metal or Vulkan; WebGL2 is only for browsers without WebGPU.
-- **Execution.** One executor in `mosaic_core` with two backends: `std` threads natively; on the web a dedicated Web
-  Worker for the frame thread (OffscreenCanvas) plus worker instances for preparation, passing messages. No
-  shared-memory wasm threads.
-- **Tile package and derived state.** A tile package is the decode result only, independent of style and language.
-  Shaped text depends on (tile, fonts, language order, the style's typography); label ranges on (tileset, style,
-  language order, fonts). Each lives in its own cache keyed by what it depends on.
-- **Platform.** The SDK host (Swift, Kotlin, TypeScript) owns the drawing surface, raw touches, display ticks,
-  lifecycle and delivering events on the app's thread. Rust owns everything else; `mosaic`'s API never sees a
-  platform type.
-- **Determinism, three scopes.** Camera and event replay: identical on every platform (CPU only, `math`, time from
-  the ticks given, never a clock). Pixels: identical run to run on the same machine and backend. Across backends:
-  equal within the Compare tolerance (`numbers.md` N12), since WGSL allows float reassociation.
-- **The frame** (decisions 28 and 36). One fixed order per frame, owned by the core. Each module declares at
-  startup which step each of its pipelines runs in and which core pieces it reads and writes; the core refuses
-  anything else.
-
-  | Step | Writes | Reads |
-  | --- | --- | --- |
-  | 1 Snapshot: camera, settings, style revision, resident tiles | One consistent world for the frame | |
-  | 2 Light: the one light, from the style and `daylight` | Light: direction, colour, ambient, the shadow's projection | |
-  | 3 Obstacles: pins place themselves on the CPU | Obstacles: screen areas and a GPU mask | Camera |
-  | 4 Shadow: casters (buildings, models, trees) hand the core depth-only draws; the core renders one shadow map | Shadow | Light |
-  | 5 Ground and 3D: draped kinds in style order (the core owns the ground's draw order, never depth), then volumes and models with depth | Colour, depth | Ground, light, shadow, obstacle mask |
-  | 6 Effects on depth: contact shadow, haze, atmosphere, night lights | Colour | Depth, light |
-  | 7 Labels and pins: collision against obstacles, hidden behind buildings and terrain | Colour | Depth, obstacles |
-  | 8 Present | | |
-
-  - The core owns the cast shadow's map and pass; receivers sample it through one WGSL function, `shadow_at`.
-    `mosaic_cast_shadow` sets only how it is drawn (cascades, softness, effect level). `mosaic_contact_shadow` is a
-    step 6 effect.
-  - Every piece lives for one frame, except the shadow map, kept while the light and the casters in view are
-    unchanged.
-- **The ground** (`ground.md` G5–G7). `mosaic_core` owns it: the resident ground tiles, stitching, morphing, the CPU
-  sampler and the ground query. Every module places its geometry on it; the Relief module only shades it.
-  - Per frame, each drawn tile takes the finest `ground` tile at or above it, never finer than its geometry. The
-    ancestors of everything drawn stay resident and the zoom-0 ground loads at startup, so the ground is never
-    missing; a ground tile that fails validation falls back to its parent.
-  - Where neighbours use different ground levels, the shared edge takes the coarser side's heights; the ground and
-    everything draped on it sample the same stitched grid, so nothing cracks. Finer ground morphs in over a short
-    fade, timed by the ticks given.
-  - Modules read heights through one WGSL function, `ground_height(slot, xy)`, over a height texture array indexed
-    by tile slot, with a sub-rectangle per slot for ancestor ground: integer `texelFetch` with the Tessera
-    interpolation in the shader, WebGL2 included.
-  - Gestures, the camera's floor and picking use the ground query, with the same interpolation; each answer is
-    recorded in the replay stream as an input.
-  - Exaggeration scales every height above the datum, never an object's own size. Flat ground is exaggeration zero:
-    the ground, bridges and overpasses lie flat. The ground returns flat from stage 2; real heights arrive in
-    stage 6 without changing the modules on it.
+- Each Tessera kind's exact field widths, fixed as that kind is built (`plans/tessera.md` holds the agreed format)
+- The style format
+- The asset bundle's format
+- The SDK surface, including whether the renderer or the app groups pins
+- What Kiln changes to write Tessera
+- The build order
+- How agents check the renderer's output
