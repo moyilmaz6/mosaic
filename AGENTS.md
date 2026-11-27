@@ -4,6 +4,11 @@
 
 The main purpose of this repository is to built our in-house map tile baking engine to own our code and avoid supply chain issues we've recently had after one of Planetiler's outside Maven dependency became unavailable and we had to halt everything for a day. Second purpose is to make the iteration loop faster for local on-device processing so that design loops are shorter and more efficient when we work on our custom vector map. We don't want to rewrite Planetiler for the sake of it but rather build our custom, specialized, and opiniated in-hour engine written in Rust with GPU acceleration for our own use. We take our data from Overture and server PMTiles for our applications. We just want to take Planetiler outside of this cycle for reasones mentioned above. Intentionally we want to keep things smaller and only build what we need and not something general purpose. We want to use the latest Rust tooling, conventions, and follow the best and the most elegant Rust idioms and engineering principles for a maintainable and modular codebaes. Initial GPU suppport is wgpu for cross-compatibility. We will study the whole pipeline starting from Overture releases and format until the final PMTiles and optimize and change anything we can for our benefit!
 
+## Mosaic
+
+Mosaic is our renderer; Kiln is the baker. Before any Mosaic work, read `plans/mosaic.md`: it is the north star and
+names the other plan files. Nothing outside those files and this one is a decision.
+
 ## Principles
 
 Fixed. Every change keeps them; none is traded against another.
