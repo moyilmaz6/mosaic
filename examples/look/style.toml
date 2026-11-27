@@ -1,0 +1,40 @@
+space = "#0e1320"
+globe = "#aecde0"
+north_cap = "#aecde0"
+south_cap = "#f3f0e8"
+
+[[layer]]
+name = "earth"
+[layer.fill]
+land = "#f3f0e8"
+
+[[layer]]
+name = "landcover"
+[layer.fill]
+forest = "#d3e3c6"
+grass = "#e0eacf"
+wetland = "#d5e4da"
+sand = "#f1e8d2"
+shrub = "#dde6cc"
+
+[[layer]]
+name = "landuse"
+[layer.fill]
+park = "#cbe2bb"
+cemetery = "#d9e1d2"
+recreation = "#d6e7c6"
+golf = "#cfe6be"
+pedestrian = "#ece8e1"
+protected = "#d4e5c5"
+
+[[layer]]
+name = "water"
+[layer.fill]
+ocean = "#aecde0"
+river = "#a6c8de"
+stream = "#a6c8de"
+lake = "#a9cadf"
+reservoir = "#a9cadf"
+canal = "#a6c8de"
+pond = "#a9cadf"
+water = "#a9cadf"

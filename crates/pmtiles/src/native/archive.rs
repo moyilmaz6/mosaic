@@ -1,16 +1,14 @@
-use std::borrow::Cow;
 use std::path::Path;
 
 use memmap2::Mmap;
 
-use crate::format::{DirEntry, Header, decode_dir, format_err, gunzip};
-use crate::{Result, map_file};
+use super::{Result, format_err, map_file};
+use crate::format::{DirEntry, Header, decode_dir, find, unpack};
 
-// An archive, memory-mapped; what kiln-check reads.
+// An archive, memory-mapped.
 pub struct Archive {
     map: Mmap,
     head: Header,
-    gzipped: bool,
     root: Vec<DirEntry>,
     metadata: serde_json::Map<String, serde_json::Value>,
 }
@@ -19,8 +17,7 @@ impl Archive {
     pub fn open(path: &Path) -> Result<Archive> {
         let map = map_file(path)?;
         let bad = |m: &str| format_err(path, m);
-        let (head, gzipped) =
-            Header::decode(&map).ok_or_else(|| bad("not an MLT PMTiles v3 with plain tiles"))?;
+        let head = Header::decode(&map).map_err(|e| bad(&e.to_string()))?;
         let archive_len = map.len() as u64;
         let within = |off: u64, len: u64| off.checked_add(len).is_some_and(|e| e <= archive_len);
         if !(within(head.root_off, head.root_len)
@@ -32,7 +29,7 @@ impl Archive {
             return Err(bad("sections outside the file"));
         }
         let section =
-            |off: u64, len: u64| unpack(gzipped, &map[off as usize..(off + len) as usize]);
+            |off: u64, len: u64| unpack(head.gzipped, &map[off as usize..(off + len) as usize]);
         let root = section(head.root_off, head.root_len)
             .and_then(|b| decode_dir(&b))
             .ok_or_else(|| bad("bad root directory"))?;
@@ -44,7 +41,6 @@ impl Archive {
         Ok(Archive {
             map,
             head,
-            gzipped,
             root,
             metadata,
         })
@@ -67,12 +63,19 @@ impl Archive {
         if e.run == 0 {
             e = find(&self.leaf(&e)?, tile_id)?;
         }
-        (e.run != 0 && tile_id - e.tile_id < u64::from(e.run)).then(|| self.bytes(&e))?
+        (e.run != 0).then(|| self.bytes(&e))?
     }
 
     // The metadata JSON object.
     pub fn metadata(&self) -> &serde_json::Map<String, serde_json::Value> {
         &self.metadata
+    }
+
+    // The file's bytes from `offset`, at most `len` of them; empty past the end.
+    pub fn range(&self, offset: u64, len: u64) -> &[u8] {
+        let from = offset.min(self.map.len() as u64);
+        let to = offset.saturating_add(len).min(self.map.len() as u64);
+        &self.map[from as usize..to as usize]
     }
 
     fn entries(&self) -> impl Iterator<Item = DirEntry> + '_ {
@@ -92,7 +95,7 @@ impl Archive {
         }
         let from = self.head.leaf_off + pointer.offset;
         let bytes = &self.map[from as usize..(from + u64::from(pointer.len)) as usize];
-        decode_dir(&unpack(self.gzipped, bytes)?)
+        decode_dir(&unpack(self.head.gzipped, bytes)?)
     }
 
     fn bytes(&self, e: &DirEntry) -> Option<&[u8]> {
@@ -103,18 +106,4 @@ impl Archive {
         }
         self.map.get(from as usize..to as usize)
     }
-}
-
-fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
-    if gzipped {
-        gunzip(bytes).map(Cow::Owned)
-    } else {
-        Some(Cow::Borrowed(bytes))
-    }
-}
-
-// The last entry starting at or before `tile_id`.
-fn find(entries: &[DirEntry], tile_id: u64) -> Option<DirEntry> {
-    let i = entries.partition_point(|e| e.tile_id <= tile_id);
-    entries.get(i.checked_sub(1)?).copied()
 }

@@ -3,19 +3,15 @@ use std::ops::Range;
 use kiln_core::{Counter, Counts, Frame, GridRect, GridXY, Node};
 use kiln_expr::Frame as ExprFrame;
 use kiln_geom::{Chains, Lines, TileGrid, clip_lines, snap_lines};
-use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
-use crate::attrs::recycle;
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::join::{JoinScratch, join};
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{LayerOut, NONE, Rule, ShardRule};
-use crate::unit::{
-    OutFeat, Probe, Unit, UnitScratch, cell_offset, clip_rect, read_region, scan_blocks,
-};
+use crate::rule::{EXTENT, NONE, Rule, ShardRule};
+use crate::unit::{OutFeat, Probe, Unit, UnitScratch, cell_offset, grow, read_region, scan_blocks};
 use crate::window::{CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 // One thread's buffers for line units; nothing in them outlives a unit but capacity.
@@ -118,24 +114,23 @@ fn row_key(prog: u32, src: u8, shard: u16, stroke: u32, tuple: u32) -> u128 {
 }
 
 // One line layer of one tile: the kept chains of the strokes whose pieces meet the clip square, one
-// feature per (chain, span) clipped and snapped, then attributes from the spans' tuples, order and
-// the frame appended to `bytes`. Pure.
+// feature per (chain, span) clipped and snapped, then attributes from the spans' tuples and order,
+// left in `s`: Tessera has no kind for lines yet. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
-    layer: &LayerOut,
     tile: Node,
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-    bytes: &mut Vec<u8>,
 ) -> Unit {
     let r = tile.rect();
     let frame = Frame {
         x: r.min_x,
         y: r.min_y,
     };
-    let square = frame.rect(clip_rect(rule, tile));
-    let cells = CellBox::of(read_region(rule, tile));
+    let clip = grow(r, rule.buffer);
+    let square = frame.rect(clip);
+    let cells = CellBox::of(read_region(rule, clip));
     let l = &mut s.line;
     l.clear();
     s.feats.clear();
@@ -168,7 +163,7 @@ pub(crate) fn unit(
     s.clock.to(Phase::Attributes);
     project(rule, s, counts);
     s.clock.to(Phase::Lines);
-    let grid = TileGrid::new(tile, frame, rule.extent);
+    let grid = TileGrid::new(tile, frame, EXTENT);
     spans(rule, square, &grid, s, counts);
     if let Some(min_px) = rule.min_length {
         s.clock.to(Phase::Merge);
@@ -188,7 +183,7 @@ pub(crate) fn unit(
             min_px,
             rule.ids,
             rule.tolerance_px,
-            rule.extent,
+            EXTENT,
             edge,
             &s.cols,
             &mut l.out,
@@ -206,23 +201,7 @@ pub(crate) fn unit(
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     s.feature_ids(rule, counts);
-    s.clock.to(Phase::Encode);
     let out = &s.line.out;
-    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
-    let view = LayerView {
-        name: &layer.name,
-        extent: rule.extent,
-        order: &s.order,
-        ids: rule.ids.then_some(&s.ids[..]),
-        geometry: Geometry::Lines(kiln_mlt::Lines {
-            features: &out.features,
-            lines: &out.lines,
-            xy: &out.xy,
-        }),
-        attrs: &attrs,
-    };
-    encode_layer(&view, &mut s.enc, bytes);
-    s.views = recycle(attrs);
     let n = s.order.len() as u64;
     let vertices = out.xy.len() as u64;
     counts[Counter::FeaturesOut] += n;

@@ -316,7 +316,7 @@ fn unite(
     status: &mut Vec<Status>,
     counts: &mut Counts,
 ) {
-    union(groups, check, us, out, status);
+    union(groups, check, None, us, out, status);
     counts[Counter::UnionCalls] += groups.groups.len() as u64;
     counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
 }

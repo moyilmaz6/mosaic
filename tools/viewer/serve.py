@@ -3,16 +3,27 @@ import re
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# The repository, so the page reaches both tools/viewer/ and examples/look/.
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 
 
 class Handler(SimpleHTTPRequestHandler):
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".js": "text/javascript",
+        ".wasm": "application/wasm",
+        ".toml": "text/plain; charset=utf-8",
+    }
+
     def __init__(self, *args, **kwargs):
+        self.etag = None
         super().__init__(*args, directory=ROOT, **kwargs)
 
     def end_headers(self):
         self.send_header("Accept-Ranges", "bytes")
+        if self.etag:
+            self.send_header("ETag", self.etag)
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
@@ -25,6 +36,10 @@ class Handler(SimpleHTTPRequestHandler):
     def serve(self, send_body):
         header = self.headers.get("Range")
         path = self.translate_path(self.path)
+        self.etag = None
+        if os.path.isfile(path):
+            st = os.stat(path)
+            self.etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
         if not header or not os.path.isfile(path):
             return super().do_GET() if send_body else super().do_HEAD()
         match = RANGE.match(header.strip())

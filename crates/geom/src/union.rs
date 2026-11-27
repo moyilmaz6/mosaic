@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 
-use kiln_core::{Counter, Counts, GridXY};
+use kiln_core::{Counter, Counts, GridRect, GridXY};
 
 use crate::sweep::Sweep;
 use crate::valid::{SMALL, Wide, area2};
@@ -34,9 +34,11 @@ impl Status {
 }
 
 // One output feature per group, empty unless `Done` or `Moved`; with `check`, one failing `feature_valid` is `Failed`.
+// With `keep`, a point strictly inside it is never rounded or snapped onto its edges.
 pub fn union(
     groups: &RingGroups,
     check: bool,
+    keep: Option<GridRect>,
     s: &mut UnionScratch,
     out: &mut Rings,
     status: &mut Vec<Status>,
@@ -44,6 +46,7 @@ pub fn union(
     out.clear();
     status.clear();
     let work = &mut s.0;
+    work.keep = keep;
     for group in &groups.groups {
         work.one.clear();
         work.moved = false;
@@ -136,6 +139,7 @@ struct Work {
     sweep: Sweep,
     y0: i32,
     y1: i32,
+    keep: Option<GridRect>,
 }
 
 pub(crate) fn key(p: GridXY) -> u64 {
@@ -221,6 +225,7 @@ impl Work {
             sweep,
             y0,
             y1,
+            keep,
             ..
         } = self;
         splits.clear();
@@ -231,7 +236,7 @@ impl Work {
             sweep.add(i, lo, hi, |j| {
                 let t = &segs[j as usize];
                 if s.dirty || t.dirty {
-                    rounded |= split_pair::<T>(t, s, j, i, splits);
+                    rounded |= split_pair::<T>(t, s, j, i, *keep, splits);
                 }
             });
         }
@@ -255,8 +260,10 @@ impl Work {
             near,
             bent,
             newly,
+            keep,
             ..
         } = self;
+        let keep = *keep;
         verts.clear();
         verts.extend(segs.iter().flat_map(|s| [s.p, s.q]));
         verts.sort_unstable_by_key(|&v| key(v));
@@ -280,7 +287,7 @@ impl Work {
             for &h in front.iter() {
                 for &e in grid.items(grid.cell(h.x, h.y)) {
                     let s = &segs[e as usize];
-                    if h == s.p || h == s.q || !passes::<T>(s, h) {
+                    if h == s.p || h == s.q || !snaps::<T>(s, h, keep) {
                         continue;
                     }
                     splits.push((e, h));
@@ -307,7 +314,7 @@ impl Work {
                     for &t in grid.items(c) {
                         let t = &segs[t as usize];
                         for v in [t.p, t.q] {
-                            if v != s.p && v != s.q && passes::<T>(s, v) {
+                            if v != s.p && v != s.q && snaps::<T>(s, v, keep) {
                                 heat(v);
                             }
                         }
@@ -837,7 +844,14 @@ fn cancel(segs: &mut Vec<Seg>) {
 }
 
 // Pushes the points where `s` and `t` must split; true when a crossing point was rounded.
-fn split_pair<T: Wide>(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, GridXY)>) -> bool {
+fn split_pair<T: Wide>(
+    s: &Seg,
+    t: &Seg,
+    i: u32,
+    j: u32,
+    keep: Option<GridRect>,
+    out: &mut Vec<(u32, GridXY)>,
+) -> bool {
     let zero = T::default();
     let (o1, o2) = (orient::<T>(s.p, s.q, t.p), orient::<T>(s.p, s.q, t.q));
     let (o3, o4) = (orient::<T>(t.p, t.q, s.p), orient::<T>(t.p, t.q, s.q));
@@ -866,27 +880,46 @@ fn split_pair<T: Wide>(s: &Seg, t: &Seg, i: u32, j: u32, out: &mut Vec<(u32, Gri
     if !(apart(o1, o2) && apart(o3, o4)) {
         return false;
     }
-    let (r, exact) = crossing(s, t);
+    let (r, exact) = crossing(s, t, keep);
     out.push((i, r));
     out.push((j, r));
     !exact
 }
 
-fn crossing(s: &Seg, t: &Seg) -> (GridXY, bool) {
+fn crossing(s: &Seg, t: &Seg, keep: Option<GridRect>) -> (GridXY, bool) {
     let (d, e) = (sub::<i128>(s.q, s.p), sub::<i128>(t.q, t.p));
     let (mut den, mut num) = (cross(d, e), cross(sub(t.p, s.p), e));
     if den < 0 {
         (den, num) = (-den, -num);
     }
-    let at = |o: i32, v: i128| {
+    let at = |o: i32, v: i128, lo: Option<i32>, hi: Option<i32>| {
         let n = i128::from(o) * den + v * num;
-        (2 * n + den).div_euclid(2 * den) as i32
+        let r = (2 * n + den).div_euclid(2 * den) as i32;
+        match (lo, hi) {
+            (Some(lo), _) if r == lo && n > i128::from(lo) * den => lo + 1,
+            (_, Some(hi)) if r == hi && n < i128::from(hi) * den => hi - 1,
+            _ => r,
+        }
     };
     let r = GridXY {
-        x: at(s.p.x, d.0),
-        y: at(s.p.y, d.1),
+        x: at(s.p.x, d.0, keep.map(|k| k.min_x), keep.map(|k| k.max_x)),
+        y: at(s.p.y, d.1, keep.map(|k| k.min_y), keep.map(|k| k.max_y)),
     };
     (r, (d.0 * num) % den == 0 && (d.1 * num) % den == 0)
+}
+
+// A hot pixel on an edge of `keep` takes only the segments that run along that edge.
+fn snaps<T: Wide>(s: &Seg, h: GridXY, keep: Option<GridRect>) -> bool {
+    if !passes::<T>(s, h) {
+        return false;
+    }
+    let Some(k) = keep else {
+        return true;
+    };
+    let on_x = |x: i32| h.x == x && s.p.x == x && s.q.x == x;
+    let on_y = |y: i32| h.y == y && s.p.y == y && s.q.y == y;
+    let edge = h.x == k.min_x || h.x == k.max_x || h.y == k.min_y || h.y == k.max_y;
+    !edge || on_x(k.min_x) || on_x(k.max_x) || on_y(k.min_y) || on_y(k.max_y)
 }
 
 fn passes<T: Wide>(s: &Seg, c: GridXY) -> bool {
@@ -1046,6 +1079,7 @@ mod tests {
         union(
             &groups,
             true,
+            None,
             &mut UnionScratch::default(),
             &mut out,
             &mut status,

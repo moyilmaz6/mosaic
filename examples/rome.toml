@@ -1,0 +1,13 @@
+# Rome to zoom 15, from Italy's store: `kiln run examples/rome.toml`.
+
+store = "italy"
+
+[ingest]
+source = "latest"
+bbox = "6.6,35.4,18.6,47.1"
+cache = true
+
+[bake]
+out = "../tools/viewer/tiles/rome.pmtiles"
+profile = "green-menu.toml"
+bbox = "12.35,41.78,12.65,42.00"

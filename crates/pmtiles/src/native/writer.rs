@@ -8,8 +8,8 @@ use kiln_core::report::Run;
 use kiln_core::{Counter, Counts, Node, RemoveOnExit};
 use serde_json::{Value, json};
 
+use super::{ArchiveMeta, Result, TaskOut, hash16, io_err};
 use crate::format::{DirEntry, ENTRY_LEN, HEADER_LEN, Header, ROOT_MAX, encode_dir, gzip};
-use crate::{ArchiveMeta, Result, TaskOut, hash16, io_err};
 
 const MAX_POINTERS: usize = 4064;
 const FIRST_LEAF: usize = 4096;
@@ -258,6 +258,7 @@ impl ArchiveWriter {
             bounds: [e7(b.min_lon), e7(b.min_lat), e7(b.max_lon), e7(b.max_lat)],
             center_zoom,
             center: center(b).map(e7),
+            gzipped: true,
         };
         let at = |bytes: &[u8], off: u64| {
             self.file
@@ -334,22 +335,9 @@ fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
 }
 
 fn metadata_json(meta: &ArchiveMeta, center_zoom: u8) -> Vec<u8> {
-    let layers: Vec<Value> = meta
-        .layers
-        .iter()
-        .map(|l| {
-            let fields: serde_json::Map<String, Value> = l
-                .fields
-                .iter()
-                .map(|(k, v)| (k.clone(), Value::from(v.as_str())))
-                .collect();
-            json!({ "id": l.id, "fields": fields, "minzoom": l.min_zoom, "maxzoom": l.max_zoom })
-        })
-        .collect();
     let mut m = meta.extra.clone();
     m.insert("name".into(), meta.name.clone().into());
     m.insert("attribution".into(), meta.attribution.clone().into());
-    m.insert("vector_layers".into(), layers.into());
     let b = &meta.bounds;
     let center = center(b);
     m.insert(
@@ -407,7 +395,6 @@ mod tests {
         let meta = ArchiveMeta {
             name: "t".into(),
             attribution: String::new(),
-            layers: Vec::new(),
             min_zoom: 8,
             max_zoom: 8,
             bounds,

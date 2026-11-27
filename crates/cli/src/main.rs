@@ -9,7 +9,7 @@ use kiln_core::Bbox;
 #[command(
     name = "kiln",
     version,
-    about = "Bakes Overture releases into PMTiles of MLT tiles"
+    about = "Bakes Overture releases into PMTiles of Tessera tiles"
 )]
 struct Cli {
     #[command(subcommand)]

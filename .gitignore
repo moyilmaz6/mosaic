@@ -1,5 +1,6 @@
 /target/
 .claude/
 /tools/viewer/tiles/
+/tools/viewer/pkg/
 /work/
 /dist/

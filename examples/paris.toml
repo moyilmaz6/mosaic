@@ -1,7 +1,5 @@
-# One city: `kiln run examples/paris.toml`. Relative paths resolve against this file's directory.
+# One city: `kiln run examples/paris.toml`. Its store is named after this file, under ~/.kiln/stores (KILN_HOME moves ~/.kiln); other relative paths resolve against this file's directory.
 # Ingest is skipped while the store matches the engine build, source, bbox and settings.
-
-store = "../work/paris"
 
 [ingest]
 source = "latest"                       # "latest", a release base URL, or a local hive directory

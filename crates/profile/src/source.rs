@@ -15,12 +15,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub struct ProfileSource {
     pub name: String,
     pub attribution: String,
-    pub extent: u32,
     pub max_zoom: u8,
     // Each adds `name:<lang>` beside every layer's `name`; `en` must be listed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub languages: Vec<String>,
-    // Passed into the PMTiles metadata JSON as is.
+    // Passed into the archive's metadata JSON as is, beside the Tessera manifest.
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub metadata: toml::Table,
     // Lookup tables by name, each keyed by string.
@@ -92,6 +91,11 @@ pub struct LayerSource {
     pub sort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_grid: Option<LabelGrid>,
+    // Shape layers: the expression naming each feature's class, and the classes in manifest order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,

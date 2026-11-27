@@ -1,5 +1,5 @@
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use kiln_core::{Bbox, Resources, ZoomRange};
@@ -11,6 +11,8 @@ use crate::{Error, Result};
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Job {
+    // In a file: a name under `<kiln home>/stores`, an absolute path, or left out for the file's stem.
+    #[serde(default)]
     pub store: PathBuf,
     // None = bake the existing store as it is, with no ingest and no fingerprint check.
     pub ingest: Option<JobIngest>,
@@ -62,6 +64,8 @@ pub struct JobBake {
     pub bbox: Option<Bbox>,
     #[serde(default = "on")]
     pub check_union: bool,
+    #[serde(default = "on")]
+    pub check_seams: bool,
 }
 
 fn on() -> bool {
@@ -90,6 +94,7 @@ impl Job {
                 zooms: None,
                 bbox: None,
                 check_union: true,
+                check_seams: true,
             },
             resources: Resources::default(),
         }
@@ -107,7 +112,16 @@ impl Job {
             origin: origin.clone(),
             source,
         })?;
-        validate(&job).map_err(|message| Error::Invalid { origin, message })?;
+        let invalid = |message| Error::Invalid {
+            origin: origin.clone(),
+            message,
+        };
+        validate(&job).map_err(invalid)?;
+        let home = kiln_home().map_err(invalid)?;
+        job.store = resolve_store(&job.store, path, &home).map_err(invalid)?;
+        job.resources
+            .cache_dir
+            .get_or_insert_with(|| home.join("cache"));
         let base = path.parent().unwrap_or(Path::new(""));
         if let Some(ingest) = &mut job.ingest
             && !ingest.is_latest()
@@ -119,14 +133,18 @@ impl Job {
             BakeProfile::Path(p) => Some(p),
             _ => None,
         };
-        let paths = [&mut job.store, &mut job.bake.out]
+        let paths = [&mut job.bake.out]
             .into_iter()
             .chain(job.ingest.as_mut().and_then(|i| i.settings.as_mut()))
             .chain(profile)
-            .chain(job.resources.work_dir.as_mut())
-            .chain(job.resources.cache_dir.as_mut());
+            .chain(job.resources.work_dir.as_mut());
         for p in paths {
             *p = base.join(&*p);
+        }
+        if let Some(cache) = &mut job.resources.cache_dir
+            && cache.is_relative()
+        {
+            *cache = base.join(&*cache);
         }
         apart(&job).map_err(|message| Error::Invalid {
             origin: path.display().to_string(),
@@ -149,10 +167,38 @@ fn validate(job: &Job) -> Result<(), String> {
     if job.resources.memory_mb == Some(0) {
         return Err("resources.memory_mb must be at least 1".to_owned());
     }
-    if job.ingest.as_ref().is_some_and(|i| i.cache) && job.resources.cache_dir.is_none() {
-        return Err("ingest.cache = true needs resources.cache_dir".to_owned());
-    }
     Ok(())
+}
+
+fn kiln_home() -> Result<PathBuf, String> {
+    if let Some(home) = std::env::var_os("KILN_HOME") {
+        return std::path::absolute(home).map_err(|e| format!("KILN_HOME: {e}"));
+    }
+    std::env::var_os("HOME")
+        .map(|home| Path::new(&home).join(".kiln"))
+        .ok_or_else(|| "neither KILN_HOME nor HOME is set".to_owned())
+}
+
+fn resolve_store(store: &Path, job_file: &Path, home: &Path) -> Result<PathBuf, String> {
+    if store.is_absolute() {
+        return Ok(store.to_owned());
+    }
+    let name = if store.as_os_str().is_empty() {
+        job_file
+            .file_stem()
+            .map(Path::new)
+            .ok_or_else(|| "the job file has no name to use as the store name".to_owned())?
+    } else {
+        store
+    };
+    let mut parts = name.components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(name)), None) => Ok(home.join("stores").join(name)),
+        _ => Err(format!(
+            "store {} must be a single name or an absolute path",
+            store.display()
+        )),
+    }
 }
 
 fn apart(job: &Job) -> Result<(), String> {

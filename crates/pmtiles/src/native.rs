@@ -1,7 +1,6 @@
-// The archive format is private to this crate: tasks hand over their tiles in memory, `ArchiveWriter` lays them out as they come.
+// Tasks hand over their tiles in memory, `ArchiveWriter` lays them out as they come.
 
 mod archive;
-mod format;
 mod writer;
 
 use std::fs::File;
@@ -16,8 +15,6 @@ pub use writer::ArchiveWriter;
 pub struct ArchiveMeta {
     pub name: String,
     pub attribution: String,
-    // Profile layer order.
-    pub layers: Vec<VectorLayer>,
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: Bbox,
@@ -28,15 +25,6 @@ pub struct ArchiveMeta {
     pub extra: serde_json::Map<String, serde_json::Value>,
     pub engine_build: [u8; 32],
     pub store_root: u128,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VectorLayer {
-    pub id: String,
-    pub min_zoom: u8,
-    pub max_zoom: u8,
-    // Attribute name -> "String" | "Number" | "Boolean".
-    pub fields: Vec<(String, String)>,
 }
 
 // One task's tiles in TileID order and the bytes they point into; a fill is held once per task.
@@ -172,4 +160,11 @@ pub(crate) fn map_file(path: &Path) -> Result<memmap2::Mmap> {
     let file = File::open(path).map_err(io_err(path))?;
     // SAFETY: archives are replaced by rename, never modified in place.
     unsafe { memmap2::Mmap::map(&file) }.map_err(io_err(path))
+}
+
+pub(crate) fn format_err(path: &Path, message: impl Into<String>) -> PmtilesError {
+    PmtilesError::Format {
+        path: path.to_path_buf(),
+        message: message.into(),
+    }
 }

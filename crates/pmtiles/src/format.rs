@@ -1,17 +1,27 @@
+use std::borrow::Cow;
 use std::io::{Read, Write};
-use std::path::Path;
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
-use crate::PmtilesError;
-
-pub(crate) const HEADER_LEN: usize = 127;
+pub const HEADER_LEN: usize = 127;
 pub(crate) const ROOT_MAX: usize = 16_384 - HEADER_LEN;
 const NO_COMPRESSION: u8 = 1;
 const GZIP: u8 = 2;
-const MLT: u8 = 6;
+const OTHER: u8 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FormatError {
+    #[error("not a PMTiles v3 archive")]
+    NotPmtiles,
+    #[error("directory compression {0} is neither none nor gzip")]
+    Internal(u8),
+    #[error("tile compression {0}, expected 1 (none)")]
+    TileCompression(u8),
+    #[error("tile type {0}, expected 0 (other)")]
+    TileType(u8),
+}
 
 pub(crate) fn le_u64(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"))
@@ -23,7 +33,7 @@ pub(crate) fn le_u32(b: &[u8], at: usize) -> u32 {
 
 // A directory entry; `run` is 0 for a pointer to a leaf directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DirEntry {
+pub struct DirEntry {
     pub tile_id: u64,
     pub offset: u64,
     pub len: u32,
@@ -102,7 +112,7 @@ pub(crate) fn encode_dir(entries: &[DirEntry]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn decode_dir(buf: &[u8]) -> Option<Vec<DirEntry>> {
+pub fn decode_dir(buf: &[u8]) -> Option<Vec<DirEntry>> {
     let mut pos = 0;
     let n = usize::try_from(get_varint(buf, &mut pos)?).ok()?;
     if n > buf.len() {
@@ -140,7 +150,7 @@ pub(crate) fn decode_dir(buf: &[u8]) -> Option<Vec<DirEntry>> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Header {
+pub struct Header {
     pub root_off: u64,
     pub root_len: u64,
     pub meta_off: u64,
@@ -157,6 +167,7 @@ pub(crate) struct Header {
     pub bounds: [i32; 4],
     pub center_zoom: u8,
     pub center: [i32; 2],
+    pub gzipped: bool,
 }
 
 impl Header {
@@ -180,7 +191,8 @@ impl Header {
         for (i, w) in words.iter().enumerate() {
             b[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
         }
-        b[96..100].copy_from_slice(&[0, GZIP, NO_COMPRESSION, MLT]);
+        let internal = if self.gzipped { GZIP } else { NO_COMPRESSION };
+        b[96..100].copy_from_slice(&[0, internal, NO_COMPRESSION, OTHER]);
         b[100] = self.min_zoom;
         b[101] = self.max_zoom;
         for (i, v) in self.bounds.iter().enumerate() {
@@ -193,17 +205,19 @@ impl Header {
         b
     }
 
-    // None unless this is an MLT PMTiles v3 header with uncompressed tiles; the bool is whether
-    // directories and metadata are gzipped.
-    pub(crate) fn decode(b: &[u8]) -> Option<(Header, bool)> {
-        if b.len() < HEADER_LEN
-            || &b[..7] != b"PMTiles"
-            || b[7] != 3
-            || b[96] > 1
-            || ![NO_COMPRESSION, GZIP].contains(&b[97])
-            || b[98..100] != [NO_COMPRESSION, MLT]
-        {
-            return None;
+    // A PMTiles v3 header with plain tiles of type other.
+    pub fn decode(b: &[u8]) -> Result<Header, FormatError> {
+        if b.len() < HEADER_LEN || &b[..7] != b"PMTiles" || b[7] != 3 || b[96] > 1 {
+            return Err(FormatError::NotPmtiles);
+        }
+        if ![NO_COMPRESSION, GZIP].contains(&b[97]) {
+            return Err(FormatError::Internal(b[97]));
+        }
+        if b[98] != NO_COMPRESSION {
+            return Err(FormatError::TileCompression(b[98]));
+        }
+        if b[99] != OTHER {
+            return Err(FormatError::TileType(b[99]));
         }
         let i32_at = |at: usize| le_u32(b, at) as i32;
         let head = Header {
@@ -223,8 +237,9 @@ impl Header {
             bounds: [i32_at(102), i32_at(106), i32_at(110), i32_at(114)],
             center_zoom: b[118],
             center: [i32_at(119), i32_at(123)],
+            gzipped: b[97] == GZIP,
         };
-        Some((head, b[97] == GZIP))
+        Ok(head)
     }
 }
 
@@ -234,15 +249,41 @@ pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     z.finish().expect("writing to memory")
 }
 
-pub(crate) fn gunzip(bytes: &[u8]) -> Option<Vec<u8>> {
+// A directory or the metadata as stored, unpacked.
+pub fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
+    if !gzipped {
+        return Some(Cow::Borrowed(bytes));
+    }
     let mut out = Vec::new();
     GzDecoder::new(bytes).read_to_end(&mut out).ok()?;
-    Some(out)
+    Some(Cow::Owned(out))
 }
 
-pub(crate) fn format_err(path: &Path, message: impl Into<String>) -> PmtilesError {
-    PmtilesError::Format {
-        path: path.to_path_buf(),
-        message: message.into(),
+// The tile entry whose run holds `tile_id`, or the leaf pointer (`run == 0`) to look in next.
+pub fn find(entries: &[DirEntry], tile_id: u64) -> Option<DirEntry> {
+    let i = entries.partition_point(|e| e.tile_id <= tile_id);
+    let e = *entries.get(i.checked_sub(1)?)?;
+    (e.run == 0 || tile_id - e.tile_id < u64::from(e.run)).then_some(e)
+}
+
+// PMTiles v3 TileID.
+pub fn tile_id(z: u8, x: u32, y: u32) -> u64 {
+    let n = 1u64 << z;
+    let (mut x, mut y) = (u64::from(x), u64::from(y));
+    let mut d = 0;
+    let mut s = n >> 1;
+    while s > 0 {
+        let rx = u64::from(x & s != 0);
+        let ry = u64::from(y & s != 0);
+        d += s * s * ((3 * rx) ^ ry);
+        if ry == 0 {
+            if rx == 1 {
+                x = n - 1 - x;
+                y = n - 1 - y;
+            }
+            (x, y) = (y, x);
+        }
+        s >>= 1;
     }
+    ((1u64 << (2 * z)) - 1) / 3 + d
 }

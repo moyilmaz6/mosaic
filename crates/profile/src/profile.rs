@@ -23,7 +23,6 @@ pub type Keys = BTreeMap<DatasetId, [Option<String>; 2]>;
 pub struct Profile {
     pub name: String,
     pub attribution: String,
-    pub extent: u32,
     pub max_zoom: u8,
     pub metadata: toml::Table,
     pub tables: Vec<Table>,
@@ -52,7 +51,9 @@ pub struct Layer {
     pub feature_max_zoom: Option<String>,
     pub sort: Option<String>,
     pub label_grid: Option<LabelGrid>,
-    // None on point layers, which take no buffer.
+    // Shape layers: the class list in manifest order; the class expression is the attribute `class`.
+    pub classes: Vec<String>,
+    // None on shape and point layers, which take no buffer.
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
@@ -215,7 +216,6 @@ impl Profile {
         Ok(Profile {
             name: source.name,
             attribution: source.attribution,
-            extent: source.extent,
             max_zoom: source.max_zoom,
             metadata: source.metadata,
             tables,
@@ -452,40 +452,60 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
-    match (&l.merge, kind) {
-        (Merge::Union(true), GeomKind::Line) => {
-            return Err(
-                "merge = true is for polygon layers; a line layer merges with merge = { min_length_px = ... }"
-                    .to_owned(),
-            );
-        }
-        (Merge::Union(true), GeomKind::Point) => {
-            return Err("merge is not allowed in a point layer".to_owned());
-        }
-        (Merge::Lines(_), GeomKind::Polygon | GeomKind::Point) => {
+    if kind != GeomKind::Polygon {
+        return Err(format!(
+            "{} layers are refused: Tessera has no kind for them yet",
+            match kind {
+                GeomKind::Line => "line",
+                _ => "point",
+            }
+        ));
+    }
+    let class = l
+        .class
+        .ok_or("a shape layer needs class, the expression naming its class")?;
+    if l.classes.is_empty() {
+        return Err("a shape layer needs classes, the list of its classes".to_owned());
+    }
+    if l.classes.len() > usize::from(u8::MAX) + 1 {
+        return Err(format!(
+            "classes lists {} classes; a shape layer holds at most 256",
+            l.classes.len()
+        ));
+    }
+    if let Some(c) = l
+        .classes
+        .iter()
+        .enumerate()
+        .find(|(i, c)| l.classes[..*i].contains(c))
+        .map(|(_, c)| c)
+    {
+        return Err(format!("class {c:?} is listed twice in classes"));
+    }
+    if let Some((name, _)) = l.attributes.first() {
+        return Err(format!(
+            "attribute {name:?} is refused: a shape layer has class and classes, and nothing else"
+        ));
+    }
+    if l.feature_ids {
+        return Err("feature_ids: a shape layer carries no ids".to_owned());
+    }
+    if l.buffer_px.is_some() {
+        return Err("buffer_px: a shape layer is cut exactly at the tile edge".to_owned());
+    }
+    match &l.merge {
+        Merge::Lines(_) => {
             return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
         }
-        (Merge::Polygons(_), GeomKind::Line | GeomKind::Point) => {
-            return Err("merge = { gap_px = ... } is only for polygon layers".to_owned());
-        }
-        _ => {}
-    }
-    if l.smooth.is_some() && kind != GeomKind::Polygon {
-        return Err("smooth is only for polygon layers".to_owned());
-    }
-    if l.label_grid.is_some() && kind != GeomKind::Point {
-        return Err("label_grid is only for point layers".to_owned());
-    }
-    match (&l.buffer_px, kind) {
-        (None, GeomKind::Line | GeomKind::Polygon) => {
-            return Err("buffer_px is required in line and polygon layers".to_owned());
-        }
-        (Some(_), GeomKind::Point) => {
+        Merge::Polygons(_) => {
             return Err(
-                "buffer_px is not allowed in a point layer: points take no buffer".to_owned(),
+                "merge = { gap_px = ... } needs a buffer, and a shape layer has none".to_owned(),
             );
         }
-        _ => {}
+        Merge::Union(_) => {}
+    }
+    if l.label_grid.is_some() {
+        return Err("label_grid is only for point layers".to_owned());
     }
     Ok(Layer {
         name: l.name,
@@ -498,13 +518,20 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         feature_max_zoom: l.feature_max_zoom,
         sort: l.sort,
         label_grid: l.label_grid,
-        buffer_px: l.buffer_px,
+        classes: l.classes,
+        buffer_px: None,
         tolerance_px: l.tolerance_px,
         min_size_px: l.min_size_px,
         merge: l.merge,
         smooth: l.smooth,
-        feature_ids: l.feature_ids,
+        feature_ids: false,
         lets: l.lets,
-        attributes: l.attributes,
+        attributes: vec![(
+            "class".to_owned(),
+            Attribute {
+                expr: class,
+                ty: None,
+            },
+        )],
     })
 }

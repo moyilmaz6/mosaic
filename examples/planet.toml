@@ -1,7 +1,5 @@
-# The whole planet: `kiln run examples/planet.toml`. Relative paths resolve against this file's directory.
-# Put the store and work_dir on fast local disk (NVMe); memory_mb bounds the engine's own buffers.
-
-store = "../work/planet"
+# The whole planet: `kiln run examples/planet.toml`. Its store is named after this file, under ~/.kiln/stores (KILN_HOME moves ~/.kiln); other relative paths resolve against this file's directory.
+# Put KILN_HOME and work_dir on fast local disk (NVMe); memory_mb bounds the engine's own buffers.
 
 [ingest]
 source = "latest"

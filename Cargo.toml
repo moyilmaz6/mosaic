@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["crates/check"]
 
 [workspace.package]
 version = "0.1.0"
@@ -21,12 +20,13 @@ kiln_settings = { path = "crates/settings" }
 kiln_geom = { path = "crates/geom" }
 kiln_store = { path = "crates/store" }
 kiln_ingest = { path = "crates/ingest" }
-kiln_mlt = { path = "crates/mlt" }
 kiln_pmtiles = { path = "crates/pmtiles" }
 kiln_bake = { path = "crates/bake" }
 kiln_expr = { path = "crates/expr" }
 kiln_overture = { path = "crates/overture" }
 kiln_profile = { path = "crates/profile" }
+tessera = { path = "crates/tessera" }
+mosaic = { path = "crates/mosaic" }
 
 parquet = { version = "60.1.0", default-features = false, features = ["arrow", "zstd", "snap"] }
 arrow-array = "60.1.0"
@@ -46,6 +46,11 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 libc = "0.2.191"
 ureq = "3.5.2"
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "metal", "wgsl"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = "0.3.107"
 
 [profile.release]
 lto = "fat"

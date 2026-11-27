@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::mem::size_of;
 
-use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, Node, WorldRect, ZoomRange, project};
+use kiln_core::{BASE_LEVEL, Bbox, DatasetId, GRID_SHIFT, Node, WorldRect, ZoomRange, project};
 use kiln_store::{BLOCK, CellView, Extent, Store};
 use rayon::prelude::*;
 
@@ -221,16 +221,38 @@ pub(crate) fn bake_bound(opts: &BakeOptions, store: &Store) -> Option<WorldRect>
         Extent::Bbox(b) => Some(b),
         Extent::Planet => None,
     })?;
+    let r = world_box(bbox);
+    Some(WorldRect {
+        max_x: r.max_x + 1,
+        max_y: r.max_y + (1 << GRID_SHIFT),
+        ..r
+    })
+}
+
+// The store's ingest box rounded inward, where its data is complete; None when it holds the whole source.
+pub(crate) fn store_extent(store: &Store) -> Option<WorldRect> {
+    let Extent::Bbox(bbox) = store.manifest().extent else {
+        return None;
+    };
+    let r = world_box(bbox);
+    Some(WorldRect {
+        min_x: r.min_x + 1,
+        min_y: r.min_y + (1 << GRID_SHIFT),
+        ..r
+    })
+}
+
+fn world_box(bbox: Bbox) -> WorldRect {
     const WORLD: f64 = 4_294_967_296.0;
     let x = |lon: f64| ((lon + 180.0) / 360.0 * WORLD) as i64;
     let top_left = project(bbox.min_lon, bbox.max_lat);
     let bottom_right = project(bbox.max_lon, bbox.min_lat);
-    Some(WorldRect {
+    WorldRect {
         min_x: x(bbox.min_lon),
         min_y: i64::from(top_left.y),
-        max_x: x(bbox.max_lon) + 1,
-        max_y: i64::from(bottom_right.y) + (1 << GRID_SHIFT),
-    })
+        max_x: x(bbox.max_lon),
+        max_y: i64::from(bottom_right.y),
+    }
 }
 
 pub(crate) fn overlaps(a: WorldRect, b: WorldRect) -> bool {

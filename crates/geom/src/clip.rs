@@ -12,45 +12,169 @@ pub struct ClipScratch {
     kept: Scratch,
     stored: Scratch,
     chains: Chains,
+    open: Vec<Chain>,
 }
 
 // Appends one feature: `kept` clipped to `rect` and closed along it by ring direction. When no kept
 // ring decides the square's side, `stored` fills every stored chain of the feature and returns where
 // they are complete, or None when it has shown they cannot hold the square, and `held` stands for an
 // interior record or a hidden hole in the tile. Returns true when the stored geometry was gathered.
+// Kept chains end on `complete`. A closing is kept only when it has the exact winding of the kept rings at
+// the boundary; otherwise every ring is clipped keeping its winding and left to repair.
 pub fn clip_close(
     kept: &Chains,
     rect: GridRect,
+    complete: GridRect,
     held: bool,
     stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
     s: &mut ClipScratch,
     out: &mut Rings,
 ) -> bool {
-    let sq = Square::new(rect);
-    let k = &mut s.kept;
+    close_in(kept, Square::new(rect), complete, held, stored, s, out)
+}
+
+// `clip_close` to one cell of `tile`: a crossing strictly inside the tile is never rounded onto its edge.
+pub(crate) fn clip_cell(
+    kept: &Chains,
+    cell: GridRect,
+    tile: GridRect,
+    stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
+    s: &mut ClipScratch,
+    out: &mut Rings,
+) {
+    let mut sq = Square::new(cell);
+    sq.keep = Some(Bounds {
+        x0: tile.min_x.into(),
+        y0: tile.min_y.into(),
+        x1: tile.max_x.into(),
+        y1: tile.max_y.into(),
+    });
+    close_in(kept, sq, tile, false, stored, s, out);
+}
+
+fn close_in(
+    kept: &Chains,
+    sq: Square,
+    complete: GridRect,
+    held: bool,
+    stored: impl FnOnce(&mut Chains) -> Option<GridRect>,
+    s: &mut ClipScratch,
+    out: &mut Rings,
+) -> bool {
+    let ClipScratch {
+        kept: k,
+        stored: st,
+        chains,
+        open,
+    } = s;
     k.region(&kept.xy, &kept.chains, &sq);
-    let mut slow = false;
-    if !k.frags.is_empty() {
-        k.close(&sq);
-    } else {
-        let inside = match k.outermost() {
-            Some(c) => c.area < 0,
-            None => {
-                s.chains.clear();
-                stored(&mut s.chains).is_some_and(|complete| {
-                    slow = true;
-                    s.stored.square_inside(&s.chains, complete, held, &sq)
-                })
-            }
-        };
+    if k.frags.is_empty() && k.cands.is_empty() {
+        chains.clear();
+        let mut slow = false;
+        let inside = stored(chains).is_some_and(|complete| {
+            slow = true;
+            st.square_inside(chains, complete, held, &sq)
+        });
         if inside {
-            let start = k.ring_xy.len();
-            k.ring_xy.extend(sq.corners().map(|c| c.1));
-            seal(&mut k.ring_xy, &mut k.cands, start);
+            k.square(&sq);
+        }
+        k.emit(out);
+        return slow;
+    }
+    let beyond = close_open(kept, complete, open, st);
+    let fast = if k.frags.is_empty() {
+        Some((sq.probe((sq.x1 - sq.x0) >> 1), None))
+    } else if k.order(&sq) {
+        k.gap(&sq).map(|(p, exit)| (p, Some(i64::from(exit))))
+    } else {
+        None
+    };
+    let agreed = fast.and_then(|(p, c)| {
+        let w = winding(kept, st, beyond, p.0, p.1)?;
+        match c {
+            Some(c) => (w == c).then_some(None),
+            None => (w == 0 || w == 1).then_some(Some(w == 1)),
+        }
+    });
+    match agreed {
+        None => wound(kept, &sq, beyond, st, out),
+        Some(None) => {
+            k.link(&sq);
+            k.emit(out);
+        }
+        Some(Some(inside)) => {
+            if inside {
+                k.square(&sq);
+            }
+            k.emit(out);
         }
     }
-    k.emit(out);
-    slow
+    false
+}
+
+// Closes the open kept chains along `complete` into `st`'s rings; true when only closed rings were kept
+// and the widest of them is a hole, so what lies beyond them holds the read cells.
+fn close_open(kept: &Chains, complete: GridRect, open: &mut Vec<Chain>, st: &mut Scratch) -> bool {
+    open.clear();
+    let mut widest = (0i128, false);
+    for c in &kept.chains {
+        if !c.closed {
+            open.push(c.clone());
+            continue;
+        }
+        let xy = &kept.xy[c.xy.start as usize..c.xy.end as usize];
+        if xy.len() >= 3 {
+            let a = area2(xy);
+            if a.abs() > widest.0 {
+                widest = (a.abs(), a < 0);
+            }
+        }
+    }
+    let q = Square::new(complete);
+    st.region(&kept.xy, open, &q);
+    if !st.frags.is_empty() {
+        st.close(&q);
+    }
+    open.is_empty() && widest.1
+}
+
+// The winding at doubled point `p` of the closed kept rings, the closed open chains in `st` and what lies
+// beyond them, counted along the ray out through the boundary along `n`; None when `p` is on a ring.
+fn winding(kept: &Chains, st: &Scratch, beyond: bool, p: [i64; 2], n: [i64; 2]) -> Option<i64> {
+    let mut w = i64::from(beyond);
+    for c in kept.chains.iter().filter(|c| c.closed) {
+        w += ray(&kept.xy[c.xy.start as usize..c.xy.end as usize], p, n)?;
+    }
+    for c in &st.cands {
+        w += ray(st.ring(c), p, n)?;
+    }
+    Some(w)
+}
+
+// Signed crossings of the closed ring with the ray from doubled `p` along the axis unit `n`.
+fn ray(ring: &[GridXY], p: [i64; 2], n: [i64; 2]) -> Option<i64> {
+    let along = |x: i64, y: i64| (x * n[0] + y * n[1], y * n[0] - x * n[1]);
+    let (pu, pv) = along(p[0], p[1]);
+    let m = ring.len();
+    let mut w = 0;
+    for i in 0..m {
+        let (a, b) = (ring[i], ring[(i + 1) % m]);
+        let a = along(2 * i64::from(a.x), 2 * i64::from(a.y));
+        let b = along(2 * i64::from(b.x), 2 * i64::from(b.y));
+        let (up, down) = (a.1 < pv && pv < b.1, b.1 < pv && pv < a.1);
+        if !(up || down) {
+            continue;
+        }
+        let o = i128::from(b.0 - a.0) * i128::from(pv - a.1)
+            - i128::from(b.1 - a.1) * i128::from(pu - a.0);
+        match o.cmp(&0) {
+            Ordering::Equal => return None,
+            Ordering::Greater if up => w += 1,
+            Ordering::Less if down => w -= 1,
+            _ => {}
+        }
+    }
+    Some(w)
 }
 
 // Clips one line to the half-open `rect` (a stretch along a max edge is outside), with the same crossing
@@ -116,6 +240,15 @@ struct Square {
     y0: i64,
     x1: i64,
     y1: i64,
+    keep: Option<Bounds>,
+}
+
+#[derive(Clone, Copy)]
+struct Bounds {
+    x0: i64,
+    y0: i64,
+    x1: i64,
+    y1: i64,
 }
 
 impl Square {
@@ -126,20 +259,27 @@ impl Square {
             y0: rect.min_y.into(),
             x1: rect.max_x.into(),
             y1: rect.max_y.into(),
+            keep: None,
         }
     }
 
     fn chord(&self, a: GridXY, b: GridXY) -> Option<Chord> {
+        self.span(a, b).map(|s| s.0)
+    }
+
+    // The chord and its parameters along a to b, entering and leaving.
+    fn span(&self, a: GridXY, b: GridXY) -> Option<(Chord, Ratio, Ratio)> {
         if a == b {
             return None;
         }
         let r = &self.rect;
         let inner = |p: GridXY| r.min_x < p.x && p.x < r.max_x && r.min_y < p.y && p.y < r.max_y;
         if inner(a) && inner(b) {
-            return Some(Chord {
+            let c = Chord {
                 enter: None,
                 leave: None,
-            });
+            };
+            return Some((c, (0, 1), (1, 1)));
         }
         if (a.x < r.min_x && b.x < r.min_x)
             || (a.x > r.max_x && b.x > r.max_x)
@@ -177,7 +317,118 @@ impl Square {
                 }
             }
         }
-        less(t0, t1).then_some(c)
+        less(t0, t1).then_some((c, t0, t1))
+    }
+
+    // The boundary point at position `pos`.
+    fn at(&self, pos: i64) -> GridXY {
+        let (w, h) = (self.x1 - self.x0, self.y1 - self.y0);
+        let pos = pos.rem_euclid(self.perimeter());
+        let (x, y) = if pos < w {
+            (self.x0 + pos, self.y0)
+        } else if pos < w + h {
+            (self.x1, self.y0 + pos - w)
+        } else if pos < 2 * w + h {
+            (self.x1 - (pos - w - h), self.y1)
+        } else {
+            (self.x0, self.y1 - (pos - 2 * w - h))
+        };
+        GridXY {
+            x: x as i32,
+            y: y as i32,
+        }
+    }
+
+    // Half a step in from the boundary point at `pos` and half a step on clockwise, in doubled coordinates,
+    // with the outward normal there; `pos` is off the corners.
+    fn probe(&self, pos: i64) -> Probe {
+        let pos = pos.rem_euclid(self.perimeter());
+        let n = self.outward(pos);
+        let b = doubled(self.at(pos));
+        ([b[0] - n[0] - n[1], b[1] - n[1] + n[0]], n)
+    }
+
+    fn clamp(&self, p: GridXY) -> GridXY {
+        let r = &self.rect;
+        GridXY {
+            x: p.x.clamp(r.min_x, r.max_x),
+            y: p.y.clamp(r.min_y, r.max_y),
+        }
+    }
+
+    // Appends the corners a to b passes over, for its parameters in lo..=hi, in order along it.
+    fn corners_passed(
+        &self,
+        a: GridXY,
+        b: GridXY,
+        lo: (i64, i64),
+        hi: (i64, i64),
+        xy: &mut Vec<GridXY>,
+    ) {
+        let ([dx, dy], ax, ay) = (vector(a, b), i64::from(a.x), i64::from(a.y));
+        let (left, right) = ((dx, self.x0 - ax), (-dx, ax - self.x1));
+        let (top, bottom) = ((dy, self.y0 - ay), (-dy, ay - self.y1));
+        let mut hits: [Option<((i64, i64), GridXY)>; 4] = [None; 4];
+        for (k, (cx, cy)) in [(left, top), (right, top), (right, bottom), (left, bottom)]
+            .into_iter()
+            .enumerate()
+        {
+            let (mut t0, mut t1) = (lo, hi);
+            let mut empty = false;
+            for (p, q) in [cx, cy] {
+                match p.cmp(&0) {
+                    Ordering::Equal => empty |= q < 0,
+                    Ordering::Greater if less((q, p), t1) => t1 = (q, p),
+                    Ordering::Less if less(t0, (-q, -p)) => t0 = (-q, -p),
+                    _ => {}
+                }
+            }
+            if !empty && !less(t1, t0) {
+                hits[k] = Some((t0, self.corners()[k].1));
+            }
+        }
+        let mut hits: Vec<_> = hits.into_iter().flatten().collect();
+        hits.sort_by(|a, b| less(b.0, a.0).cmp(&less(a.0, b.0)));
+        for (_, c) in hits {
+            push_new(xy, c);
+        }
+    }
+
+    // The ring clipped by moving what lies outside onto the boundary: every inside point keeps its winding.
+    fn clamp_ring(&self, ring: &[GridXY], out: &mut Rings) {
+        let (n, start) = (ring.len(), out.xy.len());
+        if n < 3 {
+            return;
+        }
+        let xy = &mut out.xy;
+        push_new(xy, self.clamp(ring[0]));
+        for i in 0..n {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            let Some((c, t0, t1)) = self.span(a, b) else {
+                self.corners_passed(a, b, (0, 1), (1, 1), xy);
+                push_new(xy, self.clamp(b));
+                continue;
+            };
+            if c.enter.is_some() {
+                self.corners_passed(a, b, (0, 1), t0, xy);
+                push_new(xy, self.start(a, b, c));
+            }
+            push_new(xy, self.end(a, b, c));
+            if c.leave.is_some() {
+                self.corners_passed(a, b, t1, (1, 1), xy);
+                push_new(xy, self.clamp(b));
+            }
+        }
+        while xy.len() > start + 1 && xy[start] == xy[xy.len() - 1] {
+            xy.pop();
+        }
+        if xy.len() - start < 3 {
+            xy.truncate(start);
+            return;
+        }
+        let r = out.rings.len() as u32;
+        out.rings.push(start as u32..xy.len() as u32);
+        out.polygons.push(r..r + 1);
     }
 
     // A polygon edge counts only where it runs through the open square.
@@ -203,23 +454,73 @@ impl Square {
             return (0, 1);
         };
         let (p, q) = if a <= b { (a, b) } else { (b, a) };
+        let c = self.cut(p, q, side);
+        let sign = match side {
+            Side::Left | Side::Bottom => -1,
+            Side::Right | Side::Top => 1,
+        };
+        let r = self.free(&c) - c.base;
+        let small = |v: i64| v.unsigned_abs() < SMALL;
+        // At most |d| / 2, or 3 |d| / 2 where `keep` moved the crossing.
+        let off = if small(c.n) && small(c.m) && small(c.d) {
+            c.n * c.m - r * c.d
+        } else {
+            (i128::from(c.n) * i128::from(c.m) - i128::from(r) * i128::from(c.d)) as i64
+        };
+        (sign * c.d.signum() * off, c.d.abs())
+    }
+
+    fn cut(&self, p: GridXY, q: GridXY, side: Side) -> Cut {
         let [dx, dy] = vector(p, q);
         let (px, py) = (i64::from(p.x), i64::from(p.y));
-        let (n, m, d, sign) = match side {
-            Side::Left => (dy, self.x0 - px, dx, -1),
-            Side::Right => (dy, self.x1 - px, dx, 1),
-            Side::Top => (dx, self.y0 - py, dy, 1),
-            Side::Bottom => (dx, self.y1 - py, dy, -1),
+        match side {
+            Side::Left | Side::Right => {
+                let x = if side == Side::Left { self.x0 } else { self.x1 };
+                Cut {
+                    fixed: x,
+                    base: py,
+                    n: dy,
+                    m: x - px,
+                    d: dx,
+                    along_x: false,
+                }
+            }
+            Side::Top | Side::Bottom => {
+                let y = if side == Side::Top { self.y0 } else { self.y1 };
+                Cut {
+                    fixed: y,
+                    base: px,
+                    n: dx,
+                    m: y - py,
+                    d: dy,
+                    along_x: true,
+                }
+            }
+        }
+    }
+
+    fn free(&self, c: &Cut) -> i64 {
+        let r = c.base + round_div(c.n, c.m, c.d);
+        let Some(k) = self.keep else {
+            return r;
         };
-        let r = round_div(n, m, d);
-        let small = |v: i64| v.unsigned_abs() < SMALL;
-        // At most |d| / 2.
-        let off = if small(n) && small(m) && small(d) {
-            n * m - r * d
+        let (lo, hi) = if c.along_x {
+            (k.x0, k.x1)
         } else {
-            (i128::from(n) * i128::from(m) - i128::from(r) * i128::from(d)) as i64
+            (k.y0, k.y1)
         };
-        (sign * d.signum() * off, d.abs())
+        let side_of = |v: i64| {
+            let d = i128::from(c.d);
+            let e = i128::from(c.n) * i128::from(c.m) - i128::from(v - c.base) * d;
+            e.signum() * d.signum()
+        };
+        if r <= lo && side_of(lo) > 0 {
+            lo + 1
+        } else if r >= hi && side_of(hi) < 0 {
+            hi - 1
+        } else {
+            r
+        }
     }
 
     fn start(&self, a: GridXY, b: GridXY, c: Chord) -> GridXY {
@@ -233,23 +534,12 @@ impl Square {
     // From the end points in canonical order, so a segment and its twin give the same point.
     fn crossing(&self, a: GridXY, b: GridXY, side: Side) -> GridXY {
         let (p, q) = if a <= b { (a, b) } else { (b, a) };
-        let [dx, dy] = vector(p, q);
-        let (px, py) = (i64::from(p.x), i64::from(p.y));
-        match side {
-            Side::Left | Side::Right => {
-                let x = if side == Side::Left { self.x0 } else { self.x1 };
-                GridXY {
-                    x: x as i32,
-                    y: (py + round_div(dy, x - px, dx)) as i32,
-                }
-            }
-            Side::Top | Side::Bottom => {
-                let y = if side == Side::Top { self.y0 } else { self.y1 };
-                GridXY {
-                    x: (px + round_div(dx, y - py, dy)) as i32,
-                    y: y as i32,
-                }
-            }
+        let c = self.cut(p, q, side);
+        let (fixed, free) = (c.fixed as i32, self.free(&c) as i32);
+        if c.along_x {
+            GridXY { x: free, y: fixed }
+        } else {
+            GridXY { x: fixed, y: free }
         }
     }
 
@@ -344,6 +634,20 @@ impl Square {
 }
 
 const SMALL: u64 = 1 << 30;
+
+type Probe = ([i64; 2], [i64; 2]);
+
+type Ratio = (i64, i64);
+
+#[derive(Clone, Copy)]
+struct Cut {
+    fixed: i64,
+    base: i64,
+    n: i64,
+    m: i64,
+    d: i64,
+    along_x: bool,
+}
 
 fn less(a: (i64, i64), b: (i64, i64)) -> bool {
     let small = |v: i64| v.unsigned_abs() < SMALL;
@@ -535,17 +839,15 @@ impl Scratch {
         });
     }
 
-    // Links each exit to the next entry clockwise along the boundary and walks the rings.
     fn close(&mut self, sq: &Square) {
+        self.order(sq);
+        self.link(sq);
+    }
+
+    // Sorts the crossings along the boundary; false when exits and entries do not alternate, as no set of simple rings can.
+    fn order(&mut self, sq: &Square) -> bool {
         let Self {
-            pts,
-            frags,
-            events,
-            next,
-            used,
-            ring_xy,
-            cands,
-            ..
+            pts, frags, events, ..
         } = self;
         let frag_pts = |f: u32| {
             let r = &frags[f as usize].pts;
@@ -565,6 +867,51 @@ impl Scratch {
                 frags[e.frag as usize].exit_at = k as u32;
             }
         }
+        let n = events.len();
+        (0..n).all(|k| events[k].exit != events[(k + 1) % n].exit)
+    }
+
+    // A probe in the widest gap between sorted crossings, far enough from both, and whether the crossing
+    // before it is an exit.
+    fn gap(&self, sq: &Square) -> Option<(Probe, bool)> {
+        let (n, l) = (self.events.len(), sq.perimeter());
+        let (k, width) = (0..n)
+            .map(|k| {
+                (
+                    k,
+                    (self.events[(k + 1) % n].pos - self.events[k].pos).rem_euclid(l),
+                )
+            })
+            .map(|(k, d)| (k, if d == 0 && k == n - 1 { l } else { d }))
+            .max_by_key(|&(k, d)| (d, std::cmp::Reverse(k)))?;
+        if width < 8 {
+            return None;
+        }
+        let mut pos = self.events[k].pos + width / 2;
+        if sq.corners().iter().any(|c| c.0 == pos.rem_euclid(l)) {
+            pos += 1;
+        }
+        Some((sq.probe(pos), self.events[k].exit))
+    }
+
+    fn square(&mut self, sq: &Square) {
+        let start = self.ring_xy.len();
+        self.ring_xy.extend(sq.corners().map(|c| c.1));
+        seal(&mut self.ring_xy, &mut self.cands, start);
+    }
+
+    // Links each exit to the next entry clockwise along the boundary and walks the rings.
+    fn link(&mut self, sq: &Square) {
+        let Self {
+            pts,
+            frags,
+            events,
+            next,
+            used,
+            ring_xy,
+            cands,
+            ..
+        } = self;
         next.clear();
         next.resize(events.len(), 0);
         let mut after = events.iter().position(|e| !e.exit).unwrap_or(0) as u32;
@@ -746,6 +1093,22 @@ fn seal(xy: &mut Vec<GridXY>, cands: &mut Vec<Cand>, start: usize) {
     });
 }
 
+// Every closed kept ring and every closed open chain in `st` clipped by `Square::clamp_ring`, one polygon
+// each, with the square itself when what lies beyond holds it.
+fn wound(kept: &Chains, sq: &Square, beyond: bool, st: &Scratch, out: &mut Rings) {
+    let first = out.polygons.len() as u32;
+    for c in kept.chains.iter().filter(|c| c.closed) {
+        sq.clamp_ring(&kept.xy[c.xy.start as usize..c.xy.end as usize], out);
+    }
+    for c in &st.cands {
+        sq.clamp_ring(st.ring(c), out);
+    }
+    if beyond {
+        sq.clamp_ring(&sq.corners().map(|c| c.1), out);
+    }
+    out.features.push(first..out.polygons.len() as u32);
+}
+
 // A segment that runs into the square from outside it; `None` when the ring is wholly in or out.
 fn first_entry(xy: &[GridXY], sq: &Square) -> Option<usize> {
     let n = xy.len();
@@ -777,6 +1140,7 @@ mod tests {
         clip_close(
             input,
             rect,
+            complete,
             false,
             stored,
             &mut ClipScratch::default(),

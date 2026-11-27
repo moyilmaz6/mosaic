@@ -14,7 +14,6 @@ impl Profile {
             source: ProfileSource {
                 name: name.into(),
                 attribution: "© Overture Maps Foundation".to_owned(),
-                extent: 4096,
                 max_zoom: 15,
                 languages: Vec::new(),
                 metadata: toml::Table::new(),
@@ -35,11 +34,6 @@ pub struct Builder {
 impl Builder {
     pub fn attribution(mut self, attribution: impl Into<String>) -> Self {
         self.source.attribution = attribution.into();
-        self
-    }
-
-    pub fn extent(mut self, extent: u32) -> Self {
-        self.source.extent = extent;
         self
     }
 
@@ -99,10 +93,10 @@ impl Builder {
 }
 
 impl LayerSource {
-    // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px, and a 4 px buffer unless the layer is points.
+    // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px, and a 4 px buffer for a line layer.
     pub fn new(name: impl Into<String>, from: impl IntoIterator<Item = DatasetId>) -> Self {
         let from: Vec<DatasetId> = from.into_iter().collect();
-        let point = from.first().is_some_and(|d| d.geom() == GeomKind::Point);
+        let line = from.first().is_some_and(|d| d.geom() == GeomKind::Line);
         LayerSource {
             name: name.into(),
             from,
@@ -113,7 +107,9 @@ impl LayerSource {
             feature_max_zoom: None,
             sort: None,
             label_grid: None,
-            buffer_px: (!point).then_some(ZoomValue::Number(4.0)),
+            class: None,
+            classes: Vec::new(),
+            buffer_px: line.then_some(ZoomValue::Number(4.0)),
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
             merge: Merge::default(),
@@ -160,6 +156,17 @@ impl LayerSource {
             size_px: size_px.into(),
             limit: limit.into(),
         });
+        self
+    }
+
+    // Shape layers: the class expression and the classes it may name, in manifest order.
+    pub fn class<S: Into<String>>(
+        mut self,
+        expr: impl Into<String>,
+        classes: impl IntoIterator<Item = S>,
+    ) -> Self {
+        self.class = Some(expr.into());
+        self.classes = classes.into_iter().map(Into::into).collect();
         self
     }
 

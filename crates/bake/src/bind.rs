@@ -3,7 +3,6 @@ use std::collections::BTreeMap;
 use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
 use kiln_geom::Gap;
-use kiln_mlt::OutType;
 use kiln_profile::{
     Attribute, Check, ClassSchema, ColumnType, Layer, Profile, ZoomSchema, ZoomValue,
 };
@@ -13,8 +12,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, Outputs, Rule, ShardRule, Smooth, Source,
-    margin,
+    ClassProgram, Cut, EXTENT, Gate, LabelCells, LayerOut, NONE, OutType, Outputs, Rule, ShardRule,
+    Smooth, Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -126,7 +125,7 @@ fn bind_with<'s>(
             name: layer.name.clone(),
             min_zoom: layer.min_zoom,
             max_zoom: top,
-            fields: shape.fields,
+            classes: layer.classes.clone(),
         });
     }
     Ok(BoundProfile {
@@ -138,13 +137,11 @@ fn bind_with<'s>(
 
 // The zoom-independent part of a layer's rules, checked against the store.
 struct Shape<'a, 's> {
-    profile: &'a Profile,
     layer: &'a Layer,
     index: u16,
     limits: &'s Limits,
     // The layer's datasets present in the store, in DatasetId order.
     datasets: Vec<(DatasetId, DatasetView<'s>)>,
-    fields: Vec<(String, OutType)>,
     columns: Vec<ColumnNote>,
     // The shared lets the layer reads.
     shared: Vec<String>,
@@ -184,11 +181,9 @@ impl<'a, 's> Shape<'a, 's> {
             message: profile.render(layer, &e),
         };
         let mut shape = Shape {
-            profile,
             layer,
             index: index as u16,
             limits: &store.manifest().limits,
-            fields: Vec::new(),
             columns: Vec::new(),
             shared: Vec::new(),
             knobs: Knobs::compile(profile, layer, registry).map_err(expr)?,
@@ -196,12 +191,6 @@ impl<'a, 's> Shape<'a, 's> {
             datasets,
         };
         if shape.datasets.is_empty() {
-            // As the metadata lists it: every attribute a string unless its type is declared.
-            shape.fields = layer
-                .attributes
-                .iter()
-                .map(|(name, a)| (name.clone(), declared(a).unwrap_or(OutType::Str)))
-                .collect();
             return Ok(shape);
         }
         let schema = LayerSchema::new(layer.kind, &shape.datasets);
@@ -233,12 +222,15 @@ impl<'a, 's> Shape<'a, 's> {
                     .to_owned(),
             ));
         }
-        shape.fields = layer
-            .attributes
-            .iter()
-            .zip(&outputs.columns)
-            .map(|((name, _), &(_, ty))| (name.clone(), ty))
-            .collect();
+        if layer.kind == GeomKind::Polygon
+            && let Some(&(i, ty)) = outputs.columns.first()
+            && ty != OutType::Str
+        {
+            return Err(shape.profile_err(format!(
+                "class must be text, not {}",
+                program.output_type(i)
+            )));
+        }
         shape.columns = layer
             .attributes
             .iter()
@@ -365,7 +357,7 @@ impl<'a, 's> Shape<'a, 's> {
                 "merge.gap_px = {gap_px} and merge.min_size_px = {min_px} at zoom {z} must be 0 px or more"
             )));
         }
-        let per_px = f64::from(self.profile.extent) / 256.0;
+        let per_px = f64::from(EXTENT) / 256.0;
         let half = (gap_px * per_px / 2.0).round() as i32;
         let min_u = (min_px * per_px).ceil() as i64;
         if (half, min_u) == (0, 0) {
@@ -406,10 +398,10 @@ impl<'a, 's> Shape<'a, 's> {
         } else {
             None
         };
-        let buffer_px = if point {
-            0.0
-        } else {
+        let buffer_px = if line {
             self.knob(BUFFER, z, frame)?
+        } else {
+            0.0
         };
         // Keep the read within one tile.
         if buffer_px > 128.0 {
@@ -588,7 +580,7 @@ impl<'a, 's> Shape<'a, 's> {
             ZoomNote::new(&ZoomParts {
                 tolerance: range(|g| g.0),
                 min_size: range(|g| g.1),
-                buffer: (!point).then_some(buffer_px),
+                buffer: line.then_some(buffer_px),
                 grid: grid_values,
                 merge: if layer.merge.union() {
                     let mut text = "union of equal attributes".to_owned();
@@ -625,7 +617,11 @@ impl<'a, 's> Shape<'a, 's> {
             (0, 0)
         } else {
             (
-                (buffer_px * world_per_px(z)).ceil() as i64,
+                if line {
+                    (buffer_px * world_per_px(z)).ceil() as i64
+                } else {
+                    0
+                },
                 programs
                     .iter()
                     .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
@@ -644,7 +640,6 @@ impl<'a, 's> Shape<'a, 's> {
             layer: self.index,
             zoom: z,
             kind: layer.kind,
-            extent: self.profile.extent,
             buffer,
             margin,
             tolerance_px: tolerance,

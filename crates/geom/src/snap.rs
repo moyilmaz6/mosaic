@@ -5,7 +5,7 @@ use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 use crate::valid::area2;
 use crate::{Lines, Rings};
 
-// Frame grid steps -> the tile extent grid, world-aligned; features from `first` on, dropping what collapses.
+// Frame grid steps -> the tile extent grid by `TileGrid::shape_point`; features from `first` on, dropping what collapses.
 pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
     let Rings {
         xy,
@@ -21,7 +21,9 @@ pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
         .get(n_polygons)
         .map_or(rings.len(), |p| p.start as usize);
     let mut n_xy = rings.get(n_rings).map_or(xy.len(), |r| r.start as usize);
-    grid.apply(&mut xy[n_xy..]);
+    for p in &mut xy[n_xy..] {
+        *p = grid.shape_point(*p);
+    }
     for f in &mut features[first..] {
         let first_polygon = n_polygons;
         for p in f.clone() {
@@ -128,6 +130,26 @@ impl TileGrid {
         GridXY {
             x: self.axis(self.x, p.x),
             y: self.axis(self.y, p.y),
+        }
+    }
+
+    // As `point`, but a coordinate strictly inside the tile stays off its edges, so neighbours meet only where both were cut.
+    #[inline]
+    pub fn shape_point(&self, p: GridXY) -> GridXY {
+        GridXY {
+            x: self.inside_axis(self.x, p.x),
+            y: self.inside_axis(self.y, p.y),
+        }
+    }
+
+    #[inline]
+    fn inside_axis(&self, origin: i64, g: i32) -> i32 {
+        let world = origin + (i64::from(g) << GRID_SHIFT);
+        let r = self.axis(origin, g);
+        if 0 < world && world < 1 << self.shift {
+            r.clamp(1, self.extent as i32 - 1)
+        } else {
+            r
         }
     }
 

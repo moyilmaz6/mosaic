@@ -10,6 +10,7 @@ mod plan;
 mod points;
 mod row;
 mod rule;
+mod seams;
 mod task;
 mod unit;
 mod window;
@@ -20,16 +21,18 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::{DropReport, LayerReport, PhaseReport, Run, ZoomReport};
-use kiln_core::{Bbox, Budget, Counter, Counts, Resources, ZoomRange, project};
+use kiln_core::{Bbox, Budget, Counter, Counts, Node, Resources, ZoomRange, project};
 use kiln_expr::Registry;
-use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError, VectorLayer};
+use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
 use kiln_profile::Profile;
 use kiln_store::{Extent, Store, StoreError};
+use tessera::{Kind, LayerInfo, Manifest, SeamError, Side};
 
 pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
-use crate::plan::{bake_bound, plan, run_order, zoom_range};
+use crate::plan::{bake_bound, plan, run_order, store_extent, zoom_range};
+use crate::seams::Seams;
 use crate::task::{Drops, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
@@ -43,6 +46,8 @@ pub struct BakeOptions {
     pub bbox: Option<Bbox>,
     pub resources: Resources,
     pub check_union: bool,
+    // Every pair of neighbouring tiles is checked to meet exactly.
+    pub check_seams: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +63,30 @@ pub enum BakeError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("tile {}, layer {layer}: {}", address(.tile), match .class {
+        Some(c) => format!("class {c:?} is not in the layer's classes"),
+        None => "a feature has no class".to_owned(),
+    })]
+    Class {
+        tile: Node,
+        layer: String,
+        class: Option<String>,
+    },
+    #[error("tile {}: {source}", address(.tile))]
+    Tile { tile: Node, source: tessera::Error },
+    #[error("tiles {} and {} ({side:?} of the first) do not meet exactly: {source}", address(.a), address(.b))]
+    Seam {
+        a: Node,
+        side: Side,
+        b: Node,
+        source: SeamError,
+    },
+    #[error("tile {}: a neighbour the bake covers was never baked, so their seam is unchecked", address(.tile))]
+    Unchecked { tile: Node },
+}
+
+fn address(t: &Node) -> String {
+    format!("{}/{}/{}", t.z, t.x, t.y)
 }
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
@@ -76,6 +105,10 @@ pub fn bake(
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     let bound = bake_bound(opts, &store);
+    let manifest = manifest(&store, profile, &rules, zooms);
+    let seams = opts
+        .check_seams
+        .then(|| Seams::new(&manifest, bound, store_extent(&store)));
     let (tasks, interiors) = {
         let _stage = run.stage("bake.plan");
         rayon::join(|| plan(&rules, zooms, bound), || Interiors::new(&rules))
@@ -103,14 +136,25 @@ pub fn bake(
             &run_order(&tasks),
             |t| t.bytes,
             |&t| {
-                let r = run_task(&rules, &interiors, t, bound, &writer)?;
+                let r = run_task(
+                    &rules,
+                    &interiors,
+                    t,
+                    bound,
+                    &manifest,
+                    seams.as_ref(),
+                    &writer,
+                )?;
                 totals
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .add(&r);
-                Ok::<_, PmtilesError>(())
+                Ok::<_, BakeError>(())
             },
         )?;
+    }
+    if let Some(seams) = seams {
+        seams.finish()?;
     }
     let Totals {
         counts,
@@ -139,13 +183,39 @@ pub fn bake(
          validity; union: clustering and every union, in repair and merge; merge: merge groups \
          without the union; lines: line class rules, strokes, chains, spans, clip, snap; points: \
          point class rules, point tests, label grid; attributes: attribute columns and feature \
-         ids; order; encode. The phases partition the units' time; the rest of bake.ns.task is the window and \
-         the quiet-node tests of the descent."
+         ids; order; shapes: cells and triangles. The phases partition the units' time; the rest \
+         of bake.ns.task is the window, the quiet-node tests of the descent, bake.ns.encode (every \
+         tile checked and encoded) and bake.ns.seams (tile edges kept and every seam checked)."
     ));
 
-    let meta = archive_meta(profile, &store, &rules, zooms, opts.bbox, run.build());
+    let meta = archive_meta(profile, &store, &manifest, zooms, opts.bbox, run.build());
     writer.finish(&meta, run)?;
     Ok(())
+}
+
+// Every layer of the profile in its order, with the zooms this bake gives it.
+fn manifest(
+    store: &Store,
+    profile: &Profile,
+    rules: &BoundProfile<'_>,
+    zooms: ZoomRange,
+) -> Manifest {
+    let mut h = blake3::Hasher::new();
+    h.update(&store.manifest().root.to_le_bytes());
+    h.update(format!("{profile:?}").as_bytes());
+    let stamp = u64::from_le_bytes(h.finalize().as_bytes()[..8].try_into().expect("8 bytes"));
+    let layers = rules
+        .layers
+        .iter()
+        .map(|l| LayerInfo {
+            name: l.name.clone(),
+            kind: Kind::Shapes,
+            min_zoom: l.min_zoom.max(zooms.min),
+            max_zoom: l.max_zoom.min(zooms.max),
+            classes: l.classes.clone(),
+        })
+        .collect();
+    Manifest::new(stamp, layers)
 }
 
 // Every task's measurements, summed as tasks finish; sums only, so the order they finish in is invisible.
@@ -177,7 +247,7 @@ impl Totals {
 fn archive_meta(
     profile: &Profile,
     store: &Store,
-    rules: &BoundProfile<'_>,
+    tileset: &Manifest,
     zooms: ZoomRange,
     bbox: Option<Bbox>,
     build: [u8; 32],
@@ -196,31 +266,21 @@ fn archive_meta(
             max_lon: 180.0,
             max_lat: 85.051_128_779_806_59,
         });
+    let mut extra = match serde_json::to_value(&profile.metadata) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    if let Ok(serde_json::Value::Object(map)) = serde_json::to_value(tileset) {
+        extra.extend(map);
+    }
     ArchiveMeta {
         name: profile.name.clone(),
         attribution: profile.attribution.clone(),
-        layers: rules
-            .layers
-            .iter()
-            .map(|l| VectorLayer {
-                id: l.name.clone(),
-                min_zoom: l.min_zoom,
-                max_zoom: l.max_zoom,
-                fields: l
-                    .fields
-                    .iter()
-                    .map(|(name, ty)| (name.clone(), ty.field_type().to_owned()))
-                    .collect(),
-            })
-            .collect(),
         min_zoom: zooms.min,
         max_zoom: zooms.max,
         bounds,
         center_zoom: center_zoom(&bounds),
-        extra: match serde_json::to_value(&profile.metadata) {
-            Ok(serde_json::Value::Object(map)) => map,
-            _ => serde_json::Map::new(),
-        },
+        extra,
         engine_build: build,
         store_root: manifest.root,
     }
@@ -237,7 +297,7 @@ fn center_zoom(b: &Bbox) -> u8 {
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
-const ZOOM_COUNTERS: [Counter; 33] = [
+const ZOOM_COUNTERS: [Counter; 36] = [
     Counter::Tasks,
     Counter::TilesOut,
     Counter::TaskBytes,
@@ -249,6 +309,7 @@ const ZOOM_COUNTERS: [Counter; 33] = [
     Counter::UnitsTimed,
     Counter::FeaturesOut,
     Counter::VerticesOut,
+    Counter::TrianglesOut,
     Counter::WindowShards,
     Counter::BlocksTested,
     Counter::BlocksOpened,
@@ -269,7 +330,9 @@ const ZOOM_COUNTERS: [Counter; 33] = [
     Counter::NsPoints,
     Counter::NsAttributes,
     Counter::NsOrder,
+    Counter::NsShapes,
     Counter::NsEncode,
+    Counter::NsSeams,
     Counter::FeaturesRepaired,
 ];
 

@@ -1,0 +1,11 @@
+# Italy to zoom 11: `kiln run examples/italy.toml`. Its store is ~/.kiln/stores/italy, shared with rome.toml.
+
+[ingest]
+source = "latest"
+bbox = "6.6,35.4,18.6,47.1"
+cache = true
+
+[bake]
+out = "../tools/viewer/tiles/italy.pmtiles"
+profile = "green-menu.toml"
+zooms = "0..11"

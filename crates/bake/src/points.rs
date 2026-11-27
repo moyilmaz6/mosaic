@@ -1,25 +1,21 @@
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, Node};
 use kiln_geom::TileGrid;
-use kiln_mlt::{Geometry, LayerView, encode_layer};
 use kiln_store::BLOCK;
 
-use crate::attrs::recycle;
 use crate::clock::Phase;
 use crate::order::layer_order;
-use crate::rule::{LabelCells, LayerOut, Rule};
+use crate::rule::{EXTENT, LabelCells, Rule};
 use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks};
 use crate::window::{CellBox, WinCell, Window};
 
 // One point layer of one tile: the points of the tile's half-open square that the rule shows, the
-// label grid, then attributes, order and the frame appended to `bytes`. Pure.
+// label grid, attributes and order, left in `s`: Tessera has no kind for points yet. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
-    layer: &LayerOut,
     tile: Node,
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-    bytes: &mut Vec<u8>,
 ) -> Unit {
     let r = tile.rect();
     let frame = Frame {
@@ -68,23 +64,11 @@ pub(crate) fn unit(
     if s.order.is_empty() {
         return Unit::Empty;
     }
-    s.clock.to(Phase::Encode);
-    let grid = TileGrid::new(tile, frame, rule.extent);
+    let grid = TileGrid::new(tile, frame, EXTENT);
     for &f in &s.order {
         let p = &mut s.points[f as usize];
         *p = grid.point(*p);
     }
-    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
-    let view = LayerView {
-        name: &layer.name,
-        extent: rule.extent,
-        order: &s.order,
-        ids: rule.ids.then_some(&s.ids[..]),
-        geometry: Geometry::Points(&s.points),
-        attrs: &attrs,
-    };
-    encode_layer(&view, &mut s.enc, bytes);
-    s.views = recycle(attrs);
     let n = s.order.len() as u64;
     counts[Counter::PointsOut] += n;
     counts[Counter::FeaturesOut] += n;

@@ -22,7 +22,8 @@ pub(crate) enum Phase {
     // Attribute columns and feature ids.
     Attributes,
     Order,
-    Encode,
+    // Shape features: cut into cells and triangulated.
+    Shapes,
 }
 
 pub(crate) const PHASES: usize = Phase::ALL.len();
@@ -37,7 +38,7 @@ impl Phase {
         Phase::Points,
         Phase::Attributes,
         Phase::Order,
-        Phase::Encode,
+        Phase::Shapes,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -50,7 +51,7 @@ impl Phase {
             Phase::Points => "points",
             Phase::Attributes => "attributes",
             Phase::Order => "order",
-            Phase::Encode => "encode",
+            Phase::Shapes => "shapes",
         }
     }
 
@@ -64,7 +65,7 @@ impl Phase {
             Phase::Points => Counter::NsPoints,
             Phase::Attributes => Counter::NsAttributes,
             Phase::Order => Counter::NsOrder,
-            Phase::Encode => Counter::NsEncode,
+            Phase::Shapes => Counter::NsShapes,
         }
     }
 }

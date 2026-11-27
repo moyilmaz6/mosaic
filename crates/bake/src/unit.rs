@@ -1,25 +1,33 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, KeepZoom, Node, WorldRect};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    Chains, ClipScratch, ClusterScratch, GapScratch, RingGroups, Rings, SmoothScratch, Status,
-    TileGrid, UnionScratch, ValidScratch, clip_close, close_gaps, clusters, feature_valid,
-    reduce_ring, smooth, snap, union,
+    CellScratch, Chains, ClipScratch, ClusterScratch, GapScratch, RingGroups, Rings, SmoothScratch,
+    Status, TileGrid, TriScratch, UnionScratch, ValidScratch, clip_close, close_gaps, clusters,
+    cut_cells, feature_valid, reduce_ring, smooth, snap, triangulate, union,
 };
-use kiln_mlt::{AttrView, EncodeScratch, Geometry, LayerView, Polygons, encode_layer};
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
+use tessera::ShapeLayer;
 
-use crate::attrs::{Columns, feature_id, part_gers, recycle};
+use crate::BakeError;
+use crate::attrs::{Columns, feature_id, part_gers};
 use crate::chain::{PieceRef, join_part};
 use crate::clock::{Clock, Phase};
 use crate::line::LineScratch;
 use crate::order::layer_order;
 use crate::row::StoreRow;
-use crate::rule::{Cut, LayerOut, Rule, ShardRule};
+use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
+const TILE_GRID: GridRect = GridRect {
+    min_x: 0,
+    min_y: 0,
+    max_x: EXTENT as i32,
+    max_y: EXTENT as i32,
+};
 // Grid steps per base cell side.
 const CELL_STEPS: u32 = CELL_SHIFT - GRID_SHIFT;
 
@@ -88,9 +96,12 @@ pub(crate) struct UnitScratch {
     gap: GapScratch,
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
-    pub(crate) enc: EncodeScratch,
-    // Empty between units: the allocation of a unit's attribute views.
-    pub(crate) views: Vec<AttrView<'static>>,
+    // Shapes: one feature's cell pieces, its triangles, and the layer's corner of each (x, y, class).
+    cells: CellScratch,
+    pieces: Rings,
+    tri: TriScratch,
+    triangles: Vec<u32>,
+    corners: HashMap<u64, u32>,
     // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
     pub(crate) points: Vec<GridXY>,
     pub(crate) cell_count: Vec<u32>,
@@ -185,19 +196,14 @@ struct Gathered {
     piece: u32,
 }
 
-// Tile + buffer + tolerance in unwrapped world units: x may extend past the world edge, y is clamped.
-pub(crate) fn read_region(rule: &Rule<'_>, tile: Node) -> WorldRect {
-    let r = grow(clip_rect(rule, tile), rule.margin);
+// `rect` + tolerance in unwrapped world units: x may extend past the world edge, y is clamped.
+pub(crate) fn read_region(rule: &Rule<'_>, rect: WorldRect) -> WorldRect {
+    let r = grow(rect, rule.margin);
     WorldRect {
         min_y: r.min_y.max(0),
         max_y: r.max_y.min(WORLD),
         ..r
     }
-}
-
-// Tile + buffer in unwrapped world units, half-open: the square the unit clips to.
-pub(crate) fn clip_rect(rule: &Rule<'_>, tile: Node) -> WorldRect {
-    grow(tile.rect(), rule.buffer)
 }
 
 pub(crate) fn grow(r: WorldRect, by: i64) -> WorldRect {
@@ -373,8 +379,8 @@ fn copy_offset(frame: Frame, copy: i64) -> (i64, i64) {
     )
 }
 
-// One layer of one tile: scan the window cells, settle each feature on the common or the general
-// path, then attributes, order and the frame appended to `bytes`. Pure.
+// One shape layer of one tile: scan the window cells, settle each feature on the common or the
+// general path, cut exactly at the tile edge, then class, order, cells and triangles pushed to `tile`. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -382,10 +388,10 @@ pub(crate) fn unit(
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-    bytes: &mut Vec<u8>,
-) -> Unit {
-    let region = read_region(rule, tile);
+    shapes: &mut tessera::Tile,
+) -> Result<Unit, BakeError> {
     let r = tile.rect();
+    let region = read_region(rule, r);
     let frame = Frame {
         x: r.min_x,
         y: r.min_y,
@@ -393,11 +399,11 @@ pub(crate) fn unit(
     let b = CellBox::of(region);
     let at = At {
         frame,
-        square: frame.rect(clip_rect(rule, tile)),
+        square: frame.rect(r),
         tile: frame.rect(r),
         complete: frame.rect(b.rect()),
         region,
-        grid: TileGrid::new(tile, frame, rule.extent),
+        grid: TileGrid::new(tile, frame, EXTENT),
         single_copy: b.x0.div_euclid(CELLS) == b.x1.div_euclid(CELLS),
     };
     s.out.clear();
@@ -424,7 +430,7 @@ pub(crate) fn unit(
         general(rule, window, &at, s, counts);
     }
     if s.feats.is_empty() {
-        return Unit::Empty;
+        return Ok(Unit::Empty);
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
@@ -436,30 +442,94 @@ pub(crate) fn unit(
         s.clock.to(Phase::Merge);
         merge(rule, &corners, s, counts);
         if s.order.is_empty() {
-            return Unit::Empty;
+            return Ok(Unit::Empty);
         }
     }
-    s.clock.to(Phase::Encode);
+    s.clock.to(Phase::Shapes);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
-    let attrs = s.cols.views(layer, std::mem::take(&mut s.views));
-    let view = LayerView {
-        name: &layer.name,
-        extent: rule.extent,
-        order: &s.order,
-        ids: rule.ids.then_some(&s.ids[..]),
-        geometry: Geometry::Polygons(Polygons {
-            features: &s.out.features,
-            polygons: &s.out.polygons,
-            rings: &s.out.rings,
-            xy: &s.out.xy,
-        }),
-        attrs: &attrs,
-    };
-    encode_layer(&view, &mut s.enc, bytes);
-    s.views = recycle(attrs);
+    let out = triangles(rule.layer, layer, tile, s)?;
+    if out.indices.is_empty() {
+        return Ok(Unit::Empty);
+    }
     counts[Counter::FeaturesOut] += s.order.len() as u64;
     counts[Counter::VerticesOut] += vertices(&s.out, &s.order);
-    if fill { Unit::Fill } else { Unit::Data }
+    counts[Counter::TrianglesOut] += (out.indices.len() / 3) as u64;
+    shapes.layers.push(out);
+    Ok(if fill { Unit::Fill } else { Unit::Data })
+}
+
+// Cells across a tile for the globe's curve: 64 at zoom 0, halving every two zooms, 1 from zoom 12.
+fn cells_across(z: u8) -> u32 {
+    if z >= 12 { 1 } else { 64 >> (z / 2) }
+}
+
+// The unit's features in layer order, cut into cells and triangulated, one corner per (position, class).
+fn triangles(
+    index: u16,
+    layer: &LayerOut,
+    tile: Node,
+    s: &mut UnitScratch,
+) -> Result<ShapeLayer, BakeError> {
+    let UnitScratch {
+        out,
+        order,
+        cols,
+        cells,
+        pieces,
+        tri,
+        triangles,
+        corners,
+        ..
+    } = s;
+    let mut shapes = ShapeLayer {
+        layer: index,
+        ..ShapeLayer::default()
+    };
+    corners.clear();
+    let across = cells_across(tile.z);
+    for &f in order.iter() {
+        let value = cols.text(0, f);
+        let Some(class) = value.and_then(|v| layer.classes.iter().position(|c| c.as_bytes() == v))
+        else {
+            return Err(BakeError::Class {
+                tile,
+                layer: layer.name.clone(),
+                class: value.map(|v| String::from_utf8_lossy(v).into_owned()),
+            });
+        };
+        let class = class as u8;
+        let (src, features) = if across == 1 {
+            (&*out, f as usize..f as usize + 1)
+        } else {
+            pieces.clear();
+            cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces);
+            (&*pieces, 0..pieces.features.len())
+        };
+        for g in features {
+            for p in src.features[g].clone() {
+                let rings = &src.polygons[p as usize];
+                triangles.clear();
+                triangulate(
+                    &src.xy,
+                    &src.rings[rings.start as usize..rings.end as usize],
+                    tri,
+                    triangles,
+                );
+                for &k in triangles.iter() {
+                    let q = src.xy[k as usize];
+                    let [x, y] = [q.x, q.y].map(|v| u16::try_from(v).unwrap_or(u16::MAX));
+                    let key = u64::from(x) | u64::from(y) << 16 | u64::from(class) << 32;
+                    let id = *corners.entry(key).or_insert_with(|| {
+                        shapes.corners.push([x, y]);
+                        shapes.classes.push(class);
+                        shapes.corners.len() as u32 - 1
+                    });
+                    shapes.indices.push(id);
+                }
+            }
+        }
+    }
+    Ok(shapes)
 }
 
 const _: () = assert!(BLOCK <= 64);
@@ -767,7 +837,7 @@ fn local_feature(
         let fixed = pinned.then_some(pins.as_slice());
         smooth(kept, fixed, sm.radius, sm.tol, rounding);
     }
-    if clip_close(kept, at.square, held, stored, clip, out) {
+    if clip_close(kept, at.square, at.complete, held, stored, clip, out) {
         counts[Counter::PathSlow] += 1;
     }
     finish(rule, found, f, false, at, s, counts);
@@ -850,7 +920,7 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At, out: &mut Rings) -> Com
             continue;
         }
         last = Some(q);
-        out.xy.push(at.grid.point(q));
+        out.xy.push(at.grid.shape_point(q));
     }
     // The closing vertex: a run of the smallest vertex that wraps past the ring's end.
     if last == Some(min) && out.xy.len() > start + 1 {
@@ -964,7 +1034,7 @@ fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) {
     let polygons = copy_feature(out, f, &mut groups.rings);
     groups.rings.features.push(polygons);
     groups.groups.push(0..1);
-    union(groups, check, us, unioned, status);
+    union(groups, check, Some(TILE_GRID), us, unioned, status);
     counts[Counter::UnionCalls] += 1;
     counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
     status[0].count(counts);
@@ -1165,7 +1235,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     let check = rule.check_union;
     if !groups.groups.is_empty() {
         clock.to(Phase::Union);
-        union(groups, check, us, unioned, status);
+        union(groups, check, Some(TILE_GRID), us, unioned, status);
         clock.to(Phase::Merge);
         counts[Counter::UnionCalls] += groups.groups.len() as u64;
         counts[Counter::UnionVertices] += groups.rings.xy.len() as u64;
@@ -1185,7 +1255,7 @@ fn merge(rule: &Rule<'_>, corners: &[GridXY; 4], s: &mut UnitScratch, counts: &m
     }
     if !retry.groups.is_empty() {
         clock.to(Phase::Union);
-        union(retry, check, us, retried, retry_status);
+        union(retry, check, Some(TILE_GRID), us, retried, retry_status);
         clock.to(Phase::Merge);
         counts[Counter::UnionFallbacks] += retry.groups.len() as u64;
         counts[Counter::UnionCalls] += retry.groups.len() as u64;
@@ -1426,7 +1496,7 @@ fn general(
             let fixed = pinned.then_some(pins.as_slice());
             smooth(kept, fixed, sm.radius, sm.tol, rounding);
         }
-        if clip_close(kept, at.square, held, stored, clip, out) {
+        if clip_close(kept, at.square, at.complete, held, stored, clip, out) {
             counts[Counter::PathSlow] += 1;
         }
         let found = Found {

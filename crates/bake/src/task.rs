@@ -1,16 +1,19 @@
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::Instant;
 
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
-use kiln_pmtiles::{ArchiveWriter, PmtilesError, TaskOut};
+use kiln_pmtiles::{ArchiveWriter, TaskOut};
+use tessera::{Manifest, ShapeLayer, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
 use crate::plan::{Task, contains, overlaps};
 use crate::rule::Rule;
+use crate::seams::{Block, Seams, edges};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
-use crate::{line, points};
+use crate::{BakeError, line, points};
 
 const WORLD: i64 = 1 << 32;
 
@@ -113,7 +116,15 @@ impl SizeStats {
 }
 
 thread_local! {
-    static SCRATCH: RefCell<UnitScratch> = RefCell::default();
+    static SCRATCH: RefCell<TileScratch> = RefCell::default();
+}
+
+// One thread's buffers for a tile: its units', the tile being built and its encoding.
+#[derive(Default)]
+struct TileScratch {
+    unit: UnitScratch,
+    tile: Tile,
+    bytes: Vec<u8>,
 }
 
 const SCRATCH_KEEP: u64 = 64 << 20;
@@ -125,8 +136,10 @@ pub(crate) fn run_task(
     interiors: &Interiors,
     task: Task,
     bound: Option<WorldRect>,
+    manifest: &Manifest,
+    seams: Option<&Seams<'_>>,
     writer: &ArchiveWriter,
-) -> Result<TaskResult, PmtilesError> {
+) -> Result<TaskResult, BakeError> {
     let t0 = Instant::now();
     let zr = rules.at(task.zoom);
     let reach = zr.iter().map(|r| r.buffer + r.margin).max().unwrap_or(0);
@@ -150,18 +163,32 @@ pub(crate) fn run_task(
         bound,
         reach,
         window: &window,
+        manifest,
+        seams: seams.is_some(),
     };
     let mut out = TaskOut::default();
+    let mut blocks = Vec::new();
     SCRATCH.with_borrow_mut(|s| {
-        t.descend(task.node, s, &mut out, &mut res);
+        let done = t.descend(task.node, s, &mut out, &mut blocks, &mut res);
         if task.bytes > SCRATCH_KEEP {
-            *s = UnitScratch::default();
+            *s = TileScratch::default();
         }
-    });
+        done
+    })?;
+    if let Some(seams) = seams {
+        let t1 = Instant::now();
+        seams.add(blocks)?;
+        res.counts[Counter::NsSeams] += t1.elapsed().as_nanos() as u64;
+    }
     res.counts[Counter::TaskBytes] = out.bytes.len() as u64;
     writer.append(task.index, out)?;
     res.counts[Counter::NsTask] = t0.elapsed().as_nanos() as u64;
     Ok(res)
+}
+
+// The layer's bytes in a tile body before Deflate: its head, then 4 + 1 per corner and 4 per index.
+fn packed_len(l: &ShapeLayer) -> usize {
+    10 + 5 * l.corners.len() + 4 * l.indices.len()
 }
 
 fn reach_of(node: Node, reach: i64) -> WorldRect {
@@ -180,15 +207,24 @@ struct Walk<'a, 's> {
     bound: Option<WorldRect>,
     reach: i64,
     window: &'a Window<'s>,
+    manifest: &'a Manifest,
+    seams: bool,
 }
 
 impl Walk<'_, '_> {
-    fn descend(&self, node: Node, s: &mut UnitScratch, out: &mut TaskOut, res: &mut TaskResult) {
+    fn descend(
+        &self,
+        node: Node,
+        s: &mut TileScratch,
+        out: &mut TaskOut,
+        blocks: &mut Vec<(Block, Arc<Tile>)>,
+        res: &mut TaskResult,
+    ) -> Result<(), BakeError> {
         let whole = match self.bound {
             None => true,
             Some(b) => {
                 if !overlaps(node.rect(), b) {
-                    return;
+                    return Ok(());
                 }
                 contains(b, node.rect())
             }
@@ -197,40 +233,52 @@ impl Walk<'_, '_> {
         if node.z == self.zoom || (whole && quiet()) {
             let up = 2 * u32::from(self.zoom - node.z);
             let first = Node::from_hilbert(self.zoom, node.hilbert() << up);
-            self.tile(first, 1 << up, s, out, res);
-            return;
+            self.tile(first, 1 << up, s, out, res)?;
+            if self.seams {
+                let t0 = Instant::now();
+                blocks.push((Block::of(node, self.zoom), Arc::new(edges(&s.tile))));
+                res.counts[Counter::NsSeams] += t0.elapsed().as_nanos() as u64;
+            }
+            return Ok(());
         }
         for child in node.children() {
-            self.descend(child, s, out, res);
+            self.descend(child, s, out, blocks, res)?;
         }
+        Ok(())
     }
 
-    // The tile's non-empty units in layer order; the same for `run` tiles from it.
+    // The tile's non-empty units in layer order, checked and encoded; the same for `run` tiles from it.
     fn tile(
         &self,
         tile: Node,
         run: u64,
-        s: &mut UnitScratch,
+        s: &mut TileScratch,
         out: &mut TaskOut,
         res: &mut TaskResult,
-    ) {
+    ) -> Result<(), BakeError> {
         let start = out.bytes.len();
         let (mut any, mut fill) = (false, true);
         let shift = sample_shift(self.zoom);
         let timed = sampled(tile, shift);
+        let TileScratch {
+            unit: s,
+            tile: shapes,
+            bytes,
+        } = s;
+        shapes.layers.clear();
         for rule in self.zr {
             let layer = &self.rules.layers[usize::from(rule.layer)];
-            let before = out.bytes.len();
+            let before = shapes.layers.len();
             let c = &mut res.counts;
-            let unit = match rule.kind {
-                GeomKind::Point => points::unit,
-                GeomKind::Line => line::unit,
-                GeomKind::Polygon => unit,
-            };
             let then = Drops::of(c);
             s.clock.begin(timed);
-            let done = unit(rule, layer, tile, self.window, s, c, &mut out.bytes);
+            let done = match rule.kind {
+                GeomKind::Polygon => unit(rule, layer, tile, self.window, s, c, shapes),
+                GeomKind::Line => Ok(line::unit(rule, tile, self.window, s, c)),
+                GeomKind::Point => Ok(points::unit(rule, tile, self.window, s, c)),
+            };
             let ns = s.clock.end();
+            let done = done?;
             res.drops[usize::from(rule.layer)].add_since(then, c);
             if timed {
                 let t = &mut res.timed[usize::from(rule.layer)];
@@ -251,14 +299,23 @@ impl Walk<'_, '_> {
                     c[Counter::UnitsComputed] += 1;
                     any = true;
                     fill = false;
-                    let len = (out.bytes.len() - before) as u32;
-                    res.sizes[usize::from(rule.layer)].add(u64::from(len));
+                    let len = shapes.layers[before..]
+                        .iter()
+                        .map(packed_len)
+                        .sum::<usize>();
+                    res.sizes[usize::from(rule.layer)].add(len as u64);
                 }
             }
         }
-        if out.bytes.len() > start {
+        if !shapes.layers.is_empty() {
+            let t0 = Instant::now();
+            encode(self.manifest, shapes, bytes)
+                .map_err(|source| BakeError::Tile { tile, source })?;
+            res.counts[Counter::NsEncode] += t0.elapsed().as_nanos() as u64;
+            out.bytes.extend_from_slice(bytes);
             res.counts[Counter::TilesOut] += run;
         }
         out.push(tile.tile_id(), run, start, any && fill);
+        Ok(())
     }
 }

@@ -119,6 +119,7 @@ counters! {
     FeaturesOut => "features.out",
     IdCollisions => "ids.collisions",
     VerticesOut => "vertices.out",
+    TrianglesOut => "triangles.out",
     FeaturesRepaired => "features.repaired",
     DroppedEmptyAfterClip => "dropped.empty_after_clip",
     DroppedInvalidAfterUnion => "dropped.invalid_after_union",
@@ -146,7 +147,9 @@ counters! {
     NsPoints => "bake.ns.points",
     NsAttributes => "bake.ns.attributes",
     NsOrder => "bake.ns.order",
+    NsShapes => "bake.ns.shapes",
     NsEncode => "bake.ns.encode",
+    NsSeams => "bake.ns.seams",
 }
 
 // One u64 per `Counter`, added per block; `Run::add_counts` reports them by name.

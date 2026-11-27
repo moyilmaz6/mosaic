@@ -1,19 +1,31 @@
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
 use kiln_geom::Gap;
-use kiln_mlt::OutType;
 use kiln_store::{Column, ShardView};
 
 use crate::row::StoreRow;
 use kiln_profile::Check;
+
+// Steps across a tile at every zoom.
+pub(crate) const EXTENT: u32 = tessera::GRID as u32;
+
+// The type of an output column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OutType {
+    Bool,
+    I64,
+    F64,
+    F32,
+    Str,
+}
 
 // What a layer shows at every zoom.
 pub(crate) struct LayerOut {
     pub name: String,
     pub min_zoom: u8,
     pub max_zoom: u8,
-    // The output attributes in profile order.
-    pub fields: Vec<(String, OutType)>,
+    // In manifest order.
+    pub classes: Vec<String>,
 }
 
 // The effective rule of one (layer, zoom), limits applied.
@@ -21,8 +33,7 @@ pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
     pub kind: GeomKind,
-    pub extent: u32,
-    // Clip buffer in world units.
+    // Line layers: the clip buffer in world units; 0 for the others.
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,

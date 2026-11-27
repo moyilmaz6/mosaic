@@ -247,6 +247,7 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
         bbox: job.bake.bbox,
         resources: job.resources.clone(),
         check_union: job.bake.check_union,
+        check_seams: job.bake.check_seams,
     };
     let bake_report = with_report(&bake.out, |run| {
         Ok(kiln_bake::bake(&bake, &profile, registry, run)?)

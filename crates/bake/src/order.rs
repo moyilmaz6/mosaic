@@ -1,9 +1,7 @@
 use std::cmp::Ordering;
 
-use kiln_mlt::OutType;
-
 use crate::attrs::Columns;
-use crate::rule::Rule;
+use crate::rule::{OutType, Rule};
 use crate::unit::OutFeat;
 
 // Layer order: the sort key (nulls last), tiebreak, id, where the feature is stored, then the unit's own order.

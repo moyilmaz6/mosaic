@@ -1,0 +1,17 @@
+# Land only, for the whole world at low zoom: country outlines unioned into land.
+
+name = "World land"
+attribution = "© Overture Maps Foundation"
+max_zoom = 6
+
+[[layer]]
+name = "earth"
+from = "division_area.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+where = "subtype == 'country' && is_land"
+class = "'land'"
+classes = ["land"]
