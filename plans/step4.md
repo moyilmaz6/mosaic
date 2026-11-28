@@ -16,6 +16,11 @@ On 28 November 2026:
 
 1. Outside code for drawing text: HarfRust and Skrifa come in, with the 12 packages listed under item 1 below. MOY:
    "yes bring them in, HarfRust and Skrifa".
+2. Which names show: the zoom table of item 2 below is written into the profiles and the look as starting
+   values. It is config, not built in. Other businesses and landmarks, airports and stations, and ocean names on
+   the globe are not in this step; each can be added as a profile layer with its data. MOY: "yes go with that".
+
+To resume: items 3 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built.
 
 ## Waiting on MOY
 
