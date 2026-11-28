@@ -121,6 +121,9 @@ pub(crate) struct UnitScratch {
     // Volume layers: per output feature, its stored edges on the tile's border with its inside in the
     // tile, as (feature, border bit, lo, hi) in tile units.
     walls: Vec<(u32, u8, u16, u16)>,
+    // Each output feature's dataset and id, with its index, and the chains a cell beyond the tile adds.
+    ids: Vec<(u8, u128, u32)>,
+    beyond: Chains,
     volume: VolumeScratch,
     // What a volume or model unit wrote and dropped; the task takes it after each unit.
     pub(crate) raised: RaisedStats,
@@ -486,6 +489,8 @@ pub(crate) fn unit(
     s.clock.to(Phase::Order);
     layer_order(&s.feats, &mut s.order);
     if rule.raised.is_some() {
+        s.clock.to(Phase::Polygons);
+        walls_beyond(rule, window, &at, s);
         s.clock.to(Phase::Shapes);
         let out = volumes(rule, layer, &at, s, counts)?;
         if out.indices.is_empty() {
@@ -988,6 +993,95 @@ fn keep_edges(at: &At<'_>, found: Found, walls: Option<u32>, s: &mut UnitScratch
     }
     if s.edge_feat.last().is_some_and(|e| e.0 == f) {
         s.edge_found.push(found);
+    }
+}
+
+// The store keeps an edge along a cell's min edge in that cell only: where the tile's east or south
+// border begins a cell, the walls of the tile's volumes along it come from that cell's pieces.
+fn walls_beyond(rule: &Rule<'_>, window: &Window<'_>, at: &At<'_>, s: &mut UnitScratch) {
+    let r = at.tile.rect();
+    let size = 1i64 << CELL_SHIFT;
+    let home = CellBox::of(r);
+    let east = r.max_x.rem_euclid(size) == 0;
+    let south = r.max_y % size == 0 && r.max_y < WORLD;
+    if !east && !south {
+        return;
+    }
+    s.ids.clear();
+    s.ids.extend(
+        s.feats
+            .iter()
+            .enumerate()
+            .map(|(w, f)| (f.src, f.id, w as u32)),
+    );
+    s.ids.sort_unstable();
+    let rows = (home.y0..=home.y1)
+        .filter(|_| east)
+        .map(|y| (y, home.x1 + 1, home.x1 + 1))
+        .chain(south.then_some((home.y1 + 1, home.x0, home.x1)));
+    for (y, x0, x1) in rows {
+        for (si, src) in rule.sources.iter().enumerate() {
+            let Some(dw) = window.dataset(src.ds) else {
+                continue;
+            };
+            for (_, wc) in dw.row(y, x0, x1) {
+                let shard = &src.shards[usize::from(wc.shard)];
+                let (view, cell) = (&shard.view, &wc.view);
+                let probe = Probe::new(at, wc.x, wc.y);
+                let wide = cell.runs.iter().flat_map(|run| {
+                    let (ordinary, end) = (run.ordinary as usize, run.end as usize);
+                    cell.pieces[ordinary..end]
+                        .chunk_by(|a, b| a.feature == b.feature)
+                        .scan(ordinary, |at, g| {
+                            *at += g.len();
+                            Some(*at - g.len()..*at)
+                        })
+                });
+                for pieces in wide {
+                    let row = cell.pieces[pieces.start].feature;
+                    if view
+                        .wide_box(row)
+                        .is_some_and(|b| at.misses(b, (probe.ox, probe.oy)))
+                    {
+                        continue;
+                    }
+                    let id = view.feature(row).id().0;
+                    let from = s.ids.partition_point(|e| (e.0, e.1) < (si as u8, id));
+                    let Some(&(.., w)) = s.ids.get(from).filter(|e| (e.0, e.1) == (si as u8, id))
+                    else {
+                        continue;
+                    };
+                    let cut = rule.cut(shard, row);
+                    let (parts, part_keep) = (view.parts(row), view.part_keep(row));
+                    let present = |p: u32| {
+                        let polygon = parts[p as usize].polygon;
+                        part_keep[p as usize].present(cut.part_t)
+                            && (polygon == p || part_keep[polygon as usize].present(cut.part_t))
+                    };
+                    for j in pieces.filter(|&j| present(cell.pieces[j].part)) {
+                        s.part.on.clear();
+                        s.beyond.clear();
+                        tile_part(
+                            1,
+                            |_| probe.piece(cell, j),
+                            false,
+                            &at.edge,
+                            cut.vertex_t,
+                            &mut s.part,
+                            &mut s.beyond,
+                            |_, _| {},
+                        );
+                        for &(bit, a, b, _) in s.part.on.iter().filter(|e| e.3) {
+                            let (p, q) = (at.grid.shape_point(a), at.grid.shape_point(b));
+                            let (u, v) = if bit & 3 != 0 { (p.y, q.y) } else { (p.x, q.x) };
+                            if u != v {
+                                s.walls.push((w, bit, u.min(v) as u16, u.max(v) as u16));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

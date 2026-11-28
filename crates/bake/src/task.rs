@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, TaskOut};
+use kiln_profile::Raised;
 use tessera::{LabelLayer, Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
@@ -224,7 +225,11 @@ pub(crate) fn run_task(
 ) -> Result<TaskResult, BakeError> {
     let t0 = Instant::now();
     let zr = rules.at(task.zoom);
-    let reach = zr.iter().map(|r| r.buffer + r.margin).max().unwrap_or(0);
+    let reach = zr
+        .iter()
+        .map(|r| r.buffer + r.margin + i64::from(r.raised == Some(Raised::Volumes)))
+        .max()
+        .unwrap_or(0);
     let window = Window::new(zr, reach_of(task.node, reach), interiors);
     let mut res = TaskResult {
         zoom: task.zoom,
