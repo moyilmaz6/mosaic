@@ -14,8 +14,15 @@ On 28 November 2026:
    the world; ETOPO 2022 takes most of its land from FABDEM, whose licence mirrors list as non-commercial.
 2. **Phones wait until the end of the whole build**, as in `plans/step5.md`. Simulators and emulators until then.
 
-Not yet put to MOY: how Kiln reads the files, the credits the map shows, and anything about stars, atmosphere and
-polish.
+3. **Credits are not this step's scope.** MOY: "we can handle credits however because this is the pipeline that
+   renders and bakes but user brings their own data anyway! Not our scope! Just note it down if we commit
+   anything!" Nothing is built for credits: no manifest list, no SDK value, no link on the map. Where the
+   repository commits something that names or derives from the elevation data, it notes the source and its credit
+   list.
+
+The main session's choice, told to MOY: Kiln reads the tiles with our own PNG reader, so no library is added.
+
+Not yet put to MOY: stars.
 
 ## Facts
 
