@@ -42,6 +42,10 @@ pub enum Error {
         view: String,
         target: String,
     },
+    #[error(
+        "manifest layer {layer}: spacing_px {spacing_px} is only for label layers, from 1 to 768"
+    )]
+    ManifestSpacing { layer: String, spacing_px: u16 },
     #[error("manifest has {found} languages (at most 255)")]
     ManifestLanguages { found: usize },
     #[error("bad tile mark")]

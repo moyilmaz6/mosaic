@@ -344,6 +344,7 @@ mod tests {
                 .collect(),
             disputed: BTreeMap::new(),
             views: Some(LayerViews::default()),
+            spacing_px: None,
         }
     }
 
@@ -424,6 +425,7 @@ mod tests {
                 max_zoom: l.max_zoom,
                 classes: l.classes.clone(),
                 disputed: l.disputed.clone(),
+                spacing_px: None,
             }],
         );
         manifest.views = views;

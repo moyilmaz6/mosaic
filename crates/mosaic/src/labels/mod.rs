@@ -47,8 +47,6 @@ pub(crate) struct TileLabels {
     // Per candidate, where its points start in `path` and its anchor's index among them.
     paths: Vec<(usize, usize)>,
     path: Vec<Vec3>,
-    // The longest stretch of any path from its anchor to an end, in tile grid steps: the bake's reach.
-    reach: f64,
 }
 
 impl TileLabels {
@@ -75,24 +73,12 @@ impl TileLabels {
                 start = end;
                 (at, anchor)
             })
-            .collect::<Vec<_>>();
-        let reach = paths
-            .iter()
-            .zip(&layer.candidates)
-            .filter(|(_, c)| c.path >= 2)
-            .map(|(&(start, anchor), c)| {
-                let points = &layer.path[start..start + usize::from(c.path)];
-                let to =
-                    |range: &[[i16; 2]]| range.windows(2).map(|w| step(w[0], w[1])).sum::<f64>();
-                to(&points[..=anchor]).max(to(&points[anchor..]))
-            })
-            .fold(0.0, f64::max);
+            .collect();
         TileLabels {
             layer,
             places,
             paths,
             path,
-            reach,
         }
     }
 
@@ -171,6 +157,15 @@ impl TileLabels {
 
 fn step(a: [i16; 2], b: [i16; 2]) -> f64 {
     (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
+}
+
+fn anchor_spacing(px: u16, z: u8, at: Vec3) -> f64 {
+    let px = u64::from(px);
+    let along = match 20u8.checked_sub(z) {
+        Some(up) => px << up,
+        None => (px >> (z - 20)).max(1),
+    };
+    along as f64 * f64::from(GRID) * 2f64.powi(i32::from(z) - 28) / at.x.hypot(at.y)
 }
 
 // One label layer's look and its chosen tiles, deepest first.
@@ -604,11 +599,6 @@ impl Labels {
         let mut seen = HashSet::new();
         let mut candidates = 0;
         for (s, source) in scene.sources.iter().enumerate() {
-            let reach = source
-                .tiles
-                .iter()
-                .map(|(_, t)| t.reach)
-                .fold(0.0, f64::max);
             for &(key, tile) in &source.tiles {
                 let past = (view.camera().zoom - f64::from(key.z)).floor();
                 let split = 1i32 << past.clamp(0.0, f64::from(SPLITS)) as u32;
@@ -621,10 +611,10 @@ impl Labels {
                         continue;
                     }
                     let anchor = tile.places[i];
-                    // Past the tile's zoom a path label is also offered at evenly spaced points of the stretch its anchor owns, half an anchor spacing each way; anchors are the reach apart on the ground, so 1 / cos(latitude) times it on the tile.
-                    let (splits, spacing) = match c.path {
-                        0 => (1, 0.0),
-                        _ => (split, reach / anchor.x.hypot(anchor.y)),
+                    // Past the tile's zoom a path label is also offered at evenly spaced points of the stretch its anchor owns, half an anchor spacing each way.
+                    let (splits, spacing) = match (c.path, source.look.spacing_px) {
+                        (0, _) | (_, None) => (1, 0.0),
+                        (_, Some(px)) => (split, anchor_spacing(px, key.z, anchor)),
                     };
                     for j in -(splits / 2)..splits - splits / 2 {
                         let along = f64::from(j) * spacing / f64::from(splits);

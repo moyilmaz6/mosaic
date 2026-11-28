@@ -693,6 +693,7 @@ mod tests {
                 max_zoom: 15,
                 classes: vec!["land".to_owned()],
                 disputed: Default::default(),
+                spacing_px: None,
             }],
         );
         let (east, west) = (2, 1);

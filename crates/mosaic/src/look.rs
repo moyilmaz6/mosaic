@@ -24,6 +24,7 @@ pub(crate) struct LayerLook {
 
 pub(crate) struct LabelLook {
     pub layer: usize,
+    pub spacing_px: Option<u16>,
     plain: Vec<Option<usize>>,
     shows: Vec<Option<usize>>,
     entries: Vec<Arc<LabelStyle>>,
@@ -71,6 +72,7 @@ impl Look {
             match &self.style.layers[b.style].paint {
                 Paint::Label(entries) => self.labels.push(LabelLook {
                     layer: b.layer,
+                    spacing_px: manifest.layers[b.layer].spacing_px,
                     shows: b.classes.clone(),
                     plain: b.classes,
                     entries: entries.clone(),

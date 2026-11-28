@@ -286,6 +286,7 @@ fn manifest(
             max_zoom: l.max_zoom,
             classes: l.classes.clone(),
             disputed: l.disputed.clone(),
+            spacing_px: l.spacing_px,
         })
         .collect();
     let mut manifest = Manifest::new(stamp, layers);

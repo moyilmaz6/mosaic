@@ -401,6 +401,7 @@ mod tests {
             max_zoom: 15,
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
             disputed: Default::default(),
+            spacing_px: None,
         };
         Manifest::new(
             0x0102_0304_0506_0708,

@@ -912,6 +912,7 @@ end = "butt"
             max_zoom: 15,
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
             disputed: BTreeMap::new(),
+            spacing_px: None,
         };
         let mut borders = layer(
             "borders",

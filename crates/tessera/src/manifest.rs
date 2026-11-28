@@ -8,6 +8,8 @@ pub const VERSION: u32 = 3;
 pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
 pub const MAX_CLASSES: usize = 256;
+// A path reaches `spacing_px` past its anchor, which lies in the tile, and its points are `i16`.
+pub const MAX_SPACING_PX: u16 = (i16::MAX as u16 + 1 - GRID) / (GRID / 256);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,6 +28,9 @@ pub struct LayerInfo {
     pub classes: Vec<String>,
     // View class name to the class it shows as with no view.
     pub disputed: BTreeMap<String, String>,
+    // Label layers with path candidates: the anchor spacing in pixels of a 256-pixel tile, at every zoom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_px: Option<u16>,
 }
 
 // Country code, then layer name, then view class, to the class it shows as; `None` is not drawn.
@@ -98,6 +103,14 @@ impl Manifest {
                     classes: l.classes.len(),
                     min_zoom: l.min_zoom,
                     max_zoom: l.max_zoom,
+                });
+            }
+            if let Some(px) = l.spacing_px
+                && (l.kind != Kind::Labels || !(1..=MAX_SPACING_PX).contains(&px))
+            {
+                return Err(Error::ManifestSpacing {
+                    layer: l.name.clone(),
+                    spacing_px: px,
                 });
             }
             for (view, target) in &l.disputed {
@@ -194,6 +207,7 @@ mod tests {
                     .map(str::to_owned)
                     .into(),
                 disputed: [(VIEW.to_owned(), "country_disputed".to_owned())].into(),
+                spacing_px: None,
             }],
         );
         let table = [(VIEW.to_owned(), Some("country".to_owned()))].into();

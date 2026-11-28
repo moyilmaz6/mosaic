@@ -30,6 +30,7 @@ pub(crate) struct LayerOut {
     pub classes: Vec<String>,
     pub disputed: BTreeMap<String, String>,
     pub views: Option<LayerViews>,
+    pub spacing_px: Option<u16>,
 }
 
 #[derive(Default)]

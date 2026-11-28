@@ -176,6 +176,11 @@ fn bind_with<'s>(
             classes: layer.classes.clone(),
             disputed: BTreeMap::new(),
             views: layer.views.then(LayerViews::default),
+            spacing_px: layer
+                .labels
+                .filter(|l| l.path)
+                .and_then(|l| l.spacing_px)
+                .map(|px| u16::try_from(px).expect("spacing_px is at most 512")),
         });
     }
     Ok(BoundProfile {
