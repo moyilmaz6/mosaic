@@ -74,13 +74,30 @@ The exact names and form of every entry in the style file, and the folder's layo
 built, agreed by MOY, and then written into this file. Until they are here, nobody assumes them. The rules above
 bound them.
 
-### The globe and shapes
+### The file
 
-Agreed by MOY on 27 November 2026. A colour is `"#rrggbb"`.
+Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step 1 form.
 
-- At the top of the file: `space` (behind the globe), `globe` (the bare surface, where no tile draws), `north_cap`
-  and `south_cap` (the polar caps).
-- Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles.
-- A shape layer has `[layer.fill]`: one entry per class, a colour or `"hidden"`.
+- First, `space` (behind the globe), `globe` (the bare surface, where no tile draws), `north_cap` and `south_cap`.
+- Then two colour sets, `[colours.day]` and `[colours.night]`, with the same names in both. A colour is
+  `"#rrggbb"` and is written only there. Everywhere else a colour is a name from the sets.
+- Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles,
+  and exactly one of `[layer.fill]` and `[layer.line]`.
+- Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
+  ends, read at the camera's zoom.
+- Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
 - A style may name layers and classes a tileset does not hold. A class the tileset holds and the style does not
-  name is refused, naming it.
+  name is refused, naming it. So is a colour name missing from either set.
+- The style names a border's plain and `_disputed` classes, never a view class.
+
+### Shapes
+
+- `[layer.fill]`: one entry per class, a colour name or `"hidden"`.
+
+### Lines
+
+- `[layer.line]`: one entry per class, `"hidden"` or a table.
+- `width`: the line itself, in pixels. `colour`. `end`: `"round"`, `"butt"` or `"square"`, the shape of a real
+  end; it does not change with zoom.
+- `edge = { width, colour }`, optional: the edge line, in pixels on each side. A real end's shape applies to it too.
+- `dash = [on, off]`, optional: pixels along the line. Dashes apply to the line, not to its edge line.

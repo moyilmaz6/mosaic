@@ -10,9 +10,9 @@ follow-up files hold what step 1 built and learned; this step keeps all of it.
 
 ## Answered by MOY, and waiting
 
-MOY took the recommendation on items 2, 3, 4, 6 and 8 on 27 November 2026. Items 1, 5 and 7 are
-built as proposed and signed off by MOY at the end of the step, with the picture; the lines widths then go into
-`plans/tessera.md` and the style entries into `plans/look.md`.
+MOY took the recommendation on items 2, 3, 4, 6 and 8 on 27 November 2026, and signed off items 1, 5 and 7 as
+built the same day, with the pictures; the lines widths are in `plans/tessera.md` and the style entries in
+`plans/look.md`.
 
 Two places where this plan reads a north-star file closely, both shown to MOY with the picture:
 
@@ -276,11 +276,15 @@ The SDK's names for view and light are fixed at step 3 (`plans/sdk.md`). These a
 
 ## Open with MOY
 
-- Dashes start again where a line crosses a zoom-8 cell border (about every 150 km) or the date line. Item 2 said
-  they continue exactly across every tile edge. Shown to MOY with a render of a dashed border on such a border,
-  and the cost of carrying the distance across.
-- Every new build re-ingests a store from the cache, because a store counts as current only for the build that
-  wrote it: about 3.5 minutes for `world-land` after each code change.
+- Dashes start again where a line crosses a zoom-8 cell border (about every 150 km) or the date line: one uneven
+  dash. Item 2 said they continue exactly across every tile edge. Explained to MOY on 27 November 2026 with a
+  render of the Kosovo border; MOY has not chosen between leaving it and building the stage that carries the
+  distance across. It stays as built until MOY says otherwise.
+
+## Settled with MOY
+
+- A store is current when its version matches, not only for the build that wrote it: `plans/step2-followup.md`.
+- The review's fixes and five tests: the same file.
 
 ## Lines layout
 

@@ -77,9 +77,11 @@ A line layer carries one array of points along the centre line. Each point has:
 | Class | Motorway, rail, ferry, border. A tunnel or a bridge is its own class |
 | Level | Which line is physically on top, from Overture |
 | Distance along the line | So dashes line up across tile edges |
-| End mark | Whether an end is the line's real end or a cut at the tile edge; a cut gets no cap |
+| End mark | Whether an end is the line's real end or a cut at the tile edge. A cut never gets the style's end shape; it is drawn round, as a join is, so it meets its neighbour with no gap |
 
 - Width, edge lines, dashes and colour come from the style. The GPU widens the line.
+- Inside one line layer, lines draw level by level, lowest first; inside a level, classes draw in the order of the
+  layer's class list, last on top. That order is fixed at the bake. The style orders whole layers.
 
 ## Volumes
 
@@ -217,6 +219,43 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
 - Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, and per layer its name, kind, zoom
   range and class list. A layer has at most 256 classes.
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
+
+### Lines
+
+Signed off by MOY on 27 November 2026 as built, proven on WebGPU and WebGL2. The format version is 2. The point
+array goes to the GPU as it is.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16`, point count `u32` |
+| Point | 12 bytes: x `u16`, y `u16`, distance along `u32`, class `u8`, end mark `u8`, level `i16` |
+
+- A line is a run of two or more points. Its first point carries the end mark's first bit (1), its last the last
+  bit (2); a cut at the tile edge adds the cut bit (4). Inner points carry 0.
+- One line has one class and one level. Lines are ordered by level, then by class.
+- Distance along is in steps of 2π / 2^28 of a great circle, about 15 cm on the ground. It never decreases along a
+  line, and a cut has the same value on both sides of the tile edge.
+- No two consecutive points of a line are equal. A cut point lies on the tile's border.
+- The array is stored as wrapping differences per field from the previous point.
+- Checks: every tile; on every shared edge, the cut points of both tiles are the same; at every shared corner, the
+  cut points of the four tiles pair up. A line's real end lying on an edge is not compared.
+
+### Border views in the manifest
+
+The rule below was agreed by MOY on 27 November 2026.
+
+- A boundary with perspectives gets a view class named `<base>|<mode>|<sorted country codes>`. Each layer lists,
+  for every view class, the class it shows as with no view: `<base>_disputed`.
+- The manifest holds one table per country named in any perspective. A table gives every view class a class, or
+  nothing for "not drawn".
+
+| The boundary's perspective | Viewer listed | Viewer not listed |
+| --- | --- | --- |
+| Accepted by | Border | Not drawn |
+| Disputed by | Disputed border | Border |
+
+- A boundary marked disputed with no perspectives is a disputed border for everyone.
+- Overture 2026-11-18.0 has no perspectives on any boundary, so its tilesets hold no view class.
 
 ### Shapes
 
