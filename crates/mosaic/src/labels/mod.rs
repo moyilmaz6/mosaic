@@ -17,6 +17,7 @@ use crate::smoothstep;
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
 use crate::text::{GlyphInstance, GlyphKey, Shape, Shaped, ShapedGlyph, Text};
 use crate::vec::Vec3;
+use path::Laid;
 use place::{Grid, NO_OWNER, Rect, contains, grow};
 
 const FADE: f64 = 0.25;
@@ -25,6 +26,8 @@ const MARGIN: f64 = 0.125;
 const CELL: f64 = 64.0;
 const GAP: f64 = 0.25;
 const SHIELD_SIDE: f64 = 0.3;
+// At most 2^8 positions per path anchor, eight zooms past the tile's.
+const SPLITS: u32 = 8;
 
 // Counts from the last placement pass, and work summed since the last call to `Map::stats`; times are 0 where the platform has no clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,6 +47,8 @@ pub(crate) struct TileLabels {
     // Per candidate, where its points start in `path` and its anchor's index among them.
     paths: Vec<(usize, usize)>,
     path: Vec<Vec3>,
+    // The longest stretch of any path from its anchor to an end, in tile grid steps: the bake's reach.
+    reach: f64,
 }
 
 impl TileLabels {
@@ -70,12 +75,24 @@ impl TileLabels {
                 start = end;
                 (at, anchor)
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let reach = paths
+            .iter()
+            .zip(&layer.candidates)
+            .filter(|(_, c)| c.path >= 2)
+            .map(|(&(start, anchor), c)| {
+                let points = &layer.path[start..start + usize::from(c.path)];
+                let to =
+                    |range: &[[i16; 2]]| range.windows(2).map(|w| step(w[0], w[1])).sum::<f64>();
+                to(&points[..=anchor]).max(to(&points[anchor..]))
+            })
+            .fold(0.0, f64::max);
         TileLabels {
             layer,
             places,
             paths,
             path,
+            reach,
         }
     }
 
@@ -94,12 +111,66 @@ impl TileLabels {
         self.text(column, i)
     }
 
-    // A candidate's path points and its anchor's index among them; a point label's are empty.
-    fn path(&self, i: usize) -> (&[Vec3], usize) {
+    // Where on a candidate's path lies the point `along` grid steps from its anchor, back when negative: between points j - 1 and j, at fraction t.
+    fn locate(&self, i: usize, along: f64) -> Option<(usize, f64)> {
         let (start, anchor) = self.paths[i];
-        let end = start + usize::from(self.layer.candidates[i].path);
-        (self.path.get(start..end).unwrap_or_default(), anchor)
+        let points = self
+            .layer
+            .path
+            .get(start..start + usize::from(self.layer.candidates[i].path))?;
+        if points.len() < 2 {
+            return None;
+        }
+        let mut left = along.abs();
+        if along >= 0.0 {
+            for j in anchor + 1..points.len() {
+                let d = step(points[j - 1], points[j]);
+                if left <= d {
+                    return Some((j, if d > 0.0 { left / d } else { 0.0 }));
+                }
+                left -= d;
+            }
+            (left <= 0.0).then_some((points.len() - 1, 1.0))
+        } else {
+            for j in (1..=anchor).rev() {
+                let d = step(points[j - 1], points[j]);
+                if left <= d {
+                    return Some((j, if d > 0.0 { 1.0 - left / d } else { 1.0 }));
+                }
+                left -= d;
+            }
+            None
+        }
     }
+
+    // The point on the sphere `along` grid steps from a candidate's anchor on its path.
+    fn point_at(&self, i: usize, along: f64) -> Option<Vec3> {
+        let (j, t) = self.locate(i, along)?;
+        let start = self.paths[i].0;
+        let (a, b) = (self.path[start + j - 1], self.path[start + j]);
+        Some((a * (1.0 - t) + b * t).normalised())
+    }
+
+    // A candidate's path with a point `along` grid steps from its anchor, and that point's index on it.
+    fn path_at(&self, i: usize, along: f64) -> Option<(Vec<Vec3>, usize)> {
+        let (j, t) = self.locate(i, along)?;
+        let start = self.paths[i].0;
+        let mut path =
+            self.path[start..start + usize::from(self.layer.candidates[i].path)].to_vec();
+        Some(match t {
+            t if t <= 0.0 => (path, j - 1),
+            t if t >= 1.0 => (path, j),
+            t => {
+                let at = (path[j - 1] * (1.0 - t) + path[j] * t).normalised();
+                path.insert(j, at);
+                (path, j)
+            }
+        })
+    }
+}
+
+fn step(a: [i16; 2], b: [i16; 2]) -> f64 {
+    (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
 }
 
 // One label layer's look and its chosen tiles, deepest first.
@@ -156,7 +227,8 @@ impl<'a> Scene<'a> {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
-    Map(usize, u64),
+    // A map label by layer, id, and its position in its anchor's stretch, in 256ths of the anchor spacing.
+    Map(usize, u64, i32),
     Venue(String),
 }
 
@@ -316,6 +388,10 @@ struct Offer<'a> {
     source: usize,
     tile: &'a TileLabels,
     i: usize,
+    // A path label's position: its key, and grid steps from its anchor along its path.
+    position: i32,
+    along: f64,
+    place: Vec3,
     at: [f64; 2],
     look: &'a Arc<LabelStyle>,
 }
@@ -528,44 +604,73 @@ impl Labels {
         let mut seen = HashSet::new();
         let mut candidates = 0;
         for (s, source) in scene.sources.iter().enumerate() {
-            for &(_, tile) in &source.tiles {
+            let reach = source
+                .tiles
+                .iter()
+                .map(|(_, t)| t.reach)
+                .fold(0.0, f64::max);
+            for &(key, tile) in &source.tiles {
+                let past = (view.camera().zoom - f64::from(key.z)).floor();
+                let split = 1i32 << past.clamp(0.0, f64::from(SPLITS)) as u32;
                 for (i, c) in tile.layer.candidates.iter().enumerate() {
                     candidates += 1;
                     let Some(look) = source.look.class(c.class) else {
                         continue;
                     };
-                    if look.size.at(zoom) <= 0.0 {
+                    if look.size.at(zoom) <= 0.0 || !seen.insert((source.look.layer, c.id)) {
                         continue;
                     }
-                    let Some(at) = view.project_point(tile.places[i]) else {
-                        continue;
+                    let anchor = tile.places[i];
+                    // Past the tile's zoom a path label is also offered at evenly spaced points of the stretch its anchor owns, half an anchor spacing each way; anchors are the reach apart on the ground, so 1 / cos(latitude) times it on the tile.
+                    let (splits, spacing) = match c.path {
+                        0 => (1, 0.0),
+                        _ => (split, reach / anchor.x.hypot(anchor.y)),
                     };
-                    if !contains(area, at) || !seen.insert((source.look.layer, c.id)) {
-                        continue;
+                    for j in -(splits / 2)..splits - splits / 2 {
+                        let along = f64::from(j) * spacing / f64::from(splits);
+                        let place = match j {
+                            0 => Some(anchor),
+                            _ => tile.point_at(i, along),
+                        };
+                        let Some(at) = place.and_then(|p| view.project_point(p)) else {
+                            continue;
+                        };
+                        if !contains(area, at) {
+                            continue;
+                        }
+                        offers.push(Offer {
+                            priority: look.priority.at(zoom),
+                            rank: c.rank,
+                            id: c.id,
+                            source: s,
+                            tile,
+                            i,
+                            position: j * ((1 << SPLITS) / splits),
+                            along,
+                            place: place.unwrap_or(anchor),
+                            at,
+                            look,
+                        });
                     }
-                    offers.push(Offer {
-                        priority: look.priority.at(zoom),
-                        rank: c.rank,
-                        id: c.id,
-                        source: s,
-                        tile,
-                        i,
-                        at,
-                        look,
-                    });
                 }
             }
         }
         offers.sort_by(|a, b| {
             b.priority
                 .total_cmp(&a.priority)
+                .then(
+                    b.position
+                        .trailing_zeros()
+                        .cmp(&a.position.trailing_zeros()),
+                )
                 .then(a.rank.cmp(&b.rank))
                 .then(a.id.cmp(&b.id))
+                .then(a.position.cmp(&b.position))
         });
         let mut repeats: Vec<HashMap<&str, Vec<[f64; 2]>>> =
             (0..scene.sources.len()).map(|_| HashMap::new()).collect();
         for o in offers {
-            let key = Key::Map(scene.sources[o.source].look.layer, o.id);
+            let key = Key::Map(scene.sources[o.source].look.layer, o.id, o.position);
             let px = f64::from(o.look.size.at(zoom)) * scale;
             let pad = f64::from(o.look.padding.at(zoom)) * scale;
             let repeat = f64::from(o.look.repeat.at(zoom)) * scale;
@@ -624,7 +729,7 @@ impl Labels {
             placed.insert(
                 key,
                 Draw {
-                    place: o.tile.places[o.i],
+                    place: o.place,
                     form,
                     styled: Styled::Label(Arc::clone(o.look)),
                     pin: None,
@@ -676,14 +781,10 @@ impl Labels {
             Shape::Waiting => return Placing::Waiting,
             Shape::Missing => return Placing::Skipped,
         };
-        let (points, anchor) = o.tile.path(o.i);
-        let laid = points
-            .iter()
-            .map(|p| view.project_point(*p))
-            .collect::<Option<Vec<_>>>()
-            .zip(shaped.lines.first())
-            .and_then(|(screen, line)| path::lay(&screen, anchor, line, fit.px));
-        let Some(laid) = laid else {
+        let Some((points, anchor)) = o.tile.path_at(o.i, o.along) else {
+            return Placing::Skipped;
+        };
+        let Some((laid, true)) = lay_path(view, &points, anchor, &shaped, fit.px) else {
             return Placing::Skipped;
         };
         let half = fit.px / 2.0 + fit.pad;
@@ -706,7 +807,7 @@ impl Labels {
         }
         Placing::Placed(Form::Path {
             shaped,
-            path: points.to_vec(),
+            path: points,
             anchor,
         })
     }
@@ -788,16 +889,35 @@ impl Labels {
         let queue = gpu.queue();
         let start = clock();
         self.states.retain(|_, s| s.shown || s.level(now) > 0.0);
-        self.taps.clear();
-        self.fading = false;
+        let Labels {
+            states,
+            taps,
+            fading,
+            ..
+        } = self;
+        taps.clear();
+        *fading = false;
         let (mut out, mut icons) = (Vec::new(), Vec::new());
-        for state in self.states.values() {
+        for state in states.values_mut() {
+            let px = f64::from(state.draw.styled.size().at(zoom)) * scale;
+            // A path label that no longer fits its path fades out, laid without the fit rules meanwhile.
+            let laid = match &state.draw.form {
+                Form::Path {
+                    shaped,
+                    path,
+                    anchor,
+                } if px > 0.0 => lay_path(view, path, *anchor, shaped, px),
+                _ => None,
+            };
+            if laid.as_ref().is_some_and(|(_, fits)| !fits) {
+                state.turn(false, now);
+            }
             let level = state.level(now);
-            self.fading |= match state.shown {
+            *fading |= match state.shown {
                 true => level < 1.0,
                 false => level > 0.0,
             };
-            if level <= 0.0 {
+            if level <= 0.0 || px <= 0.0 {
                 continue;
             }
             let d = &state.draw;
@@ -805,10 +925,6 @@ impl Labels {
                 continue;
             };
             let s = &d.styled;
-            let px = f64::from(s.size().at(zoom)) * scale;
-            if px <= 0.0 {
-                continue;
-            }
             let (halo, halo_width) = match s.outline() {
                 Some(o) => (
                     gpu.colour(o.colour.at(zoom, scene.light)),
@@ -841,8 +957,7 @@ impl Labels {
                         &paint,
                     );
                     if whole && let Some(pin) = &d.pin {
-                        self.taps
-                            .push(([left, top, left + bw, top + bh], pin.clone()));
+                        taps.push(([left, top, left + bw, top + bh], pin.clone()));
                     }
                     whole
                 }
@@ -902,13 +1017,10 @@ impl Labels {
                     }
                     whole
                 }
-                Form::Path {
-                    shaped,
-                    path,
-                    anchor,
-                } => along(
-                    &mut out, text, queue, view, shaped, path, *anchor, px, &paint,
-                ),
+                Form::Path { shaped, .. } => match &laid {
+                    Some((laid, _)) => along(&mut out, text, queue, shaped, laid, px, &paint),
+                    None => true,
+                },
             };
             if !whole {
                 out.truncate(first);
@@ -1035,28 +1147,36 @@ fn upright(
     true
 }
 
-// Glyphs turned along a path label's projected path; nothing this frame where it no longer fits, false when a glyph has no image yet.
-#[expect(clippy::too_many_arguments)]
+// A path label's glyphs on its projected path, and whether they fit it; `None` beyond the horizon.
+fn lay_path(
+    view: &View,
+    path: &[Vec3],
+    anchor: usize,
+    shaped: &Shaped,
+    px: f64,
+) -> Option<(Vec<Laid>, bool)> {
+    let line = shaped.lines.first()?;
+    let screen = path
+        .iter()
+        .map(|p| view.project_point(*p))
+        .collect::<Option<Vec<_>>>()?;
+    match path::lay(&screen, anchor, line, px, true) {
+        Some(laid) => Some((laid, true)),
+        None => path::lay(&screen, anchor, line, px, false).map(|laid| (laid, false)),
+    }
+}
+
+// Glyphs turned along a path label's laid places; false when a glyph has no image yet.
 fn along(
     out: &mut Vec<GlyphInstance>,
     text: &mut Text,
     queue: &wgpu::Queue,
-    view: &View,
     shaped: &Shaped,
-    path: &[Vec3],
-    anchor: usize,
+    laid: &[Laid],
     px: f64,
     paint: &Paint,
 ) -> bool {
     let Some(line) = shaped.lines.first() else {
-        return true;
-    };
-    let laid = path
-        .iter()
-        .map(|p| view.project_point(*p))
-        .collect::<Option<Vec<_>>>()
-        .and_then(|screen| path::lay(&screen, anchor, line, px));
-    let Some(laid) = laid else {
         return true;
     };
     let middle = f64::from(shaped.height) / 2.0;

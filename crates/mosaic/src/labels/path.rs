@@ -40,9 +40,9 @@ impl Polyline {
         self.along.iter_mut().for_each(|a| *a = length - *a);
     }
 
+    // The point `s` along, carried on straight past either end.
     fn at(&self, s: f64) -> [f64; 2] {
         let n = self.points.len();
-        let s = s.clamp(0.0, self.length());
         let i = self.along.partition_point(|&a| a <= s).clamp(1, n - 1);
         let (a0, a1) = (self.along[i - 1], self.along[i]);
         let t = if a1 > a0 { (s - a0) / (a1 - a0) } else { 0.0 };
@@ -51,12 +51,13 @@ impl Polyline {
     }
 }
 
-// Lays a line of glyphs along a projected path, centred at its point `anchor` and read left to right; `None` when the text runs off the path or two neighbouring glyphs turn by more than 30°.
+// Lays a line of glyphs along a projected path, centred at its point `anchor` and read left to right; when `strict`, `None` if the text runs off the path or two neighbouring glyphs turn by more than 30°.
 pub(crate) fn lay(
     points: &[[f64; 2]],
     anchor: usize,
     line: &ShapedLine,
     px: f64,
+    strict: bool,
 ) -> Option<Vec<Laid>> {
     if points.len() < 2 || anchor >= points.len() {
         return None;
@@ -64,7 +65,7 @@ pub(crate) fn lay(
     let mut path = Polyline::new(points.to_vec());
     let mut mid = path.along[anchor];
     let half = f64::from(line.width) * px / 2.0;
-    if mid < half || mid + half > path.length() {
+    if strict && (mid < half || mid + half > path.length()) {
         return None;
     }
     if path.at(mid + half)[0] < path.at(mid - half)[0] {
@@ -81,7 +82,7 @@ pub(crate) fn lay(
         let (p, q) = (path.at(s - h), path.at(s + h));
         let angle = (q[1] - p[1]).atan2(q[0] - p[0]);
         if advance > 0.0 {
-            if last.is_some_and(|l| turn(angle - l).abs() > BEND) {
+            if strict && last.is_some_and(|l| turn(angle - l).abs() > BEND) {
                 return None;
             }
             last = Some(angle);
