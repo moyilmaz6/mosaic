@@ -25,6 +25,8 @@ The pass is in, on 28 November 2026. All nine fixes are closed and tests 1, 2 an
 - Fix 5 and 6, seen: Rome at zoom 17 and 60 degrees draws the same raised tiles and triangles; 1.18% of pixels
   differ, along shadow edges. The world at zoom 4.5 is byte-identical.
 - After the pass the main session cut the step's remaining comments of more than one line to the code rule.
+- Rechecked in the viewer after the pass: WebGL2 and WebGPU both draw the tilted city with pins on top, and
+  fetch `tree.glb`. The pane was hidden, so nothing was timed.
 - Left as it is: the model reader takes a negative or fractional offset or count as 0. It cannot overflow, and a
   count of 0 is refused.
 
