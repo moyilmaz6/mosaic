@@ -35,7 +35,7 @@ One path. Four things go in and the pipeline does the rest.
 | Data | What the world is: Overture, plus elevation for the shaded relief |
 | Bake profile | What Kiln puts in the tiles |
 | Look | How everything looks: the style file, plus the fonts, icons and 3D models it names. The app supplies it and can swap it at any time |
-| App config | Pins, language order, border view, day or night, limits; set through the SDK |
+| App config | Pins, language order, border view, day or night; set through the SDK |
 
 Data and the bake profile go into Kiln, the baker that exists today. Kiln writes tiles in our own format, Tessera. Mosaic,
 the renderer, draws those tiles with the look and the app config.

@@ -86,6 +86,10 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
+- A pixel in the style is a point: a CSS pixel on the web, a point on iOS, a dp on Android. Agreed by MOY on 28
+  November 2026, so a width looks the same on every screen. Everything is still drawn at the screen's full
+  sharpness.
+- The file is `style.toml`, at the root of the look folder. As built in step 3; MOY was not asked about the name.
 - A style may name layers and classes a tileset does not hold. A class the tileset holds and the style does not
   name is refused, naming it. So is a colour name missing from either set.
 - The style names a border's plain and `_disputed` classes, never a view class.

@@ -11,7 +11,7 @@ there is no ingest and no bake, and no piece connects to the server.
 
 ## Settled with MOY
 
-MOY answered items 1 to 9 and 11 on 28 November 2026. Item 10 stays open, under "Waiting on MOY". Where this plan goes
+MOY answered items 1 to 9 and 11 on 28 November 2026, and signed off item 10 the same day, after the demo. Where this plan goes
 beyond an answer, the detail is the plan's design, not MOY's decision, and the sections below say so.
 
 1. **A style pixel is a point**: a CSS pixel on the web, a point on iOS, a dp on Android. Agreed. "Points and
@@ -107,6 +107,11 @@ beyond an answer, the detail is the plan's design, not MOY's decision, and the s
     in.
 
 ## Waiting on MOY
+
+Nothing waits. MOY signed off item 10 on 28 November 2026 ("nothing missing, sign it off"), with `pinsFromZoom`
+added to the calls below, and the calls are written into `plans/sdk.md`. Asked about the two config entries that
+have no behaviour yet, MOY said: "yes move it to step 4, drop limits". So language order is named at step 4, and
+"limits" is gone from `plans/sdk.md` and `plans/mosaic.md`. The item stays here as the record of what was asked.
 
 10. **The SDK's exact calls.** They are under "Proposed calls" below. They are signed off at the end, with the demo
     on both phones, as the field widths and the style entries were in steps 1 and 2, then written into

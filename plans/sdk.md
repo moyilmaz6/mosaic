@@ -9,11 +9,13 @@ assumed. `plans/mosaic.md` is the north star this file serves.
 1. **One shape, three languages.** Swift, Kotlin and TypeScript use the same names and differ only where a language
    forces it.
 2. **The app states what it wants, whole.** It says "here are all my pins" or "here is my language order", and
-   Mosaic works out what changed. The app keeps no add-and-remove bookkeeping.
+   Mosaic works out what changed. The app keeps no add-and-remove bookkeeping. The one exception is a venue's own
+   picture: the map asks for it when it is needed, and the app hands over that one picture.
 3. **Nothing to wait for.** A map is usable from the moment it exists and draws what it has.
-4. **What goes in:** where the tiles are, the look (`plans/look.md`), the config (language order, border view, day
-   or night, limits), and the pins with their images.
-5. **What comes out:** a pin was tapped, the map was tapped at a place, the camera moved.
+4. **What goes in:** where the tiles are, the look (`plans/look.md`), the config (border view, day or night, the
+   zoom pins show from), and the pins with their images. Language order joins at build step 4, with labels.
+5. **What comes out:** a pin was tapped, the map was tapped at a place, the camera moved, the map wants a venue's
+   own picture, something went wrong, and which graphics system the device gave.
 6. **The camera can be read and set,** including an animated move to a place.
 7. **The Rust core never talks to the network.** Each platform's SDK fetches bytes with the platform's own
    networking and hands them over. No networking library enters the Rust code.
@@ -24,17 +26,63 @@ It is display only: no search, no routing, and nothing about what is under a poi
 
 - The app supplies every pin: where it is, its image and its importance.
 - Pin images come from the app at runtime. They are not part of the look.
+- A pin's image is the picture of its kind, such as a cafe or a bar. A venue may also name its own picture. The map
+  asks the app for it when that venue is about to show as its own pin, and draws the kind's picture until it
+  arrives.
 
 ## Crowded pins
 
 Mosaic groups pins that crowd together into count bubbles.
 
-- A bubble shows how many venues it stands for, so every venue is counted on screen at every zoom.
+- A bubble shows how many venues it stands for, so every venue is counted on screen wherever pins show.
+- Pins and bubbles show only from a zoom the app sets. Below it the map draws none.
 - Bubbles split and merge smoothly as the camera zooms.
-- The app sends its pins once. It supplies each pin's importance and the bubble's image.
+- The app sends its pins once. It supplies each pin's importance, the bubble's image and the ten digit images its
+  count is drawn with.
 - It is one behaviour, built once in Mosaic, the same on every platform.
 
 ## Exact calls
 
-The exact names of every call, setting and event are fixed at build step 3, agreed by MOY, and then written into
-this file. Until they are here, nobody assumes them. The rules above bound them.
+Signed off by MOY on 28 November 2026 as built in step 3, on the web, the iOS simulator and the Android emulator.
+The names are the same in Swift, Kotlin and TypeScript. `plans/step3.md` "How each language spells it" holds each
+language's types.
+
+The map is `MapView`, a view the app places on screen.
+
+| The app sets | Meaning |
+| --- | --- |
+| `tiles` | Where the archive is. Setting it, even to the same place, starts the archive again |
+| `look` | The look folder. Setting it, even to the same place, loads it again |
+| `light` | 0 is night, 1 is day |
+| `borderView` | A country code, or none: every disputed border drawn as disputed |
+| `camera` | Read it; setting it moves at once |
+| `flyTo(camera)` | The animated move to a place, at most 4 seconds |
+| `pins` | All pins, each a `Pin` |
+| `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
+| `bubble` | The bubble's image and the ten digit images, by name, or none: then nothing groups |
+| `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
+| `setPicture(name, image)` | Hands over one venue's own picture, when the map asked for it |
+
+| The app hears | When |
+| --- | --- |
+| `onPinTap(id)` | A pin was tapped |
+| `onMapTap(lon, lat)` | The map was tapped at a place, not on a pin or a bubble |
+| `onCameraMove(camera)` | After a frame that shows a new camera |
+| `onPictureWanted(name)` | The map wants a venue's own picture |
+| `onReport(message)` | Something went wrong; the map keeps what it had |
+| `backend` (read) | Which graphics system the device gave: `metal`, `vulkan`, `gles`, `webgpu` or `webgl2` |
+
+| Value | Holds |
+| --- | --- |
+| `Camera` | `lon`, `lat`, `zoom`, `bearing` |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `importance` |
+| `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
+| `Bubble` | `image` and `digits`, ten names for 0 to 9 |
+
+- No call throws. Everything that goes wrong arrives through `onReport`.
+- Tapping a bubble flies the camera to where it splits. The app hears only that the camera moved.
+- One finger pans, two fingers pan, pinch and turn, a quick drag keeps the map gliding, and a double tap zooms in
+  by one.
+- A size the app or the style gives is in points, the same on every screen.
+- The SDKs are built for iOS 18 and Android 10 and newer.
+- Language order is named when labels are built, at step 4.
