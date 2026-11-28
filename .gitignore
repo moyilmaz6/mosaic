@@ -2,5 +2,15 @@
 .claude/
 /tools/viewer/tiles/
 /tools/viewer/pkg/
+/sdk/swift/MosaicCore.xcframework/
+/sdk/kotlin/build/
+/sdk/kotlin/.gradle/
+/sdk/kotlin/.kotlin/
+/sdk/typescript/dist/
+/tools/demo/android/build/
+/tools/demo/android/.gradle/
+/tools/demo/android/.kotlin/
+/tools/demo/ios/out/
+/tools/venues/out/
 /work/
 /dist/
