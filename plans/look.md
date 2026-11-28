@@ -73,3 +73,14 @@ single-colour icon, for night.
 The exact names and form of every entry in the style file, and the folder's layout, are fixed when their kind is
 built, agreed by MOY, and then written into this file. Until they are here, nobody assumes them. The rules above
 bound them.
+
+### The globe and shapes
+
+Agreed by MOY on 27 November 2026. A colour is `"#rrggbb"`.
+
+- At the top of the file: `space` (behind the globe), `globe` (the bare surface, where no tile draws), `north_cap`
+  and `south_cap` (the polar caps).
+- Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles.
+- A shape layer has `[layer.fill]`: one entry per class, a colour or `"hidden"`.
+- A style may name layers and classes a tileset does not hold. A class the tileset holds and the style does not
+  name is refused, naming it.

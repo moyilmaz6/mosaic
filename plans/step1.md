@@ -7,18 +7,14 @@ This file decides nothing. Decisions live in `plans/mosaic.md`, `plans/tessera.m
 and `AGENTS.md`; where this file differs, they win. It says how step 1 is built, who builds which piece and how it is
 checked. Anything it does not cover goes back to the main session, never assumed.
 
-## Waiting on MOY
+## Answered by MOY
 
-Nothing below is built until MOY has answered these.
-
-1. Triangulating shapes: our own code (recommended) or the `earcut` library.
-2. Installing the browser build tools on this Mac: the `wasm32-unknown-unknown` Rust target and `wasm-bindgen-cli`.
-3. Data: the two downloads under "Data" below, and which machine bakes.
-4. Mosaic reusing the TOML and JSON readers Kiln already has, for the style file and the manifest.
+1. Triangulating shapes: our own code.
+2. The browser build tools are installed on the Mac and the server.
+3. Data: `world-land` and `italy`, baked on the server.
+4. Mosaic reuses the TOML and JSON readers Kiln already has.
 5. The store rule under piece 0.
-
-Signed off by MOY at the end of the step, with the picture: the shapes field widths (then written into
-`plans/tessera.md`) and the style entries (then written into `plans/look.md`).
+6. The shapes field widths and the style entries, signed off with the picture on 27 November 2026.
 
 ## What exists at the end
 
@@ -93,18 +89,11 @@ Rust 1.100.0 as `cargo +1.100.0`), not on the Mac.
   bytes, tile type 0.
 - Piece 4 is in: `crates/mosaic_web`, `tools/viewer/` (open `http://localhost:8765/tools/viewer/` with
   `?tiles=tiles/<name>.pmtiles`, `&backend=webgl2` to force the fallback). Both backends ran in the browser.
-- Piece 2 is in but not done. Kiln writes Tessera and Rome bakes clean with `check_seams` on. Italy and the world
-  fail it: the polygon path was made for tiles with a buffer and does not yet give neighbouring tiles the same
-  coverage on a shared edge. A design pass comes before any more fixes. `check_seams = false` is used only to look
-  at a bake; a step is not done with it off.
-
-## Open after the pieces
-
-- Edge agreement for Italy and the world (above).
-- The class array cannot go to the GPU as one byte per corner (WebGPU steps in fours), so the core repacks it on
-  load. The widths proposed to MOY will make the tile's arrays the GPU's arrays again.
-- The device asks for WebGL2's 2048 px texture limit everywhere, so a Retina window is drawn soft. Ask the adapter
-  for its own largest texture instead.
+- Piece 2 is in. Kiln writes Tessera; Rome, Italy and the world bake with `check_seams` on. The polygon path was
+  rebuilt for exact edges (`plans/step1-edges.md`).
+- A tile's arrays are the GPU's arrays: class is one `u32` per corner. The device takes the adapter's own largest
+  texture.
+- The review ran once; its approved fixes and tests are in `plans/step1-followup.md`.
 
 ## Shared names
 
@@ -122,21 +111,10 @@ Fixed here so pieces can be built side by side.
 | `examples/land.toml` | The land-only profile for `world-land` |
 | `KILN_HOME`, default `~/.kiln` | Kiln's directory on a machine: `stores/` and `cache/` |
 
-## Proposed shapes layout
+## Shapes layout
 
-A proposal until proven on both backends and agreed by MOY.
-
-- Tile grid: 8192 steps across a tile at every zoom, positions 0 to 8192 inclusive. At zoom 15 one step is one step
-  of Kiln's world grid. No buffer: a shape is cut exactly at the tile edge.
-- Corners: two `u16` per corner. Class: one `u8` per corner, an index into the layer's class list in the manifest.
-  Triangles: three `u32` per triangle, wound one way throughout.
-- Header, 20 bytes, little-endian: mark `TSRA`, version `u32`, bake stamp `u64`, unpacked size `u32`.
-- Body before Deflate: layer count, then per layer its manifest index, corner count and triangle count, then the
-  three arrays. Corners, classes and triangle indices are stored as wrapping differences from the previous value.
-- Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, and per layer its name, kind, zoom
-  range and class list.
-- The archive header's tile type becomes 0 (other); tile compression stays "none" because a tile compresses its own
-  body.
+Agreed by MOY and written into `plans/tessera.md` ("Field widths"); the style entries are in `plans/look.md`
+("Exact entries"). Those files hold them now.
 
 ## Pieces
 

@@ -133,7 +133,7 @@ the stored polygon's own. Simplification happens only between a tile's edges, so
 
 - First, Italy with `zooms = "7..9"`: the cause A and cause B tiles are there.
 - Acceptance: Rome, Italy and the world bake with `check_seams` on.
-- For MOY's table: corners out, triangles out, archive bytes and bake time per zoom, against commit `dd21ec2`
+- For MOY's table: corners out, triangles out, archive bytes and bake time per zoom, against commit `10090ca`
   baked with `check_seams = false`.
 - A test to propose to MOY after review: random rings (valid, self-crossing, overlapping, with vertices on edges
   and corners) and random keep subsets over 3 by 3 tiles, through `tile_part`, `clip_close`, snap, repair,
@@ -151,15 +151,14 @@ the stored polygon's own. Simplification happens only between a tile's edges, so
   really differ. Kiln's seam comparison excuses exactly those stretches, per layer and class, recorded by the tiles
   from the stored segments on the edge; everything else on the seam is compared as before. `tessera::check_seam` is
   unchanged. The bake counts the excused stretches.
+- `clip.rs` built its rings one after another in one buffer and dropped a ring's first point when it equalled the
+  previous ring's last. A ring's first point is now always kept (`extend_ring`).
 
 ## What stays inexact
 
 - A data boundary lying exactly on a tile edge with different coverage on its two sides: coverage there really
   differs and the checker says so. A split polygon whose other half exists, such as at the date line, is fine.
 - A union that fails in one tile. It stops the bake; it is not excluded by construction.
-
-- `clip.rs` built its rings one after another in one buffer and dropped a ring's first point when it equalled the
-  previous ring's last. A ring's first point is now always kept (`extend_ring`).
 
 ## Measured
 
@@ -177,10 +176,11 @@ Rome, Italy and the world bake with `check_seams` on. Against commit `10090ca` b
 - Excused seam steps: Italy 212 of 128,779,087, scattered single features, growing with zoom, so not a systematic
   cut in Overture's data. The world 188,009 of 73,719,808, nearly all on the date line.
 
-## Open with MOY
+## Settled with MOY
 
-- The date line. Edge corners are pinned, but the two halves of a polygon split at ±180 are separate stored rings,
-  and each is dropped by size on its own at low zoom. Without the excuse, 0/0/0 fails against itself at 1728
-  (half of Wrangel Island on one side only) and 1/1/1 against 1/0/1 at Fiji. The excuse rule hides this, since the
-  stored data lies on the edge there.
+- The date line. The two halves of a polygon split at ±180 are separate stored rings, and each was dropped by size
+  on its own at low zoom (0/0/0 against itself at 1728, half of Wrangel Island; 1/1/1 against 1/0/1 at Fiji). The
+  excuse hid it. A ring split at the date line is no longer dropped by size, and the excuse never applies on the
+  world edge: `plans/step1-followup.md`.
+- The excuse compares the side a stored boundary faces, instead of skipping the stretch: the same file.
 - The data behind cause B was not examined; its tiles bake clean.

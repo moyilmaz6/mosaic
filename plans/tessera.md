@@ -187,6 +187,9 @@ A disputed border is an ordinary line whose class depends on who is looking.
 - One checker, used by Kiln and by Mosaic.
 - Kiln checks every tile it writes, and that neighbours agree on their edges, on every bake. A bad tile stops the
   bake.
+- Where the stored data itself has a boundary lying exactly on a tile edge, the two sides truly differ. There Kiln
+  compares only the side the boundary faces. The date line is never such a place: a shape split there is one
+  shape.
 - Mosaic checks what it needs to draw safely. A bad tile is skipped and reported, and the map keeps what it was
   showing.
 
@@ -201,3 +204,31 @@ A disputed border is an ordinary line whose class depends on who is looking.
 The exact width and order of every field is fixed when its kind is built, proven against the real GPU code, agreed
 by MOY, and then written into this file. Until a kind's widths are here, nobody assumes them. The rules above bound
 them.
+
+### The tile and the manifest
+
+Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is little-endian.
+
+- Tile grid: 8192 steps across a tile at every zoom, positions 0 to 8192 inclusive. At zoom 15 one step is one step
+  of Kiln's world grid. No buffer: a tile's content is cut exactly at its edge.
+- Header, 20 bytes: the mark `TSRA`, version `u32`, bake stamp `u64`, unpacked size `u32`. An unpacked size above
+  1032 times the packed length is refused.
+- Body, raw Deflate: layer count `u16`, then the layers in manifest order.
+- Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, and per layer its name, kind, zoom
+  range and class list. A layer has at most 256 classes.
+- Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
+
+### Shapes
+
+Agreed by MOY on 27 November 2026. The three arrays go to the GPU as they are.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16`, corner count `u32`, triangle count `u32` |
+| Corners | Two `u16` per corner: x, then y |
+| Class | One `u32` per corner, an index into the layer's class list |
+| Triangles | Three `u32` per triangle, indices into the corners |
+
+- Each array is stored as wrapping differences from the previous value.
+- Every triangle is wound one way: `(p1 - p0) x (p2 - p0) > 0` on the tile grid, clockwise on screen with y down.
+  No triangle is flat.
