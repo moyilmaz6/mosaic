@@ -132,28 +132,23 @@ pub(crate) enum Paint {
     Fill(Vec<Stops<usize>>),
     Line(Vec<Line>),
     Label(Vec<Arc<LabelStyle>>),
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     Volume(Vec<VolumeLook>),
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     Model(Vec<ModelLook>),
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by the raised-layer piece")]
 pub(crate) struct VolumeLook {
     pub roof: Stops<usize>,
     pub wall: Stops<usize>,
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by the raised-layer piece")]
 pub(crate) struct ModelLook {
     pub file: String,
     pub tint: Stops<usize>,
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by the raised-layer piece")]
 pub(crate) struct LightLook {
     pub azimuth: Stops<f32>,
     pub elevation: Stops<f32>,
@@ -179,7 +174,6 @@ pub(crate) struct Style {
     pub layers: Vec<StyleLayer>,
     pub faces: Vec<FaceSpec>,
     pub title: Option<Arc<Title>>,
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     pub light: LightLook,
 }
 

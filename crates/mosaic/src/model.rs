@@ -1,5 +1,3 @@
-#![expect(dead_code, reason = "drawn by the raised-layer piece")]
-
 use bytemuck::{Pod, Zeroable};
 use serde_json::Value;
 

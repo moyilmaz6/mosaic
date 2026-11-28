@@ -203,6 +203,10 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                     let id = ask.id;
                     map.set_device_font(id, device_fonts.find(&ask));
                 }
+                Ask::Model(name) => {
+                    let bytes = fs::read(look.join("models").join(&name)).ok();
+                    map.set_model(&name, bytes.as_deref());
+                }
             }
         }
         check(map.reports())?;
@@ -222,6 +226,11 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         stats.shaping_ms,
         stats.glyphs_ms,
         stats.placing_ms,
+    );
+    let raised = map.raised();
+    println!(
+        "raised: {} tiles, {} triangles, {} models",
+        raised.tiles, raised.triangles, raised.models
     );
 
     let row = size.width * 4;

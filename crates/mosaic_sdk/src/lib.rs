@@ -217,11 +217,12 @@ impl MapView {
         let reports = self.map.reports();
         self.events
             .extend(reports.iter().map(|r| Event::Report(r.to_string())));
-        let asks = self.map.asks().into_iter().map(|ask| match ask {
-            mosaic::Ask::Picture(name) => Event::PictureWanted(name),
-            mosaic::Ask::Font(name) => Event::FontWanted(name),
-            mosaic::Ask::Icon(name) => Event::IconWanted(name),
-            mosaic::Ask::DeviceFont(ask) => Event::DeviceFontWanted(ask),
+        let asks = self.map.asks().into_iter().filter_map(|ask| match ask {
+            mosaic::Ask::Picture(name) => Some(Event::PictureWanted(name)),
+            mosaic::Ask::Font(name) => Some(Event::FontWanted(name)),
+            mosaic::Ask::Icon(name) => Some(Event::IconWanted(name)),
+            mosaic::Ask::DeviceFont(ask) => Some(Event::DeviceFontWanted(ask)),
+            mosaic::Ask::Model(_) => None,
         });
         self.events.extend(asks);
         let camera = self.map.camera();

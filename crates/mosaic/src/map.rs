@@ -7,9 +7,13 @@ use tessera::{Decoder, GRID, Layer, Manifest, Tile};
 use crate::Report;
 use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
-use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Overlay, Pipe, Sprite, grid};
+use crate::gpu::{
+    DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, ModelMesh, Overlay, Pipe, Rows, Sprite,
+    Volumes, grid,
+};
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
-use crate::look::Look;
+use crate::look::{LayerLook, Look};
+use crate::model;
 use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
@@ -22,6 +26,15 @@ const CAP_OVERLAP: f64 = 0.25;
 const GLOBE: u32 = 0;
 const NORTH_CAP: u32 = 1;
 const SOUTH_CAP: u32 = 2;
+const RAISED_BUDGET: u64 = 2_000_000;
+
+// What the last frame drew of the raised layers: tiles, triangles in the main pass, and model rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Raised {
+    pub tiles: usize,
+    pub triangles: u64,
+    pub models: u64,
+}
 
 pub struct Map {
     gpu: Gpu,
@@ -46,6 +59,14 @@ pub struct Map {
     languages: Vec<String>,
     columns: Vec<usize>,
     asked: Vec<Ask>,
+    models: HashMap<String, ModelSlot>,
+    raised: Raised,
+}
+
+enum ModelSlot {
+    Asked,
+    Ready(ModelMesh),
+    Refused,
 }
 
 struct Held {
@@ -63,6 +84,8 @@ enum Drawn {
     Shapes(Mesh),
     Lines(Lines),
     Labels(TileLabels),
+    Volumes(Volumes),
+    Models(Rows),
 }
 
 struct Plan {
@@ -115,10 +138,12 @@ impl Map {
             languages: Vec::new(),
             columns: Vec::new(),
             asked: Vec::new(),
+            models: HashMap::new(),
+            raised: Raised::default(),
         }
     }
 
-    // Refused if it misses the tileset, keeping the old one; a later manifest is checked then. A new look asks again for its fonts and icons.
+    // Refused if it misses the tileset, keeping the old one; a later manifest is checked then. A new look asks again for its fonts, icons and models.
     pub fn set_style(&mut self, text: &str) -> Result<(), StyleError> {
         let mut look = Look::new(&self.gpu, Style::parse(text)?);
         if let Some(manifest) = &self.manifest {
@@ -126,6 +151,7 @@ impl Map {
         }
         self.text.set_faces(look.faces().to_vec());
         self.asked.clear();
+        self.models.clear();
         self.labels.forget_icons();
         self.pins.forget_icons();
         self.look = Some(look);
@@ -169,7 +195,29 @@ impl Map {
         }
     }
 
-    // What the map wants from its host since the last call, each asked once: own pictures, look fonts and icons, device fonts.
+    // A model file the map asked for, copied; `None`: it could not be read. A missing or refused file is reported and its rows stay undrawn.
+    pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
+        let read = match bytes {
+            None => Err("missing".to_owned()),
+            Some(bytes) => {
+                model::read(bytes, self.gpu.format().is_srgb()).map_err(|e| e.to_string())
+            }
+        };
+        let slot = match read {
+            Ok(data) => ModelSlot::Ready(self.gpu.model(&data)),
+            Err(why) => {
+                self.reports.push(Report::Model(format!("{name}: {why}")));
+                ModelSlot::Refused
+            }
+        };
+        self.models.insert(name.to_owned(), slot);
+    }
+
+    pub fn raised(&self) -> Raised {
+        self.raised
+    }
+
+    // What the map wants from its host since the last call, each asked once: own pictures, look fonts, icons and models, device fonts.
     pub fn asks(&mut self) -> Vec<Ask> {
         self.gather();
         let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
@@ -348,9 +396,10 @@ impl Map {
     pub fn render(&mut self, target: &wgpu::TextureView, now: f64) {
         self.frame += 1;
         let view = self.view();
-        let globals = view.globals();
+        let mut globals = view.globals();
         let sprites = self.pins.frame(&view, now);
         self.text.begin();
+        self.raised = Raised::default();
         let Some(look) = &self.look else {
             let overlay = Overlay {
                 sprites: &sprites,
@@ -374,7 +423,35 @@ impl Map {
         self.gather();
         let look = self.look.as_mut().expect("checked above");
         let space = look.paint(&self.gpu, self.camera.zoom, self.light, self.scale);
+        let light = look.light(self.camera.zoom);
         let look = self.look.as_ref().expect("checked above");
+        let mut found = raised_tiles(look, &chosen, &self.tiles);
+        let (kept, raised) = budget(&view, look, &found, &self.models);
+        found.retain(|(_, key, _)| kept.contains(key));
+        self.raised = raised;
+        let mut wanted: Vec<&str> = found
+            .iter()
+            .flat_map(|&(i, _, d)| {
+                match d {
+                    Drawn::Models(rows) => rows.runs.as_slice(),
+                    _ => &[],
+                }
+                .iter()
+                .filter_map(move |run| look.file(&look.layers[i], run.model))
+            })
+            .filter(|file| !self.models.contains_key(*file))
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for file in wanted {
+            self.models.insert(file.to_owned(), ModelSlot::Asked);
+            self.asked.push(Ask::Model(file.to_owned()));
+        }
+        let casts = !found.is_empty() && light.shadow > 0.0;
+        globals.sun = light.sun(casts);
+        if casts {
+            [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
+        }
         let mut calls = Vec::new();
         let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
         let rows = f32::from(CAP_ROWS);
@@ -385,7 +462,7 @@ impl Map {
         {
             calls.push(DrawCall {
                 pipe: Pipe::Cap,
-                paint: look.base(),
+                paint: Some(look.base()),
                 geometry: Geometry::Mesh(mesh),
                 uniform: DrawUniform {
                     origin: [0; 4],
@@ -396,13 +473,16 @@ impl Map {
         for key in &plan.bare {
             calls.push(DrawCall {
                 pipe: Pipe::Tile,
-                paint: look.base(),
+                paint: Some(look.base()),
                 geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
                 uniform: tile_uniform(*key),
             });
         }
         for (layer, keys) in look.layers.iter().zip(&chosen) {
-            let paint = &layer.table.group;
+            if layer.raised {
+                continue;
+            }
+            let paint = Some(&layer.table.group);
             let drawn: Vec<(TileKey, &Drawn)> = keys
                 .iter()
                 .filter_map(|key| match self.tiles.get(key) {
@@ -426,7 +506,7 @@ impl Map {
                         uniform: tile_uniform(*key),
                     }),
                     Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
-                    Drawn::Labels(_) => {}
+                    Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(_) => {}
                 }
             }
             for level in levels {
@@ -445,6 +525,42 @@ impl Map {
                                 uniform: tile_uniform(*key),
                             });
                         }
+                    }
+                }
+            }
+        }
+        if casts {
+            for key in &plan.bare {
+                calls.push(DrawCall {
+                    pipe: Pipe::Shade,
+                    paint: None,
+                    geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
+                    uniform: tile_uniform(*key),
+                });
+            }
+        }
+        for (i, layer) in look.layers.iter().enumerate() {
+            for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
+                for &(_, key, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
+                    let mut push = |geometry| {
+                        calls.push(DrawCall {
+                            pipe,
+                            paint: Some(&layer.table.group),
+                            geometry,
+                            uniform: tile_uniform(key),
+                        });
+                    };
+                    match (pipe, drawn) {
+                        (Pipe::Roof, Drawn::Volumes(v)) => push(Geometry::Roofs(v)),
+                        (Pipe::Wall, Drawn::Volumes(v)) => push(Geometry::Walls(v)),
+                        (Pipe::Model, Drawn::Models(rows)) => {
+                            for run in &rows.runs {
+                                if let Some(mesh) = ready(look, layer, run.model, &self.models) {
+                                    push(Geometry::Model(mesh, rows, *run));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -613,6 +729,13 @@ impl Map {
                             l.layer,
                             Drawn::Labels(TileLabels::new(key, std::mem::take(l))),
                         )),
+                        Layer::Volumes(l) if !l.corners.is_empty() => Some((
+                            l.layer,
+                            Drawn::Volumes(self.gpu.volumes(&l.corners, &l.indices)),
+                        )),
+                        Layer::Models(l) if !l.rows.is_empty() => {
+                            Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
+                        }
                         _ => None,
                     })
                     .collect(),
@@ -645,6 +768,85 @@ impl Map {
         for (_, key) in old.into_iter().take(self.tiles.len() - HELD) {
             self.tiles.remove(&key);
         }
+    }
+}
+
+fn raised_tiles<'a>(
+    look: &Look,
+    chosen: &[Vec<TileKey>],
+    tiles: &'a HashMap<TileKey, Held>,
+) -> Vec<(usize, TileKey, &'a Drawn)> {
+    let mut out = Vec::new();
+    for (i, (layer, keys)) in look.layers.iter().zip(chosen).enumerate() {
+        if !layer.raised {
+            continue;
+        }
+        for key in keys {
+            if let Some(Held {
+                slot: Slot::Ready(drawn),
+                ..
+            }) = tiles.get(key)
+                && let Some((_, d)) = drawn.iter().find(|(l, _)| usize::from(*l) == layer.layer)
+            {
+                out.push((i, *key, d));
+            }
+        }
+    }
+    out
+}
+
+// The tiles kept under `RAISED_BUDGET`, nearest the eye first, and what they draw; the first tile over it and every farther one are left out.
+fn budget(
+    view: &View,
+    look: &Look,
+    found: &[(usize, TileKey, &Drawn)],
+    models: &HashMap<String, ModelSlot>,
+) -> (HashSet<TileKey>, Raised) {
+    let mut costs: HashMap<TileKey, (u64, u64)> = HashMap::new();
+    for &(i, key, drawn) in found {
+        let cost = costs.entry(key).or_default();
+        match drawn {
+            Drawn::Volumes(v) => cost.0 += v.triangles,
+            Drawn::Models(rows) => {
+                for run in &rows.runs {
+                    if let Some(mesh) = ready(look, &look.layers[i], run.model, models) {
+                        cost.0 += mesh.triangles() * u64::from(run.count);
+                        cost.1 += u64::from(run.count);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut order: Vec<(f64, TileKey)> = costs.keys().map(|&k| (view.distance(k), k)).collect();
+    order.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then((a.1.z, a.1.y, a.1.x).cmp(&(b.1.z, b.1.y, b.1.x)))
+    });
+    let mut kept = HashSet::new();
+    let mut raised = Raised::default();
+    for (_, key) in order {
+        let (triangles, rows) = costs[&key];
+        if raised.triangles + triangles > RAISED_BUDGET {
+            break;
+        }
+        raised.tiles += 1;
+        raised.triangles += triangles;
+        raised.models += rows;
+        kept.insert(key);
+    }
+    (kept, raised)
+}
+
+fn ready<'a>(
+    look: &Look,
+    layer: &LayerLook,
+    class: u8,
+    models: &'a HashMap<String, ModelSlot>,
+) -> Option<&'a ModelMesh> {
+    match models.get(look.file(layer, class)?) {
+        Some(ModelSlot::Ready(mesh)) => Some(mesh),
+        _ => None,
     }
 }
 

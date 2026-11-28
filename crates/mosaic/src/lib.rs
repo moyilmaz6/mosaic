@@ -5,6 +5,7 @@ mod globe;
 mod gpu;
 mod groups;
 mod labels;
+mod light;
 mod look;
 mod map;
 mod model;
@@ -18,7 +19,7 @@ mod vec;
 pub use camera::{Camera, MAX_TILT, MAX_ZOOM, View, max_tilt, points};
 pub use globe::{MAX_LAT, TileKey};
 pub use labels::Stats;
-pub use map::Map;
+pub use map::{Map, Raised};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::Range;
 pub use style::StyleError;
@@ -41,6 +42,9 @@ pub enum Report {
     // A missing font, a font that is not one, a script no font draws, a missing icon.
     #[error("text: {0}")]
     Text(String),
+    // A missing model file or one outside the read subset: its name, then why.
+    #[error("model {0}")]
+    Model(String),
 }
 
 pub fn smoothstep(t: f64) -> f64 {

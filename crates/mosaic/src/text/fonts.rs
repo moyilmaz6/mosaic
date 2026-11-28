@@ -52,6 +52,8 @@ pub enum Ask {
     Font(String),
     Icon(String),
     DeviceFont(DeviceAsk),
+    // A model file by its name in the style, from the look's `models/`.
+    Model(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

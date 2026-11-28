@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use tessera::{LayerInfo, Manifest};
 
-use crate::gpu::{CLASSES, Gpu, Table};
+use crate::gpu::{CLASSES, Gpu, Table, TableKind};
+use crate::light::Light;
 use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
 use crate::text::FaceSpec;
 
@@ -19,6 +20,8 @@ pub(crate) struct LayerLook {
     plain: Vec<Option<usize>>,
     shows: Vec<Option<usize>>,
     pub edges: bool,
+    // A volume or model layer, drawn after every ground layer.
+    pub raised: bool,
     pub table: Table,
 }
 
@@ -42,7 +45,7 @@ impl Look {
     pub(crate) fn new(gpu: &Gpu, style: Style) -> Look {
         Look {
             style,
-            base: gpu.table(false),
+            base: gpu.table(TableKind::Palette),
             layers: Vec::new(),
             labels: Vec::new(),
         }
@@ -58,6 +61,19 @@ impl Look {
 
     pub(crate) fn title(&self) -> Option<&Arc<Title>> {
         self.style.title.as_ref()
+    }
+
+    pub(crate) fn light(&self, zoom: f64) -> Light {
+        Light::new(&self.style.light, zoom as f32)
+    }
+
+    // The model file a model layer's class draws, when it is shown.
+    pub(crate) fn file(&self, layer: &LayerLook, class: u8) -> Option<&str> {
+        let Paint::Model(models) = &self.style.layers[layer.style].paint else {
+            return None;
+        };
+        let entry = (*layer.shows.get(usize::from(class))?)?;
+        Some(&models[entry].file)
     }
 
     pub(crate) fn bind(
@@ -77,15 +93,22 @@ impl Look {
                     plain: b.classes,
                     entries: entries.clone(),
                 }),
-                Paint::Volume(_) | Paint::Model(_) => {}
-                paint => self.layers.push(LayerLook {
-                    layer: b.layer,
-                    style: b.style,
-                    shows: b.classes.clone(),
-                    plain: b.classes,
-                    edges: false,
-                    table: gpu.table(matches!(paint, Paint::Line(_))),
-                }),
+                paint => {
+                    let kind = match paint {
+                        Paint::Line(_) => TableKind::Paints,
+                        Paint::Volume(_) => TableKind::Tints,
+                        _ => TableKind::Palette,
+                    };
+                    self.layers.push(LayerLook {
+                        layer: b.layer,
+                        style: b.style,
+                        shows: b.classes.clone(),
+                        plain: b.classes,
+                        edges: false,
+                        raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
+                        table: gpu.table(kind),
+                    });
+                }
             }
         }
         self.set_view(manifest, view);
@@ -139,10 +162,21 @@ impl Look {
                         .iter()
                         .map(|f| gpu.colour(f.colour(z, &colours)))
                         .collect();
-                    let mut rows = vec![[0.0; 4]; CLASSES];
-                    for (row, shows) in rows.iter_mut().zip(&l.shows) {
-                        if let Some(i) = shows {
-                            *row = values[*i];
+                    write_palette(gpu, l, &values);
+                }
+                Paint::Model(models) => {
+                    let values: Vec<[f32; 4]> = models
+                        .iter()
+                        .map(|m| gpu.colour(m.tint.colour(z, &colours)))
+                        .collect();
+                    write_palette(gpu, l, &values);
+                }
+                Paint::Volume(volumes) => {
+                    let mut rows = vec![[0.0; 4]; 2 * CLASSES];
+                    for (class, shows) in l.shows.iter().enumerate() {
+                        if let Some(v) = shows.map(|i| &volumes[i]) {
+                            rows[class] = gpu.colour(v.roof.colour(z, &colours));
+                            rows[CLASSES + class] = gpu.colour(v.wall.colour(z, &colours));
                         }
                     }
                     gpu.write(&l.table, &rows);
@@ -192,9 +226,20 @@ impl Look {
                     }
                     gpu.write(&l.table, &rows);
                 }
-                Paint::Label(_) | Paint::Volume(_) | Paint::Model(_) => {}
+                Paint::Label(_) => {}
             }
         }
         gpu.colour(s.space.colour(z, &colours))
     }
+}
+
+// One colour per shown class, the palette fills and model tints read; a hidden class is transparent.
+fn write_palette(gpu: &Gpu, layer: &LayerLook, values: &[[f32; 4]]) {
+    let mut rows = vec![[0.0; 4]; CLASSES];
+    for (row, shows) in rows.iter_mut().zip(&layer.shows) {
+        if let Some(i) = shows {
+            *row = values[*i];
+        }
+    }
+    gpu.write(&layer.table, &rows);
 }

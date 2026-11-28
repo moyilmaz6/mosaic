@@ -63,9 +63,7 @@ pub struct View {
     height: f64,
     scale: f64,
     target: Vec3,
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     east: Vec3,
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     north: Vec3,
     right: Vec3,
     ahead: Vec3,
@@ -390,19 +388,16 @@ impl View {
     }
 
     // Eye to the tile's middle, in Earth radii.
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     pub(crate) fn distance(&self, key: TileKey) -> f64 {
         (bounds(key).0 - self.eye()).length()
     }
 
     // Eye to the view's centre, in Earth radii.
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     pub(crate) fn eye_distance(&self) -> f64 {
         self.orbit
     }
 
     // The screen's corners on the ground, clockwise from the top left, in the centre's east, north, up frame; a corner past the globe or `reach` is taken `reach` from the centre along the ground direction it looks.
-    #[expect(dead_code, reason = "read by the raised-layer piece")]
     pub(crate) fn footprint(&self, reach: f64) -> [[f64; 3]; 4] {
         let (w, h) = (self.width, self.height);
         [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|at| {

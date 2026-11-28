@@ -3,9 +3,11 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
-use tessera::LinePoint;
+use tessera::{LinePoint, ModelRow, VolumeCorner};
 use wgpu::util::DeviceExt;
 
+use crate::light::SHADOW_SIDE;
+use crate::model::{ModelData, ModelVertex};
 use crate::style::Rgb;
 use crate::text::Text;
 
@@ -16,10 +18,15 @@ const TEMPLATE_LEN: u32 = 6 + 2 * DISC * 3;
 const POINT: u64 = size_of::<LinePoint>() as u64;
 const ERRORS: usize = 16;
 const SPRITE: u64 = size_of::<Sprite>() as u64;
+const CORNER: u64 = size_of::<VolumeCorner>() as u64;
+const ROW: u64 = size_of::<ModelRow>() as u64;
 pub(crate) const OWN_SIDE: u32 = 2048;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 
 pub(crate) type Palette = [[f32; 4]; CLASSES];
 pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
+pub(crate) type Tints = [[f32; 4]; 2 * CLASSES];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -80,22 +87,73 @@ pub(crate) struct Run {
     count: u32,
 }
 
+// A volume tile's corners, read as roofs through its indices and as walls from each corner to the next.
+pub(crate) struct Volumes {
+    corners: wgpu::Buffer,
+    indices: Option<wgpu::Buffer>,
+    roof: u32,
+    walls: u32,
+    pub triangles: u64,
+}
+
+pub(crate) struct Rows {
+    rows: wgpu::Buffer,
+    pub runs: Vec<ModelRun>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModelRun {
+    pub model: u8,
+    first: u32,
+    pub count: u32,
+}
+
+pub(crate) struct ModelMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+impl ModelMesh {
+    pub(crate) fn triangles(&self) -> u64 {
+        u64::from(self.count / 3)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pipe {
     Cap,
     Tile,
     Edge,
     Line,
+    Shade,
+    Roof,
+    Wall,
+    Model,
+}
+
+impl Pipe {
+    fn shadowed(self) -> bool {
+        matches!(self, Pipe::Shade | Pipe::Roof | Pipe::Wall | Pipe::Model)
+    }
+
+    fn casts(self) -> bool {
+        matches!(self, Pipe::Roof | Pipe::Wall | Pipe::Model)
+    }
 }
 
 pub(crate) enum Geometry<'a> {
     Mesh(&'a Mesh),
     Run(&'a Lines, Run),
+    Roofs(&'a Volumes),
+    Walls(&'a Volumes),
+    Model(&'a ModelMesh, &'a Rows, ModelRun),
 }
 
 pub(crate) struct DrawCall<'a> {
     pub pipe: Pipe,
-    pub paint: &'a wgpu::BindGroup,
+    // `None` for the ground shade, which reads no table.
+    pub paint: Option<&'a wgpu::BindGroup>,
     pub geometry: Geometry<'a>,
     pub uniform: DrawUniform,
 }
@@ -103,6 +161,24 @@ pub(crate) struct DrawCall<'a> {
 pub(crate) struct Table {
     buffer: wgpu::Buffer,
     pub group: wgpu::BindGroup,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableKind {
+    Palette,
+    Paints,
+    Tints,
+}
+
+struct Targets {
+    size: [u32; 2],
+    colour: wgpu::TextureView,
+    depth: wgpu::TextureView,
+}
+
+struct ShadowMap {
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
 }
 
 pub(crate) struct Gpu {
@@ -113,7 +189,15 @@ pub(crate) struct Gpu {
     cap: wgpu::RenderPipeline,
     edge: wgpu::RenderPipeline,
     line: wgpu::RenderPipeline,
+    shade: wgpu::RenderPipeline,
+    roof: wgpu::RenderPipeline,
+    wall: wgpu::RenderPipeline,
+    model: wgpu::RenderPipeline,
+    roof_cast: wgpu::RenderPipeline,
+    wall_cast: wgpu::RenderPipeline,
+    model_cast: wgpu::RenderPipeline,
     template: wgpu::Buffer,
+    wall_template: wgpu::Buffer,
     globals: wgpu::Buffer,
     draws: wgpu::Buffer,
     stride: u64,
@@ -121,7 +205,13 @@ pub(crate) struct Gpu {
     frame_group: wgpu::BindGroup,
     palette_layout: wgpu::BindGroupLayout,
     paints_layout: wgpu::BindGroupLayout,
-    multisampled: Option<([u32; 2], wgpu::TextureView)>,
+    tints_layout: wgpu::BindGroupLayout,
+    nothing: wgpu::BindGroup,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_sampler: wgpu::Sampler,
+    shadow: Option<ShadowMap>,
+    transient: bool,
+    targets: Option<Targets>,
     uniforms: Vec<u8>,
     errors: Arc<Mutex<Vec<String>>>,
     sprites: Sprites,
@@ -160,39 +250,82 @@ impl Gpu {
                 errors.push(line);
             }
         }));
-        let uniform = |binding: u32, size: usize, dynamic: bool| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: dynamic,
-                min_binding_size: NonZeroU64::new(size as u64),
-            },
-            count: None,
-        };
+        let uniform =
+            |binding: u32, size: usize, dynamic: bool, visibility| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: dynamic,
+                    min_binding_size: NonZeroU64::new(size as u64),
+                },
+                count: None,
+            };
+        let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
+        let vertex = wgpu::ShaderStages::VERTEX;
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic frame"),
             entries: &[
-                uniform(0, size_of::<Globals>(), false),
-                uniform(1, size_of::<DrawUniform>(), true),
+                uniform(0, size_of::<Globals>(), false, both),
+                uniform(1, size_of::<DrawUniform>(), true, both),
             ],
         });
-        let palette_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mosaic palette"),
-            entries: &[uniform(0, size_of::<Palette>(), false)],
+        let table_layout = |binding: u32, size: usize| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("mosaic table"),
+                entries: &[uniform(binding, size, false, vertex)],
+            })
+        };
+        let palette_layout = table_layout(0, size_of::<Palette>());
+        let paints_layout = table_layout(1, size_of::<Paints>());
+        let tints_layout = table_layout(5, size_of::<Tints>());
+        let nothing_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic nothing"),
+            entries: &[],
         });
-        let paints_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mosaic paints"),
-            entries: &[uniform(1, size_of::<Paints>(), false)],
+        let nothing = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic nothing"),
+            layout: &nothing_layout,
+            entries: &[],
         });
-        let layout = |paint: &wgpu::BindGroupLayout| {
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic shadow"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let layout = |groups: &[&wgpu::BindGroupLayout]| {
+            let groups: Vec<Option<&wgpu::BindGroupLayout>> = [&frame_layout]
+                .into_iter()
+                .chain(groups.iter().copied())
+                .map(Some)
+                .collect();
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("mosaic"),
-                bind_group_layouts: &[Some(&frame_layout), Some(paint)],
+                bind_group_layouts: &groups,
                 immediate_size: 0,
             })
         };
-        let (shapes, strokes) = (layout(&palette_layout), layout(&paints_layout));
+        let (shapes, strokes) = (layout(&[&palette_layout]), layout(&[&paints_layout]));
+        let tinted = layout(&[&tints_layout]);
+        let shaded_volumes = layout(&[&tints_layout, &shadow_layout]);
+        let shaded_models = layout(&[&palette_layout, &shadow_layout]);
+        let shaded_ground = layout(&[&nothing_layout, &shadow_layout]);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mosaic"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -246,7 +379,7 @@ impl Gpu {
                     cull_mode: (!stroke).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: None,
+                depth_stencil: depth(false),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
                     alpha_to_coverage_enabled: stroke,
@@ -273,6 +406,162 @@ impl Gpu {
                 cache: None,
             })
         };
+        let volume_corner = |first: u32| {
+            [
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint16x2,
+                    offset: 0,
+                    shader_location: first,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint16x2,
+                    offset: 4,
+                    shader_location: first + 1,
+                },
+                wgpu::VertexAttribute {
+                    format: wgpu::VertexFormat::Uint16x2,
+                    offset: 8,
+                    shader_location: first + 2,
+                },
+            ]
+        };
+        let (roof_corner, wall_a, wall_b) = (volume_corner(0), volume_corner(1), volume_corner(4));
+        let roof_buffers = [Some(wgpu::VertexBufferLayout {
+            array_stride: CORNER,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &roof_corner,
+        })];
+        let wall_buffers = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: CORNER,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wall_a,
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: CORNER,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wall_b[..2],
+            }),
+        ];
+        let model_buffers = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<ModelVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Unorm8x4],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: ROW,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![3 => Uint16x2, 4 => Uint16x2],
+            }),
+        ];
+        let blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::SrcAlpha,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let shaded = |entry: &str,
+                      layout: &wgpu::PipelineLayout,
+                      buffers: &[Option<wgpu::VertexBufferLayout>],
+                      front_face: wgpu::FrontFace| {
+            let ground = entry == "shade";
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face,
+                    cull_mode: Some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: depth(!ground),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(if ground { "darken" } else { "shaded" }),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: ground.then_some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let cast = |entry: &str,
+                    layout: &wgpu::PipelineLayout,
+                    buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: SHADOW,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 2,
+                        slope_scale: 2.0,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: Default::default(),
+                fragment: None,
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let cw = wgpu::FrontFace::Cw;
+        let shade = shaded("shade", &shaded_ground, &corner, cw);
+        let roof = shaded("roof", &shaded_volumes, &roof_buffers, cw);
+        let wall = shaded("wall", &shaded_volumes, &wall_buffers, cw);
+        let model = shaded(
+            "model",
+            &shaded_models,
+            &model_buffers,
+            wgpu::FrontFace::Ccw,
+        );
+        let roof_cast = cast("roof_cast", &tinted, &roof_buffers);
+        let wall_cast = cast("wall_cast", &tinted, &wall_buffers);
+        let model_cast = cast("model_cast", &shapes, &model_buffers);
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mosaic shadow"),
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
         let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -298,7 +587,7 @@ impl Gpu {
         });
         let sprite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"),
-            layout: Some(&layout(&sprite_layout)),
+            layout: Some(&layout(&[&sprite_layout])),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("sprite"),
@@ -327,7 +616,7 @@ impl Gpu {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 ..Default::default()
             },
-            depth_stencil: None,
+            depth_stencil: depth(false),
             multisample: wgpu::MultisampleState {
                 count: SAMPLES,
                 ..Default::default()
@@ -393,6 +682,18 @@ impl Gpu {
             contents: bytemuck::cast_slice(&capsule()),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        let wall_template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mosaic wall"),
+            contents: bytemuck::cast_slice(&[
+                [0.0f32, 0.0],
+                [1.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 0.0],
+                [1.0, 1.0],
+                [0.0, 1.0],
+            ]),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mosaic globals"),
             size: size_of::<Globals>() as u64,
@@ -411,7 +712,15 @@ impl Gpu {
             cap: pipeline("cap", false),
             edge: pipeline("edge", true),
             line: pipeline("line", true),
+            shade,
+            roof,
+            wall,
+            model,
+            roof_cast,
+            wall_cast,
+            model_cast,
             template,
+            wall_template,
             globals,
             draws,
             stride,
@@ -419,7 +728,13 @@ impl Gpu {
             frame_group,
             palette_layout,
             paints_layout,
-            multisampled: None,
+            tints_layout,
+            nothing,
+            shadow_layout,
+            shadow_sampler,
+            shadow: None,
+            transient: device.adapter_info().transient_saves_memory == Some(true),
+            targets: None,
             uniforms: Vec::new(),
             errors,
             sprites,
@@ -506,6 +821,51 @@ impl Gpu {
         }
     }
 
+    pub(crate) fn volumes(&self, corners: &[VolumeCorner], indices: &[u32]) -> Volumes {
+        let walls = corners.iter().filter(|c| c.wall == 1).count() as u64;
+        Volumes {
+            corners: self.buffer(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX),
+            indices: (!indices.is_empty())
+                .then(|| self.buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX)),
+            roof: indices.len() as u32,
+            walls: corners.len().saturating_sub(1) as u32,
+            triangles: indices.len() as u64 / 3 + 2 * walls,
+        }
+    }
+
+    // `rows` sorted by model, as a tile holds them.
+    pub(crate) fn rows(&self, rows: &[ModelRow]) -> Rows {
+        let mut runs: Vec<ModelRun> = Vec::new();
+        for (i, r) in rows.iter().enumerate() {
+            match runs.last_mut() {
+                Some(run) if run.model == r.model => run.count += 1,
+                _ => runs.push(ModelRun {
+                    model: r.model,
+                    first: i as u32,
+                    count: 1,
+                }),
+            }
+        }
+        Rows {
+            rows: self.buffer(bytemuck::cast_slice(rows), wgpu::BufferUsages::VERTEX),
+            runs,
+        }
+    }
+
+    pub(crate) fn model(&self, data: &ModelData) -> ModelMesh {
+        ModelMesh {
+            vertices: self.buffer(
+                bytemuck::cast_slice(&data.vertices),
+                wgpu::BufferUsages::VERTEX,
+            ),
+            indices: self.buffer(
+                bytemuck::cast_slice(&data.indices),
+                wgpu::BufferUsages::INDEX,
+            ),
+            count: data.indices.len() as u32,
+        }
+    }
+
     // `points` sorted by level, as a tile holds them.
     pub(crate) fn lines(&self, points: &[LinePoint]) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
@@ -525,10 +885,11 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn table(&self, lines: bool) -> Table {
-        let (size, layout, binding) = match lines {
-            false => (size_of::<Palette>(), &self.palette_layout, 0),
-            true => (size_of::<Paints>(), &self.paints_layout, 1),
+    pub(crate) fn table(&self, kind: TableKind) -> Table {
+        let (size, layout, binding) = match kind {
+            TableKind::Palette => (size_of::<Palette>(), &self.palette_layout, 0),
+            TableKind::Paints => (size_of::<Paints>(), &self.paints_layout, 1),
+            TableKind::Tints => (size_of::<Tints>(), &self.tints_layout, 5),
         };
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mosaic table"),
@@ -562,6 +923,7 @@ impl Gpu {
         [channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 1.0]
     }
 
+    // With a shadow strength in `globals.sun`, the raised calls are drawn into the shadow map first, for the main pass to read.
     pub(crate) fn draw(
         &mut self,
         target: &wgpu::TextureView,
@@ -572,22 +934,12 @@ impl Gpu {
         overlay: Overlay,
     ) {
         let sprites = overlay.sprites;
-        if self.multisampled.as_ref().is_none_or(|(s, _)| *s != size) {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("mosaic multisampled"),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: SAMPLES,
-                dimension: wgpu::TextureDimension::D2,
-                format: self.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            self.multisampled = Some((size, texture.create_view(&Default::default())));
+        let casts = globals.sun[3] > 0.0;
+        if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            self.targets = Some(self.make_targets(size));
+        }
+        if self.shadow.is_none() && calls.iter().any(|c| c.pipe.shadowed()) {
+            self.shadow = Some(self.make_shadow());
         }
         let needed = self.stride * calls.len().max(1) as u64;
         if needed > self.draws.size() {
@@ -623,13 +975,45 @@ impl Gpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mosaic"),
             });
+        if casts && let Some(shadow) = &self.shadow {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mosaic shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &shadow.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut pipe = None;
+            for (i, call) in calls.iter().enumerate() {
+                if !call.pipe.casts() {
+                    continue;
+                }
+                if pipe != Some(call.pipe) {
+                    pipe = Some(call.pipe);
+                    pass.set_pipeline(match call.pipe {
+                        Pipe::Wall => &self.wall_cast,
+                        Pipe::Model => &self.model_cast,
+                        _ => &self.roof_cast,
+                    });
+                }
+                self.draw_call(&mut pass, i, call);
+            }
+        }
         {
-            let (_, view) = self.multisampled.as_ref().expect("made above");
+            let targets = self.targets.as_ref().expect("made above");
             let [r, g, b, a] = clear.map(f64::from);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mosaic"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
+                    view: &targets.colour,
                     depth_slice: None,
                     resolve_target: Some(target),
                     ops: wgpu::Operations {
@@ -637,7 +1021,14 @@ impl Gpu {
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &targets.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -651,32 +1042,18 @@ impl Gpu {
                         Pipe::Tile => &self.tile,
                         Pipe::Edge => &self.edge,
                         Pipe::Line => &self.line,
+                        Pipe::Shade => &self.shade,
+                        Pipe::Roof => &self.roof,
+                        Pipe::Wall => &self.wall,
+                        Pipe::Model => &self.model,
                     });
-                }
-                pass.set_bind_group(0, &self.frame_group, &[(i as u64 * self.stride) as u32]);
-                pass.set_bind_group(1, call.paint, &[]);
-                match call.geometry {
-                    Geometry::Mesh(mesh) => {
-                        pass.set_vertex_buffer(0, mesh.corners.slice(..));
-                        pass.set_vertex_buffer(1, mesh.classes.slice(..));
-                        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..mesh.count, 0, 0..1);
-                    }
-                    Geometry::Run(lines, run) => {
-                        let (first, last) =
-                            (u64::from(run.first), u64::from(run.first + run.count));
-                        pass.set_vertex_buffer(0, self.template.slice(..));
-                        pass.set_vertex_buffer(
-                            1,
-                            lines.points.slice(first * POINT..(last - 1) * POINT),
-                        );
-                        pass.set_vertex_buffer(
-                            2,
-                            lines.points.slice((first + 1) * POINT..last * POINT),
-                        );
-                        pass.draw(0..TEMPLATE_LEN, 0..run.count - 1);
+                    if call.pipe.shadowed()
+                        && let Some(shadow) = &self.shadow
+                    {
+                        pass.set_bind_group(2, &shadow.group, &[]);
                     }
                 }
+                self.draw_call(&mut pass, i, call);
             }
             let icons = overlay.icons.min(sprites.len());
             self.draw_sprites(&mut pass, 0, icons);
@@ -686,6 +1063,117 @@ impl Gpu {
             self.draw_sprites(&mut pass, icons, sprites.len());
         }
         self.queue.submit([encoder.finish()]);
+    }
+
+    fn draw_call(&self, pass: &mut wgpu::RenderPass<'_>, slot: usize, call: &DrawCall) {
+        pass.set_bind_group(0, &self.frame_group, &[(slot as u64 * self.stride) as u32]);
+        pass.set_bind_group(1, call.paint.unwrap_or(&self.nothing), &[]);
+        match call.geometry {
+            Geometry::Mesh(mesh) => {
+                pass.set_vertex_buffer(0, mesh.corners.slice(..));
+                pass.set_vertex_buffer(1, mesh.classes.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.count, 0, 0..1);
+            }
+            Geometry::Run(lines, run) => {
+                let (first, last) = (u64::from(run.first), u64::from(run.first + run.count));
+                pass.set_vertex_buffer(0, self.template.slice(..));
+                pass.set_vertex_buffer(1, lines.points.slice(first * POINT..(last - 1) * POINT));
+                pass.set_vertex_buffer(2, lines.points.slice((first + 1) * POINT..last * POINT));
+                pass.draw(0..TEMPLATE_LEN, 0..run.count - 1);
+            }
+            Geometry::Roofs(volumes) => {
+                if let Some(indices) = &volumes.indices {
+                    pass.set_vertex_buffer(0, volumes.corners.slice(..));
+                    pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..volumes.roof, 0, 0..1);
+                }
+            }
+            Geometry::Walls(volumes) => {
+                if volumes.walls > 0 {
+                    let n = u64::from(volumes.walls);
+                    pass.set_vertex_buffer(0, self.wall_template.slice(..));
+                    pass.set_vertex_buffer(1, volumes.corners.slice(..n * CORNER));
+                    pass.set_vertex_buffer(2, volumes.corners.slice(CORNER..(n + 1) * CORNER));
+                    pass.draw(0..6, 0..volumes.walls);
+                }
+            }
+            Geometry::Model(mesh, rows, run) => {
+                let (first, last) = (u64::from(run.first), u64::from(run.first + run.count));
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_vertex_buffer(1, rows.rows.slice(first * ROW..last * ROW));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..mesh.count, 0, 0..run.count);
+            }
+        }
+    }
+
+    fn make_targets(&self, size: [u32; 2]) -> Targets {
+        let usage = match self.transient {
+            true => {
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+            }
+            false => wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        let make = |label, format| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: SAMPLES,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        Targets {
+            size,
+            colour: make("mosaic multisampled", self.format),
+            depth: make("mosaic depth", DEPTH),
+        }
+    }
+
+    fn make_shadow(&self) -> ShadowMap {
+        let view = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("mosaic shadow"),
+                size: wgpu::Extent3d {
+                    width: SHADOW_SIDE,
+                    height: SHADOW_SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SHADOW,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic shadow"),
+            layout: &self.shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
+            ],
+        });
+        ShadowMap { view, group }
     }
 
     fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, first: usize, end: usize) {
@@ -713,6 +1201,20 @@ impl Gpu {
                 usage,
             })
     }
+}
+
+// Ground and overlays: no test, no writes. Raised faces: the nearer wins, in reversed depth, and is written.
+pub(crate) fn depth(raised: bool) -> Option<wgpu::DepthStencilState> {
+    Some(wgpu::DepthStencilState {
+        format: DEPTH,
+        depth_write_enabled: Some(raised),
+        depth_compare: Some(match raised {
+            true => wgpu::CompareFunction::Greater,
+            false => wgpu::CompareFunction::Always,
+        }),
+        stencil: Default::default(),
+        bias: Default::default(),
+    })
 }
 
 // Per vertex: which end (0 at the first point, 1 at the next), then the offset along and across the segment in half widths.
