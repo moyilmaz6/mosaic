@@ -27,6 +27,7 @@ kiln_overture = { path = "crates/overture" }
 kiln_profile = { path = "crates/profile" }
 tessera = { path = "crates/tessera" }
 mosaic = { path = "crates/mosaic" }
+mosaic_sdk = { path = "crates/mosaic_sdk" }
 
 parquet = { version = "60.1.0", default-features = false, features = ["arrow", "zstd", "snap"] }
 arrow-array = "60.1.0"

@@ -7,7 +7,7 @@ use crate::gpu::Globals;
 use crate::vec::Vec3;
 
 pub const MAX_ZOOM: f64 = 22.0;
-const TILE_PX: f64 = 512.0;
+const TILE_POINTS: f64 = 512.0;
 const FOV_Y: f64 = 0.6435;
 
 // Degrees; `bearing` is the compass direction at the top of the screen. It looks straight down.
@@ -30,12 +30,13 @@ impl Camera {
     }
 }
 
-// A camera on a viewport of a given size in pixels; screen points are pixels from the top left.
+// A camera on a viewport of a given size in device pixels, with `scale` device pixels per point; screen positions are device pixels from the top left.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     camera: Camera,
     width: f64,
     height: f64,
+    scale: f64,
     centre: Vec3,
     right: Vec3,
     up: Vec3,
@@ -44,11 +45,16 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(camera: Camera, width: u32, height: u32) -> View {
-        View::sized(camera, f64::from(width.max(1)), f64::from(height.max(1)))
+    pub fn new(camera: Camera, width: u32, height: u32, scale: f32) -> View {
+        View::sized(
+            camera,
+            f64::from(width.max(1)),
+            f64::from(height.max(1)),
+            f64::from(points(scale)),
+        )
     }
 
-    fn sized(camera: Camera, width: f64, height: f64) -> View {
+    fn sized(camera: Camera, width: f64, height: f64, scale: f64) -> View {
         let camera = camera.normalised();
         let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
         let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
@@ -59,11 +65,29 @@ impl View {
             camera,
             width,
             height,
+            scale,
             centre: point(lon, lat),
             right: east * cb - north * sb,
             up: east * sb + north * cb,
             focal,
-            altitude: focal / px_per_radian(camera.zoom),
+            altitude: focal / (scale * points_per_radian(camera.zoom)),
+        }
+    }
+
+    pub(crate) fn size(&self) -> [f64; 2] {
+        [self.width, self.height]
+    }
+
+    pub(crate) fn scale(&self) -> f64 {
+        self.scale
+    }
+
+    // The same eye with the screen grown by `by` of its size on each side.
+    pub(crate) fn grown(&self, by: f64) -> View {
+        View {
+            width: self.width * (1.0 + 2.0 * by),
+            height: self.height * (1.0 + 2.0 * by),
+            ..*self
         }
     }
 
@@ -123,7 +147,8 @@ impl View {
 
     fn anchor(&self, camera: Camera, place: (f64, f64), at: [f64; 2]) -> Camera {
         let target = point(place.0.to_radians(), place.1.to_radians());
-        let seen = |c: Camera| View::sized(c, self.width, self.height).project_point(target);
+        let seen =
+            |c: Camera| View::sized(c, self.width, self.height, self.scale).project_point(target);
         let mut c = camera.normalised();
         for _ in 0..12 {
             let Some(p) = seen(c) else { break };
@@ -131,7 +156,7 @@ impl View {
             if err[0].hypot(err[1]) < 1e-3 {
                 break;
             }
-            let step = 360.0 / (TILE_PX * c.zoom.exp2());
+            let step = 360.0 / (TILE_POINTS * c.zoom.exp2());
             let dlat = if c.lat + step > MAX_LAT { -step } else { step };
             let (Some(pl), Some(pm)) = (
                 seen(Camera {
@@ -247,13 +272,22 @@ impl View {
             pixels: [
                 (self.width / 2.0) as f32,
                 (self.height / 2.0) as f32,
-                (19.0 - self.camera.zoom).exp2() as f32,
+                ((19.0 - self.camera.zoom).exp2() / self.scale) as f32,
                 0.0,
             ],
         }
     }
 }
 
-fn px_per_radian(zoom: f64) -> f64 {
-    TILE_PX * zoom.exp2() / TAU
+pub(crate) fn points_per_radian(zoom: f64) -> f64 {
+    TILE_POINTS * zoom.exp2() / TAU
+}
+
+// Device pixels per point: a positive finite scale, else 1.
+pub(crate) fn points(scale: f32) -> f32 {
+    if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    }
 }

@@ -1,0 +1,700 @@
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+
+use crate::camera::View;
+use crate::globe::{point, world_x, world_y};
+use crate::gpu::{Gpu, Sprite};
+use crate::groups::{Group, Groups, TOP, cell};
+use crate::pictures::{Pictures, Taken};
+use crate::vec::Vec3;
+
+const ATLAS_SIDES: [u32; 3] = [512, 1024, 2048];
+const GAP: u32 = 1;
+const HYSTERESIS: f64 = 0.6;
+const SLIDE: f64 = 0.25;
+const TAP: f64 = 44.0;
+const MARGIN: f64 = 0.25;
+const CELL_ZOOM: u8 = 6;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    pub id: String,
+    pub lon: f64,
+    pub lat: f64,
+    // The kind's picture, an entry of the image set.
+    pub image: String,
+    // The venue's own picture.
+    pub picture: Option<String>,
+    pub importance: f32,
+}
+
+// RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    pub anchor: [f32; 2],
+}
+
+// The bubble's picture and the pictures of the digits 0 to 9, by name in the image set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bubble {
+    pub image: String,
+    pub digits: [String; 10],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Picked {
+    Pin(String),
+    Bubble { lon: f64, lat: f64, zoom: f64 },
+}
+
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum PinError {
+    #[error("two pins have the id {0:?}")]
+    SameId(String),
+    #[error("pin {0:?}: the place is not a finite longitude and a latitude within ±90")]
+    Place(String),
+    #[error("two images have the name {0:?}")]
+    SameImage(String),
+    #[error("image {0:?} has no pixels")]
+    Empty(String),
+    #[error("{name:?}: {len} bytes are not {width} by {height} RGBA pixels")]
+    Pixels {
+        name: String,
+        width: u32,
+        height: u32,
+        len: usize,
+    },
+    #[error("image {0:?}: the anchor is not finite")]
+    Anchor(String),
+    #[error("image {0:?} does not fit in a 2048 by 2048 atlas with the images before it")]
+    Fit(String),
+    #[error(
+        "pin {id:?} names image {image:?}, which is not in the images; {count} pins like it count in bubbles but are not drawn"
+    )]
+    NoImage {
+        id: String,
+        image: String,
+        count: usize,
+    },
+    #[error("the bubble names image {0:?}, which is not in the images; no bubble is drawn")]
+    NoBubble(String),
+    #[error(
+        "picture {name:?} is {} by {}, but its kind's picture is {} by {}",
+        size[0], size[1], kind[0], kind[1]
+    )]
+    PictureSize {
+        name: String,
+        size: [u32; 2],
+        kind: [u32; 2],
+    },
+}
+
+struct Kind {
+    size: [u32; 2],
+    anchor: [f32; 2],
+    rect: [u16; 4],
+}
+
+struct Art {
+    bubble: u16,
+    digits: [u16; 10],
+}
+
+#[derive(Clone, Copy)]
+struct Slide {
+    from: u8,
+    to: u8,
+    start: f64,
+}
+
+struct Item {
+    group: Group,
+    at: [f64; 2],
+    opacity: f32,
+}
+
+enum Tap {
+    Pin(u32),
+    Bubble(u32, u8),
+}
+
+struct Hit {
+    rect: [f64; 4],
+    tap: Tap,
+}
+
+pub(crate) struct Pins {
+    scale: f64,
+    names: HashMap<String, u16>,
+    kinds: Vec<Kind>,
+    pins: Vec<Pin>,
+    places: Vec<Vec3>,
+    cells: Vec<u32>,
+    rank: Vec<u32>,
+    kind_of: Vec<Option<u16>>,
+    best: HashMap<String, u32>,
+    bubble: Option<Bubble>,
+    art: Option<Art>,
+    groups: Groups,
+    shown: Option<u8>,
+    slide: Option<Slide>,
+    pictures: Pictures,
+    hits: Vec<Hit>,
+    frame: u64,
+    reports: Vec<PinError>,
+}
+
+impl Pins {
+    pub(crate) fn new() -> Pins {
+        Pins {
+            scale: 1.0,
+            names: HashMap::new(),
+            kinds: Vec::new(),
+            pins: Vec::new(),
+            places: Vec::new(),
+            cells: Vec::new(),
+            rank: Vec::new(),
+            kind_of: Vec::new(),
+            best: HashMap::new(),
+            bubble: None,
+            art: None,
+            groups: Groups::default(),
+            shown: None,
+            slide: None,
+            pictures: Pictures::default(),
+            hits: Vec::new(),
+            frame: 0,
+            reports: Vec::new(),
+        }
+    }
+
+    pub(crate) fn set_images(
+        &mut self,
+        gpu: &mut Gpu,
+        images: Vec<(String, Image)>,
+    ) -> Result<(), PinError> {
+        let mut names = HashMap::with_capacity(images.len());
+        for (i, (name, image)) in images.iter().enumerate() {
+            if image.width == 0 || image.height == 0 {
+                return Err(PinError::Empty(name.clone()));
+            }
+            let len = u64::from(image.width) * u64::from(image.height) * 4;
+            if u64::try_from(image.pixels.len()).ok() != Some(len) {
+                return Err(PinError::Pixels {
+                    name: name.clone(),
+                    width: image.width,
+                    height: image.height,
+                    len: image.pixels.len(),
+                });
+            }
+            if !image.anchor.iter().all(|a| a.is_finite()) {
+                return Err(PinError::Anchor(name.clone()));
+            }
+            let Ok(index) = u16::try_from(i) else {
+                return Err(PinError::Fit(name.clone()));
+            };
+            if names.insert(name.clone(), index).is_some() {
+                return Err(PinError::SameImage(name.clone()));
+            }
+        }
+        let (side, rects) = pack(&images)?;
+        let placed: Vec<([u16; 4], &[u8])> = rects
+            .iter()
+            .zip(&images)
+            .map(|(rect, (_, image))| (*rect, &image.pixels[..]))
+            .collect();
+        gpu.set_atlas(side, &placed);
+        self.kinds = images
+            .iter()
+            .zip(&rects)
+            .map(|((_, image), rect)| Kind {
+                size: [image.width, image.height],
+                anchor: image.anchor,
+                rect: *rect,
+            })
+            .collect();
+        self.names = names;
+        self.named();
+        self.forget();
+        self.resolve_art();
+        self.regroup();
+        Ok(())
+    }
+
+    pub(crate) fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
+        let mut ids = HashSet::with_capacity(pins.len());
+        for pin in &pins {
+            if !(pin.lon.is_finite() && pin.lat.is_finite() && pin.lat.abs() <= 90.0) {
+                return Err(PinError::Place(pin.id.clone()));
+            }
+            if !ids.insert(pin.id.as_str()) {
+                return Err(PinError::SameId(pin.id.clone()));
+            }
+        }
+        let mut order: Vec<u32> = (0..pins.len() as u32).collect();
+        order.sort_unstable_by(|&a, &b| {
+            let (a, b) = (&pins[a as usize], &pins[b as usize]);
+            b.importance
+                .total_cmp(&a.importance)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        self.rank = vec![0; pins.len()];
+        for (r, &i) in order.iter().enumerate() {
+            self.rank[i as usize] = r as u32;
+        }
+        self.places = pins
+            .iter()
+            .map(|p| point(p.lon.to_radians(), p.lat.to_radians()))
+            .collect();
+        self.cells = pins
+            .iter()
+            .map(|p| cell([world_x(p.lon), world_y(p.lat)]))
+            .collect();
+        self.pins = pins;
+        self.named();
+        self.regroup();
+        Ok(())
+    }
+
+    pub(crate) fn set_bubble(&mut self, bubble: Option<Bubble>) {
+        self.bubble = bubble;
+        self.resolve_art();
+    }
+
+    pub(crate) fn set_scale(&mut self, scale: f64) {
+        if scale != self.scale {
+            self.scale = scale;
+            self.forget();
+            self.regroup();
+        }
+    }
+
+    pub(crate) fn set_picture(
+        &mut self,
+        gpu: &mut Gpu,
+        name: &str,
+        size: [u32; 2],
+        pixels: &[u8],
+    ) -> Result<(), PinError> {
+        let kind = self.best.get(name).and_then(|&p| {
+            let k = self.kind_of[p as usize]?;
+            Some(self.kinds[usize::from(k)].size)
+        });
+        match self.pictures.take(name, size, pixels.len(), kind)? {
+            Taken::Dropped => {}
+            Taken::Store(rect) => gpu.write_own(rect, pixels),
+        }
+        Ok(())
+    }
+
+    pub(crate) fn wanted(&mut self) -> Vec<String> {
+        self.pictures.take_asked()
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.slide.is_some()
+    }
+
+    pub(crate) fn reports(&mut self) -> Vec<PinError> {
+        std::mem::take(&mut self.reports)
+    }
+
+    pub(crate) fn pick(&self, at: [f64; 2]) -> Option<Picked> {
+        let hit = self.hits.iter().rev().find(|h| {
+            let [x0, y0, x1, y1] = h.rect;
+            (x0..=x1).contains(&at[0]) && (y0..=y1).contains(&at[1])
+        })?;
+        Some(match hit.tap {
+            Tap::Pin(p) => Picked::Pin(self.pins[p as usize].id.clone()),
+            Tap::Bubble(p, split) => {
+                let pin = &self.pins[p as usize];
+                Picked::Bubble {
+                    lon: pin.lon,
+                    lat: pin.lat,
+                    zoom: f64::from(split),
+                }
+            }
+        })
+    }
+
+    // The sprites of this frame, most important last; asks for the own pictures the view wants.
+    pub(crate) fn frame(&mut self, view: &View, now: f64) -> Vec<Sprite> {
+        self.frame += 1;
+        self.hits.clear();
+        let zoom = view.camera().zoom;
+        let nearest = zoom.round().clamp(0.0, f64::from(TOP)) as u8;
+        match self.shown {
+            None => self.shown = Some(nearest),
+            Some(shown) if nearest != shown && (zoom - f64::from(shown)).abs() >= HYSTERESIS => {
+                self.slide = Some(Slide {
+                    from: shown,
+                    to: nearest,
+                    start: now,
+                });
+                self.shown = Some(nearest);
+            }
+            Some(_) => {}
+        }
+        let shown = self.shown.unwrap_or(nearest);
+        let mut eased = 1.0;
+        if let Some(slide) = self.slide {
+            let t = (now - slide.start) / SLIDE;
+            if t < 1.0 {
+                let t = t.max(0.0);
+                eased = t * t * (3.0 - 2.0 * t);
+            } else {
+                self.slide = None;
+            }
+        }
+        if self.pins.is_empty() {
+            return Vec::new();
+        }
+        let cells: Vec<u32> = view
+            .grown(MARGIN)
+            .cover(CELL_ZOOM)
+            .iter()
+            .map(|t| t.y * 64 + t.x)
+            .collect();
+        self.ask(view, shown, &cells);
+        let items = self.items(view, shown, &cells, eased);
+        self.sprites(view, items)
+    }
+
+    fn ask(&mut self, view: &View, shown: u8, cells: &[u32]) {
+        let budget = self.pictures.budget();
+        if budget == 0 {
+            return;
+        }
+        let [w, h] = view.size();
+        let (mx, my) = (w * MARGIN, h * MARGIN);
+        let mut found: Vec<(u32, u32)> = Vec::new();
+        for zoom in [shown, (shown + 1).min(TOP)] {
+            for &c in cells {
+                for i in self.groups.in_cell(zoom, c) {
+                    let g = self.groups.get(zoom, i);
+                    let p = g.pin as usize;
+                    if g.count != 1 || self.kind_of[p].is_none() || self.pins[p].picture.is_none() {
+                        continue;
+                    }
+                    let Some([x, y]) = view.project_point(self.places[p]) else {
+                        continue;
+                    };
+                    if x >= -mx && x <= w + mx && y >= -my && y <= h + my {
+                        found.push((self.rank[p], g.pin));
+                    }
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        let mut seen = HashSet::new();
+        let names = found
+            .iter()
+            .filter_map(|&(_, p)| self.pins[p as usize].picture.as_deref())
+            .filter(|n| seen.insert(*n))
+            .take(budget);
+        self.pictures.want(self.frame, names);
+    }
+
+    fn items(&self, view: &View, shown: u8, cells: &[u32], eased: f64) -> Vec<Item> {
+        let mut items = Vec::new();
+        let (fine, coarse) = match self.slide {
+            Some(s) => (s.from.max(s.to), s.from.min(s.to)),
+            None => (shown, shown),
+        };
+        let splitting = self.slide.is_some_and(|s| s.to > s.from);
+        let mut fading = HashSet::new();
+        for &c in cells {
+            for i in self.groups.in_cell(fine, c) {
+                let group = self.groups.get(fine, i);
+                let own = self.places[group.pin as usize];
+                let a = self.groups.ancestor(fine, i, coarse);
+                let whole = self.groups.get(coarse, a);
+                if whole.count == group.count {
+                    if let Some(at) = view.project_point(own) {
+                        items.push(Item {
+                            group,
+                            at,
+                            opacity: 1.0,
+                        });
+                    }
+                    continue;
+                }
+                fading.insert(a);
+                let bubble = self.places[whole.pin as usize];
+                let (place, opacity) = match splitting {
+                    true => (slerp(bubble, own, eased), eased),
+                    false => (slerp(own, bubble, eased), 1.0 - eased),
+                };
+                if let Some(at) = view.project_point(place) {
+                    items.push(Item {
+                        group,
+                        at,
+                        opacity: opacity as f32,
+                    });
+                }
+            }
+        }
+        for a in fading {
+            let group = self.groups.get(coarse, a);
+            if let Some(at) = view.project_point(self.places[group.pin as usize]) {
+                let opacity = if splitting { 1.0 - eased } else { eased };
+                items.push(Item {
+                    group,
+                    at,
+                    opacity: opacity as f32,
+                });
+            }
+        }
+        items.retain(|item| item.opacity > 0.0);
+        items.sort_unstable_by_key(|item| {
+            (
+                Reverse(self.rank[item.group.pin as usize]),
+                Reverse(item.group.count),
+            )
+        });
+        items
+    }
+
+    fn sprites(&mut self, view: &View, items: Vec<Item>) -> Vec<Sprite> {
+        let [w, h] = view.size();
+        let tap = TAP * view.scale();
+        let mut sprites = Vec::with_capacity(items.len());
+        let mut digits = Vec::new();
+        for item in items {
+            let g = item.group;
+            let (at, size, tap_of) = if g.count == 1 {
+                let p = g.pin as usize;
+                let Some(k) = self.kind_of[p] else { continue };
+                let kind = &self.kinds[usize::from(k)];
+                let at = top_left(item.at, kind.anchor, kind.size);
+                if !on_screen(at, kind.size, [w, h]) {
+                    continue;
+                }
+                let held = self.pins[p]
+                    .picture
+                    .as_deref()
+                    .and_then(|n| self.pictures.held(n, self.frame))
+                    .filter(|&(_, size)| size == kind.size);
+                let (rect, texture) = match held {
+                    Some((rect, _)) => (rect, 1),
+                    None => (kind.rect, 0),
+                };
+                sprites.push(sprite(at, kind.size, rect, item.opacity, texture));
+                (at, kind.size, Tap::Pin(g.pin))
+            } else {
+                let Some(art) = &self.art else { continue };
+                let b = &self.kinds[usize::from(art.bubble)];
+                digits.clear();
+                digits.extend(
+                    g.count
+                        .to_string()
+                        .bytes()
+                        .map(|d| &self.kinds[usize::from(art.digits[usize::from(d - b'0')])]),
+                );
+                let extra: u32 = digits[1..].iter().map(|d| d.size[0]).sum();
+                let size = [b.size[0] + extra, b.size[1]];
+                let at = top_left(item.at, b.anchor, size);
+                if !on_screen(at, size, [w, h]) {
+                    continue;
+                }
+                let [bx, by, bw, bh] = b.rect;
+                let mid = bw / 2;
+                let right = bw - mid - 1;
+                let o = item.opacity;
+                if mid > 0 {
+                    sprites.push(sprite(
+                        at,
+                        [u32::from(mid), size[1]],
+                        [bx, by, mid, bh],
+                        o,
+                        0,
+                    ));
+                }
+                sprites.push(sprite(
+                    [at[0] + f32::from(mid), at[1]],
+                    [1 + extra, size[1]],
+                    [bx + mid, by, 1, bh],
+                    o,
+                    0,
+                ));
+                if right > 0 {
+                    sprites.push(sprite(
+                        [at[0] + f32::from(mid) + 1.0 + extra as f32, at[1]],
+                        [u32::from(right), size[1]],
+                        [bx + mid + 1, by, right, bh],
+                        o,
+                        0,
+                    ));
+                }
+                let number: u32 = digits.iter().map(|d| d.size[0]).sum();
+                let mut x = at[0] + ((f64::from(size[0]) - f64::from(number)) / 2.0).floor() as f32;
+                for d in &digits {
+                    let y =
+                        at[1] + ((f64::from(size[1]) - f64::from(d.size[1])) / 2.0).floor() as f32;
+                    sprites.push(sprite([x, y], d.size, d.rect, o, 0));
+                    x += d.size[0] as f32;
+                }
+                (at, size, Tap::Bubble(g.pin, g.split))
+            };
+            let centre = [
+                f64::from(at[0]) + f64::from(size[0]) / 2.0,
+                f64::from(at[1]) + f64::from(size[1]) / 2.0,
+            ];
+            let half = [
+                f64::from(size[0]).max(tap) / 2.0,
+                f64::from(size[1]).max(tap) / 2.0,
+            ];
+            self.hits.push(Hit {
+                rect: [
+                    centre[0] - half[0],
+                    centre[1] - half[1],
+                    centre[0] + half[0],
+                    centre[1] + half[1],
+                ],
+                tap: tap_of,
+            });
+        }
+        sprites
+    }
+
+    fn named(&mut self) {
+        self.kind_of = self
+            .pins
+            .iter()
+            .map(|p| self.names.get(&p.image).copied())
+            .collect();
+        let mut order: Vec<u32> = (0..self.pins.len() as u32).collect();
+        order.sort_unstable_by_key(|&p| self.rank[p as usize]);
+        self.best.clear();
+        for p in order {
+            if let (Some(_), Some(name)) =
+                (self.kind_of[p as usize], &self.pins[p as usize].picture)
+            {
+                self.best.entry(name.clone()).or_insert(p);
+            }
+        }
+        let named: HashSet<&str> = self
+            .pins
+            .iter()
+            .filter_map(|p| p.picture.as_deref())
+            .collect();
+        self.pictures.name(&named);
+        let missing = self.kind_of.iter().filter(|k| k.is_none()).count();
+        if let Some(p) = self.kind_of.iter().position(Option::is_none) {
+            self.reports.push(PinError::NoImage {
+                id: self.pins[p].id.clone(),
+                image: self.pins[p].image.clone(),
+                count: missing,
+            });
+        }
+        self.hits.clear();
+    }
+
+    fn forget(&mut self) {
+        let mut slot = [0, 0];
+        for kind in &self.kinds {
+            slot = [slot[0].max(kind.size[0]), slot[1].max(kind.size[1])];
+        }
+        self.pictures.reset(slot);
+    }
+
+    fn resolve_art(&mut self) {
+        self.art = None;
+        let Some(bubble) = &self.bubble else {
+            return;
+        };
+        let find = |name: &String| self.names.get(name).copied().ok_or_else(|| name.clone());
+        let art = find(&bubble.image).and_then(|image| {
+            let mut digits = [0; 10];
+            for (d, name) in digits.iter_mut().zip(&bubble.digits) {
+                *d = find(name)?;
+            }
+            Ok(Art {
+                bubble: image,
+                digits,
+            })
+        });
+        match art {
+            Ok(art) => self.art = Some(art),
+            Err(name) => self.reports.push(PinError::NoBubble(name)),
+        }
+    }
+
+    fn regroup(&mut self) {
+        let mut side = 0;
+        for k in self.kind_of.iter().flatten() {
+            let [w, h] = self.kinds[usize::from(*k)].size;
+            side = side.max(w).max(h);
+        }
+        let distance = f64::from(side) / self.scale;
+        self.groups = Groups::build(&self.places, &self.cells, &self.rank, distance);
+        self.shown = None;
+        self.slide = None;
+        self.hits.clear();
+    }
+}
+
+fn pack(images: &[(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
+    let mut order: Vec<usize> = (0..images.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&images[a], &images[b]);
+        (b.1.height, b.1.width, &a.0).cmp(&(a.1.height, a.1.width, &b.0))
+    });
+    let mut first_out = 0;
+    for side in ATLAS_SIDES {
+        let mut rects = vec![[0; 4]; images.len()];
+        let (mut x, mut y, mut row) = (0, 0, 0);
+        let mut fits = true;
+        for &i in &order {
+            let (w, h) = (images[i].1.width, images[i].1.height);
+            if x + w > side {
+                (x, y, row) = (0, y + row + GAP, 0);
+            }
+            if w > side || y + h > side {
+                (first_out, fits) = (i, false);
+                break;
+            }
+            rects[i] = [x, y, w, h].map(|v| v as u16);
+            x += w + GAP;
+            row = row.max(h);
+        }
+        if fits {
+            return Ok((side, rects));
+        }
+    }
+    Err(PinError::Fit(images[first_out].0.clone()))
+}
+
+fn top_left(at: [f64; 2], anchor: [f32; 2], size: [u32; 2]) -> [f32; 2] {
+    [0, 1].map(|i| (at[i] - f64::from(anchor[i]) * f64::from(size[i])).round() as f32)
+}
+
+fn on_screen(at: [f32; 2], size: [u32; 2], screen: [f64; 2]) -> bool {
+    (0..2).all(|i| {
+        let a = f64::from(at[i]);
+        a < screen[i] && a + f64::from(size[i]) > 0.0
+    })
+}
+
+fn sprite(at: [f32; 2], size: [u32; 2], rect: [u16; 4], opacity: f32, texture: u32) -> Sprite {
+    Sprite {
+        at,
+        size: size.map(|v| v as f32),
+        rect,
+        opacity,
+        texture,
+    }
+}
+
+fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
+    let angle = a.dot(b).clamp(-1.0, 1.0).acos();
+    if angle < 1e-9 {
+        return a;
+    }
+    let s = angle.sin();
+    (a * (((1.0 - t) * angle).sin() / s) + b * ((t * angle).sin() / s)).normalised()
+}

@@ -165,7 +165,7 @@ impl Viewer {
             let mut state = self.shared.state.borrow_mut();
             state.view = country.filter(|c| !c.is_empty());
             let state = &mut *state;
-            state.map.set_view(state.view.as_deref());
+            state.map.set_border_view(state.view.as_deref());
         }
         self.shared.changed();
     }
@@ -192,7 +192,7 @@ impl Viewer {
             if let Some(style) = &state.style {
                 let _ = map.set_style(style);
             }
-            map.set_view(state.view.as_deref());
+            map.set_border_view(state.view.as_deref());
             map.set_light(state.light);
             state.map = map;
             state.wanted.clear();
@@ -472,7 +472,7 @@ impl State {
             format: Some(self.view_format),
             ..Default::default()
         });
-        self.map.render(&view);
+        self.map.render(&view, js_sys::Date::now() / 1000.0);
         self.queue.present(frame);
     }
 

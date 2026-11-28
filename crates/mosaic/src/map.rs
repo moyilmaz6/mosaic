@@ -4,10 +4,11 @@ use std::f32::consts::FRAC_PI_2;
 use tessera::{Decoder, GRID, Layer, Manifest, Tile};
 
 use crate::Report;
-use crate::camera::{Camera, View};
+use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
 use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Pipe, grid};
 use crate::look::Look;
+use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
 
@@ -30,6 +31,8 @@ pub struct Map {
     light: f32,
     camera: Camera,
     size: [u32; 2],
+    scale: f32,
+    pins: Pins,
     tiles: HashMap<TileKey, Held>,
     frame: u64,
     reports: Vec<Report>,
@@ -89,6 +92,8 @@ impl Map {
                 bearing: 0.0,
             },
             size: [1, 1],
+            scale: 1.0,
+            pins: Pins::new(),
             tiles: HashMap::new(),
             frame: 0,
             reports: Vec::new(),
@@ -108,7 +113,7 @@ impl Map {
     }
 
     // The border view by country code; `None` draws every disputed border as disputed, and so does a code the tileset has no table for, which is reported.
-    pub fn set_view(&mut self, country: Option<&str>) {
+    pub fn set_border_view(&mut self, country: Option<&str>) {
         self.view = country.map(str::to_owned);
         if let Some(manifest) = &self.manifest {
             self.view = held_view(manifest, self.view.take(), &mut self.reports);
@@ -135,8 +140,65 @@ impl Map {
         self.size = [width.max(1), height.max(1)];
     }
 
+    // Device pixels per point; style pixels, the 512 of a tile and pin grouping are in points.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = points(scale);
+        self.pins.set_scale(f64::from(self.scale));
+    }
+
     pub fn view(&self) -> View {
-        View::new(self.camera, self.size[0], self.size[1])
+        View::new(self.camera, self.size[0], self.size[1], self.scale)
+    }
+
+    // The whole set of kind pictures by name; a refused set keeps the one before.
+    pub fn set_images(&mut self, images: Vec<(String, Image)>) -> Result<(), PinError> {
+        self.pins.set_images(&mut self.gpu, images)
+    }
+
+    // The whole set of pins; a refused set keeps the one before.
+    pub fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
+        self.pins.set_pins(pins)
+    }
+
+    pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
+        self.pins.set_bubble(bubble);
+    }
+
+    // One own picture: `Ok` when held or quietly dropped, `Err` when refused for its size.
+    pub fn set_picture(
+        &mut self,
+        name: &str,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<(), PinError> {
+        self.pins
+            .set_picture(&mut self.gpu, name, [width, height], pixels)
+    }
+
+    // Own pictures asked for since the last call.
+    pub fn wanted(&mut self) -> Vec<String> {
+        self.pins.wanted()
+    }
+
+    // The pin or bubble the last frame drew topmost at a point in device pixels.
+    pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
+        self.pins.pick(at)
+    }
+
+    // A slide is running, so another frame is wanted.
+    pub fn busy(&self) -> bool {
+        self.pins.busy()
+    }
+
+    // Forgets the archive; `requests` starts again from its first bytes.
+    pub fn reset_archive(&mut self) {
+        self.source = Source::default();
+        self.manifest = None;
+        self.tiles.clear();
+        if let Some(look) = &mut self.look {
+            look.layers.clear();
+        }
     }
 
     // The ranges the view needs that were not asked for before; each range is asked once.
@@ -190,24 +252,28 @@ impl Map {
 
     // What went wrong since the last call; the map keeps drawing what it has.
     pub fn reports(&mut self) -> Vec<Report> {
+        let pins = self.pins.reports().into_iter().map(Report::Pins);
+        self.reports.extend(pins);
         let gpu = self.gpu.errors().into_iter().map(Report::Gpu);
         self.reports.extend(gpu);
         std::mem::take(&mut self.reports)
     }
 
-    // Draws the view into `target`, which is the size given to `resize` in the map's format.
-    pub fn render(&mut self, target: &wgpu::TextureView) {
+    // Draws the view into `target`, which is the size given to `resize` in the map's format; `now` is in seconds on the host's monotonic clock.
+    pub fn render(&mut self, target: &wgpu::TextureView, now: f64) {
         self.frame += 1;
         let view = self.view();
         let globals = view.globals();
+        let sprites = self.pins.frame(&view, now);
         if self.look.is_none() {
-            self.gpu.draw(target, self.size, [0.0; 4], &globals, &[]);
+            self.gpu
+                .draw(target, self.size, [0.0; 4], &globals, &[], &sprites);
             return;
         }
         let plan = self.plan(&view);
         let chosen = self.choose(&plan);
         let look = self.look.as_mut().expect("checked above");
-        let space = look.paint(&self.gpu, self.camera.zoom, self.light);
+        let space = look.paint(&self.gpu, self.camera.zoom, self.light, self.scale);
         let look = self.look.as_ref().expect("checked above");
         let mut calls = Vec::new();
         let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
@@ -282,7 +348,8 @@ impl Map {
                 }
             }
         }
-        self.gpu.draw(target, self.size, space, &globals, &calls);
+        self.gpu
+            .draw(target, self.size, space, &globals, &calls, &sprites);
         self.evict();
     }
 

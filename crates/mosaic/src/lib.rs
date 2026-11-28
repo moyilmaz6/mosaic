@@ -3,8 +3,11 @@
 mod camera;
 mod globe;
 mod gpu;
+mod groups;
 mod look;
 mod map;
+mod pictures;
+mod pins;
 mod source;
 mod style;
 mod vec;
@@ -12,6 +15,7 @@ mod vec;
 pub use camera::{Camera, MAX_ZOOM, View};
 pub use globe::{MAX_LAT, TileKey};
 pub use map::Map;
+pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::Range;
 pub use style::StyleError;
 
@@ -27,6 +31,8 @@ pub enum Report {
     Tile { key: TileKey, error: tessera::Error },
     #[error("gpu: {0}")]
     Gpu(String),
+    #[error("pins: {0}")]
+    Pins(PinError),
 }
 
 // The device every host asks for: WebGL2's limits and no optional features, except the largest 2D texture, which is the adapter's.

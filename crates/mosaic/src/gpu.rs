@@ -14,6 +14,8 @@ const DISC: u32 = 8;
 const TEMPLATE_LEN: u32 = 6 + 2 * DISC * 3;
 const POINT: u64 = size_of::<LinePoint>() as u64;
 const ERRORS: usize = 16;
+const SPRITE: u64 = size_of::<Sprite>() as u64;
+pub(crate) const OWN_SIDE: u32 = 2048;
 
 pub(crate) type Palette = [[f32; 4]; CLASSES];
 pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
@@ -32,6 +34,17 @@ pub(crate) struct Globals {
 pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
     pub cap: [f32; 4],
+}
+
+// One picture on screen: its top left and size in device pixels, its rectangle in its texture, 0 the kind atlas or 1 the own pictures.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct Sprite {
+    pub at: [f32; 2],
+    pub size: [f32; 2],
+    pub rect: [u16; 4],
+    pub opacity: f32,
+    pub texture: u32,
 }
 
 pub(crate) struct Mesh {
@@ -97,6 +110,19 @@ pub(crate) struct Gpu {
     multisampled: Option<([u32; 2], wgpu::TextureView)>,
     uniforms: Vec<u8>,
     errors: Arc<Mutex<Vec<String>>>,
+    sprites: Sprites,
+}
+
+struct Sprites {
+    pipeline: wgpu::RenderPipeline,
+    quad: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    format: wgpu::TextureFormat,
+    atlas: wgpu::Texture,
+    own: wgpu::Texture,
+    group: wgpu::BindGroup,
 }
 
 impl Gpu {
@@ -233,6 +259,120 @@ impl Gpu {
                 cache: None,
             })
         };
+        let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic sprites"),
+            entries: &[
+                picture(2),
+                picture(3),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sprite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("sprite"),
+            layout: Some(&layout(&sprite_layout)),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("sprite"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: 8,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: SPRITE,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            1 => Float32x2,
+                            2 => Float32x2,
+                            3 => Uint16x4,
+                            4 => Float32,
+                            5 => Uint32,
+                        ],
+                    }),
+                ],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("picture"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::SrcAlpha,
+                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sprite_format = match format.is_srgb() {
+            true => wgpu::TextureFormat::Rgba8UnormSrgb,
+            false => wgpu::TextureFormat::Rgba8Unorm,
+        };
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mosaic nearest"),
+            ..Default::default()
+        });
+        let atlas = picture_texture(device, sprite_format, 1);
+        let own = picture_texture(device, sprite_format, 1);
+        let sprites = Sprites {
+            pipeline: sprite_pipeline,
+            quad: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mosaic quad"),
+                contents: bytemuck::cast_slice(&[
+                    [0.0f32, 0.0],
+                    [1.0, 0.0],
+                    [0.0, 1.0],
+                    [1.0, 0.0],
+                    [1.0, 1.0],
+                    [0.0, 1.0],
+                ]),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            instances: instance_buffer(device, 64),
+            group: sprite_group(device, &sprite_layout, &atlas, &own, &sampler),
+            layout: sprite_layout,
+            sampler,
+            format: sprite_format,
+            atlas,
+            own,
+        };
         let template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mosaic capsule"),
             contents: bytemuck::cast_slice(&capsule()),
@@ -267,7 +407,60 @@ impl Gpu {
             multisampled: None,
             uniforms: Vec::new(),
             errors,
+            sprites,
         }
+    }
+
+    // A new kind atlas `side` pixels square, holding each picture at its rectangle.
+    pub(crate) fn set_atlas(&mut self, side: u32, pictures: &[([u16; 4], &[u8])]) {
+        let s = &mut self.sprites;
+        s.atlas = picture_texture(&self.device, s.format, side);
+        for (rect, pixels) in pictures {
+            self.write_picture(false, *rect, pixels);
+        }
+        self.regroup_sprites();
+    }
+
+    // Writes one own picture at its rectangle, making the own texture first if it is still the stand-in.
+    pub(crate) fn write_own(&mut self, rect: [u16; 4], pixels: &[u8]) {
+        if self.sprites.own.width() != OWN_SIDE {
+            self.sprites.own = picture_texture(&self.device, self.sprites.format, OWN_SIDE);
+            self.regroup_sprites();
+        }
+        self.write_picture(true, rect, pixels);
+    }
+
+    fn write_picture(&self, own: bool, rect: [u16; 4], pixels: &[u8]) {
+        let [x, y, w, h] = rect.map(u32::from);
+        let texture = if own {
+            &self.sprites.own
+        } else {
+            &self.sprites.atlas
+        };
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    fn regroup_sprites(&mut self) {
+        let s = &mut self.sprites;
+        s.group = sprite_group(&self.device, &s.layout, &s.atlas, &s.own, &s.sampler);
     }
 
     // The device's distinct errors since the last call, at most `ERRORS`, each on one line.
@@ -347,6 +540,7 @@ impl Gpu {
         clear: [f32; 4],
         globals: &Globals,
         calls: &[DrawCall],
+        sprites: &[Sprite],
     ) {
         if self.multisampled.as_ref().is_none_or(|(s, _)| *s != size) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -383,6 +577,15 @@ impl Gpu {
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(globals));
         if !self.uniforms.is_empty() {
             self.queue.write_buffer(&self.draws, 0, &self.uniforms);
+        }
+        let bytes = SPRITE * sprites.len() as u64;
+        if bytes > self.sprites.instances.size() {
+            let count = (sprites.len() as u64).next_power_of_two();
+            self.sprites.instances = instance_buffer(&self.device, count);
+        }
+        if !sprites.is_empty() {
+            self.queue
+                .write_buffer(&self.sprites.instances, 0, bytemuck::cast_slice(sprites));
         }
 
         let mut encoder = self
@@ -445,6 +648,15 @@ impl Gpu {
                     }
                 }
             }
+            if !sprites.is_empty() {
+                let s = &self.sprites;
+                pass.set_pipeline(&s.pipeline);
+                pass.set_bind_group(0, &self.frame_group, &[0]);
+                pass.set_bind_group(1, &s.group, &[]);
+                pass.set_vertex_buffer(0, s.quad.slice(..));
+                pass.set_vertex_buffer(1, s.instances.slice(..bytes));
+                pass.draw(0..6, 0..sprites.len() as u32);
+            }
         }
         self.queue.submit([encoder.finish()]);
     }
@@ -501,6 +713,61 @@ pub(crate) fn grid(cols: u16, rows: u16, step: [u16; 2], paint: u32) -> Grid {
     }
     let classes = vec![paint; corners.len()];
     (corners, classes, indices)
+}
+
+fn picture_texture(device: &wgpu::Device, format: wgpu::TextureFormat, side: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("mosaic pictures"),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn sprite_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    atlas: &wgpu::Texture,
+    own: &wgpu::Texture,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("mosaic sprites"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(
+                    &atlas.create_view(&Default::default()),
+                ),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&own.create_view(&Default::default())),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+fn instance_buffer(device: &wgpu::Device, count: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("mosaic sprites"),
+        size: SPRITE * count,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 fn draw_buffer(device: &wgpu::Device, stride: u64, slots: u64) -> wgpu::Buffer {

@@ -223,3 +223,43 @@ fn stroke(in: Stroke) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(in.colour.rgb, alpha);
 }
+
+@group(1) @binding(2) var atlas: texture_2d<f32>;
+@group(1) @binding(3) var own: texture_2d<f32>;
+@group(1) @binding(4) var nearest: sampler;
+
+struct Quad {
+    @location(0) corner: vec2<f32>,
+    @location(1) at: vec2<f32>,
+    @location(2) size: vec2<f32>,
+    @location(3) rect: vec4<u32>,
+    @location(4) opacity: f32,
+    @location(5) texture: u32,
+}
+
+struct Picture {
+    @builtin(position) position: vec4<f32>,
+    @location(0) texel: vec2<f32>,
+    @location(1) opacity: f32,
+    @location(2) @interpolate(flat) texture: u32,
+}
+
+@vertex
+fn sprite(q: Quad) -> Picture {
+    let at = q.at + q.corner * q.size;
+    let half = globals.pixels.xy;
+    var out: Picture;
+    out.position = vec4<f32>(at.x / half.x - 1.0, 1.0 - at.y / half.y, 0.0, 1.0);
+    out.texel = vec2<f32>(q.rect.xy) + q.corner * vec2<f32>(q.rect.zw);
+    out.opacity = q.opacity;
+    out.texture = q.texture;
+    return out;
+}
+
+@fragment
+fn picture(in: Picture) -> @location(0) vec4<f32> {
+    let a = textureSampleLevel(atlas, nearest, in.texel / vec2<f32>(textureDimensions(atlas)), 0.0);
+    let b = textureSampleLevel(own, nearest, in.texel / vec2<f32>(textureDimensions(own)), 0.0);
+    let c = select(a, b, in.texture == 1u);
+    return vec4<f32>(c.rgb, c.a * in.opacity);
+}

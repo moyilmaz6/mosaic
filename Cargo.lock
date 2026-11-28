@@ -1007,6 +1007,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mosaic_sdk"
+version = "0.1.0"
+dependencies = [
+ "mosaic",
+ "wgpu",
+]
+
+[[package]]
 name = "mosaic_web"
 version = "0.1.0"
 dependencies = [

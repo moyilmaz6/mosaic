@@ -9,7 +9,7 @@ publish.workspace = true
 flate2.workspace = true
 thiserror.workspace = true
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 blake3.workspace = true
 kiln_core.workspace = true
 memmap2.workspace = true

@@ -79,8 +79,8 @@ impl Look {
         }
     }
 
-    // Evaluates every table at the camera's zoom and the light, writes them in place, and gives the clear colour.
-    pub(crate) fn paint(&mut self, gpu: &Gpu, zoom: f64, light: f32) -> [f32; 4] {
+    // Evaluates every table at the camera's zoom and the light, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
+    pub(crate) fn paint(&mut self, gpu: &Gpu, zoom: f64, light: f32, scale: f32) -> [f32; 4] {
         let z = zoom as f32;
         let colours = self.style.blend(light);
         let s = &self.style;
@@ -89,7 +89,7 @@ impl Look {
             *row = gpu.colour(stops.colour(z, &colours));
         }
         gpu.write(&self.base, &rows);
-        let along_per_px = (19.0 - zoom).exp2();
+        let along_per_point = (19.0 - zoom).exp2();
         for l in &mut self.layers {
             match &s.layers[l.style].paint {
                 Paint::Fill(fills) => {
@@ -116,13 +116,15 @@ impl Look {
                                 End::Square => 2.0,
                             };
                             let (edge, width) = match &line.edge {
-                                Some((w, c)) => (gpu.colour(c.colour(z, &colours)), w.at(z)),
+                                Some((w, c)) => {
+                                    (gpu.colour(c.colour(z, &colours)), w.at(z) * scale)
+                                }
                                 None => ([0.0; 4], 0.0),
                             };
                             let (on, inv, high) = match &line.dash {
                                 Some([on, off]) => {
                                     let (on, off) = (f64::from(on.at(z)), f64::from(off.at(z)));
-                                    let period = (on + off) * along_per_px;
+                                    let period = (on + off) * along_per_point;
                                     (
                                         (on / (on + off)) as f32,
                                         (1.0 / period) as f32,
@@ -134,7 +136,7 @@ impl Look {
                             [
                                 [r, g, b, end],
                                 [edge[0], edge[1], edge[2], width],
-                                [line.width.at(z) / 2.0, on, inv, high],
+                                [line.width.at(z) / 2.0 * scale, on, inv, high],
                             ]
                         })
                         .collect();
