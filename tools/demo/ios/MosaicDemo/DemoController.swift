@@ -54,7 +54,7 @@ final class DemoController: UIViewController {
         map.onCameraMove = { [weak self] camera in
             self?.log(
                 String(
-                    format: "camera %.5f,%.5f,%.2f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing))
+                    format: "camera %.5f,%.5f,%.2f,%.1f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt))
         }
         map.onReport = { [weak self] message in self?.show("report \(message)") }
         map.onPictureWanted = { [weak self] name in
@@ -143,8 +143,9 @@ final class DemoController: UIViewController {
 
     private func camera(from text: String) -> Camera? {
         let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-        guard parts.count == 4 else { return nil }
-        return Camera(lon: parts[0], lat: parts[1], zoom: parts[2], bearing: parts[3])
+        guard parts.count == 4 || parts.count == 5 else { return nil }
+        return Camera(
+            lon: parts[0], lat: parts[1], zoom: parts[2], bearing: parts[3], tilt: parts.count == 5 ? parts[4] : 0)
     }
 
     private func show(_ text: String) {

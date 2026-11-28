@@ -6,12 +6,14 @@ public struct Camera: Equatable, Sendable {
     public var lat: Double
     public var zoom: Double
     public var bearing: Double
+    public var tilt: Double = 0
 
-    public init(lon: Double, lat: Double, zoom: Double, bearing: Double) {
+    public init(lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double = 0) {
         self.lon = lon
         self.lat = lat
         self.zoom = zoom
         self.bearing = bearing
+        self.tilt = tilt
     }
 }
 
@@ -62,10 +64,10 @@ public struct Bubble: Equatable, Sendable {
 
 extension Camera {
     init(_ c: MosaicCamera) {
-        self.init(lon: c.lon, lat: c.lat, zoom: c.zoom, bearing: c.bearing)
+        self.init(lon: c.lon, lat: c.lat, zoom: c.zoom, bearing: c.bearing, tilt: c.tilt)
     }
 
     var core: MosaicCamera {
-        MosaicCamera(lon: lon, lat: lat, zoom: zoom, bearing: bearing)
+        MosaicCamera(lon: lon, lat: lat, zoom: zoom, bearing: bearing, tilt: tilt)
     }
 }

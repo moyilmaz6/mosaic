@@ -5,6 +5,7 @@ export interface Camera {
   lat: number;
   zoom: number;
   bearing: number;
+  tilt?: number;
 }
 
 export interface Pin {
@@ -55,6 +56,7 @@ const PICTURE_WANTED = 5;
 const FONT_WANTED = 6;
 const ICON_WANTED = 7;
 const DEVICE_FONT_WANTED = 8;
+const MODEL_WANTED = 9;
 const MAX_ICON_SCALE = 3;
 const LINE_POINTS = 16;
 const RETRY_MS = 1000;
@@ -165,21 +167,21 @@ export class MapView {
 
   get camera(): Camera {
     const core = this.#core;
-    if (core === null) return { ...(this.#camera ?? { lon: 0, lat: 0, zoom: 0, bearing: 0 }) };
-    const [lon = 0, lat = 0, zoom = 0, bearing = 0] = core.camera();
-    return { lon, lat, zoom, bearing };
+    if (core === null) return { ...(this.#camera ?? { lon: 0, lat: 0, zoom: 0, bearing: 0, tilt: 0 }) };
+    const [lon = 0, lat = 0, zoom = 0, bearing = 0, tilt = 0] = core.camera();
+    return { lon, lat, zoom, bearing, tilt };
   }
 
   set camera(camera: Camera) {
     this.#camera = { ...camera };
-    this.#core?.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing);
+    this.#core?.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
     this.#request();
   }
 
   flyTo(camera: Camera): void {
     const core = this.#core;
     if (core === null) this.#camera = { ...camera };
-    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing);
+    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
     this.#request();
   }
 
@@ -286,7 +288,7 @@ export class MapView {
     core.setBorderView(this.#borderView);
     core.setLight(this.#light);
     const camera = this.#camera;
-    if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing);
+    if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
     core.setPinsFromZoom(this.#pinsFromZoom);
     this.#sendLanguages();
     this.#sendImages();
@@ -432,6 +434,23 @@ export class MapView {
     this.#request();
   }
 
+  async #answerModel(name: string, generation: number): Promise<void> {
+    const folder = this.#lookFolder;
+    let bytes: Uint8Array | undefined;
+    if (folder !== null) {
+      try {
+        const res = await fetch(new URL(`models/${encodeURIComponent(name)}`, folder));
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        bytes = new Uint8Array(await res.arrayBuffer());
+      } catch {
+        bytes = undefined;
+      }
+    }
+    if (generation !== this.#lookGeneration) return;
+    this.#core?.setModel(name, bytes);
+    this.#request();
+  }
+
   async #answerIcon(name: string, generation: number): Promise<void> {
     const folder = this.#lookFolder;
     let pixels: Uint8Array | undefined;
@@ -519,7 +538,7 @@ export class MapView {
         this.onMapTap?.(e.lon, e.lat);
         break;
       case CAMERA:
-        this.onCameraMove?.({ lon: e.lon, lat: e.lat, zoom: e.zoom, bearing: e.bearing });
+        this.onCameraMove?.({ lon: e.lon, lat: e.lat, zoom: e.zoom, bearing: e.bearing, tilt: e.tilt });
         break;
       case REPORT:
         this.#report(e.text);
@@ -532,6 +551,9 @@ export class MapView {
         break;
       case ICON_WANTED:
         void this.#answerIcon(e.text, this.#lookGeneration);
+        break;
+      case MODEL_WANTED:
+        void this.#answerModel(e.text, this.#lookGeneration);
         break;
       case DEVICE_FONT_WANTED:
         this.#core?.setDeviceFont(e.lon);

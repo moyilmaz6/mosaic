@@ -1,4 +1,4 @@
-// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>.
+// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>[,<tilt>].
 import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
@@ -62,8 +62,8 @@ view.onCameraMove = () => {
   show();
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
-    const { lon, lat, zoom, bearing } = view.camera;
-    history.replaceState(null, "", `#${lon.toFixed(6)},${lat.toFixed(6)},${zoom.toFixed(2)},${bearing.toFixed(1)}`);
+    const { lon, lat, zoom, bearing, tilt = 0 } = view.camera;
+    history.replaceState(null, "", `#${lon.toFixed(6)},${lat.toFixed(6)},${zoom.toFixed(2)},${bearing.toFixed(1)},${tilt.toFixed(1)}`);
   }, 200);
 };
 view.onPictureWanted = (name) => {
@@ -97,9 +97,9 @@ const image = async (/** @type {string} */ url) => {
 };
 
 const fromHash = () => {
-  const [lon, lat, zoom, bearing = 0] = location.hash.slice(1).split(",").map(Number);
+  const [lon, lat, zoom, bearing = 0, tilt = 0] = location.hash.slice(1).split(",").map(Number);
   if (lon === undefined || lat === undefined || zoom === undefined) return;
-  if ([lon, lat, zoom, bearing].every(Number.isFinite)) view.camera = { lon, lat, zoom, bearing };
+  if ([lon, lat, zoom, bearing, tilt].every(Number.isFinite)) view.camera = { lon, lat, zoom, bearing, tilt };
 };
 fromHash();
 addEventListener("hashchange", fromHash);

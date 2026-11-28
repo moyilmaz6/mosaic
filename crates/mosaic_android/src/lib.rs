@@ -496,7 +496,7 @@ extern "system" fn Java_mosaic_Native_setLight(
     }
 }
 
-// Longitude, latitude, zoom and bearing.
+// Longitude, latitude, zoom, bearing and tilt.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_camera(
     env: *mut JNIEnv,
@@ -504,7 +504,7 @@ extern "system" fn Java_mosaic_Native_camera(
     handle: jlong,
 ) -> jdoubleArray {
     let c = view(handle).map(|view| view.map.camera());
-    let values = c.map_or([0.0; 4], |c| [c.lon, c.lat, c.zoom, c.bearing]);
+    let values = c.map_or([0.0; 5], |c| [c.lon, c.lat, c.zoom, c.bearing, c.tilt]);
     Env(env).new_doubles(&values)
 }
 
@@ -517,6 +517,7 @@ extern "system" fn Java_mosaic_Native_setCamera(
     lat: jdouble,
     zoom: jdouble,
     bearing: jdouble,
+    tilt: jdouble,
 ) {
     if let Some(view) = view(handle) {
         view.map.set_camera(Camera {
@@ -524,7 +525,7 @@ extern "system" fn Java_mosaic_Native_setCamera(
             lat,
             zoom,
             bearing,
-            tilt: 0.0,
+            tilt,
         });
     }
 }
@@ -538,6 +539,7 @@ extern "system" fn Java_mosaic_Native_flyTo(
     lat: jdouble,
     zoom: jdouble,
     bearing: jdouble,
+    tilt: jdouble,
 ) {
     if let Some(view) = view(handle) {
         view.map.fly_to(Camera {
@@ -545,7 +547,7 @@ extern "system" fn Java_mosaic_Native_flyTo(
             lat,
             zoom,
             bearing,
-            tilt: 0.0,
+            tilt,
         });
     }
 }
@@ -704,6 +706,21 @@ extern "system" fn Java_mosaic_Native_setFont(
     view.map.set_font(&env.text(name), data);
 }
 
+// Null data: the model file could not be read.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setModel(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    name: jbyteArray,
+    data: jbyteArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let bytes = (!data.is_null()).then(|| env.bytes(data));
+    view.map.set_model(&env.text(name), bytes.as_deref());
+}
+
 // Null pixels: the icon is missing.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setIcon(
@@ -813,7 +830,7 @@ extern "system" fn Java_mosaic_Native_cancel(
     }
 }
 
-// Null when there is no event; else the kind (as `Event::into_parts` numbers it), the UTF-8 text, a 0 byte and the UTF-8 detail, with the four numbers written to `numbers`.
+// Null when there is no event; else the kind (as `Event::into_parts` numbers it), the UTF-8 text, a 0 byte and the UTF-8 detail, with the five numbers written to `numbers`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_nextEvent(
     env: *mut JNIEnv,

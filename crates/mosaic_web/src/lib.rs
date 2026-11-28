@@ -15,7 +15,7 @@ fn start() {
 }
 
 #[wasm_bindgen(typescript_custom_section)]
-const CORE_EVENT: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; }";
+const CORE_EVENT: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; tilt: number; }";
 
 #[wasm_bindgen]
 pub struct MapViewCore {
@@ -100,31 +100,31 @@ impl MapViewCore {
         self.view.set_light(light);
     }
 
-    // Longitude, latitude, zoom and bearing.
+    // Longitude, latitude, zoom, bearing and tilt.
     pub fn camera(&self) -> Vec<f64> {
         let c = self.view.camera();
-        vec![c.lon, c.lat, c.zoom, c.bearing]
+        vec![c.lon, c.lat, c.zoom, c.bearing, c.tilt]
     }
 
     #[wasm_bindgen(js_name = setCamera)]
-    pub fn set_camera(&mut self, lon: f64, lat: f64, zoom: f64, bearing: f64) {
+    pub fn set_camera(&mut self, lon: f64, lat: f64, zoom: f64, bearing: f64, tilt: f64) {
         self.view.set_camera(Camera {
             lon,
             lat,
             zoom,
             bearing,
-            tilt: 0.0,
+            tilt,
         });
     }
 
     #[wasm_bindgen(js_name = flyTo)]
-    pub fn fly_to(&mut self, lon: f64, lat: f64, zoom: f64, bearing: f64) {
+    pub fn fly_to(&mut self, lon: f64, lat: f64, zoom: f64, bearing: f64, tilt: f64) {
         self.view.fly_to(Camera {
             lon,
             lat,
             zoom,
             bearing,
-            tilt: 0.0,
+            tilt,
         });
     }
 
@@ -228,6 +228,12 @@ impl MapViewCore {
         self.view.set_icon(name, image);
     }
 
+    // `bytes` absent: the model file could not be read.
+    #[wasm_bindgen(js_name = setModel)]
+    pub fn set_model(&mut self, name: &str, bytes: Option<Vec<u8>>) {
+        self.view.set_model(name, bytes.as_deref());
+    }
+
     // A browser has no device fonts: the answer is always none.
     #[wasm_bindgen(js_name = setDeviceFont)]
     pub fn set_device_font(&mut self, id: u32) {
@@ -269,7 +275,7 @@ impl MapViewCore {
         self.view.gesture_end();
     }
 
-    // Kinds as `Event::into_parts` states them; `lon`, `lat`, `zoom` and `bearing` hold its four numbers.
+    // Kinds as `Event::into_parts` states them; `lon`, `lat`, `zoom` and `bearing` and `tilt` hold its five numbers.
     #[wasm_bindgen(js_name = nextEvent, unchecked_return_type = "CoreEvent | undefined")]
     pub fn next_event(&mut self) -> JsValue {
         if self.events.is_empty() {
@@ -290,9 +296,9 @@ impl MapViewCore {
 }
 
 fn event(event: Event) -> JsValue {
-    let (kind, text, detail, [lon, lat, zoom, bearing]) = event.into_parts();
+    let (kind, text, detail, [lon, lat, zoom, bearing, tilt]) = event.into_parts();
     let out = js_sys::Object::new();
-    let fields: [(&str, JsValue); 7] = [
+    let fields: [(&str, JsValue); 8] = [
         ("kind", kind.into()),
         ("text", text.into()),
         ("detail", detail.into()),
@@ -300,6 +306,7 @@ fn event(event: Event) -> JsValue {
         ("lat", lat.into()),
         ("zoom", zoom.into()),
         ("bearing", bearing.into()),
+        ("tilt", tilt.into()),
     ];
     for (name, value) in fields {
         let _ = js_sys::Reflect::set(&out, &name.into(), &value);

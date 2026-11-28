@@ -5,6 +5,9 @@ use mosaic::Map;
 const WHEEL_ZOOM: f64 = 1.0 / 450.0;
 const PINCH_ZOOM: f64 = 1.0 / 100.0;
 const TURN_MIN: f64 = 8.0;
+const TILT_SLOP: f64 = 8.0;
+const TILT_MIN: f64 = 4.0;
+const TILT_RATE: f64 = 0.3;
 const TAP_TIME: f64 = 0.3;
 const TAP_SLOP: f64 = 8.0;
 const DOUBLE_TIME: f64 = 0.3;
@@ -20,6 +23,15 @@ pub(crate) struct Input {
     map_tap: Option<(f64, [f64; 2])>,
     trail: Vec<(f64, [f64; 2])>,
     pinched: bool,
+    pair: Pair,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Pair {
+    #[default]
+    Free,
+    Undecided([[f64; 2]; 2]),
+    Tilt,
 }
 
 struct Press {
@@ -53,6 +65,11 @@ impl Input {
         self.down.retain(|&(i, _)| i != pointer);
         self.down.push((pointer, at));
         self.pinched |= self.down.len() > 1;
+        match self.down.len() {
+            2 => self.pair = Pair::Undecided([self.down[0].1, self.down[1].1]),
+            0 | 1 => self.pair = Pair::Free,
+            _ => {}
+        }
         self.press = (self.down.len() == 1 && !self.turning && !stops).then_some(Press {
             pointer,
             at,
@@ -95,25 +112,46 @@ impl Input {
                     .unwrap_or_default();
                 let (a, b) = (sub(from, centre), sub(to, centre));
                 let least = TURN_MIN * scale;
-                if a[0].hypot(a[1]) < least || b[0].hypot(b[1]) < least {
-                    return false;
+                if a[0].hypot(a[1]) >= least && b[0].hypot(b[1]) >= least {
+                    let swept = turn(angle(a), angle(b));
+                    map.set_camera(view.rotate_about(centre, -swept.to_degrees()));
                 }
-                let swept = turn(angle(a), angle(b));
-                map.set_camera(view.rotate_about(centre, -swept.to_degrees()));
+                map.set_camera(map.view().tilt_by(-(to[1] - from[1]) / scale * TILT_RATE));
             }
             (1, _) => map.set_camera(map.view().pan(from, to)),
-            (_, 0 | 1) => {
-                let other = self.down[1 - at].1;
-                let (m0, m1) = (mid(from, other), mid(to, other));
-                let (d0, d1) = (sub(from, other), sub(to, other));
-                map.set_camera(map.view().pan(m0, m1));
-                let (l0, l1) = (d0[0].hypot(d0[1]), d1[0].hypot(d1[1]));
-                if l0 > 0.0 && l1 > 0.0 {
-                    map.set_camera(map.view().zoom_about(m1, (l1 / l0).log2()));
+            (_, 0 | 1) => match self.pair {
+                Pair::Undecided(starts) => {
+                    let now_at = [self.down[0].1, self.down[1].1];
+                    let d = [sub(now_at[0], starts[0]), sub(now_at[1], starts[1])];
+                    if d[0][0].hypot(d[0][1]).max(d[1][0].hypot(d[1][1])) < TILT_SLOP * scale {
+                        return false;
+                    }
+                    let vertical = d[0][1] * d[1][1] > 0.0
+                        && d.iter().all(|d| {
+                            d[1].abs() >= TILT_MIN * scale && d[1].abs() >= 2.0 * d[0].abs()
+                        });
+                    if vertical {
+                        self.pair = Pair::Tilt;
+                        let by = -(d[0][1] + d[1][1]) / scale * TILT_RATE / 2.0;
+                        map.set_camera(map.view().tilt_by(by));
+                    } else {
+                        self.pair = Pair::Free;
+                        two_fingers(map, starts, now_at);
+                    }
                 }
-                let swept = turn(angle(d0), angle(d1));
-                map.set_camera(map.view().rotate_about(m1, -swept.to_degrees()));
-            }
+                Pair::Tilt => {
+                    map.set_camera(
+                        map.view()
+                            .tilt_by(-(to[1] - from[1]) / scale * TILT_RATE / 2.0),
+                    );
+                }
+                Pair::Free => {
+                    let other = self.down[1 - at].1;
+                    let (mut before, mut after) = ([other; 2], [other; 2]);
+                    (before[at], after[at]) = (from, to);
+                    two_fingers(map, before, after);
+                }
+            },
             _ => return false,
         }
         true
@@ -125,6 +163,9 @@ impl Input {
         };
         let panning = self.down.len() == 1 && !self.turning;
         self.down.remove(i);
+        if self.down.len() < 2 {
+            self.pair = Pair::Free;
+        }
         let tap = match &self.press {
             Some(p) if p.pointer == pointer => self.press.take(),
             _ => None,
@@ -147,6 +188,9 @@ impl Input {
 
     pub(crate) fn cancel(&mut self, pointer: u32) {
         self.down.retain(|&(i, _)| i != pointer);
+        if self.down.len() < 2 {
+            self.pair = Pair::Free;
+        }
         if self.press.as_ref().is_some_and(|p| p.pointer == pointer) {
             self.press = None;
         }
@@ -205,6 +249,18 @@ impl Input {
         map.set_camera(map.view().rotate_about(at, r0 - rotation));
         true
     }
+}
+
+fn two_fingers(map: &mut Map, before: [[f64; 2]; 2], after: [[f64; 2]; 2]) {
+    let (m0, m1) = (mid(before[0], before[1]), mid(after[0], after[1]));
+    let (d0, d1) = (sub(before[0], before[1]), sub(after[0], after[1]));
+    map.set_camera(map.view().pan(m0, m1));
+    let (l0, l1) = (d0[0].hypot(d0[1]), d1[0].hypot(d1[1]));
+    if l0 > 0.0 && l1 > 0.0 {
+        map.set_camera(map.view().zoom_about(m1, (l1 / l0).log2()));
+    }
+    let swept = turn(angle(d0), angle(d1));
+    map.set_camera(map.view().rotate_about(m1, -swept.to_degrees()));
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {

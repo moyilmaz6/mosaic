@@ -23,20 +23,27 @@ pub enum Event {
     FontWanted(String),
     IconWanted(String),
     DeviceFontWanted(DeviceAsk),
+    ModelWanted(String),
 }
 
 impl Event {
-    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted, 6 font wanted, 7 icon wanted, 8 device font wanted), its text, its detail, and four numbers: lon, lat, zoom and bearing, or for kind 8 the id, weight, 1 or 0 for italic, and 0.
-    pub fn into_parts(self) -> (u32, String, String, [f64; 4]) {
+    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted, 6 font wanted, 7 icon wanted, 8 device font wanted, 9 model wanted), its text, its detail, and five numbers: lon, lat, zoom, bearing and tilt, or for kind 8 the id, weight, 1 or 0 for italic, and 0, 0.
+    pub fn into_parts(self) -> (u32, String, String, [f64; 5]) {
         let none = String::new();
         match self {
-            Event::PinTap(id) => (1, id, none, [0.0; 4]),
-            Event::MapTap { lon, lat } => (2, none.clone(), none, [lon, lat, 0.0, 0.0]),
-            Event::Camera(c) => (3, none.clone(), none, [c.lon, c.lat, c.zoom, c.bearing]),
-            Event::Report(text) => (4, text, none, [0.0; 4]),
-            Event::PictureWanted(name) => (5, name, none, [0.0; 4]),
-            Event::FontWanted(name) => (6, name, none, [0.0; 4]),
-            Event::IconWanted(name) => (7, name, none, [0.0; 4]),
+            Event::PinTap(id) => (1, id, none, [0.0; 5]),
+            Event::MapTap { lon, lat } => (2, none.clone(), none, [lon, lat, 0.0, 0.0, 0.0]),
+            Event::Camera(c) => (
+                3,
+                none.clone(),
+                none,
+                [c.lon, c.lat, c.zoom, c.bearing, c.tilt],
+            ),
+            Event::Report(text) => (4, text, none, [0.0; 5]),
+            Event::PictureWanted(name) => (5, name, none, [0.0; 5]),
+            Event::FontWanted(name) => (6, name, none, [0.0; 5]),
+            Event::IconWanted(name) => (7, name, none, [0.0; 5]),
+            Event::ModelWanted(name) => (9, name, none, [0.0; 5]),
             Event::DeviceFontWanted(ask) => {
                 let detail = match &ask.language {
                     Some(language) => format!("{} {language}", ask.script),
@@ -46,6 +53,7 @@ impl Event {
                     f64::from(ask.id),
                     f64::from(ask.weight),
                     f64::from(u8::from(ask.italic)),
+                    0.0,
                     0.0,
                 ];
                 (8, ask.sample, detail, numbers)
@@ -217,12 +225,12 @@ impl MapView {
         let reports = self.map.reports();
         self.events
             .extend(reports.iter().map(|r| Event::Report(r.to_string())));
-        let asks = self.map.asks().into_iter().filter_map(|ask| match ask {
-            mosaic::Ask::Picture(name) => Some(Event::PictureWanted(name)),
-            mosaic::Ask::Font(name) => Some(Event::FontWanted(name)),
-            mosaic::Ask::Icon(name) => Some(Event::IconWanted(name)),
-            mosaic::Ask::DeviceFont(ask) => Some(Event::DeviceFontWanted(ask)),
-            mosaic::Ask::Model(_) => None,
+        let asks = self.map.asks().into_iter().map(|ask| match ask {
+            mosaic::Ask::Picture(name) => Event::PictureWanted(name),
+            mosaic::Ask::Font(name) => Event::FontWanted(name),
+            mosaic::Ask::Icon(name) => Event::IconWanted(name),
+            mosaic::Ask::DeviceFont(ask) => Event::DeviceFontWanted(ask),
+            mosaic::Ask::Model(name) => Event::ModelWanted(name),
         });
         self.events.extend(asks);
         let camera = self.map.camera();
@@ -347,6 +355,12 @@ impl MapView {
         self.dirty = true;
     }
 
+    // The answer to a model event; `None`: it could not be read.
+    pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
+        self.map.set_model(name, bytes);
+        self.dirty = true;
+    }
+
     // An own picture, RGBA8 sRGB with straight alpha, top row first, the size of its kind's picture.
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
         match self.map.set_picture(name, width, height, pixels) {
@@ -431,13 +445,13 @@ impl MapView {
             }
             Some(Picked::Bubble { lon, lat, zoom }) => {
                 self.input.sprite_tap();
-                let bearing = self.map.camera().bearing;
+                let Camera { bearing, tilt, .. } = self.map.camera();
                 self.fly_to(Camera {
                     lon,
                     lat,
                     zoom,
                     bearing,
-                    tilt: 0.0,
+                    tilt,
                 });
             }
             None if self.input.map_tap(at, pressed, now, self.scale) => {
@@ -501,9 +515,11 @@ impl MapView {
             lat,
             zoom,
             bearing,
-            ..
+            tilt,
         } = camera;
-        let finite = [lon, lat, zoom, bearing].iter().all(|v| v.is_finite());
+        let finite = [lon, lat, zoom, bearing, tilt]
+            .iter()
+            .all(|v| v.is_finite());
         if !finite {
             self.events
                 .push(Event::Report(format!("camera: {camera:?} is not finite")));

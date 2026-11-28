@@ -25,6 +25,7 @@ private const val PICTURE_WANTED = 5
 private const val FONT_WANTED = 6
 private const val ICON_WANTED = 7
 private const val DEVICE_FONT_WANTED = 8
+private const val MODEL_WANTED = 9
 private const val RETRY_MS = 1000L
 private const val REASON_BYTES = 1024
 
@@ -50,7 +51,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     private val main = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
-    private val numbers = DoubleArray(4)
+    private val numbers = DoubleArray(5)
     private val tick = Choreographer.FrameCallback { time -> frame(time / 1e9) }
     private var handle = 0L
     private var device = ""
@@ -100,14 +101,14 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var camera: Camera
         get() {
-            if (handle == 0L || offMain("camera")) return stored ?: Camera(0.0, 0.0, 0.0, 0.0)
+            if (handle == 0L || offMain("camera")) return stored ?: Camera(0.0, 0.0, 0.0, 0.0, 0.0)
             val c = Native.camera(handle)
-            return Camera(c[0], c[1], c[2], c[3])
+            return Camera(c[0], c[1], c[2], c[3], c[4])
         }
         set(camera) {
             if (offMain("camera")) return
             stored = camera
-            if (handle != 0L) Native.setCamera(handle, camera.lon, camera.lat, camera.zoom, camera.bearing)
+            if (handle != 0L) Native.setCamera(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt)
             request()
         }
 
@@ -179,7 +180,7 @@ class MapView(context: Context) : SurfaceView(context) {
         if (handle == 0L) {
             stored = camera
         } else {
-            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing)
+            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt)
         }
         request()
     }
@@ -253,7 +254,7 @@ class MapView(context: Context) : SurfaceView(context) {
         style?.let { Native.setStyle(view, it.encodeToByteArray()) }
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
-        stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing) }
+        stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
         Native.setPinsFromZoom(view, pinsFromZoom)
         sendLanguages()
         sendImages()
@@ -352,11 +353,12 @@ class MapView(context: Context) : SurfaceView(context) {
             when (event[0].toInt()) {
                 PIN_TAP -> onPinTap?.invoke(text)
                 MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
-                CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3]))
+                CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]))
                 REPORT -> report(text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
                 FONT_WANTED -> answerFont(text)
                 ICON_WANTED -> answerIcon(text)
+                MODEL_WANTED -> answerModel(text)
                 DEVICE_FONT_WANTED -> answerDeviceFont(numbers[0].toInt(), text, detail, numbers[1].toInt(), numbers[2] != 0.0)
             }
         }
@@ -403,6 +405,27 @@ class MapView(context: Context) : SurfaceView(context) {
             main.post {
                 if (handle != view || generation != lookGeneration) return@post
                 Native.setIcon(view, name.encodeToByteArray(), bitmap?.width ?: 0, bitmap?.height ?: 0, pixels)
+                request()
+            }
+        }
+    }
+
+    private fun answerModel(name: String) {
+        val view = handle
+        val generation = lookGeneration
+        val url = lookFolder()?.let { it + "models/" + Uri.encode(name) }
+        val assets = context.assets
+        pool.execute {
+            val data = url?.let {
+                try {
+                    readBytes(it, assets)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            main.post {
+                if (handle != view || generation != lookGeneration) return@post
+                Native.setModel(view, name.encodeToByteArray(), data)
                 request()
             }
         }

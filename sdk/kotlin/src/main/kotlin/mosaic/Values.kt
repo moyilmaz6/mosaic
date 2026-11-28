@@ -2,7 +2,7 @@ package mosaic
 
 import android.graphics.Bitmap
 
-data class Camera(val lon: Double, val lat: Double, val zoom: Double, val bearing: Double)
+data class Camera(val lon: Double, val lat: Double, val zoom: Double, val bearing: Double, val tilt: Double = 0.0)
 
 data class Pin(
     val id: String,

@@ -25,6 +25,7 @@ pub struct MosaicCamera {
     lat: f64,
     zoom: f64,
     bearing: f64,
+    tilt: f64,
 }
 
 #[repr(C)]
@@ -470,6 +471,27 @@ pub unsafe extern "C" fn mosaic_set_font(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_model(
+    view: *mut MosaicView,
+    name: MosaicText,
+    bytes: *const u8,
+    len: usize,
+) {
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    // SAFETY: the caller hands `name.len` readable bytes.
+    let name = unsafe { string(name) };
+    let data = match bytes.is_null() {
+        true => None,
+        // SAFETY: the caller hands `len` readable bytes.
+        false => Some(unsafe { slice(bytes, len) }),
+    };
+    view.map.set_model(&name, data);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_icon(
     view: *mut MosaicView,
     name: MosaicText,
@@ -616,7 +638,7 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
     let Some(event) = view.events.pop_front() else {
         return false;
     };
-    let (kind, text, detail, [lon, lat, zoom, bearing]) = event.into_parts();
+    let (kind, text, detail, [lon, lat, zoom, bearing, tilt]) = event.into_parts();
     view.text = text;
     view.detail = detail;
     let camera = match kind {
@@ -629,6 +651,7 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
             lat,
             zoom,
             bearing,
+            tilt,
         },
     };
     *out = MosaicEvent {
@@ -680,7 +703,7 @@ impl From<MosaicCamera> for Camera {
             lat: c.lat,
             zoom: c.zoom,
             bearing: c.bearing,
-            tilt: 0.0,
+            tilt: c.tilt,
         }
     }
 }
@@ -692,6 +715,7 @@ impl From<Camera> for MosaicCamera {
             lat: c.lat,
             zoom: c.zoom,
             bearing: c.bearing,
+            tilt: c.tilt,
         }
     }
 }

@@ -38,7 +38,7 @@ private val WORLD_CAMERA = Camera(12.5, 42.0, 1.5, 0.0)
 private val ROME_CAMERA = Camera(12.4964, 41.9028, 13.0, 0.0)
 private const val SLOW_MS = 2000L
 
-// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing"), `backend` ("auto" or "gles"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
+// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing[,tilt]"), `backend` ("auto" or "gles"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
 class DemoActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor()
@@ -64,7 +64,7 @@ class DemoActivity : Activity() {
         map.onPinTap = { show("pin $it") }
         map.onMapTap = { lon, lat -> show(String.format(Locale.ROOT, "map %.5f, %.5f", lon, lat)) }
         map.onCameraMove = { c ->
-            log(String.format(Locale.ROOT, "camera %.5f,%.5f,%.2f,%.1f", c.lon, c.lat, c.zoom, c.bearing))
+            log(String.format(Locale.ROOT, "camera %.5f,%.5f,%.2f,%.1f,%.1f", c.lon, c.lat, c.zoom, c.bearing, c.tilt))
         }
         map.onReport = { show("report $it") }
         map.onPictureWanted = {
@@ -209,6 +209,6 @@ class DemoActivity : Activity() {
 
     private fun cameraOf(text: String): Camera? {
         val v = text.split(",").map { it.trim().toDoubleOrNull() ?: return null }
-        return if (v.size == 4) Camera(v[0], v[1], v[2], v[3]) else null
+        return if (v.size == 4 || v.size == 5) Camera(v[0], v[1], v[2], v[3], v.getOrElse(4) { 0.0 }) else null
     }
 }

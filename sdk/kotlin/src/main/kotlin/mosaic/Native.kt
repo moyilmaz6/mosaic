@@ -34,9 +34,9 @@ internal object Native {
 
     @JvmStatic external fun camera(view: Long): DoubleArray
 
-    @JvmStatic external fun setCamera(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double)
+    @JvmStatic external fun setCamera(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)
 
-    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double)
+    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)
 
     @JvmStatic external fun setImages(
         view: Long,
@@ -73,6 +73,8 @@ internal object Native {
     @JvmStatic external fun setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)
 
     @JvmStatic external fun setFont(view: Long, name: ByteArray, data: ByteBuffer?)
+
+    @JvmStatic external fun setModel(view: Long, name: ByteArray, data: ByteArray?)
 
     @JvmStatic external fun setIcon(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray?)
 

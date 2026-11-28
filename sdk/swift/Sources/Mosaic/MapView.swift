@@ -70,7 +70,7 @@ public final class MapView: UIView {
 
     nonisolated(unsafe) private var core: OpaquePointer?
     nonisolated(unsafe) private var link: CADisplayLink?
-    private var held = Camera(lon: 0, lat: 0, zoom: 0, bearing: 0)
+    private var held = Camera(lon: 0, lat: 0, zoom: 0, bearing: 0, tilt: 0)
     private var style: String?
     private var archive = 0
     private var tilesReported = false
@@ -252,6 +252,7 @@ public final class MapView: UIView {
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
             case MOSAIC_FONT_WANTED: askFont(text)
             case MOSAIC_ICON_WANTED: askIcon(text)
+            case MOSAIC_MODEL_WANTED: askModel(text)
             case MOSAIC_DEVICE_FONT_WANTED:
                 answerDeviceFont(
                     core, UInt32(event.lon), sample: text, detail: string(event.detail), weight: event.lat,
@@ -395,6 +396,26 @@ public final class MapView: UIView {
         case .failure(let failure):
             os_log("mosaic: font %{public}@: %{public}@", name, failure.why)
             withText(name) { mosaic_set_font(core, $0, nil, 0, nil, nil) }
+        }
+        wake()
+    }
+
+    private func askModel(_ name: String) {
+        let looks = self.looks
+        guard let look else { return modelArrived(name, .failure(Failure("no look")), looks) }
+        lookFile(look.appendingPathComponent("models/\(name)")) { [weak self] got in
+            self?.modelArrived(name, got, looks)
+        }
+    }
+
+    private func modelArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
+        guard looks == self.looks, let core else { return }
+        let data = try? got.get()
+        withText(name) { text in
+            guard let data else { return mosaic_set_model(core, text, nil, 0) }
+            data.withUnsafeBytes {
+                mosaic_set_model(core, text, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+            }
         }
         wake()
     }

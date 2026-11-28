@@ -6,11 +6,11 @@
 #include <stdint.h>
 
 typedef struct MosaicView MosaicView;
-typedef struct { double lon, lat, zoom, bearing; } MosaicCamera;
+typedef struct { double lon, lat, zoom, bearing, tilt; } MosaicCamera;
 typedef struct { uint64_t offset, len; } MosaicRange;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
-enum { MOSAIC_FONT_WANTED = 6, MOSAIC_ICON_WANTED = 7, MOSAIC_DEVICE_FONT_WANTED = 8 };
+enum { MOSAIC_FONT_WANTED = 6, MOSAIC_ICON_WANTED = 7, MOSAIC_DEVICE_FONT_WANTED = 8, MOSAIC_MODEL_WANTED = 9 };
 // Kind 8: `text` sample, `detail` "<script>[ <language>]", `lon` ask id, `lat` weight, `camera.lon` 1 if italic.
 typedef struct { uint32_t kind; MosaicText text; double lon, lat; MosaicCamera camera; MosaicText detail; } MosaicEvent;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
@@ -58,6 +58,8 @@ void mosaic_set_languages(MosaicView *view, size_t count, const uint8_t *tags, c
 // `bytes` has `len` readable bytes, unchanged until `release(keep)`; NULL: could not be read. `release` may be NULL.
 void mosaic_set_font(MosaicView *view, MosaicText name, const uint8_t *bytes, size_t len,
                      void *keep, MosaicRelease release);
+// `bytes` has `len` readable bytes, copied before the call returns; NULL: could not be read.
+void mosaic_set_model(MosaicView *view, MosaicText name, const uint8_t *bytes, size_t len);
 // `pixels` has width * height * 4 readable bytes, straight alpha, top row first; NULL: missing.
 void mosaic_set_icon(MosaicView *view, MosaicText name, uint32_t width, uint32_t height,
                      const uint8_t *pixels);
