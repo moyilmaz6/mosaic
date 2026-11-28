@@ -26,6 +26,8 @@ pub struct Pin {
     pub image: String,
     // The venue's own picture.
     pub picture: Option<String>,
+    // The venue's name, drawn under its pin.
+    pub title: Option<String>,
     pub importance: f32,
 }
 
@@ -117,6 +119,18 @@ struct Item {
     group: Group,
     at: [f64; 2],
     opacity: f32,
+    settled: bool,
+}
+
+// A pin or bubble the last frame drew: its box in device pixels, and the place it stands for on screen.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shown {
+    pub rect: [f64; 4],
+    pub at: [f64; 2],
+    pub pin: u32,
+    pub count: u32,
+    // A single pin drawn at its own place, not sliding.
+    pub settled: bool,
 }
 
 enum Tap {
@@ -133,6 +147,8 @@ pub(crate) struct Pins {
     scale: f64,
     names: HashMap<String, u16>,
     kinds: Vec<Kind>,
+    images: Vec<(String, Image)>,
+    icons: Vec<(String, Image)>,
     pins: Vec<Pin>,
     places: Vec<Vec3>,
     cells: Vec<u32>,
@@ -151,6 +167,7 @@ pub(crate) struct Pins {
     fade: Option<f64>,
     pictures: Pictures,
     hits: Vec<Hit>,
+    drawn: Vec<Shown>,
     frame: u64,
     reports: Vec<PinError>,
 }
@@ -161,6 +178,8 @@ impl Pins {
             scale: 1.0,
             names: HashMap::new(),
             kinds: Vec::new(),
+            images: Vec::new(),
+            icons: Vec::new(),
             pins: Vec::new(),
             places: Vec::new(),
             cells: Vec::new(),
@@ -179,6 +198,7 @@ impl Pins {
             fade: None,
             pictures: Pictures::default(),
             hits: Vec::new(),
+            drawn: Vec::new(),
             frame: 0,
             reports: Vec::new(),
         }
@@ -191,18 +211,7 @@ impl Pins {
     ) -> Result<(), PinError> {
         let mut names = HashMap::with_capacity(images.len());
         for (i, (name, image)) in images.iter().enumerate() {
-            if image.width == 0 || image.height == 0 {
-                return Err(PinError::Empty(name.clone()));
-            }
-            let len = u64::from(image.width) * u64::from(image.height) * 4;
-            if u64::try_from(image.pixels.len()).ok() != Some(len) {
-                return Err(PinError::Pixels {
-                    name: name.clone(),
-                    width: image.width,
-                    height: image.height,
-                    len: image.pixels.len(),
-                });
-            }
+            check_image(name, image)?;
             if !image.anchor.iter().all(|a| a.is_finite()) {
                 return Err(PinError::Anchor(name.clone()));
             }
@@ -213,13 +222,7 @@ impl Pins {
                 return Err(PinError::SameImage(name.clone()));
             }
         }
-        let (side, rects) = pack(&images)?;
-        let placed: Vec<([u16; 4], &[u8])> = rects
-            .iter()
-            .zip(&images)
-            .map(|(rect, (_, image))| (*rect, &image.pixels[..]))
-            .collect();
-        gpu.set_atlas(side, &placed);
+        let rects = upload(gpu, &images, &self.icons)?;
         self.kinds = images
             .iter()
             .zip(&rects)
@@ -229,11 +232,35 @@ impl Pins {
                 rect: *rect,
             })
             .collect();
+        self.images = images;
         self.names = names;
         self.named();
         self.forget();
         self.resolve_art();
         self.stale = true;
+        Ok(())
+    }
+
+    // One icon by name, packed into the kind atlas beside the images; a refused icon keeps the one before.
+    pub(crate) fn set_icon(
+        &mut self,
+        gpu: &mut Gpu,
+        name: &str,
+        image: Image,
+    ) -> Result<(), PinError> {
+        check_image(name, &image)?;
+        let mut icons: Vec<(String, Image)> = self
+            .icons
+            .iter()
+            .filter(|(n, _)| n != name)
+            .cloned()
+            .collect();
+        icons.push((name.to_owned(), image));
+        let rects = upload(gpu, &self.images, &icons)?;
+        for (kind, rect) in self.kinds.iter_mut().zip(rects) {
+            kind.rect = rect;
+        }
+        self.icons = icons;
         Ok(())
     }
 
@@ -315,6 +342,24 @@ impl Pins {
         self.pictures.take_asked()
     }
 
+    // Every pin and bubble the last frame drew, topmost last.
+    pub(crate) fn drawn(&self) -> &[Shown] {
+        &self.drawn
+    }
+
+    pub(crate) fn pin(&self, p: u32) -> &Pin {
+        &self.pins[p as usize]
+    }
+
+    pub(crate) fn place(&self, p: u32) -> Vec3 {
+        self.places[p as usize]
+    }
+
+    // Importance, higher first, then id.
+    pub(crate) fn rank(&self, p: u32) -> u32 {
+        self.rank[p as usize]
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.slide.is_some() || self.fade.is_some()
     }
@@ -347,6 +392,7 @@ impl Pins {
         }
         self.frame += 1;
         self.hits.clear();
+        self.drawn.clear();
         let zoom = view.camera().zoom;
         let nearest = zoom.round().clamp(0.0, f64::from(TOP)) as u8;
         match self.shown {
@@ -400,6 +446,7 @@ impl Pins {
         let sprites = self.sprites(view, items, level as f32);
         if !on {
             self.hits.clear();
+            self.drawn.iter_mut().for_each(|d| d.settled = false);
         }
         sprites
     }
@@ -482,6 +529,7 @@ impl Pins {
                             group,
                             at,
                             opacity: 1.0,
+                            settled: true,
                         });
                     }
                     continue;
@@ -497,6 +545,7 @@ impl Pins {
                         group,
                         at,
                         opacity: opacity as f32,
+                        settled: false,
                     });
                 }
             }
@@ -509,6 +558,7 @@ impl Pins {
                     group,
                     at,
                     opacity: opacity as f32,
+                    settled: false,
                 });
             }
         }
@@ -603,9 +653,22 @@ impl Pins {
                 }
                 (at, size, Tap::Bubble(g.pin, g.split))
             };
+            let corner = [f64::from(at[0]), f64::from(at[1])];
+            self.drawn.push(Shown {
+                rect: [
+                    corner[0],
+                    corner[1],
+                    corner[0] + f64::from(size[0]),
+                    corner[1] + f64::from(size[1]),
+                ],
+                at: item.at,
+                pin: g.pin,
+                count: g.count,
+                settled: item.settled && g.count == 1,
+            });
             let centre = [
-                f64::from(at[0]) + f64::from(size[0]) / 2.0,
-                f64::from(at[1]) + f64::from(size[1]) / 2.0,
+                corner[0] + f64::from(size[0]) / 2.0,
+                corner[1] + f64::from(size[1]) / 2.0,
             ];
             let half = [
                 f64::from(size[0]).max(tap) / 2.0,
@@ -714,7 +777,40 @@ impl Pins {
     }
 }
 
-fn pack(images: &[(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
+fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
+    if image.width == 0 || image.height == 0 {
+        return Err(PinError::Empty(name.to_owned()));
+    }
+    let len = u64::from(image.width) * u64::from(image.height) * 4;
+    if u64::try_from(image.pixels.len()).ok() != Some(len) {
+        return Err(PinError::Pixels {
+            name: name.to_owned(),
+            width: image.width,
+            height: image.height,
+            len: image.pixels.len(),
+        });
+    }
+    Ok(())
+}
+
+// Packs the images, then the icons, into a new kind atlas; the images' rects, in order.
+fn upload(
+    gpu: &mut Gpu,
+    images: &[(String, Image)],
+    icons: &[(String, Image)],
+) -> Result<Vec<[u16; 4]>, PinError> {
+    let all: Vec<&(String, Image)> = images.iter().chain(icons).collect();
+    let (side, rects) = pack(&all)?;
+    let placed: Vec<([u16; 4], &[u8])> = rects
+        .iter()
+        .zip(&all)
+        .map(|(rect, (_, image))| (*rect, &image.pixels[..]))
+        .collect();
+    gpu.set_atlas(side, &placed);
+    Ok(rects[..images.len()].to_vec())
+}
+
+fn pack(images: &[&(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
     let mut order: Vec<usize> = (0..images.len()).collect();
     order.sort_by(|&a, &b| {
         let (a, b) = (&images[a], &images[b]);
@@ -763,6 +859,7 @@ fn sprite(at: [f32; 2], size: [u32; 2], rect: [u16; 4], opacity: f32, texture: u
         rect,
         opacity,
         texture,
+        tint: [0.0; 4],
     }
 }
 

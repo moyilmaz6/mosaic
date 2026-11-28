@@ -56,6 +56,7 @@ pub(crate) struct ShapedGlyph {
     pub key: GlyphKey,
     pub x: f32,
     pub y: f32,
+    #[expect(dead_code, reason = "read by path labels")]
     pub advance: f32,
 }
 

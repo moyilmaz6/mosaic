@@ -7,6 +7,7 @@ use tessera::LinePoint;
 use wgpu::util::DeviceExt;
 
 use crate::style::Rgb;
+use crate::text::Text;
 
 pub(crate) const SAMPLES: u32 = 4;
 pub(crate) const CLASSES: usize = tessera::MAX_CLASSES;
@@ -44,6 +45,15 @@ pub(crate) struct Sprite {
     pub rect: [u16; 4],
     pub opacity: f32,
     pub texture: u32,
+    // Alpha 0 draws the picture as given; otherwise its alpha in this colour.
+    pub tint: [f32; 4],
+}
+
+// What draws over the map's layers: the first `icons` sprites, then the text, then the other sprites.
+pub(crate) struct Overlay<'a> {
+    pub sprites: &'a [Sprite],
+    pub icons: usize,
+    pub text: Option<&'a Text>,
 }
 
 pub(crate) struct Mesh {
@@ -303,6 +313,7 @@ impl Gpu {
                             3 => Uint16x4,
                             4 => Float32,
                             5 => Uint32,
+                            6 => Float32x4,
                         ],
                     }),
                 ],
@@ -408,6 +419,22 @@ impl Gpu {
             errors,
             sprites,
         }
+    }
+
+    pub(crate) fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub(crate) fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    pub(crate) fn frame_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.frame_layout
     }
 
     pub(crate) fn set_atlas(&mut self, side: u32, pictures: &[([u16; 4], &[u8])]) {
@@ -537,8 +564,9 @@ impl Gpu {
         clear: [f32; 4],
         globals: &Globals,
         calls: &[DrawCall],
-        sprites: &[Sprite],
+        overlay: Overlay,
     ) {
+        let sprites = overlay.sprites;
         if self.multisampled.as_ref().is_none_or(|(s, _)| *s != size) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("mosaic multisampled"),
@@ -645,17 +673,31 @@ impl Gpu {
                     }
                 }
             }
-            if !sprites.is_empty() {
-                let s = &self.sprites;
-                pass.set_pipeline(&s.pipeline);
-                pass.set_bind_group(0, &self.frame_group, &[0]);
-                pass.set_bind_group(1, &s.group, &[]);
-                pass.set_vertex_buffer(0, s.quad.slice(..));
-                pass.set_vertex_buffer(1, s.instances.slice(..bytes));
-                pass.draw(0..6, 0..sprites.len() as u32);
+            let icons = overlay.icons.min(sprites.len());
+            self.draw_sprites(&mut pass, 0, icons);
+            if let Some(text) = overlay.text {
+                text.draw(&mut pass, &self.frame_group);
             }
+            self.draw_sprites(&mut pass, icons, sprites.len());
         }
         self.queue.submit([encoder.finish()]);
+    }
+
+    fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, first: usize, end: usize) {
+        if first >= end {
+            return;
+        }
+        let s = &self.sprites;
+        pass.set_pipeline(&s.pipeline);
+        pass.set_bind_group(0, &self.frame_group, &[0]);
+        pass.set_bind_group(1, &s.group, &[]);
+        pass.set_vertex_buffer(0, s.quad.slice(..));
+        pass.set_vertex_buffer(
+            1,
+            s.instances
+                .slice(SPRITE * first as u64..SPRITE * end as u64),
+        );
+        pass.draw(0..6, 0..(end - first) as u32);
     }
 
     fn buffer(&self, contents: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {

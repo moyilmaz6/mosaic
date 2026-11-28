@@ -4,18 +4,19 @@ mod camera;
 mod globe;
 mod gpu;
 mod groups;
+mod labels;
 mod look;
 mod map;
 mod pictures;
 mod pins;
 mod source;
 mod style;
-#[allow(dead_code)]
 mod text;
 mod vec;
 
 pub use camera::{Camera, MAX_ZOOM, View, points};
 pub use globe::{MAX_LAT, TileKey};
+pub use labels::Stats;
 pub use map::Map;
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::Range;
@@ -36,6 +37,9 @@ pub enum Report {
     Gpu(String),
     #[error("pins: {0}")]
     Pins(PinError),
+    // A missing font, a font that is not one, a script no font draws, a missing icon.
+    #[error("text: {0}")]
+    Text(String),
 }
 
 pub fn smoothstep(t: f64) -> f64 {

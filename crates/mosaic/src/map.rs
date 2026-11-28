@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 
@@ -6,11 +7,13 @@ use tessera::{Decoder, GRID, Layer, Manifest, Tile};
 use crate::Report;
 use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
-use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Pipe, grid};
+use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Overlay, Pipe, grid};
+use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::Look;
 use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
+use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, Text};
 
 const HELD: usize = 768;
 const CAP_COLS: u16 = 64;
@@ -38,6 +41,13 @@ pub struct Map {
     reports: Vec<Report>,
     grids: Vec<Mesh>,
     caps: [Mesh; 2],
+    text: Text,
+    labels: Labels,
+    languages: Vec<String>,
+    columns: Vec<usize>,
+    asked: Vec<Ask>,
+    fonts_asked: HashSet<String>,
+    devices_asked: HashSet<u32>,
 }
 
 struct Held {
@@ -54,6 +64,7 @@ enum Slot {
 enum Drawn {
     Shapes(Mesh),
     Lines(Lines),
+    Labels(TileLabels),
 }
 
 struct Plan {
@@ -76,6 +87,7 @@ impl Map {
             gpu.mesh(&c, &k, &ix)
         };
         let caps = [cap(NORTH_CAP), cap(SOUTH_CAP)];
+        let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
         Map {
             gpu,
             source: Source::default(),
@@ -99,6 +111,13 @@ impl Map {
             reports: Vec::new(),
             grids,
             caps,
+            text,
+            labels: Labels::default(),
+            languages: Vec::new(),
+            columns: Vec::new(),
+            asked: Vec::new(),
+            fonts_asked: HashSet::new(),
+            devices_asked: HashSet::new(),
         }
     }
 
@@ -108,8 +127,61 @@ impl Map {
         if let Some(manifest) = &self.manifest {
             look.bind(&self.gpu, manifest, self.view.as_deref())?;
         }
+        self.text.set_faces(look.faces().to_vec());
         self.look = Some(look);
+        self.labels.invalidate();
         Ok(())
+    }
+
+    // The app's language order, most preferred first; empty shows every label's local name.
+    pub fn set_languages(&mut self, order: &[String]) {
+        self.languages = order.to_vec();
+        self.match_languages();
+        self.labels.invalidate();
+    }
+
+    // A look font the map asked for; `None`: it could not be read.
+    pub fn set_font(&mut self, name: &str, data: Option<FontData>) {
+        self.fonts_asked.remove(name);
+        self.text.set_font(name, data);
+        self.labels.invalidate();
+    }
+
+    // The device font for an ask by its id; `None`: the device has none.
+    pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
+        self.devices_asked.remove(&id);
+        self.text.set_device_font(id, font);
+        self.labels.invalidate();
+    }
+
+    // A look icon the map asked for, an image as for pins, drawn centred; `None`: it could not be read.
+    pub fn set_icon(&mut self, name: &str, image: Option<Image>) {
+        let refused = match image {
+            None => Some("missing".to_owned()),
+            Some(image) => self
+                .pins
+                .set_icon(&mut self.gpu, name, image)
+                .err()
+                .map(|e| e.to_string()),
+        };
+        if let Some(why) = refused {
+            self.reports
+                .push(Report::Text(format!("icon {name}: {why}")));
+        }
+        self.labels.invalidate();
+    }
+
+    // What the map wants from its host since the last call, each asked once: own pictures, look fonts and icons, device fonts.
+    pub fn asks(&mut self) -> Vec<Ask> {
+        self.gather();
+        let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
+        out.append(&mut self.asked);
+        out
+    }
+
+    // The label work since the last call.
+    pub fn stats(&mut self) -> Stats {
+        self.labels.stats()
     }
 
     // The border view by country code; `None` draws every disputed border as disputed, and so does a code the tileset has no table for, which is reported.
@@ -121,6 +193,7 @@ impl Map {
                 look.set_view(manifest, self.view.as_deref());
             }
         }
+        self.labels.invalidate();
     }
 
     // 0 is night and 1 is day; between them the colours blend.
@@ -138,12 +211,14 @@ impl Map {
 
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = [width.max(1), height.max(1)];
+        self.labels.invalidate();
     }
 
     // Device pixels per point; style pixels, the 512 of a tile and pin grouping are in points.
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = points(scale);
         self.pins.set_scale(f64::from(self.scale));
+        self.labels.invalidate();
     }
 
     pub fn view(&self) -> View {
@@ -152,11 +227,13 @@ impl Map {
 
     // The whole set of kind pictures by name; a refused set keeps the one before.
     pub fn set_images(&mut self, images: Vec<(String, Image)>) -> Result<(), PinError> {
+        self.labels.invalidate();
         self.pins.set_images(&mut self.gpu, images)
     }
 
     // The whole set of pins; a refused set keeps the one before.
     pub fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
+        self.labels.invalidate();
         self.pins.set_pins(pins)
     }
 
@@ -181,19 +258,17 @@ impl Map {
             .set_picture(&mut self.gpu, name, [width, height], pixels)
     }
 
-    // Own pictures asked for since the last call.
-    pub fn wanted(&mut self) -> Vec<String> {
-        self.pins.wanted()
-    }
-
-    // The pin or bubble the last frame drew topmost at a point in device pixels.
+    // The pin or bubble the last frame drew topmost at a point in device pixels, or the pin of a venue name drawn there.
     pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
-        self.pins.pick(at)
+        self.pins
+            .pick(at)
+            .or_else(|| self.labels.pick(at).map(Picked::Pin))
     }
 
-    // A slide is running, so another frame is wanted.
+    // A slide, a fade or a placement is running, so another frame is wanted.
     pub fn busy(&self) -> bool {
-        self.pins.busy()
+        let asked = !self.fonts_asked.is_empty() || !self.devices_asked.is_empty();
+        self.pins.busy() || (self.look.is_some() && self.labels.busy(asked))
     }
 
     // Forgets the archive; `requests` starts again from its first bytes.
@@ -203,7 +278,9 @@ impl Map {
         self.tiles.clear();
         if let Some(look) = &mut self.look {
             look.layers.clear();
+            look.labels.clear();
         }
+        self.labels.invalidate();
     }
 
     // The ranges the view needs that were not asked for before; each range is asked once.
@@ -261,6 +338,8 @@ impl Map {
         self.reports.extend(pins);
         let gpu = self.gpu.errors().into_iter().map(Report::Gpu);
         self.reports.extend(gpu);
+        let text = self.text.reports().into_iter().map(Report::Text);
+        self.reports.extend(text);
         std::mem::take(&mut self.reports)
     }
 
@@ -270,13 +349,26 @@ impl Map {
         let view = self.view();
         let globals = view.globals();
         let sprites = self.pins.frame(&view, now);
-        if self.look.is_none() {
+        self.text.begin();
+        let Some(look) = &self.look else {
+            let overlay = Overlay {
+                sprites: &sprites,
+                icons: 0,
+                text: None,
+            };
             self.gpu
-                .draw(target, self.size, [0.0; 4], &globals, &[], &sprites);
+                .draw(target, self.size, [0.0; 4], &globals, &[], overlay);
             return;
-        }
+        };
+        let drawn: Vec<usize> = look.layers.iter().map(|l| l.layer).collect();
+        let labelled: Vec<usize> = look.labels.iter().map(|l| l.layer).collect();
         let plan = self.plan(&view);
-        let chosen = self.choose(&plan);
+        let chosen = self.choose(&plan, &drawn);
+        let label_tiles = self.choose(&plan, &labelled);
+        let glyphs = self.place(&view, &label_tiles, now);
+        self.text
+            .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
+        self.gather();
         let look = self.look.as_mut().expect("checked above");
         let space = look.paint(&self.gpu, self.camera.zoom, self.light, self.scale);
         let look = self.look.as_ref().expect("checked above");
@@ -331,6 +423,7 @@ impl Map {
                         uniform: tile_uniform(*key),
                     }),
                     Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
+                    Drawn::Labels(_) => {}
                 }
             }
             for level in levels {
@@ -353,21 +446,88 @@ impl Map {
                 }
             }
         }
+        let overlay = Overlay {
+            sprites: &sprites,
+            icons: 0,
+            text: Some(&self.text),
+        };
         self.gpu
-            .draw(target, self.size, space, &globals, &calls, &sprites);
+            .draw(target, self.size, space, &globals, &calls, overlay);
         self.evict();
     }
 
-    fn choose(&mut self, plan: &Plan) -> Vec<Vec<TileKey>> {
-        let (Some(look), Some(manifest)) = (&self.look, &self.manifest) else {
+    fn place(&mut self, view: &View, chosen: &[Vec<TileKey>], now: f64) -> Vec<GlyphInstance> {
+        let Some(look) = &self.look else {
             return Vec::new();
         };
-        let mut out = Vec::with_capacity(look.layers.len());
-        for layer in &look.layers {
-            let min_zoom = manifest.layers[layer.layer].min_zoom;
+        let sources = look
+            .labels
+            .iter()
+            .zip(chosen)
+            .map(|(look, keys)| {
+                let mut tiles: Vec<(TileKey, &TileLabels)> = keys
+                    .iter()
+                    .filter_map(|key| match self.tiles.get(key) {
+                        Some(Held {
+                            slot: Slot::Ready(drawn),
+                            ..
+                        }) => drawn.iter().find_map(|(_, d)| match d {
+                            Drawn::Labels(t) if usize::from(t.layer()) == look.layer => {
+                                Some((*key, t))
+                            }
+                            _ => None,
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+                tiles.sort_by_key(|(key, _)| Reverse(key.z));
+                labels::Source { look, tiles }
+            })
+            .collect();
+        let scene = Scene {
+            view,
+            sources,
+            languages: self.manifest.as_ref().map_or(&[], |m| &m.languages[..]),
+            columns: &self.columns,
+            pins: &self.pins,
+            title: look.title(),
+            light: self.light,
+        };
+        self.labels.frame(&scene, &mut self.text, &self.gpu, now)
+    }
+
+    fn gather(&mut self) {
+        for ask in self.text.asks() {
+            match &ask {
+                Ask::Font(name) => {
+                    self.fonts_asked.insert(name.clone());
+                }
+                Ask::DeviceFont(d) => {
+                    self.devices_asked.insert(d.id);
+                }
+                Ask::Picture(_) | Ask::Icon(_) => {}
+            }
+            self.asked.push(ask);
+        }
+    }
+
+    fn match_languages(&mut self) {
+        self.columns = match &self.manifest {
+            Some(m) => matched(&self.languages, &m.languages),
+            None => Vec::new(),
+        };
+    }
+
+    fn choose(&mut self, plan: &Plan, layers: &[usize]) -> Vec<Vec<TileKey>> {
+        let Some(manifest) = &self.manifest else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(layers.len());
+        for &layer in layers {
+            let min_zoom = manifest.layers[layer].min_zoom;
             let mut seen = HashSet::new();
             let mut chosen = Vec::new();
-            for &key in &plan.layers[layer.layer] {
+            for &key in &plan.layers[layer] {
                 let mut up = Some(key);
                 while let Some(t) = up.filter(|t| t.z >= min_zoom) {
                     if let Some(held) = self.tiles.get_mut(&t) {
@@ -434,6 +594,8 @@ impl Map {
             self.reports.push(Report::Style(e));
         }
         self.manifest = Some(manifest);
+        self.match_languages();
+        self.labels.invalidate();
     }
 
     fn decode(&mut self, key: TileKey, bytes: &[u8]) {
@@ -444,7 +606,7 @@ impl Map {
             Ok(()) => Slot::Ready(
                 self.scratch
                     .layers
-                    .iter()
+                    .iter_mut()
                     .filter_map(|layer| match layer {
                         Layer::Shapes(l) if !l.indices.is_empty() => Some((
                             l.layer,
@@ -453,6 +615,10 @@ impl Map {
                         Layer::Lines(l) if !l.points.is_empty() => {
                             Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points))))
                         }
+                        Layer::Labels(l) if !l.candidates.is_empty() => Some((
+                            l.layer,
+                            Drawn::Labels(TileLabels::new(key, std::mem::take(l))),
+                        )),
                         _ => None,
                     })
                     .collect(),
@@ -506,4 +672,34 @@ fn held_view(
     }
     reports.push(Report::View(view));
     None
+}
+
+// Manifest language indices for the app's order: each tag matches exactly, ignoring case, then as Chinese by region, then without its last part.
+fn matched(order: &[String], tags: &[String]) -> Vec<usize> {
+    let find = |tag: &str| tags.iter().position(|t| t.eq_ignore_ascii_case(tag));
+    let mut out = Vec::new();
+    for tag in order {
+        let tag = tag.replace('_', "-");
+        let chinese = match tag.split('-').collect::<Vec<_>>()[..] {
+            [zh, region] if zh.eq_ignore_ascii_case("zh") && region.len() == 2 => {
+                match region.to_ascii_uppercase().as_str() {
+                    "CN" | "SG" => Some("zh-Hans"),
+                    "TW" | "HK" | "MO" => Some("zh-Hant"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let shorter = tag.rsplit_once('-').map(|(head, _)| head);
+        let found = [Some(tag.as_str()), chinese, shorter]
+            .into_iter()
+            .flatten()
+            .find_map(find);
+        if let Some(i) = found
+            && !out.contains(&i)
+        {
+            out.push(i);
+        }
+    }
+    out
 }

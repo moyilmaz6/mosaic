@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use tessera::{Kind, Manifest};
+use unicode_script::Script;
+
+use crate::text::FaceSpec;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StyleError {
@@ -21,8 +25,16 @@ pub enum StyleError {
     Value { at: String, rule: &'static str },
     #[error("layer {0} is in the style twice")]
     Twice(String),
-    #[error("layer {0} needs exactly one of [layer.fill] and [layer.line]")]
+    #[error("layer {0} needs exactly one of [layer.fill], [layer.line] and [layer.label]")]
     Paint(String),
+    #[error("face {face}: {code} is not an ISO 15924 script code")]
+    Script { face: String, code: String },
+    #[error("face {face}: script {code} has an empty chain")]
+    Chain { face: String, code: String },
+    #[error("face {face}: {name:?} is not a file name in fonts/")]
+    FontFile { face: String, name: String },
+    #[error("{at}: font {name} is not a face in [fonts]")]
+    NoFace { at: String, name: String },
     #[error("the tileset's layer {0} is not in the style")]
     MissingLayer(String),
     #[error("layer {layer} holds {holds}; the style gives it [layer.{gives}]")]
@@ -61,10 +73,48 @@ pub(crate) struct Line {
     pub end: End,
 }
 
+// A colour by zoom as its day and night values, so it blends without the colour sets.
+#[derive(Clone, Debug)]
+pub(crate) struct Tone(Stops<[Rgb; 2]>);
+
+#[derive(Debug)]
+pub(crate) struct Outline {
+    pub width: Stops<f32>,
+    pub colour: Tone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Name,
+    Code,
+}
+
+#[derive(Debug)]
+pub(crate) struct LabelStyle {
+    pub face: usize,
+    pub size: Stops<f32>,
+    pub colour: Tone,
+    pub outline: Option<Outline>,
+    pub text: Vec<Part>,
+    pub priority: Stops<f32>,
+    pub padding: Stops<f32>,
+    pub repeat: Stops<f32>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Title {
+    pub face: usize,
+    pub size: Stops<f32>,
+    pub colour: Tone,
+    pub outline: Option<Outline>,
+    pub padding: Stops<f32>,
+}
+
 #[derive(Debug)]
 pub(crate) enum Paint {
     Fill(Vec<Stops<usize>>),
     Line(Vec<Line>),
+    Label(Vec<Arc<LabelStyle>>),
 }
 
 #[derive(Debug)]
@@ -84,6 +134,8 @@ pub(crate) struct Style {
     pub north_cap: Stops<usize>,
     pub south_cap: Stops<usize>,
     pub layers: Vec<StyleLayer>,
+    pub faces: Vec<FaceSpec>,
+    pub title: Option<Arc<Title>>,
 }
 
 // A style layer bound to the tileset's layer of the same name.
@@ -103,7 +155,55 @@ struct File {
     north_cap: Named,
     south_cap: Named,
     #[serde(default)]
+    fonts: BTreeMap<String, FaceFile>,
+    pins: Option<PinsFile>,
+    #[serde(default)]
     layer: Vec<LayerFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "toml::Table")]
+struct FaceFile {
+    weight: u16,
+    italic: bool,
+    scripts: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PinsFile {
+    title: Option<TitleFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TitleFile {
+    font: String,
+    size: Num,
+    colour: Named,
+    outline: Option<EdgeFile>,
+    padding: Num,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelFile {
+    font: String,
+    size: Num,
+    colour: Named,
+    outline: Option<EdgeFile>,
+    text: Vec<Part>,
+    priority: Num,
+    padding: Num,
+    repeat: Num,
+    icon: Option<IconFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IconFile {
+    name: String,
+    tint: Option<Named>,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +219,7 @@ struct LayerFile {
     name: String,
     fill: Option<BTreeMap<String, Hideable<Named>>>,
     line: Option<BTreeMap<String, Hideable<LineFile>>>,
+    label: Option<BTreeMap<String, Hideable<LabelFile>>>,
 }
 
 #[derive(Deserialize)]
@@ -173,6 +274,18 @@ impl<'de> Deserialize<'de> for End {
     }
 }
 
+impl<'de> Deserialize<'de> for Part {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Part, D::Error> {
+        match String::deserialize(d)?.as_str() {
+            "name" => Ok(Part::Name),
+            "code" => Ok(Part::Code),
+            other => Err(serde::de::Error::custom(format!(
+                "text {other:?} is neither \"name\" nor \"code\""
+            ))),
+        }
+    }
+}
+
 impl Style {
     pub(crate) fn parse(text: &str) -> Result<Style, StyleError> {
         let file: File = toml::from_str(text)?;
@@ -192,7 +305,16 @@ impl Style {
         if day.contains_key("hidden") {
             return Err(StyleError::HiddenName);
         }
-        let names = Names(day.keys().collect());
+        let names = Names {
+            keys: day.keys().collect(),
+            day: day.values().map(|h| h.0).collect(),
+            night: night.values().map(|h| h.0).collect(),
+        };
+        let faces = file
+            .fonts
+            .into_iter()
+            .map(|(name, f)| face(name, f))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut seen = HashSet::new();
         let mut layers = Vec::with_capacity(file.layer.len());
         for l in file.layer {
@@ -200,14 +322,20 @@ impl Style {
                 return Err(StyleError::Twice(l.name));
             }
             let name = l.name;
-            let (classes, paint) = match (l.fill, l.line) {
-                (Some(fill), None) => {
+            let (classes, paint) = match (l.fill, l.line, l.label) {
+                (Some(fill), None, None) => {
                     let (classes, out) = entries(&name, fill, |at, c| names.stops(at, c))?;
                     (classes, Paint::Fill(out))
                 }
-                (None, Some(line)) => {
+                (None, Some(line), None) => {
                     let (classes, out) = entries(&name, line, |at, f| Line::new(at, f, &names))?;
                     (classes, Paint::Line(out))
+                }
+                (None, None, Some(label)) => {
+                    let (classes, out) = entries(&name, label, |at, f| {
+                        LabelStyle::new(at, f, &names, &faces).map(Arc::new)
+                    })?;
+                    (classes, Paint::Label(out))
                 }
                 _ => return Err(StyleError::Paint(name)),
             };
@@ -217,15 +345,26 @@ impl Style {
                 paint,
             });
         }
+        let title = match file.pins.and_then(|p| p.title) {
+            Some(t) => Some(Arc::new(Title::new(
+                &|| "[pins.title]".to_owned(),
+                t,
+                &names,
+                &faces,
+            )?)),
+            None => None,
+        };
         let top = |field: &'static str| move || field.to_owned();
         Ok(Style {
-            day: day.values().map(|h| h.0).collect(),
-            night: night.values().map(|h| h.0).collect(),
             space: names.stops(&top("space"), file.space)?,
             globe: names.stops(&top("globe"), file.globe)?,
             north_cap: names.stops(&top("north_cap"), file.north_cap)?,
             south_cap: names.stops(&top("south_cap"), file.south_cap)?,
+            day: names.day,
+            night: names.night,
             layers,
+            faces,
+            title,
         })
     }
 
@@ -246,6 +385,7 @@ impl Style {
             let gives = match sl.paint {
                 Paint::Fill(_) => Kind::Shapes,
                 Paint::Line(_) => Kind::Lines,
+                Paint::Label(_) => Kind::Labels,
             };
             if gives != info.kind {
                 let word = |k| match k {
@@ -300,7 +440,11 @@ impl Style {
     }
 }
 
-struct Names<'a>(Vec<&'a String>);
+struct Names<'a> {
+    keys: Vec<&'a String>,
+    day: Vec<Rgb>,
+    night: Vec<Rgb>,
+}
 
 impl Names<'_> {
     fn stops(&self, at: &dyn Fn() -> String, named: Named) -> Result<Stops<usize>, StyleError> {
@@ -308,12 +452,162 @@ impl Names<'_> {
             .0
             .0
             .into_iter()
-            .map(|(z, name)| match self.0.binary_search(&&name) {
+            .map(|(z, name)| match self.keys.binary_search(&&name) {
                 Ok(i) => Ok((z, i)),
                 Err(_) => Err(StyleError::NoColour { at: at(), name }),
             })
             .collect::<Result<_, _>>()?;
         Ok(Stops(out))
+    }
+
+    fn tone(&self, at: &dyn Fn() -> String, named: Named) -> Result<Tone, StyleError> {
+        let Stops(stops) = self.stops(at, named)?;
+        Ok(Tone(Stops(
+            stops
+                .into_iter()
+                .map(|(z, i)| (z, [self.day[i], self.night[i]]))
+                .collect(),
+        )))
+    }
+
+    fn outline(
+        &self,
+        at: &dyn Fn() -> String,
+        file: Option<EdgeFile>,
+    ) -> Result<Option<Outline>, StyleError> {
+        let Some(e) = file else {
+            return Ok(None);
+        };
+        if e.width.0.any(|w| w < 0.0) {
+            return Err(StyleError::Value {
+                at: at(),
+                rule: "an outline width is never below 0",
+            });
+        }
+        Ok(Some(Outline {
+            width: e.width.0,
+            colour: self.tone(at, e.colour)?,
+        }))
+    }
+}
+
+fn face(name: String, file: FaceFile) -> Result<FaceSpec, StyleError> {
+    if !(1..=1000).contains(&file.weight) {
+        return Err(StyleError::Value {
+            at: format!("face {name}"),
+            rule: "a weight is from 1 to 1000",
+        });
+    }
+    let mut scripts = Vec::with_capacity(file.scripts.len());
+    for (code, chain) in file.scripts {
+        let Some(script) = Script::from_short_name(&code) else {
+            return Err(StyleError::Script { face: name, code });
+        };
+        if chain.is_empty() {
+            return Err(StyleError::Chain { face: name, code });
+        }
+        let not_a_file =
+            |n: &&String| n.is_empty() || *n == "." || *n == ".." || n.contains(['/', '\\']);
+        if let Some(bad) = chain.iter().find(not_a_file) {
+            return Err(StyleError::FontFile {
+                face: name,
+                name: bad.clone(),
+            });
+        }
+        scripts.push((script.as_iso15924_tag().to_be_bytes(), chain));
+    }
+    Ok(FaceSpec {
+        name,
+        weight: file.weight,
+        italic: file.italic,
+        scripts,
+    })
+}
+
+fn face_index(
+    at: &dyn Fn() -> String,
+    faces: &[FaceSpec],
+    name: String,
+) -> Result<usize, StyleError> {
+    faces
+        .iter()
+        .position(|f| f.name == name)
+        .ok_or_else(|| StyleError::NoFace { at: at(), name })
+}
+
+fn never_below_zero(
+    at: &dyn Fn() -> String,
+    value: Num,
+    rule: &'static str,
+) -> Result<Stops<f32>, StyleError> {
+    match value.0.any(|v| v < 0.0) {
+        true => Err(StyleError::Value { at: at(), rule }),
+        false => Ok(value.0),
+    }
+}
+
+impl LabelStyle {
+    fn new(
+        at: &dyn Fn() -> String,
+        file: LabelFile,
+        names: &Names,
+        faces: &[FaceSpec],
+    ) -> Result<LabelStyle, StyleError> {
+        let bad = |rule| StyleError::Value { at: at(), rule };
+        if file.text.is_empty() {
+            return Err(bad("text names at least one of \"name\" and \"code\""));
+        }
+        if file
+            .text
+            .iter()
+            .enumerate()
+            .any(|(i, p)| file.text[..i].contains(p))
+        {
+            return Err(bad("text names each part once"));
+        }
+        if let Some(icon) = file.icon {
+            if icon.name.is_empty() {
+                return Err(bad("an icon has a name"));
+            }
+            icon.tint.map(|t| names.tone(at, t)).transpose()?;
+        }
+        Ok(LabelStyle {
+            face: face_index(at, faces, file.font)?,
+            size: never_below_zero(at, file.size, "a size is never below 0")?,
+            colour: names.tone(at, file.colour)?,
+            outline: names.outline(at, file.outline)?,
+            text: file.text,
+            priority: file.priority.0,
+            padding: never_below_zero(at, file.padding, "padding is never below 0")?,
+            repeat: never_below_zero(at, file.repeat, "repeat is never below 0")?,
+        })
+    }
+}
+
+impl Title {
+    fn new(
+        at: &dyn Fn() -> String,
+        file: TitleFile,
+        names: &Names,
+        faces: &[FaceSpec],
+    ) -> Result<Title, StyleError> {
+        Ok(Title {
+            face: face_index(at, faces, file.font)?,
+            size: never_below_zero(at, file.size, "a size is never below 0")?,
+            colour: names.tone(at, file.colour)?,
+            outline: names.outline(at, file.outline)?,
+            padding: never_below_zero(at, file.padding, "padding is never below 0")?,
+        })
+    }
+}
+
+impl Tone {
+    pub(crate) fn at(&self, zoom: f32, light: f32) -> Rgb {
+        self.0.eval(
+            zoom,
+            |[d, n]: &[Rgb; 2]| [0, 1, 2].map(|i| d[i] * light + n[i] * (1.0 - light)),
+            |a, b, t| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t),
+        )
     }
 }
 
@@ -480,6 +774,52 @@ impl TryFrom<toml::Value> for LineFile {
             toml::Value::Table(_) => value.try_into().map_err(|e: toml::de::Error| e.to_string()),
             other => Err(format!("{other} is neither a line table nor \"hidden\"")),
         }
+    }
+}
+
+impl TryFrom<toml::Value> for LabelFile {
+    type Error = String;
+    fn try_from(value: toml::Value) -> Result<LabelFile, String> {
+        match value {
+            toml::Value::Table(_) => value.try_into().map_err(|e: toml::de::Error| e.to_string()),
+            other => Err(format!("{other} is neither a label table nor \"hidden\"")),
+        }
+    }
+}
+
+impl TryFrom<toml::Table> for FaceFile {
+    type Error = String;
+    fn try_from(table: toml::Table) -> Result<FaceFile, String> {
+        let (mut weight, mut italic, mut scripts) = (None, None, Vec::new());
+        for (key, value) in table {
+            match (key.as_str(), value) {
+                ("weight", toml::Value::Integer(w)) => {
+                    weight =
+                        Some(u16::try_from(w).map_err(|_| format!("weight {w} is not a weight"))?);
+                }
+                ("weight", other) => return Err(format!("weight {other} is not a whole number")),
+                ("italic", toml::Value::Boolean(b)) => italic = Some(b),
+                ("italic", other) => {
+                    return Err(format!("italic {other} is neither true nor false"));
+                }
+                (_, toml::Value::Array(list)) => {
+                    let chain = list
+                        .into_iter()
+                        .map(|v| match v {
+                            toml::Value::String(s) => Ok(s),
+                            other => Err(format!("{key}: {other} is not a font file name")),
+                        })
+                        .collect::<Result<_, _>>()?;
+                    scripts.push((key, chain));
+                }
+                (_, other) => return Err(format!("{key}: {other} is not a list of font files")),
+            }
+        }
+        Ok(FaceFile {
+            weight: weight.ok_or("a face needs a weight")?,
+            italic: italic.ok_or("a face needs italic, true or false")?,
+            scripts,
+        })
     }
 }
 

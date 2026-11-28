@@ -1,0 +1,81 @@
+// Boxes in device pixels: left, top, right, bottom.
+pub(crate) type Rect = [f64; 4];
+
+pub(crate) const NO_OWNER: u32 = u32::MAX;
+
+pub(crate) fn grow(r: Rect, by: f64) -> Rect {
+    [r[0] - by, r[1] - by, r[2] + by, r[3] + by]
+}
+
+pub(crate) fn contains(r: Rect, at: [f64; 2]) -> bool {
+    (r[0]..=r[2]).contains(&at[0]) && (r[1]..=r[3]).contains(&at[1])
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+// The boxes placed so far, in square cells over an area of the screen; a box outside it lands in the edge cells.
+pub(crate) struct Grid {
+    origin: [f64; 2],
+    cell: f64,
+    cols: usize,
+    rows: usize,
+    cells: Vec<Vec<u32>>,
+    boxes: Vec<(Rect, u32)>,
+}
+
+impl Grid {
+    pub(crate) fn new(area: Rect, cell: f64) -> Grid {
+        let cell = cell.max(1.0);
+        let cols = ((area[2] - area[0]) / cell).ceil().max(1.0) as usize;
+        let rows = ((area[3] - area[1]) / cell).ceil().max(1.0) as usize;
+        Grid {
+            origin: [area[0], area[1]],
+            cell,
+            cols,
+            rows,
+            cells: vec![Vec::new(); cols * rows],
+            boxes: Vec::new(),
+        }
+    }
+
+    fn span(&self, r: Rect) -> ([usize; 2], [usize; 2]) {
+        let at =
+            |v: f64, o: f64, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 1);
+        (
+            [
+                at(r[0], self.origin[0], self.cols),
+                at(r[2], self.origin[0], self.cols),
+            ],
+            [
+                at(r[1], self.origin[1], self.rows),
+                at(r[3], self.origin[1], self.rows),
+            ],
+        )
+    }
+
+    // Whether `r` overlaps a placed box, leaving out those of `ignore`.
+    pub(crate) fn hits(&self, r: Rect, ignore: u32) -> bool {
+        let ([x0, x1], [y0, y1]) = self.span(r);
+        (y0..=y1).any(|y| {
+            (x0..=x1).any(|x| {
+                self.cells[y * self.cols + x].iter().any(|&b| {
+                    let (placed, owner) = self.boxes[b as usize];
+                    (ignore == NO_OWNER || owner != ignore) && overlaps(placed, r)
+                })
+            })
+        })
+    }
+
+    pub(crate) fn insert(&mut self, r: Rect, owner: u32) {
+        let index = self.boxes.len() as u32;
+        self.boxes.push((r, owner));
+        let ([x0, x1], [y0, y1]) = self.span(r);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                self.cells[y * self.cols + x].push(index);
+            }
+        }
+    }
+}

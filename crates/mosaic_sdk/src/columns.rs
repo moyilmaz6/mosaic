@@ -134,6 +134,7 @@ pub fn pins_from_columns(
                 lat,
                 image,
                 picture: Some(picture).filter(|p| !p.is_empty()),
+                title: None,
                 importance,
             },
         )

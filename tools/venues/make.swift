@@ -334,7 +334,36 @@ func pickChain(_ rng: inout SplitMix) -> String? {
 }
 
 struct Venue {
-    var id: String, lon: Double, lat: Double, image: Kind, picture: String?, importance: Double
+    var id: String, lon: Double, lat: Double, image: Kind, picture: String?, title: String, importance: Double
+}
+
+let romeWords: [Kind: [String]] = [
+    .cafe: ["Caffè", "Torrefazione", "Pasticceria", "Caffetteria"],
+    .restaurant: ["Trattoria", "Osteria", "Ristorante", "Pizzeria"],
+    .bar: ["Bar", "Enoteca", "Vineria", "Bottega"],
+]
+let romeNames = [
+    "Aurora", "del Corso", "da Mario", "Luna", "al Pantheon", "Trastevere", "San Pietro", "Rossi", "da Gigi",
+    "Bella Vista", "Navona", "Monti", "Testaccio", "Sant'Eustachio", "dei Fiori", "La Pergola", "Gianicolo",
+    "Campo", "da Enzo", "Il Sole",
+]
+let worldWords: [Kind: [String]] = [
+    .cafe: ["Café", "Coffee House", "Espresso Bar", "Bakery"],
+    .restaurant: ["Kitchen", "Bistro", "Grill", "Table"],
+    .bar: ["Bar", "Tavern", "Lounge", "Taproom"],
+]
+let worldNames = [
+    "Harbor", "Juniper", "Corner", "Linden", "Copper", "Saffron", "Willow", "Marigold", "North Star", "Oak",
+    "Blue Door", "Lantern", "Fig", "Old Town", "Clover", "Ember", "Parkside", "Union", "Maple", "Riverside",
+]
+
+// A plausible venue name from its own stream, so the venues themselves do not change.
+func title(_ number: Int, _ kind: Kind, rome: Bool) -> String {
+    var r = SplitMix(state: 0x5469_746C_6500_0000 ^ UInt64(number))
+    let words = (rome ? romeWords : worldWords)[kind]!
+    let names = rome ? romeNames : worldNames
+    let word = words[r.below(words.count)], name = names[r.below(names.count)]
+    return rome ? "\(word) \(name)" : "\(name) \(word)"
 }
 
 var rng = SplitMix(state: 0x4D6F_7361_6963_0001)
@@ -352,7 +381,9 @@ func add(_ lon: Double, _ lat: Double, rome: Bool) {
         picture = id
         ownIds.append(number)
     }
-    venues.append(Venue(id: id, lon: lon, lat: lat, image: kind, picture: picture, importance: rng.unit()))
+    venues.append(Venue(
+        id: id, lon: lon, lat: lat, image: kind, picture: picture, title: title(number, kind, rome: rome),
+        importance: rng.unit()))
 }
 
 for _ in 0..<2000 {
@@ -390,8 +421,8 @@ json += entries.joined(separator: ",\n")
 json += "\n  },\n  \"bubble\": { \"image\": \"bubble\", \"digits\": [" + (0...9).map { "\"\($0)\"" }.joined(separator: ", ") + "] },\n  \"pins\": [\n"
 json += venues.map { v in
     let picture = v.picture.map { ", \"picture\": \"\($0)\"" } ?? ""
-    return String(format: "    { \"id\": \"%@\", \"lon\": %.6f, \"lat\": %.6f, \"image\": \"%@\"%@, \"importance\": %.4f }",
-                  v.id, v.lon, v.lat, v.image.rawValue, picture, v.importance)
+    return String(format: "    { \"id\": \"%@\", \"lon\": %.6f, \"lat\": %.6f, \"image\": \"%@\"%@, \"title\": \"%@\", \"importance\": %.4f }",
+                  v.id, v.lon, v.lat, v.image.rawValue, picture, v.title, v.importance)
 }.joined(separator: ",\n")
 json += "\n  ]\n}\n"
 do { try json.write(to: outDir.appendingPathComponent("venues.json"), atomically: true, encoding: .utf8) } catch { fail("cannot write venues.json") }

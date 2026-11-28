@@ -198,9 +198,11 @@ impl MapView {
         let reports = self.map.reports();
         self.events
             .extend(reports.iter().map(|r| Event::Report(r.to_string())));
-        let pictures = self.map.wanted();
-        self.events
-            .extend(pictures.into_iter().map(Event::PictureWanted));
+        let pictures = self.map.asks().into_iter().filter_map(|ask| match ask {
+            mosaic::Ask::Picture(name) => Some(name),
+            _ => None,
+        });
+        self.events.extend(pictures.map(Event::PictureWanted));
         let camera = self.map.camera();
         if drawn && self.shown.replace(camera) != Some(camera) {
             self.events.push(Event::Camera(camera));

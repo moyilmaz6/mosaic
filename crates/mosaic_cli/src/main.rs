@@ -1,17 +1,20 @@
 mod png;
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
 
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
-use mosaic::{Bubble, Camera, Image, Map, Pin, Report};
+use mosaic::{Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Map, Pin, Report};
 use serde_json::Value;
+
+const FRAMES: u32 = 100;
 
 #[derive(Parser)]
 #[command(name = "mosaic", about = "Mosaic, the map renderer")]
@@ -54,6 +57,12 @@ struct Shot {
     /// The camera zoom from which pins and bubbles show.
     #[arg(long = "pins-from", default_value_t = 0.0)]
     pins_from: f64,
+    /// The language order, most preferred first: <tag,tag>. Absent, every label shows its local name.
+    #[arg(long, value_delimiter = ',')]
+    languages: Vec<String>,
+    /// A folder of font files answering the map's device font asks: the first face, by file name, that covers the sample.
+    #[arg(long = "device-fonts")]
+    device_fonts: Option<PathBuf>,
     #[arg(short = 'o')]
     out: PathBuf,
 }
@@ -133,6 +142,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     map.set_style(&style)?;
     map.set_border_view(shot.view.as_deref());
     map.set_light(shot.light);
+    map.set_languages(&shot.languages);
     loop {
         let wants = map.requests();
         if wants.is_empty() {
@@ -144,30 +154,71 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     }
     check(map.reports())?;
     let target = texture.create_view(&Default::default());
-    map.render(&target, 0.0);
-    if let Some(dir) = &shot.venues {
-        let asked = map.wanted();
-        let (mut held, mut refused) = (0, 0);
-        for name in &asked {
-            let path = dir.join("pictures").join(format!("{name}@{n}x.png"));
-            if !path.exists() {
-                continue;
-            }
-            let (width, height, pixels) = read_png(&path)?;
-            match map.set_picture(name, width, height, &pixels) {
-                Ok(()) => held += 1,
-                Err(e) => {
-                    refused += 1;
-                    eprintln!("mosaic: {}", Report::Pins(e));
+    let look = shot.style.parent().unwrap_or(Path::new("."));
+    let mut device_fonts = DeviceFonts::new(shot.device_fonts.as_deref())?;
+    let (mut pictures, mut held, mut refused) = (0, 0, 0);
+    let mut frames = 0;
+    for frame in 0..FRAMES {
+        map.render(&target, f64::from(frame));
+        frames = frame + 1;
+        let asks = map.asks();
+        let answered = !asks.is_empty();
+        for ask in asks {
+            match ask {
+                Ask::Picture(name) => {
+                    pictures += 1;
+                    let Some(dir) = &shot.venues else { continue };
+                    let path = dir.join("pictures").join(format!("{name}@{n}x.png"));
+                    if !path.exists() {
+                        continue;
+                    }
+                    let (width, height, pixels) = read_png(&path)?;
+                    match map.set_picture(&name, width, height, &pixels) {
+                        Ok(()) => held += 1,
+                        Err(e) => {
+                            refused += 1;
+                            eprintln!("mosaic: {}", Report::Pins(e));
+                        }
+                    }
+                }
+                Ask::Font(name) => {
+                    let data = fs::read(look.join("fonts").join(&name)).ok();
+                    map.set_font(&name, data.map(FontData::new));
+                }
+                Ask::Icon(name) => {
+                    let path = look.join("icons").join(format!("{name}@{n}x.png"));
+                    let image = read_png(&path).ok().map(|(width, height, pixels)| Image {
+                        width,
+                        height,
+                        pixels,
+                        anchor: [0.5, 0.5],
+                    });
+                    map.set_icon(&name, image);
+                }
+                Ask::DeviceFont(ask) => {
+                    let id = ask.id;
+                    map.set_device_font(id, device_fonts.find(&ask));
                 }
             }
         }
-        map.render(&target, 0.0);
-        println!(
-            "own pictures: {} asked, {held} held, {refused} refused",
-            asked.len()
-        );
+        check(map.reports())?;
+        if !answered && !map.busy() {
+            break;
+        }
     }
+    if shot.venues.is_some() {
+        println!("own pictures: {pictures} asked, {held} held, {refused} refused");
+    }
+    let stats = map.stats();
+    println!(
+        "labels: {} candidates seen, {} shown, {} glyphs made; {:.1} ms shaping, {:.1} ms making glyphs, {:.1} ms placing; {frames} frames",
+        stats.candidates,
+        stats.shown,
+        stats.glyphs,
+        stats.shaping_ms,
+        stats.glyphs_ms,
+        stats.placing_ms,
+    );
 
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -287,6 +338,7 @@ impl Venues {
                     lat: number("lat")?,
                     image: text("image")?,
                     picture: text("picture"),
+                    title: text("title"),
                     importance: number("importance")? as f32,
                 })
             })();
@@ -297,6 +349,74 @@ impl Venues {
             bubble,
             pins,
         })
+    }
+}
+
+// Font files, read once each as the asks need them.
+struct DeviceFonts {
+    files: Vec<PathBuf>,
+    read: HashMap<PathBuf, Option<Arc<Vec<u8>>>>,
+}
+
+struct Shared(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Shared {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl DeviceFonts {
+    fn new(dir: Option<&Path>) -> Result<DeviceFonts, String> {
+        let mut files = Vec::new();
+        if let Some(dir) = dir {
+            let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let font = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                    ["ttf", "otf", "ttc"].contains(&e.to_ascii_lowercase().as_str())
+                });
+                if font && path.is_file() {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        Ok(DeviceFonts {
+            files,
+            read: HashMap::new(),
+        })
+    }
+
+    fn find(&mut self, ask: &DeviceAsk) -> Option<DeviceFont> {
+        for path in &self.files {
+            let read = self
+                .read
+                .entry(path.clone())
+                .or_insert_with(|| fs::read(path).ok().map(Arc::new));
+            let Some(bytes) = read.clone() else { continue };
+            let Some(face) = mosaic::faces(&bytes)
+                .into_iter()
+                .find(|f| mosaic::covers(&bytes, f.index, &ask.sample))
+            else {
+                continue;
+            };
+            println!(
+                "device font for {} {:?}: {} {}",
+                ask.script,
+                ask.sample,
+                path.display(),
+                face.name
+            );
+            return Some(DeviceFont {
+                data: FontData::new(Shared(bytes)),
+                index: face.index,
+                name: face.name,
+                axes: Vec::new(),
+            });
+        }
+        println!("device font for {} {:?}: none", ask.script, ask.sample);
+        None
     }
 }
 

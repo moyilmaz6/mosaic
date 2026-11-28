@@ -235,6 +235,7 @@ struct Quad {
     @location(3) rect: vec4<u32>,
     @location(4) opacity: f32,
     @location(5) texture: u32,
+    @location(6) tint: vec4<f32>,
 }
 
 struct Picture {
@@ -242,6 +243,7 @@ struct Picture {
     @location(0) texel: vec2<f32>,
     @location(1) opacity: f32,
     @location(2) @interpolate(flat) texture: u32,
+    @location(3) tint: vec4<f32>,
 }
 
 @vertex
@@ -253,6 +255,7 @@ fn sprite(q: Quad) -> Picture {
     out.texel = vec2<f32>(q.rect.xy) + q.corner * vec2<f32>(q.rect.zw);
     out.opacity = q.opacity;
     out.texture = q.texture;
+    out.tint = q.tint;
     return out;
 }
 
@@ -261,5 +264,6 @@ fn picture(in: Picture) -> @location(0) vec4<f32> {
     let a = textureSampleLevel(atlas, nearest, in.texel / vec2<f32>(textureDimensions(atlas)), 0.0);
     let b = textureSampleLevel(own, nearest, in.texel / vec2<f32>(textureDimensions(own)), 0.0);
     let c = select(a, b, in.texture == 1u);
-    return vec4<f32>(c.rgb, c.a * in.opacity);
+    let rgb = select(c.rgb, in.tint.rgb, in.tint.a > 0.0);
+    return vec4<f32>(rgb, c.a * in.opacity);
 }

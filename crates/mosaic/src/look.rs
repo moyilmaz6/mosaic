@@ -1,12 +1,16 @@
-use tessera::Manifest;
+use std::sync::Arc;
+
+use tessera::{LayerInfo, Manifest};
 
 use crate::gpu::{CLASSES, Gpu, Table};
-use crate::style::{End, Paint, Style, StyleError};
+use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
+use crate::text::FaceSpec;
 
 pub(crate) struct Look {
     style: Style,
     base: Table,
     pub layers: Vec<LayerLook>,
+    pub labels: Vec<LabelLook>,
 }
 
 pub(crate) struct LayerLook {
@@ -18,17 +22,41 @@ pub(crate) struct LayerLook {
     pub table: Table,
 }
 
+pub(crate) struct LabelLook {
+    pub layer: usize,
+    plain: Vec<Option<usize>>,
+    shows: Vec<Option<usize>>,
+    entries: Vec<Arc<LabelStyle>>,
+}
+
+impl LabelLook {
+    // The look a candidate's class shows with under the border view; `None` is hidden.
+    pub(crate) fn class(&self, class: u8) -> Option<&Arc<LabelStyle>> {
+        let entry = (*self.shows.get(usize::from(class))?)?;
+        self.entries.get(entry)
+    }
+}
+
 impl Look {
     pub(crate) fn new(gpu: &Gpu, style: Style) -> Look {
         Look {
             style,
             base: gpu.table(false),
             layers: Vec::new(),
+            labels: Vec::new(),
         }
     }
 
     pub(crate) fn base(&self) -> &wgpu::BindGroup {
         &self.base.group
+    }
+
+    pub(crate) fn faces(&self) -> &[FaceSpec] {
+        &self.style.faces
+    }
+
+    pub(crate) fn title(&self) -> Option<&Arc<Title>> {
+        self.style.title.as_ref()
     }
 
     pub(crate) fn bind(
@@ -37,19 +65,26 @@ impl Look {
         manifest: &Manifest,
         view: Option<&str>,
     ) -> Result<(), StyleError> {
-        self.layers = self
-            .style
-            .bind(manifest)?
-            .into_iter()
-            .map(|b| LayerLook {
-                layer: b.layer,
-                style: b.style,
-                shows: b.classes.clone(),
-                plain: b.classes,
-                edges: false,
-                table: gpu.table(matches!(self.style.layers[b.style].paint, Paint::Line(_))),
-            })
-            .collect();
+        self.layers.clear();
+        self.labels.clear();
+        for b in self.style.bind(manifest)? {
+            match &self.style.layers[b.style].paint {
+                Paint::Label(entries) => self.labels.push(LabelLook {
+                    layer: b.layer,
+                    shows: b.classes.clone(),
+                    plain: b.classes,
+                    entries: entries.clone(),
+                }),
+                paint => self.layers.push(LayerLook {
+                    layer: b.layer,
+                    style: b.style,
+                    shows: b.classes.clone(),
+                    plain: b.classes,
+                    edges: false,
+                    table: gpu.table(matches!(paint, Paint::Line(_))),
+                }),
+            }
+        }
         self.set_view(manifest, view);
         Ok(())
     }
@@ -57,25 +92,29 @@ impl Look {
     // Applies the country's view table to every layer with view classes; `None` shows each as its no-view class.
     pub(crate) fn set_view(&mut self, manifest: &Manifest, view: Option<&str>) {
         let tables = view.and_then(|c| manifest.views.get(c));
-        for l in &mut self.layers {
-            let info = &manifest.layers[l.layer];
+        let shows = |info: &LayerInfo, plain: &[Option<usize>]| -> Vec<Option<usize>> {
             let table = tables.and_then(|t| t.get(&info.name));
             let index = |name: &String| info.classes.iter().position(|c| c == name);
-            l.shows = info
-                .classes
+            info.classes
                 .iter()
-                .zip(&l.plain)
-                .map(|(class, &plain)| {
+                .zip(plain)
+                .map(|(class, &p)| {
                     let Some(base) = info.disputed.get(class) else {
-                        return plain;
+                        return p;
                     };
                     let target = match table {
                         Some(t) => t.get(class).and_then(Option::as_ref),
                         None => Some(base),
                     };
-                    target.and_then(index).and_then(|i| l.plain[i])
+                    target.and_then(index).and_then(|i| plain[i])
                 })
-                .collect();
+                .collect()
+        };
+        for l in &mut self.layers {
+            l.shows = shows(&manifest.layers[l.layer], &l.plain);
+        }
+        for l in &mut self.labels {
+            l.shows = shows(&manifest.layers[l.layer], &l.plain);
         }
     }
 
@@ -150,6 +189,7 @@ impl Look {
                     }
                     gpu.write(&l.table, &rows);
                 }
+                Paint::Label(_) => {}
             }
         }
         gpu.colour(s.space.colour(z, &colours))
