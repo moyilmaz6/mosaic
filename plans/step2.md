@@ -257,11 +257,30 @@ The SDK's names for view and light are fixed at step 3 (`plans/sdk.md`). These a
   - The GL backend was not run on the Mac natively; every shader entry point translates to GLSL ES 3.00. The
     browser check covers it.
 
+- Piece 4 is in: the viewer takes `view` and `light` from its URL. GPU errors are reports (`Report::Gpu`), and the
+  page reads reports once a second as well as after each delivery.
+- WebGL2 drew black once a line pipeline was bound: the pipelines masked out alpha, and wgpu's WebGL present does
+  not reset the colour mask. Every pipeline now writes all channels; lines keep the target's alpha with a blend.
+  Both backends match within 1 in 255 on the synthetic archive.
+- Piece 2 is in: Kiln bakes `transport` and `borders`. The world, Rome's region and Rome bake with `check_seams`
+  on; lines get no excuse.
+  - The line unit snaps to the tile grid, then clips, so every crossing and corner agrees exactly.
+  - A class or level change inside a kept segment is clipped on the whole kept segment and trimmed, so a tile that
+    never reads the change gets the same crossings and along as its neighbour.
+  - Line `merge`, `min_length` and line buffers are gone from the profile and the bake.
+  - Downloads: borders 0.51 GB, Rome's region segments 0.14 GB. `world-land` is 5.3 GB (along 0.18 GB),
+    `rome-region` 0.17 GB.
+  - Overture 2026-11-18.0 has no perspectives on any `division_boundary` row (checked in the raw Parquet: 87,523
+    of 87,523 null). So this release gives no view classes: 79 boundaries carry `is_disputed` and draw as disputed
+    for everyone. Views are proven on the synthetic archive only.
+
 ## Open with MOY
 
 - Dashes start again where a line crosses a zoom-8 cell border (about every 150 km) or the date line. Item 2 said
   they continue exactly across every tile edge. Shown to MOY with a render of a dashed border on such a border,
   and the cost of carrying the distance across.
+- Every new build re-ingests a store from the cache, because a store counts as current only for the build that
+  wrote it: about 3.5 minutes for `world-land` after each code change.
 
 ## Lines layout
 
