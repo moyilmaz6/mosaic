@@ -27,9 +27,16 @@ On 28 November 2026:
    deployment, let me choose it through SDK", "even 20 megabyte and 30 megabyte, those are even high", and "most of
    our users are going to be in EU". The design already works that way: fonts are files in the look folder the app
    sets, nothing is built in, and each file loads only when its script first shows.
+5. Languages and made spellings: MOY wants no effort spent here now: "we don't have to optimize that right now",
+   "Just don't invest too much into it". So, chosen by the main session and not by MOY: the profiles start with
+   the 19 languages of item 5 below, which is config. The made Latin spellings are not removed, since MOY has not
+   given them up: `[transliteration]`, `transliterate()`, `script()`, `name_script` and
+   `examples/transliteration.toml` stay as they are. No profile on this branch uses them and this step's label
+   layers do not either, so names come from Overture only. Using them for labels is a change in Kiln and a
+   re-bake; Tessera, Mosaic and the SDKs would not change.
 
-To resume: items 5 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built, and
-neither the place points nor the fonts are downloaded yet.
+To resume: items 6 and 7 below are still open, asked in that order. Nothing of step 4 is built, and neither the
+place points nor the fonts are downloaded yet.
 
 ## Waiting on MOY
 
@@ -372,8 +379,9 @@ Fixed here so pieces can be built side by side. "Proposed calls" and "Label layo
   - A tag reads `names.common[<tag>]`. When that is absent, it reads the tag less its last part: `zh-Hans` reads
     `zh`, `pt-BR` reads `pt`.
   - A name equal to the local name is not stored, since Mosaic falls back to it.
-  - `names::expand` is rewritten for this. The made-up spellings go with it if MOY agrees (item 5):
-    `[transliteration]`, `transliterate()`, `script()`, `name_script` and `examples/transliteration.toml`.
+  - `names::expand` is rewritten for this. The made spellings stay untouched and keep working ("Settled with
+    MOY", 5): `[transliteration]`, `transliterate()`, `script()`, `name_script` and
+    `examples/transliteration.toml`.
 - **A label layer** says `labels = true`.
   - It reads point datasets (native points and `<type>.polygon.label`) or line datasets, not both.
   - A point dataset in a layer without `labels = true` is refused, since Tessera draws points only as labels.
