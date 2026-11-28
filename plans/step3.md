@@ -68,6 +68,10 @@ beyond an answer, the detail is the plan's design, not MOY's decision, and the s
 
 6. **Android draws with Vulkan first and falls back to OpenGL ES 3** through wgpu's GL backend, the one WebGL2 uses.
    Agreed, with the four crates Vulkan brings: `ash`, `gpu-allocator`, `presser` and `ordered-float`.
+   Piece 4's first build found that Vulkan brings three more, which cannot be switched off: `spirv`, a second
+   `hashbrown` (0.16, beside 0.17) and `allocator-api2`. It also found that turning on `gles` lists
+   `wgpu-core-deps-emscripten` in `Cargo.lock`, a crate of the wgpu project that is never compiled for Android.
+   Asked on 28 November 2026 whether these come in, MOY said: "yes bring them in, keep Vulkan".
 
    | Trade-off | Settled: Vulkan, falling back to GL | Not taken: GL only |
    | --- | --- | --- |
