@@ -60,8 +60,8 @@ Two limits:
 
 - A browser page cannot read installed fonts. On the web the look supplies a font for every script it wants shown;
   a script with no font is reported by name and not drawn.
-- Reading device fonts on iPhone and Android is proven at build step 4. A platform that refuses behaves like the
-  web.
+- Reading device fonts works on the iOS simulator and the Android emulators, as built in step 4. It is not yet
+  checked on a real phone. A platform that refuses behaves like the web.
 
 ## Icons
 
@@ -82,7 +82,7 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
 - Then two colour sets, `[colours.day]` and `[colours.night]`, with the same names in both. A colour is
   `"#rrggbb"` and is written only there. Everywhere else a colour is a name from the sets.
 - Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles,
-  and exactly one of `[layer.fill]` and `[layer.line]`.
+  and exactly one of `[layer.fill]`, `[layer.line]` and `[layer.label]`.
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
@@ -105,3 +105,43 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
   end; it does not change with zoom.
 - `edge = { width, colour }`, optional: the edge line, in pixels on each side. A real end's shape applies to it too.
 - `dash = [on, off]`, optional: pixels along the line. Dashes apply to the line, not to its edge line.
+
+### Labels
+
+Signed off by MOY on 28 November 2026 as built in step 4 ("Yes, you can."), on the web, the iOS simulator and the
+Android emulators. This covers "Fonts and icons" and "Venue names" below too.
+
+- `[layer.label]`: one entry per class, `"hidden"` or a table.
+- `font`: a face's name. `size`, in points; 0 at a zoom means not shown there. `colour`.
+- `text`: the lines, top to bottom, each `"name"` or `"code"`. The name is the one the language order picks.
+- `priority`: which classes win, higher first, across every label layer. Within a priority the tile's rank
+  decides.
+- `padding`: points kept clear around the label. `repeat`: the least distance, in points, between two shown labels
+  of the same text.
+- `outline = { width, colour }`, optional.
+- `icon = { name, tint }`, optional, and `tint` optional in it. With a code as its text the icon is a shield: it
+  is widened to fit the code, which is drawn centred on it.
+- A label on a path follows it, is never upside down, and draws no icon.
+- Pins, bubbles and venue names are placed first. A map name that one of them would partly cover is not drawn.
+
+### Fonts and icons
+
+- `[fonts.<face>]`: `weight`, `italic`, and one entry per script, by its ISO 15924 code, listing font files in
+  chain order: `Latn = ["NotoSans-Regular.ttf"]`. An unknown code or an empty list is refused, naming it.
+- Font files are in the look's `fonts/` folder. `.ttc` collections and variable fonts are read.
+- For each character Mosaic takes the first font that has it: the script's chain, then the face's `Latn` chain,
+  then the device's font for that script, language, weight and slant. With none, the label does not show and the
+  script is reported once by name.
+- A font file is fetched when its script first appears, once.
+- Icons are `icons/<name>@<n>x.png`, with n from 1 to 3 for the screen's scale. A missing font file or icon is
+  reported by name when first needed.
+- The look in `examples/look` uses Noto Sans for every script, 42 files and 45 MB, fetched by `tools/look/fonts.sh`
+  for building and checking. Which fonts a shipped app carries is not decided; MOY chooses.
+
+### Venue names
+
+- `[pins.title]`, optional as a whole: without it no venue name is drawn.
+- `font`, `size`, `colour` and `padding`, all required, and an optional `outline`, as for labels. A `size` of 0 at
+  a zoom means not shown there, so its stops set the zoom venue names show from.
+- A venue name sits centred under its pin's picture, for a pin drawn on its own and not inside a bubble. The more
+  important pin's name wins, and a tap on the name is a tap on its pin.

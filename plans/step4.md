@@ -6,9 +6,8 @@ map.
 This file decides nothing. Decisions live in `plans/mosaic.md`, `plans/tessera.md`, `plans/look.md`, `plans/sdk.md`
 and `AGENTS.md`; where this file differs, they win. It says how step 4 is built, who builds which piece and how it is
 checked. Anything it does not cover goes back to the main session, never assumed. `plans/step1.md` to
-`plans/step3-followup.md` hold what steps 1 to 3 built and learned; this step keeps all of it. Nothing is settled
-with MOY for step 4 yet. Every rule below that is not quoted from a north-star file is this plan's design, and MOY
-sees it at the sign-off (item 7).
+`plans/step3-followup.md` hold what steps 1 to 3 built and learned; this step keeps all of it. Step 4 is built and
+signed off (below). Every rule here that is not quoted from a north-star file is this plan's design.
 
 ## Settled with MOY
 
@@ -41,8 +40,19 @@ On 28 November 2026:
    under the pin when we zoom close in", then "yes add venue names under pins". The design is "Venue names" below.
    Its details are the main session's, and the zoom they show from is the look's `size` entry.
 
-To resume: only the sign-off of item 7 below is open, and it comes after the build, with pictures. Nothing of
-step 4 is built, and neither the place points nor the fonts are downloaded yet.
+8. The sign-off (item 7 below), after the build, the checks, the review, the follow-up and the pictures. Asked
+   "may I write step 4 as built into the three north-star files and mark the step done?", MOY: "Yes, you can."
+   The label layout is in `plans/tessera.md` "Labels" under "Field widths", the style entries in `plans/look.md`
+   "Labels", "Fonts and icons" and "Venue names", and `languages` and a pin's `title` in `plans/sdk.md`.
+
+Step 4 is done. `plans/step4-followup.md` holds the review's fixes, what was seen after them and what MOY settled
+after the build. Open, and none of it blocks step 5:
+
+- Nothing is checked on a real phone: how sharp small text is, the frame rate, device fonts on an iPhone, and the
+  ragged road edges seen only on the Android emulator that draws with GLES. MOY: "I'll just test it out later".
+- Which fonts a shipped app carries is MOY's choice and not made (4 above).
+- Not asked of MOY and left as they are: a peak's height has no unit, shields look the same by night, and river
+  lines carry almost no translated names in Overture.
 
 ## Waiting on MOY
 
@@ -422,7 +432,7 @@ A path is never cut, and each candidate belongs to one tile.
   rank) are all equal.
 - **Anchors.** An anchor is a place on a run, chosen by its along value.
   - Every run has one anchor at its middle.
-  - It also has one at each along multiple of `D(z) = spacing_px * 2^(19 - z)` along units, kept only where at
+  - It also has one at each along multiple of `D(z) = spacing_px * 2^(20 - z)` along units, kept only where at
     least `D(z) / 2` from the middle.
   - `D(z)` halves at each zoom, so every anchor of zoom z is also an anchor of zoom z + 1. A label keeps its id as
     the map zooms.

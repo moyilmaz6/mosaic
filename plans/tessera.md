@@ -28,7 +28,7 @@ and is never assumed. `plans/mosaic.md` is the north star this file serves.
 ## The four ideas
 
 1. **Tile arrays are the GPU's arrays.** Mosaic never rebuilds features as objects. It decompresses a tile and hands
-   the arrays to the GPU.
+   the arrays to the GPU. Labels are the one kind read on the CPU, since choosing which to show is Mosaic's work.
 2. **Kiln does the expensive geometry; the GPU does the cheap geometry.** Kiln simplifies, merges, triangulates
    shapes and curves them for the globe. The GPU widens lines and raises walls. So tiles carry centre lines and
    footprints, never ribbons or wall triangles.
@@ -142,9 +142,12 @@ A relief layer carries one thing: a small grid of heights for the tile, land abo
 
 - The bake profile lists the languages a tileset carries, and the manifest repeats the list. How many is a profile
   choice; the format fixes none.
-- Every label has its local name, always. Its name in each listed language is stored where one exists.
+- Every label has its local name, always. Its name in each listed language is stored where one exists. A name
+  equal to the local name is stored as an empty text, so it costs no bytes and still counts as existing.
 - The app gives a language order, most preferred first. Mosaic shows the first name that exists and falls back to the
   local name.
+- A label says which listed language its local name is in, where the profile knows it, so its font and shaping
+  follow that language.
 - Switching language needs no new tiles. One tileset serves every user.
 
 ## Border views
@@ -216,8 +219,8 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
 - Header, 20 bytes: the mark `TSRA`, version `u32`, bake stamp `u64`, unpacked size `u32`. An unpacked size above
   1032 times the packed length is refused.
 - Body, raw Deflate: layer count `u16`, then the layers in manifest order.
-- Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, and per layer its name, kind, zoom
-  range and class list. A layer has at most 256 classes.
+- Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, the languages (at most 255), and
+  per layer its name, kind, zoom range and class list. A layer has at most 256 classes.
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
 
 ### Lines
@@ -271,3 +274,36 @@ Agreed by MOY on 27 November 2026. The three arrays go to the GPU as they are.
 - Each array is stored as wrapping differences from the previous value.
 - Every triangle is wound one way: `(p1 - p0) x (p2 - p0) > 0` on the tile grid, clockwise on screen with y down.
   No triangle is flat.
+
+### Labels
+
+Signed off by MOY on 28 November 2026 as built in step 4 ("Yes, you can."), proven on WebGPU, WebGL2, the iOS
+simulator and the Android emulators. The format version is 3. Mosaic decodes a label layer into tables on the CPU;
+nothing of it goes to the GPU as it is.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16`, candidate count `u32`, path point count `u32` |
+| Candidate | 20 bytes: id `u64`, rank `u32`, x `i16`, y `i16`, path point count `u16`, class `u8`, local name's language `u8` |
+| Path point | 4 bytes: x `i16`, y `i16`, on the tile grid; may lie outside 0 to 8192 |
+| Text column | Count `u16`; that many candidate indices `u16`; that many ends `u32`; then the UTF-8 bytes |
+
+- A layer has 1 + L + 1 text columns, in this order: local names, the manifest's L languages, codes. An empty
+  column has count 0.
+- Candidates are ordered by rank, smaller first, then id. Ids are distinct. A tile holds at most 65,535 per layer.
+- A candidate's x and y lie in the tile, `0 <= x, y < 8192`. A point has 0 path points. A path has 2 or more,
+  following the previous candidate's; its x and y equal one of them, and no two consecutive points are equal.
+- The local name's language is an index into the manifest's languages, or 255 for unknown.
+- The local column holds every candidate. The other columns hold indices in ascending order.
+- Every text is UTF-8 with no control characters. A local name and a code are never empty. In a language column an
+  empty text means "the same as the local name", and a text that is not empty differs from the local name.
+- Candidates, path points, indices and ends are stored as wrapping differences per field from the previous one.
+  Text bytes are stored as they are.
+- In the manifest a label layer has kind `"labels"`. One with path candidates also carries `spacing_px`, the
+  distance between its anchors, from 1 to 768. Views are as for lines.
+- Anchors along a line lie at multiples of `spacing_px * 2^(20 - z)` steps of distance along, so every anchor of
+  a zoom is also an anchor of the next. One function gives this number to both Kiln and Mosaic.
+- A point candidate's id is its feature's, the same in every tile and zoom. A path candidate's id comes from its
+  line's place in the store and its anchor's distance along: it holds between bakes of one store and changes when
+  the store is ingested again.
+- Checks: every tile; and on every bake, a candidate id is in one tile only per layer and zoom.

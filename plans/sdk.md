@@ -13,7 +13,7 @@ assumed. `plans/mosaic.md` is the north star this file serves.
    picture: the map asks for it when it is needed, and the app hands over that one picture.
 3. **Nothing to wait for.** A map is usable from the moment it exists and draws what it has.
 4. **What goes in:** where the tiles are, the look (`plans/look.md`), the config (border view, day or night, the
-   zoom pins show from), and the pins with their images. Language order joins at build step 4, with labels.
+   zoom pins show from), the pins with their images, and the language order.
 5. **What comes out:** a pin was tapped, the map was tapped at a place, the camera moved, the map wants a venue's
    own picture, something went wrong, and which graphics system the device gave.
 6. **The camera can be read and set,** including an animated move to a place.
@@ -25,6 +25,7 @@ It is display only: no search, no routing, and nothing about what is under a poi
 ## Pins
 
 - The app supplies every pin: where it is, its image and its importance.
+- A pin may carry its venue's name. The map draws it under the pin from the zoom the look sets.
 - Pin images come from the app at runtime. They are not part of the look.
 - A pin's image is the picture of its kind, such as a cafe or a bar. A venue may also name its own picture. The map
   asks the app for it when that venue is about to show as its own pin, and draws the kind's picture until it
@@ -45,7 +46,8 @@ Mosaic groups pins that crowd together into count bubbles.
 
 Signed off by MOY on 28 November 2026 as built in step 3, on the web, the iOS simulator and the Android emulator.
 The names are the same in Swift, Kotlin and TypeScript. `plans/step3.md` "How each language spells it" holds each
-language's types.
+language's types. `languages` and a pin's `title` were signed off by MOY on 28 November 2026 as built in step 4
+("Yes, you can."), on the web, the iOS simulator and the Android emulators.
 
 The map is `MapView`, a view the app places on screen.
 
@@ -55,6 +57,7 @@ The map is `MapView`, a view the app places on screen.
 | `look` | The look folder. Setting it, even to the same place, loads it again |
 | `light` | 0 is night, 1 is day |
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
+| `languages` | The language order, most preferred first, as the platform's language tags. It starts empty: every label shows its local name |
 | `camera` | Read it; setting it moves at once |
 | `flyTo(camera)` | The animated move to a place, at most 4 seconds |
 | `pins` | All pins, each a `Pin` |
@@ -75,7 +78,7 @@ The map is `MapView`, a view the app places on screen.
 | Value | Holds |
 | --- | --- |
 | `Camera` | `lon`, `lat`, `zoom`, `bearing` |
-| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `importance` |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance` |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9 |
 
@@ -85,4 +88,5 @@ The map is `MapView`, a view the app places on screen.
   by one.
 - A size the app or the style gives is in points, the same on every screen.
 - The SDKs are built for iOS 18 and Android 10 and newer.
-- Language order is named when labels are built, at step 4.
+- The SDK fetches the look's fonts and icons and reads the device's fonts itself, when the map asks. The app
+  hears nothing of it, except a report when one cannot be read.
