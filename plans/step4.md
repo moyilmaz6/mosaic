@@ -21,9 +21,15 @@ On 28 November 2026:
    the globe are not in this step; each can be added as a profile layer with its data. MOY: "yes go with that".
 3. The download: Overture's `division` place points for the whole world may be fetched on `playbox`, one file of at
    most 0.59 GB, taking total downloads to at most 9.97 GB. MOY: "sure".
+4. Fonts: Noto Sans for every script is downloaded for building and checking this step, as the recommended column
+   of item 4 below. MOY: "if you go with the column one first for testing and checking out everything later on, we
+   can make changes". Which fonts a shipped app carries is not decided. MOY wants the app to choose them: "on
+   deployment, let me choose it through SDK", "even 20 megabyte and 30 megabyte, those are even high", and "most of
+   our users are going to be in EU". The design already works that way: fonts are files in the look folder the app
+   sets, nothing is built in, and each file loads only when its script first shows.
 
-To resume: items 4 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built, and
-the place points are not downloaded yet.
+To resume: items 5 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built, and
+neither the place points nor the fonts are downloaded yet.
 
 ## Waiting on MOY
 
