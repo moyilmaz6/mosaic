@@ -18,7 +18,7 @@
 <canvas></canvas>
 <pre id="notes"></pre>
 <script type="module">
-// ?tiles=<archive>&style=<style file>&backend=auto|webgl2, and #<lon>,<lat>,<zoom>,<bearing>.
+// ?tiles=<archive>&style=<style file>&backend=auto|webgl2&view=<country code>&light=<0..1>, and #<lon>,<lat>,<zoom>,<bearing>.
 import init, { Viewer } from "./pkg/mosaic_web.js";
 
 const query = new URLSearchParams(location.search);
@@ -26,6 +26,7 @@ const tiles = new URL(query.get("tiles") ?? "tiles/rome.pmtiles", location.href)
 const style = new URL(query.get("style") ?? "../../examples/look/style.toml", location.href);
 const backend = query.get("backend") ?? "auto";
 
+const light = Number.parseFloat(query.get("light") ?? "");
 const notes = { backend: "", style: "", tiles: [] };
 const show = () => {
   document.getElementById("notes").textContent =
@@ -56,6 +57,8 @@ const fromHash = () => {
   if (at.length >= 3 && at.every(Number.isFinite)) viewer.setCamera(at[0], at[1], at[2], at[3] ?? 0);
 };
 fromHash();
+viewer.setView(query.get("view"));
+if (Number.isFinite(light)) viewer.setLight(light);
 addEventListener("hashchange", fromHash);
 let hashTimer = 0;
 viewer.onCamera(() => {

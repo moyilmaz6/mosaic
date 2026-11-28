@@ -40,6 +40,8 @@ struct State {
     backend: &'static str,
     map: Map,
     style: Option<String>,
+    view: Option<String>,
+    light: f32,
     input: Input,
     wanted: Vec<Range>,
     shown: Option<Camera>,
@@ -115,6 +117,8 @@ impl Viewer {
                 backend,
                 map,
                 style: None,
+                view: None,
+                light: 1.0,
                 input: Input::default(),
                 wanted: Vec::new(),
                 shown: None,
@@ -154,7 +158,30 @@ impl Viewer {
         Ok(())
     }
 
-    // Forgets the archive and asks for it again from the start, keeping the camera and the style.
+    // A border view by country code; empty or absent draws every disputed border as disputed.
+    #[wasm_bindgen(js_name = setView)]
+    pub fn set_view(&self, country: Option<String>) {
+        {
+            let mut state = self.shared.state.borrow_mut();
+            state.view = country.filter(|c| !c.is_empty());
+            let state = &mut *state;
+            state.map.set_view(state.view.as_deref());
+        }
+        self.shared.changed();
+    }
+
+    // 0 is night and 1 is day.
+    #[wasm_bindgen(js_name = setLight)]
+    pub fn set_light(&self, light: f32) {
+        {
+            let mut state = self.shared.state.borrow_mut();
+            state.light = light;
+            state.map.set_light(light);
+        }
+        self.shared.changed();
+    }
+
+    // Forgets the archive and asks for it again from the start, keeping the camera, the style, the view and the light.
     #[wasm_bindgen(js_name = resetArchive)]
     pub fn reset_archive(&self) {
         {
@@ -165,6 +192,8 @@ impl Viewer {
             if let Some(style) = &state.style {
                 let _ = map.set_style(style);
             }
+            map.set_view(state.view.as_deref());
+            map.set_light(state.light);
             state.map = map;
             state.wanted.clear();
         }
