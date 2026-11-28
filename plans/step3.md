@@ -364,8 +364,12 @@ Item 4. This section is the plan's design.
 
 Item 2, as proposed:
 
-- Pins crowd when their pictures would overlap. The grouping distance is the larger side of the largest kind picture
-  pins name, in points.
+- Pins and bubbles crowd when they would overlap on screen. Every item has a size in points: a pin's is the larger
+  side of its kind picture, and a group's is the width of its bubble with its count's digits, or the bubble's height
+  if larger. Two items crowd at zoom z when their places are closer than half the sum of their sizes times 2^0.6.
+  The factor is there because zoom z stays shown until the camera is 0.6 below it, where everything is that much
+  closer together. The first renders of piece 0, with one distance for every item, showed three- and four-digit
+  bubbles overlapping across the globe.
 - One pass builds the groups for every whole zoom from 20 down to 0, on the sphere, whenever the pins or the images
   change. Each zoom groups the groups of the zoom above it, so a bubble only ever splits into its own parts. Above
   zoom 20, every pin draws on its own.
@@ -373,7 +377,8 @@ Item 2, as proposed:
   globe's scale at z: `512 * 2^z / 2π` points per radian.
 - Neighbours are found in a 3D grid of cells one distance wide, so the date line and the poles need no special case.
 - At each zoom, the items (pins at zoom 20, then the groups of the zoom above) are taken by importance, high first,
-  ties by id. Each one not yet taken seeds a group and takes every untaken item within the distance of it. The same
+  ties by id. Each one not yet taken seeds a group and takes every untaken item that crowds it. When what it took gives its
+  count another digit, it takes again with its new size, until it takes no more. The same
   pins give the same bubbles, in whatever order the app lists them.
 - A group keeps its seed's place and importance, its count (the sum of its members) and its members at the zoom
   above.
@@ -443,6 +448,7 @@ What every platform shares, written once.
     it. Pinches and turns do not fling.
 - **Animated move.** `fly_to` follows van Wijk and Nuij's smooth zoom-and-pan path along the great circle. Mosaic
   picks the duration from the path's length. The move ends exactly at the target. A press or `set_camera` stops it.
+  A press that stops a fly, a fling or a double tap's zoom is never a tap: it gives no `PinTap` and no `MapTap`.
 - **Refusals.** A refused style, pins, images or picture become `Event::Report`, and what was there stays. The shared
   layer never panics on what an app hands over.
 - **Native waiting.** `block_on` (native only, our own, as in `mosaic_cli`) for the two phone bindings.
