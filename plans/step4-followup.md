@@ -9,13 +9,16 @@ plan, this file is the newer one.
 On 28 November 2026:
 
 - Fixes 1 to 19 are all made, in one pass. MOY: "yes fix all of them".
+- Tests: MOY left the choice to the main session: "choose something minimally sufficient". Chosen by the main
+  session: tests 2 and 3. Test 2 is a label layer added to Tessera's existing golden-bytes test, not a new one.
+  Test 1 is not written, since every bake already runs that check on every label. Test 4 is not written, since
+  the release sits in one `Drop`.
 
 ## Waiting on MOY
 
 Asked one at a time:
 
-1. Which of the four tests are written.
-2. What to do with names in the Mongolian vertical script (fix 20).
+1. What to do with names in the Mongolian vertical script (fix 20).
 
 ## What the checks showed
 
