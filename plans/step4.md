@@ -711,6 +711,20 @@ As built by piece A3 (`8ace3b9`), for the SDK pieces:
 - The language order matches a tag exactly (case ignored), then `zh-CN`/`zh-SG` as `zh-Hans` and
   `zh-TW`/`zh-HK`/`zh-MO` as `zh-Hant`, then the tag less its last part.
 
+As built by piece B1 and after it (`528d22f`, `597fc24`, `432c43a`):
+
+- Between an icon and its text there is 0.25 em. Lines align toward the icon. A path label draws the first part
+  of `text` that exists and never an icon. The text's middle sits on the path, its baseline 0.3 em below it. Icons
+  draw at their pixel size, as pins do.
+- **Names when the camera is closer than the tiles.** Each path candidate owns the stretch of its line within half
+  an anchor spacing either side of its anchor. When the camera's zoom is past the tile's zoom by n whole zooms,
+  the name is offered at 2^n evenly spaced positions in that stretch, each its own label for fades and state, each
+  under the same fit, bend, horizon, collision and `repeat` rules.
+- A path label that stops fitting while the camera moves fades out.
+- A label layer with path candidates carries its anchor spacing in the manifest: `LayerInfo::spacing_px`, the
+  profile's number, at most 768. Mosaic spaces the positions from it.
+- Path label ids come from the stroke's shard and row, not its GERS id ("As built by piece A1").
+
 ## Style entries
 
 Proposed for item 7, in the form of `plans/look.md` "The file". Colours are names from the colour sets. Sizes and
