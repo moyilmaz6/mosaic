@@ -10,6 +10,8 @@ mod pictures;
 mod pins;
 mod source;
 mod style;
+#[allow(dead_code)]
+mod text;
 mod vec;
 
 pub use camera::{Camera, MAX_ZOOM, View, points};
@@ -18,6 +20,7 @@ pub use map::Map;
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::Range;
 pub use style::StyleError;
+pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, covers, faces};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Report {
