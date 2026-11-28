@@ -16,6 +16,41 @@ On 28 November 2026:
 - Fix 20, the Mongolian vertical script, is built properly. MOY: "yes do it properly". If the render disappoints,
   the main session brings it back to MOY; nothing is left out without MOY's word.
 
+## Done
+
+The pass is in at `2156051`, on 28 November 2026. All 20 fixes are closed and tests 2 and 3 are written.
+
+- Checks after it: format, clippy on every target, 35 tests, the three SDK builds and both demo builds pass. The
+  three bakes pass: `world.pmtiles` 20,736,981 bytes, `rome-region.pmtiles` 92,031,104, `rome.pmtiles` 12,468,940.
+- Seen after it: with the order English, Turkish, Ukrainian every country name is English, on `mosaic shot`, the
+  web (both backends), the iOS simulator and the Android emulator. No name passes the globe's edge. Panning a screen
+  at zoom 17 brings street names. A touched `style.toml` leaves no script missing. Mongolia's traditional-script
+  line is a column under "Монгол улс". The iOS demo stayed up in five launches in a row.
+- Fix 3: no change. The ring at the start of Myanmar's name is the letter's own form (medial ra around မ), not a
+  shaping fault.
+- Fix 5: no cause found in the code, and the exit did not happen again.
+- Fix 12, as built: repeated positions are keyed by their offset from the anchor, so a parent and child tile share
+  keys for one candidate. A key shared across different anchors would need the anchor's along in the tile.
+- Fix 18, as built: a label waiting for glyphs holds its place; one waiting for a font has no box yet and holds
+  none.
+- Added on the way: `Shape::Later` beside `Waiting` (fix 8), and a line break where a word changes between
+  Mongolian and another script (fix 20).
+
+Open, for MOY:
+
+- Fix 4's filter is wider than the claim notes. It leaves out every country-level point under a user-assigned code
+  except Kosovo: the claim notes, and also the names of the Gaza Strip, the West Bank, the Golan, the southern
+  Kurils, Senkaku, Spratly, Paracel, Abu Musa, Tunb, Bir Tawil and Abyei. Their towns still show. Which of these
+  carry a name is MOY's to say.
+
+Not proven:
+
+- On the Android 37 emulator, which draws with GLES, road edges at Rome zoom 16 are ragged with white specks. The
+  same view is clean on the Android 36 emulator (Vulkan), the iOS simulator and WebGL2, and it looked the same
+  before this pass, so it is not from the fixes. Whether a real GLES phone shows it is not known.
+- The viewer's first picture takes two seconds or more in the hidden in-app browser, whose frames are throttled.
+  Not timed in a visible browser.
+
 ## What the checks showed
 
 Run on 28 November 2026 at `432c43a`.
