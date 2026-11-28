@@ -14,6 +14,7 @@ clap.workspace = true
 flate2.workspace = true
 kiln_pmtiles.workspace = true
 mosaic.workspace = true
+serde_json.workspace = true
 wgpu.workspace = true
 
 [lints]

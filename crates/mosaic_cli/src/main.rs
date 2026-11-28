@@ -1,4 +1,3 @@
-mod json;
 mod png;
 
 use std::error::Error;
@@ -12,8 +11,7 @@ use std::task::{Context, Poll, Waker};
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
 use mosaic::{Bubble, Camera, Image, Map, Pin, Report};
-
-use crate::json::Json;
+use serde_json::Value;
 
 #[derive(Parser)]
 #[command(name = "mosaic", about = "Mosaic, the map renderer")]
@@ -221,19 +219,20 @@ impl Venues {
     fn load(dir: &Path, n: u32) -> Result<Venues, String> {
         let file = dir.join("venues.json");
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let json = json::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        let json: Value =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         let bad = |what: &str| format!("{}: {what}", file.display());
         let mut images = Vec::new();
         for (name, entry) in json
             .get("images")
-            .and_then(Json::object)
+            .and_then(Value::as_object)
             .ok_or_else(|| bad("no images"))?
         {
             let anchor = entry
                 .get("anchor")
-                .and_then(Json::array)
-                .and_then(|a| match a {
-                    [x, y] => Some([x.number()? as f32, y.number()? as f32]),
+                .and_then(Value::as_array)
+                .and_then(|a| match &a[..] {
+                    [x, y] => Some([x.as_f64()? as f32, y.as_f64()? as f32]),
                     _ => None,
                 })
                 .ok_or_else(|| bad(&format!("image {name:?} has no anchor [x, y]")))?;
@@ -250,13 +249,13 @@ impl Venues {
             ));
         }
         let bubble = match json.get("bubble") {
-            None | Some(Json::Word) => None,
+            None | Some(Value::Null) => None,
             Some(b) => {
-                let image = b.get("image").and_then(Json::str);
+                let image = b.get("image").and_then(Value::as_str);
                 let digits: Option<Vec<String>> = b
                     .get("digits")
-                    .and_then(Json::array)
-                    .and_then(|d| d.iter().map(|d| d.str().map(str::to_owned)).collect());
+                    .and_then(Value::as_array)
+                    .and_then(|d| d.iter().map(|d| d.as_str().map(str::to_owned)).collect());
                 let digits = digits.and_then(|d| <[String; 10]>::try_from(d).ok());
                 match (image, digits) {
                     (Some(image), Some(digits)) => Some(Bubble {
@@ -270,13 +269,13 @@ impl Venues {
         let mut pins = Vec::new();
         for (i, p) in json
             .get("pins")
-            .and_then(Json::array)
+            .and_then(Value::as_array)
             .ok_or_else(|| bad("no pins"))?
             .iter()
             .enumerate()
         {
-            let text = |key: &str| p.get(key).and_then(Json::str).map(str::to_owned);
-            let number = |key: &str| p.get(key).and_then(Json::number);
+            let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned);
+            let number = |key: &str| p.get(key).and_then(Value::as_f64);
             let pin = (|| {
                 Some(Pin {
                     id: text("id")?,

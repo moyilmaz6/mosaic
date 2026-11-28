@@ -7,6 +7,8 @@ use crate::vec::Vec3;
 
 // Every pin draws on its own at this level, the zoom above the last grouped one.
 pub(crate) const TOP: u8 = 21;
+// A shown zoom changes once the camera is this far past it.
+pub(crate) const HYSTERESIS: f64 = 0.6;
 const CELL_SHIFT: u32 = 26;
 
 type Cell = (i64, i64, i64);
@@ -54,13 +56,56 @@ pub(crate) struct Groups {
 
 impl Default for Groups {
     fn default() -> Groups {
-        Groups::build(&[], &[], &[], 0.0)
+        Groups::build(&[], &[], &[], &Sizes::default())
+    }
+}
+
+// Item sizes in device pixels, turned into points by `scale`.
+#[derive(Default)]
+pub(crate) struct Sizes {
+    // Each pin's: the larger side of its kind picture, 0 without one.
+    pub pins: Vec<u32>,
+    pub bubble: Option<BubbleSize>,
+    pub scale: f64,
+}
+
+// The bubble picture's size and the widths of the digits 0 to 9.
+#[derive(Clone, Copy)]
+pub(crate) struct BubbleSize {
+    pub width: u32,
+    pub height: u32,
+    pub digits: [u32; 10],
+}
+
+impl BubbleSize {
+    fn of(&self, count: u32) -> u32 {
+        let (mut width, mut n) = (self.width, count);
+        while n >= 10 {
+            width += self.digits[(n % 10) as usize];
+            n /= 10;
+        }
+        width.max(self.height)
+    }
+
+    // At least the size of the bubble of any count up to `count`.
+    fn bound(&self, count: u32) -> u32 {
+        let widest = self.digits.iter().copied().max().unwrap_or(0);
+        (self.width + count.ilog10() * widest).max(self.height)
+    }
+}
+
+impl Sizes {
+    fn of(&self, g: &Group) -> u32 {
+        match self.bubble {
+            Some(b) if g.count > 1 => b.of(g.count),
+            _ => self.pins[g.pin as usize],
+        }
     }
 }
 
 impl Groups {
-    // `rank` is each pin's place in importance order, high first, ties by id; `distance` is in points.
-    pub(crate) fn build(places: &[Vec3], cells: &[u32], rank: &[u32], distance: f64) -> Groups {
+    // `rank` is each pin's place in importance order, high first, ties by id.
+    pub(crate) fn build(places: &[Vec3], cells: &[u32], rank: &[u32], sizes: &Sizes) -> Groups {
         let mut ranked: Vec<u32> = (0..places.len() as u32).collect();
         ranked.sort_unstable_by_key(|&p| rank[p as usize]);
         let pins = ranked.iter().map(|&pin| Group {
@@ -75,11 +120,9 @@ impl Groups {
         let mut by_rank = groups.push(pins.collect(), cells, rank);
         for z in (0..TOP).rev() {
             let above = &groups.levels.last().expect("pushed above").groups;
-            let angle = distance / points_per_radian(f64::from(z));
-            let next = (angle > 0.0)
-                .then(|| group(above, &by_rank, places, angle, z + 1))
-                .flatten();
-            if let Some((level, parent)) = next {
+            let per_pixel =
+                HYSTERESIS.exp2() / (2.0 * sizes.scale * points_per_radian(f64::from(z)));
+            if let Some((level, parent)) = group(above, &by_rank, places, sizes, per_pixel, z + 1) {
                 by_rank = groups.push(level, cells, rank);
                 let above = groups.levels.len() - 2;
                 groups.levels[above].parent =
@@ -154,21 +197,31 @@ pub(crate) fn cell(world: [u32; 2]) -> u32 {
     (world[1] >> (CELL_SHIFT - 1)) * 64 + (world[0] >> CELL_SHIFT)
 }
 
+// Two items crowd when their places are less than `per_pixel` radians apart for each pixel of their summed sizes.
 fn group(
     items: &[Group],
     by_rank: &[u32],
     places: &[Vec3],
-    angle: f64,
+    sizes: &Sizes,
+    per_pixel: f64,
     above: u8,
 ) -> Option<(Vec<Group>, Vec<u32>)> {
-    let chord = 2.0 * (angle.min(PI) / 2.0).sin();
-    let at = |i: usize| places[items[i].pin as usize];
-    let width = 2.0 * chord;
-    let scaled = |p: Vec3| [p.x, p.y, p.z].map(|v| (v / width).clamp(-1e9, 1e9));
-    let key = |p: Vec3| {
-        let [x, y, z] = scaled(p).map(|v| v.floor() as i64);
-        (x, y, z)
+    let size: Vec<u32> = items.iter().map(|g| sizes.of(g)).collect();
+    let largest = size.iter().copied().max().unwrap_or(0);
+    let total: u32 = items.iter().map(|g| g.count).sum();
+    let grown = match sizes.bubble {
+        Some(b) if total > 1 => largest.max(b.bound(total)),
+        _ => largest,
     };
+    if grown == 0 || !per_pixel.is_finite() || per_pixel <= 0.0 {
+        return None;
+    }
+    let chord = |sum: u32| 2.0 * ((f64::from(sum) * per_pixel).min(PI) / 2.0).sin();
+    let limit: Vec<f64> = (0..=2 * grown).map(|sum| chord(sum).powi(2)).collect();
+    let width = 2.0 * chord(if largest > 0 { 2 * largest } else { grown });
+    let scaled = |v: f64| (v / width).clamp(-1e9, 1e9).floor() as i64;
+    let key = |p: Vec3| (scaled(p.x), scaled(p.y), scaled(p.z));
+    let at = |i: usize| places[items[i].pin as usize];
     let mut sorted: Vec<(Cell, u32)> = (0..items.len()).map(|i| (key(at(i)), i as u32)).collect();
     sorted.sort_unstable();
     let mut grid: HashMap<Cell, (usize, usize), BuildHasherDefault<Mix>> = HashMap::default();
@@ -179,39 +232,52 @@ fn group(
     }
     let mut parent = vec![u32::MAX; items.len()];
     let mut groups: Vec<Group> = Vec::new();
-    let limit = chord * chord;
     for &seed in by_rank {
         if parent[seed as usize] != u32::MAX {
             continue;
         }
         let g = groups.len() as u32;
+        let first = items[seed as usize];
         let p = at(seed as usize);
-        let (kx, ky, kz) = key(p);
-        let [sx, sy, sz] = scaled(p).map(|v| if v - v.floor() < 0.5 { -1 } else { 1 });
         let (mut count, mut members) = (0, 0);
-        for dx in [0, sx] {
-            for dy in [0, sy] {
-                for dz in [0, sz] {
-                    let Some(&(a, b)) = grid.get(&(kx + dx, ky + dy, kz + dz)) else {
-                        continue;
-                    };
-                    for &(_, j) in &sorted[a..b] {
-                        let d = at(j as usize) - p;
-                        if parent[j as usize] == u32::MAX && d.dot(d) <= limit {
-                            parent[j as usize] = g;
-                            count += items[j as usize].count;
-                            members += 1;
+        let mut reach = size[seed as usize];
+        loop {
+            let r = limit[(reach + largest) as usize].sqrt();
+            let span = |v: f64| scaled(v - r)..=scaled(v + r);
+            let mut took = 0;
+            for x in span(p.x) {
+                for y in span(p.y) {
+                    for z in span(p.z) {
+                        let Some(&(a, b)) = grid.get(&(x, y, z)) else {
+                            continue;
+                        };
+                        for &(_, j) in &sorted[a..b] {
+                            let j = j as usize;
+                            let d = at(j) - p;
+                            if parent[j] == u32::MAX
+                                && d.dot(d) <= limit[(reach + size[j]) as usize]
+                            {
+                                parent[j] = g;
+                                count += items[j].count;
+                                took += 1;
+                            }
                         }
                     }
                 }
             }
+            members += took;
+            let now = sizes.of(&Group { count, ..first });
+            if took == 0 || now <= reach {
+                break;
+            }
+            reach = now;
         }
         let split = match members {
-            1 => items[seed as usize].split,
+            1 => first.split,
             _ => above,
         };
         groups.push(Group {
-            pin: items[seed as usize].pin,
+            pin: first.pin,
             count,
             split,
         });

@@ -280,11 +280,11 @@ impl MapView {
         }
     }
 
-    // Positions in device pixels of the surface; `turning` makes a one-pointer drag turn the map, as the right mouse button does.
+    // Positions in device pixels of the surface; `turning` makes a one-pointer drag turn the map, as the right mouse button does. A press that stops a move is never a tap.
     pub fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
-        self.motion = None;
+        let stops = self.motion.take().is_some();
         let at = self.at(at);
-        self.input.press(pointer, at, turning, now);
+        self.input.press(pointer, at, turning, stops, now);
     }
 
     pub fn drag(&mut self, pointer: u32, at: [f64; 2], now: f64) {

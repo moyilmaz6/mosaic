@@ -34,13 +34,24 @@ pub(crate) enum Lift {
 }
 
 impl Input {
-    pub(crate) fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
+    // `stops`: the press stopped a move, so it is no tap and forgets the tap before it.
+    pub(crate) fn press(
+        &mut self,
+        pointer: u32,
+        at: [f64; 2],
+        turning: bool,
+        stops: bool,
+        now: f64,
+    ) {
         if self.down.is_empty() {
             self.turning = turning;
         }
+        if stops {
+            self.map_tap = None;
+        }
         self.down.retain(|&(i, _)| i != pointer);
         self.down.push((pointer, at));
-        self.press = (self.down.len() == 1 && !self.turning).then_some(Press {
+        self.press = (self.down.len() == 1 && !self.turning && !stops).then_some(Press {
             pointer,
             at,
             time: now,

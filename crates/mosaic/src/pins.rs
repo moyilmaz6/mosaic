@@ -4,13 +4,12 @@ use std::collections::{HashMap, HashSet};
 use crate::camera::View;
 use crate::globe::{point, world_x, world_y};
 use crate::gpu::{Gpu, Sprite};
-use crate::groups::{Group, Groups, TOP, cell};
+use crate::groups::{BubbleSize, Group, Groups, HYSTERESIS, Sizes, TOP, cell};
 use crate::pictures::{Pictures, Taken};
 use crate::vec::Vec3;
 
 const ATLAS_SIDES: [u32; 3] = [512, 1024, 2048];
 const GAP: u32 = 1;
-const HYSTERESIS: f64 = 0.6;
 const SLIDE: f64 = 0.25;
 const TAP: f64 = 44.0;
 const MARGIN: f64 = 0.25;
@@ -262,6 +261,7 @@ impl Pins {
     pub(crate) fn set_bubble(&mut self, bubble: Option<Bubble>) {
         self.bubble = bubble;
         self.resolve_art();
+        self.regroup();
     }
 
     pub(crate) fn set_scale(&mut self, scale: f64) {
@@ -625,13 +625,21 @@ impl Pins {
     }
 
     fn regroup(&mut self) {
-        let mut side = 0;
-        for k in self.kind_of.iter().flatten() {
-            let [w, h] = self.kinds[usize::from(*k)].size;
-            side = side.max(w).max(h);
-        }
-        let distance = f64::from(side) / self.scale;
-        self.groups = Groups::build(&self.places, &self.cells, &self.rank, distance);
+        let size = |k: u16| self.kinds[usize::from(k)].size;
+        let sizes = Sizes {
+            pins: self
+                .kind_of
+                .iter()
+                .map(|k| k.map_or(0, |k| size(k)[0].max(size(k)[1])))
+                .collect(),
+            bubble: self.art.as_ref().map(|art| BubbleSize {
+                width: size(art.bubble)[0],
+                height: size(art.bubble)[1],
+                digits: art.digits.map(|d| size(d)[0]),
+            }),
+            scale: self.scale,
+        };
+        self.groups = Groups::build(&self.places, &self.cells, &self.rank, &sizes);
         self.shown = None;
         self.slide = None;
         self.hits.clear();
