@@ -4,13 +4,18 @@ The one Follow-up pass for build step 4, after the review of `a574059..432c43a` 
 the iOS simulator and the Android emulators. It serves `plans/step4.md`; where this file changes a rule of that
 plan, this file is the newer one.
 
+## Agreed by MOY
+
+On 28 November 2026:
+
+- Fixes 1 to 19 are all made, in one pass. MOY: "yes fix all of them".
+
 ## Waiting on MOY
 
-Nothing below is agreed yet. Asked one at a time:
+Asked one at a time:
 
-1. Whether every fix below is made, in one pass.
-2. Which of the four tests are written.
-3. What to do with names in the Mongolian vertical script (fix 20).
+1. Which of the four tests are written.
+2. What to do with names in the Mongolian vertical script (fix 20).
 
 ## What the checks showed
 
