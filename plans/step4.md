@@ -681,7 +681,17 @@ As built by piece A2 (`cdc2dc5`), for the pieces that follow:
 - **The 4 ms budget is counted, not timed**, since `wasm32-unknown-unknown` has no clock in `std`: shaping and
   distance fields are charged from counts measured on the Mac.
 - **A character its script's chain lacks** is tried in the face's `Latn` chain, then asked of the device.
-- `crates/mosaic/src/lib.rs` carries `#[allow(dead_code)] mod text;`. Piece A3 removes the allow.
+
+As built by piece A3 (`8ace3b9`), for the SDK pieces:
+
+- After `set_font`, `set_device_font` and `set_icon` the SDK asks for a frame, as after any other change. The map
+  is not `busy()` while it only waits for a font it asked for.
+- `Map::stats() -> Stats { candidates, shown, glyphs, shaping_ms, glyphs_ms, placing_ms }` serves `mosaic shot`'s
+  printed line. The times are 0 on the web, which has no clock in `std`.
+- Until piece A4, `mosaic_sdk` passes on only `Ask::Picture`, and `pins_from_columns` sets `title: None`.
+- `ShapedGlyph::advance` carries `#[expect(dead_code)]` until piece B1 reads it.
+- The language order matches a tag exactly (case ignored), then `zh-CN`/`zh-SG` as `zh-Hans` and
+  `zh-TW`/`zh-HK`/`zh-MO` as `zh-Hant`, then the tag less its last part.
 
 ## Style entries
 
