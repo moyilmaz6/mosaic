@@ -277,8 +277,8 @@ classes = ["maritime", "region", "country"]
   [layer.let]
   kind = "class == 'maritime' ? 'maritime' : subtype"
 
-# Country, region, town and neighbourhood names, each country's view of disputed places; the more prominent,
-# then the more populous, first.
+# Country, region, town and neighbourhood names, each country's view of disputed places; countries first,
+# then the more prominent, then the more populous.
 [[layer]]
 name = "places"
 from = "division.point"
@@ -294,13 +294,13 @@ class = "kind"
 classes = ["country", "region", "capital", "city", "town", "village", "district", "neighbourhood"]
 local_name = "squash_spaces(names.primary)"
 language = "local_language[country]"
-rank = "(100 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
+rank = "(kind == 'country' ? 0 : 101 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
 label_grid = { size_px = 64, limit = 8 }
 
   [layer.let]
   kind = "subtype == 'locality' && 'country' in capital_of_divisions.subtype ? 'capital' : place_class[subtype == 'locality' ? class : subtype]"
-  # A disputed area's extent, a country point under a user-assigned code; Kosovo's XK is a place.
-  claim = "subtype == 'country' && (country ?? '') in ['XA', 'XB', 'XC', 'XD', 'XE', 'XF', 'XG', 'XH', 'XI', 'XJ', 'XL', 'XM', 'XN', 'XO', 'XP', 'XQ', 'XR', 'XS', 'XT', 'XU', 'XV', 'XW', 'XX', 'XY', 'XZ']"
+  # Notes that are not place names (a claim's extent, no man's land), by their user-assigned code; disputed areas' own names show.
+  claim = "subtype == 'country' && (country ?? '') in ['XB', 'XZ']"
 
 # Seas and bays from their points, lakes and reservoirs from their label points; larger first, and other points
 # after every area.

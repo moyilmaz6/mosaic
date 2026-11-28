@@ -37,11 +37,20 @@ The pass is in at `2156051`, on 28 November 2026. All 20 fixes are closed and te
   Mongolian and another script (fix 20).
 
 Settled by MOY on 28 November 2026: the place names of disputed areas show and only the claim notes are left out,
-by a short hand-kept list in the profiles. MOY: "we can do the middle column". As first built:
+by a short hand-kept list in the profiles. MOY: "we can do the middle column". As built:
 
-- Fix 4's filter is wider than the claim notes. It leaves out every country-level point under a user-assigned code
-  except Kosovo: the claim notes, and also the names of the Gaza Strip, the West Bank, the Golan, the southern
-  Kurils, Senkaku, Spratly, Paracel, Abu Musa, Tunb, Bir Tawil and Abyei. Their towns still show.
+- The profiles leave out a country-level point under the code `XB` ("Extent of Japanese claim at Liancourt Rocks")
+  or `XZ` ("No man's land"). Overture 2026-11-18.0 has no other note among its 21 user-assigned codes. Hiding
+  "No man's land" is the main session's reading of "claim notes", not MOY's word.
+- Every other one shows as a place: Kosovo, the Gaza Strip, the West Bank, the Golan, the southern Kurils,
+  Senkaku, Spratly, Paracel, Abu Musa, Tunb, Bir Tawil, Abyei, and the Demchok, Barahoti, Nilang-Jadhang and
+  Gue-Kaurik areas.
+- Found on the way and fixed, chosen by the main session: Kiln's cut of 8 names per 64 pixels dropped most country
+  names at zooms 4 and 5 (51 of 210 at zoom 4), since a country carries no prominence and ranked below every town.
+  The profiles' `rank` now puts countries first. After it 217 countries are in the tiles at zooms 4, 5 and 6.
+- The three bakes pass: `world.pmtiles` 20,762,424 bytes, `rome-region.pmtiles` 92,031,631, `rome.pmtiles`
+  12,469,302. Seen with `mosaic shot` in English: "West Bank", "Gaza Strip" and "Golan Subdistrict" show at zoom
+  6.8, "Iturup" and "Shikotan" east of Hokkaido, and no claim note anywhere.
 
 Not proven:
 
