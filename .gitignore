@@ -1,7 +1,6 @@
 /target/
 .claude/
 /tools/viewer/tiles/
-/tools/viewer/pkg/
 /sdk/swift/MosaicCore.xcframework/
 /sdk/kotlin/build/
 /sdk/kotlin/.gradle/

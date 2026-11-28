@@ -10,25 +10,11 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
-mosaic.workspace = true
+mosaic_sdk.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 wgpu = { workspace = true, features = ["webgpu", "webgl"] }
-web-sys = { workspace = true, features = [
-  "AddEventListenerOptions",
-  "CssStyleDeclaration",
-  "DomRect",
-  "Element",
-  "Event",
-  "EventTarget",
-  "HtmlCanvasElement",
-  "HtmlElement",
-  "MouseEvent",
-  "PointerEvent",
-  "WheelEvent",
-  "Window",
-  "console",
-] }
+web-sys = { workspace = true, features = ["HtmlCanvasElement", "Window", "console"] }
 
 [lints]
 workspace = true
