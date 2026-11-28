@@ -2,7 +2,7 @@
 
 A working design for the last open item of build step 1: Italy stops on the area check of
 `plans/step1-followup.md`. It replaces the ear-clipping triangulator with a sweep and drops the validity check on
-every cell piece. To be confirmed by MOY with the measured numbers.
+every cell piece. Confirmed by MOY on 27 November 2026 with the measured numbers below.
 
 | Trade-off | Effect against today |
 | --- | --- |

@@ -99,7 +99,7 @@ Each carries one line saying why it exists.
 - Overture's data disagrees with itself at ±180 in two places, with nothing dropped by size: Fiji's land polygon
   runs along the date line from 15.51° to 16.14° south on the +180 side only, and Antarctica's ring leaves the
   meridian by under a metre below 84.35° south on the -180 side. So the world edge cannot go unexcused; the
-  faced-side rule covers it. To be confirmed by MOY.
+  faced-side rule covers it. Confirmed by MOY on 27 November 2026.
 - `cut_cells` rounds crossings to the grid, which can push an edge past a nearby vertex and leave a cell piece
   that crosses itself (Italy 7/67/45, land cover); its triangles then overlap. The area check of fix 5 found it. A
   cell piece is checked with `feature_valid` and repaired by union when it fails, as a tile is after snap. Its

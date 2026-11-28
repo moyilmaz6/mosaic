@@ -188,8 +188,8 @@ A disputed border is an ordinary line whose class depends on who is looking.
 - Kiln checks every tile it writes, and that neighbours agree on their edges, on every bake. A bad tile stops the
   bake.
 - Where the stored data itself has a boundary lying exactly on a tile edge, the two sides truly differ. There Kiln
-  compares only the side the boundary faces. The date line is never such a place: a shape split there is one
-  shape.
+  compares only the side the boundary faces, and counts it. The date line is an edge like any other: a shape
+  split there must agree across it, and where Overture's two sides disagree the same rule applies.
 - Mosaic checks what it needs to draw safely. A bad tile is skipped and reported, and the map keeps what it was
   showing.
 
