@@ -246,6 +246,17 @@ The SDK's names for view and light are fixed at step 3 (`plans/sdk.md`). These a
     a line crosses a zoom-8 cell border or the date line, and the line has a real end there on both sides. Tile
     seams are not affected: `check_seam` compares cuts, not real ends.
 
+- Piece 3 is in: `crates/mosaic` draws lines, day and night, and views; `mosaic shot` has `--view` and `--light`.
+  - Style file: `space`, `globe`, `north_cap`, `south_cap` come first, before `[colours.day]`, since TOML would
+    otherwise read them into a colour set. `"hidden"` is never a colour name. `end` does not change with zoom.
+    Values are evaluated at the camera's zoom.
+  - A real end's shape applies to the edge line too. A segment with an end beyond the horizon is not drawn.
+  - A bad tile counts as not arrived, so its parent keeps covering its block; a missing tile is empty.
+  - The view table applies to shape layers as well as line layers. A view code with no table is reported once
+    (`Report::View`) and draws no view.
+  - The GL backend was not run on the Mac natively; every shader entry point translates to GLSL ES 3.00. The
+    browser check covers it.
+
 ## Open with MOY
 
 - Dashes start again where a line crosses a zoom-8 cell border (about every 150 km) or the date line. Item 2 said

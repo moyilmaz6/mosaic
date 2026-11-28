@@ -1,14 +1,20 @@
+use std::f32::consts::PI;
 use std::num::NonZeroU64;
 
 use bytemuck::{Pod, Zeroable};
+use tessera::LinePoint;
 use wgpu::util::DeviceExt;
 
 use crate::style::Rgb;
 
 pub(crate) const SAMPLES: u32 = 4;
-pub(crate) const PALETTE_LEN: usize = tessera::MAX_CLASSES;
+pub(crate) const CLASSES: usize = tessera::MAX_CLASSES;
+const DISC: u32 = 8;
+const TEMPLATE_LEN: u32 = 6 + 2 * DISC * 3;
+const POINT: u64 = size_of::<LinePoint>() as u64;
 
-pub(crate) type Palette = [[f32; 4]; PALETTE_LEN];
+pub(crate) type Palette = [[f32; 4]; CLASSES];
+pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -16,6 +22,7 @@ pub(crate) struct Globals {
     pub centre: [u32; 4],
     pub frame: [f32; 4],
     pub screen: [f32; 4],
+    pub pixels: [f32; 4],
 }
 
 #[repr(C)]
@@ -32,17 +39,41 @@ pub(crate) struct Mesh {
     count: u32,
 }
 
+pub(crate) struct Lines {
+    points: wgpu::Buffer,
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Run {
+    pub level: i16,
+    first: u32,
+    count: u32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shape {
+pub(crate) enum Pipe {
     Cap,
     Tile,
+    Edge,
+    Line,
+}
+
+pub(crate) enum Geometry<'a> {
+    Mesh(&'a Mesh),
+    Run(&'a Lines, Run),
 }
 
 pub(crate) struct DrawCall<'a> {
-    pub shape: Shape,
+    pub pipe: Pipe,
     pub paint: &'a wgpu::BindGroup,
-    pub mesh: &'a Mesh,
+    pub geometry: Geometry<'a>,
     pub uniform: DrawUniform,
+}
+
+pub(crate) struct Table {
+    buffer: wgpu::Buffer,
+    pub group: wgpu::BindGroup,
 }
 
 pub(crate) struct Gpu {
@@ -51,12 +82,16 @@ pub(crate) struct Gpu {
     format: wgpu::TextureFormat,
     tile: wgpu::RenderPipeline,
     cap: wgpu::RenderPipeline,
+    edge: wgpu::RenderPipeline,
+    line: wgpu::RenderPipeline,
+    template: wgpu::Buffer,
     globals: wgpu::Buffer,
     draws: wgpu::Buffer,
     stride: u64,
     frame_layout: wgpu::BindGroupLayout,
     frame_group: wgpu::BindGroup,
-    paint_layout: wgpu::BindGroupLayout,
+    palette_layout: wgpu::BindGroupLayout,
+    paints_layout: wgpu::BindGroupLayout,
     multisampled: Option<([u32; 2], wgpu::TextureView)>,
     uniforms: Vec<u8>,
 }
@@ -84,65 +119,103 @@ impl Gpu {
                 uniform(1, size_of::<DrawUniform>(), true),
             ],
         });
-        let paint_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mosaic paint"),
+        let palette_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic palette"),
             entries: &[uniform(0, size_of::<Palette>(), false)],
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("mosaic"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&paint_layout)],
-            immediate_size: 0,
+        let paints_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic paints"),
+            entries: &[uniform(1, size_of::<Paints>(), false)],
         });
+        let layout = |paint: &wgpu::BindGroupLayout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("mosaic"),
+                bind_group_layouts: &[Some(&frame_layout), Some(paint)],
+                immediate_size: 0,
+            })
+        };
+        let (shapes, strokes) = (layout(&palette_layout), layout(&paints_layout));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mosaic"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
-        let pipeline = |entry: &str| {
+        let corner = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 4,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Uint16x2],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 4,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![1 => Uint32],
+            }),
+        ];
+        let segment = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: POINT,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![1 => Uint16x2, 2 => Uint32, 3 => Uint32],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: POINT,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![4 => Uint16x2, 5 => Uint32, 6 => Uint32],
+            }),
+        ];
+        let pipeline = |entry: &str, stroke: bool| {
+            let (layout, buffers, fragment): (_, &[_], _) = match stroke {
+                false => (&shapes, &corner, "fill"),
+                true => (&strokes, &segment, "stroke"),
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
-                layout: Some(&layout),
+                layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    buffers: &[
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: 4,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![0 => Uint16x2],
-                        }),
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: 4,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![1 => Uint32],
-                        }),
-                    ],
+                    buffers,
                 },
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     front_face: wgpu::FrontFace::Cw,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode: (!stroke).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
+                    alpha_to_coverage_enabled: stroke,
                     ..Default::default()
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some("fill"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
+                        write_mask: match stroke {
+                            false => wgpu::ColorWrites::ALL,
+                            true => wgpu::ColorWrites::COLOR,
+                        },
                     })],
                 }),
                 multiview_mask: None,
                 cache: None,
             })
         };
+        let template = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mosaic capsule"),
+            contents: bytemuck::cast_slice(&capsule()),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mosaic globals"),
             size: size_of::<Globals>() as u64,
@@ -157,69 +230,84 @@ impl Gpu {
             device: device.clone(),
             queue: queue.clone(),
             format,
-            tile: pipeline("tile"),
-            cap: pipeline("cap"),
+            tile: pipeline("tile", false),
+            cap: pipeline("cap", false),
+            edge: pipeline("edge", true),
+            line: pipeline("line", true),
+            template,
             globals,
             draws,
             stride,
             frame_layout,
             frame_group,
-            paint_layout,
+            palette_layout,
+            paints_layout,
             multisampled: None,
             uniforms: Vec::new(),
         }
     }
 
     pub(crate) fn mesh(&self, corners: &[[u16; 2]], classes: &[u32], indices: &[u32]) -> Mesh {
-        let buffer = |contents: &[u8], usage| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents,
-                    usage,
-                })
-        };
         Mesh {
-            corners: buffer(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX),
-            classes: buffer(bytemuck::cast_slice(classes), wgpu::BufferUsages::VERTEX),
-            indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
+            corners: self.buffer(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX),
+            classes: self.buffer(bytemuck::cast_slice(classes), wgpu::BufferUsages::VERTEX),
+            indices: self.buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
             count: indices.len() as u32,
         }
     }
 
-    pub(crate) fn paint(&self, colours: &[Option<Rgb>]) -> wgpu::BindGroup {
-        let mut palette: Palette = [[0.0; 4]; PALETTE_LEN];
-        for (slot, &c) in palette.iter_mut().zip(colours) {
-            *slot = self.colour(c);
+    // `points` sorted by level, as a tile holds them.
+    pub(crate) fn lines(&self, points: &[LinePoint]) -> Lines {
+        let mut runs: Vec<Run> = Vec::new();
+        for (i, p) in points.iter().enumerate() {
+            match runs.last_mut() {
+                Some(run) if run.level == p.level => run.count += 1,
+                _ => runs.push(Run {
+                    level: p.level,
+                    first: i as u32,
+                    count: 1,
+                }),
+            }
         }
-        let buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("mosaic palette"),
-                contents: bytemuck::cast_slice(&palette),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mosaic palette"),
-            layout: &self.paint_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buffer.as_entire_binding(),
-            }],
-        })
+        Lines {
+            points: self.buffer(bytemuck::cast_slice(points), wgpu::BufferUsages::VERTEX),
+            runs,
+        }
     }
 
-    pub(crate) fn colour(&self, rgb: Option<Rgb>) -> [f32; 4] {
-        let Some(rgb) = rgb else {
-            return [0.0; 4];
+    pub(crate) fn table(&self, lines: bool) -> Table {
+        let (size, layout, binding) = match lines {
+            false => (size_of::<Palette>(), &self.palette_layout, 0),
+            true => (size_of::<Paints>(), &self.paints_layout, 1),
         };
-        let channel = |c: u8| {
-            let c = f32::from(c) / 255.0;
-            match self.format.is_srgb() {
-                false => c,
-                true if c <= 0.04045 => c / 12.92,
-                true => ((c + 0.055) / 1.055).powf(2.4),
-            }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mosaic table"),
+            size: size as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic table"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        Table { buffer, group }
+    }
+
+    pub(crate) fn write(&self, table: &Table, rows: &[[f32; 4]]) {
+        self.queue
+            .write_buffer(&table.buffer, 0, bytemuck::cast_slice(rows));
+    }
+
+    // An authored colour as the target format stores it.
+    pub(crate) fn colour(&self, rgb: Rgb) -> [f32; 4] {
+        let channel = |c: f32| match self.format.is_srgb() {
+            false => c,
+            true if c <= 0.04045 => c / 12.92,
+            true => ((c + 0.055) / 1.055).powf(2.4),
         };
         [channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 1.0]
     }
@@ -293,25 +381,77 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let mut shape = None;
+            let mut pipe = None;
             for (i, call) in calls.iter().enumerate() {
-                if shape != Some(call.shape) {
-                    shape = Some(call.shape);
-                    pass.set_pipeline(match call.shape {
-                        Shape::Cap => &self.cap,
-                        Shape::Tile => &self.tile,
+                if pipe != Some(call.pipe) {
+                    pipe = Some(call.pipe);
+                    pass.set_pipeline(match call.pipe {
+                        Pipe::Cap => &self.cap,
+                        Pipe::Tile => &self.tile,
+                        Pipe::Edge => &self.edge,
+                        Pipe::Line => &self.line,
                     });
                 }
                 pass.set_bind_group(0, &self.frame_group, &[(i as u64 * self.stride) as u32]);
                 pass.set_bind_group(1, call.paint, &[]);
-                pass.set_vertex_buffer(0, call.mesh.corners.slice(..));
-                pass.set_vertex_buffer(1, call.mesh.classes.slice(..));
-                pass.set_index_buffer(call.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..call.mesh.count, 0, 0..1);
+                match call.geometry {
+                    Geometry::Mesh(mesh) => {
+                        pass.set_vertex_buffer(0, mesh.corners.slice(..));
+                        pass.set_vertex_buffer(1, mesh.classes.slice(..));
+                        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..mesh.count, 0, 0..1);
+                    }
+                    Geometry::Run(lines, run) => {
+                        let (first, last) =
+                            (u64::from(run.first), u64::from(run.first + run.count));
+                        pass.set_vertex_buffer(0, self.template.slice(..));
+                        pass.set_vertex_buffer(
+                            1,
+                            lines.points.slice(first * POINT..(last - 1) * POINT),
+                        );
+                        pass.set_vertex_buffer(
+                            2,
+                            lines.points.slice((first + 1) * POINT..last * POINT),
+                        );
+                        pass.draw(0..TEMPLATE_LEN, 0..run.count - 1);
+                    }
+                }
             }
         }
         self.queue.submit([encoder.finish()]);
     }
+
+    fn buffer(&self, contents: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        self.device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+    }
+}
+
+// Per vertex: which end (0 at the first point, 1 at the next), then the offset along and across the segment in half widths.
+fn capsule() -> Vec<[f32; 3]> {
+    let mut out = vec![
+        [0.0, 0.0, -1.0],
+        [1.0, 0.0, -1.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, -1.0],
+        [1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+    ];
+    for (end, sign) in [(0.0, -1.0), (1.0, 1.0)] {
+        let rim = |k: u32| {
+            let a = PI * k as f32 / DISC as f32;
+            let along = if k == 0 || k == DISC { 0.0 } else { a.sin() };
+            [end, sign * along, a.cos()]
+        };
+        for k in 0..DISC {
+            out.extend([[end, 0.0, 0.0], rim(k), rim(k + 1)]);
+        }
+    }
+    out
 }
 
 pub(crate) type Grid = (Vec<[u16; 2]>, Vec<u32>, Vec<u32>);

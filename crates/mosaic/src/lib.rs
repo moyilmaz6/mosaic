@@ -3,6 +3,7 @@
 mod camera;
 mod globe;
 mod gpu;
+mod look;
 mod map;
 mod source;
 mod style;
@@ -20,6 +21,8 @@ pub enum Report {
     Archive(String),
     #[error("style: {0}")]
     Style(StyleError),
+    #[error("view {0}: the tileset has no table for it, so no view is drawn")]
+    View(String),
     #[error("tile {}/{}/{}: {error}", key.z, key.x, key.y)]
     Tile { key: TileKey, error: tessera::Error },
 }

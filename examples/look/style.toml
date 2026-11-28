@@ -1,40 +1,406 @@
+space = "space"
+globe = "ocean"
+north_cap = "ocean"
+south_cap = "land"
+
+[colours.day]
 space = "#0e1320"
-globe = "#aecde0"
-north_cap = "#aecde0"
-south_cap = "#f3f0e8"
-
-[[layer]]
-name = "earth"
-[layer.fill]
 land = "#f3f0e8"
-
-[[layer]]
-name = "landcover"
-[layer.fill]
 forest = "#d3e3c6"
 grass = "#e0eacf"
 wetland = "#d5e4da"
 sand = "#f1e8d2"
 shrub = "#dde6cc"
-
-[[layer]]
-name = "landuse"
-[layer.fill]
 park = "#cbe2bb"
 cemetery = "#d9e1d2"
 recreation = "#d6e7c6"
 golf = "#cfe6be"
-pedestrian = "#ece8e1"
+plaza = "#ece8e1"
 protected = "#d4e5c5"
+ocean = "#aecde0"
+river = "#a6c8de"
+lake = "#a9cadf"
+motorway = "#f6c96e"
+motorway_edge = "#d9a54f"
+motorway_tunnel = "#f9e2b4"
+trunk = "#f9d98c"
+trunk_edge = "#ddb565"
+trunk_tunnel = "#fbe8c2"
+road = "#ffffff"
+road_edge = "#d8d1c4"
+road_tunnel = "#f6f3ee"
+road_tunnel_edge = "#e2dcd2"
+minor = "#fdfcfa"
+minor_edge = "#e1dbd0"
+pedestrian = "#f4f1ea"
+path = "#b7ae9f"
+path_tunnel = "#d3cdc3"
+rail = "#a8a39c"
+rail_dash = "#f7f5f1"
+rail_tunnel = "#cfcac3"
+light_rail = "#b4aea6"
+ferry = "#6f9cc4"
+border = "#9a8fb0"
+region = "#b8afc6"
+maritime = "#8fb0c9"
+
+[colours.night]
+space = "#04060b"
+land = "#22252b"
+forest = "#1f2b25"
+grass = "#232c25"
+wetland = "#1f2a29"
+sand = "#2b2a25"
+shrub = "#242b25"
+park = "#213025"
+cemetery = "#252b26"
+recreation = "#222e26"
+golf = "#213026"
+plaza = "#2a2b2f"
+protected = "#212d25"
+ocean = "#131e2b"
+river = "#162433"
+lake = "#152332"
+motorway = "#8a6a3c"
+motorway_edge = "#5a4426"
+motorway_tunnel = "#5a4a33"
+trunk = "#7a6443"
+trunk_edge = "#4f412c"
+trunk_tunnel = "#4c4234"
+road = "#454951"
+road_edge = "#2c2f35"
+road_tunnel = "#363940"
+road_tunnel_edge = "#2a2d33"
+minor = "#3c4047"
+minor_edge = "#2b2e33"
+pedestrian = "#393b40"
+path = "#5f6167"
+path_tunnel = "#45474c"
+rail = "#5d6067"
+rail_dash = "#2b2d32"
+rail_tunnel = "#3f4247"
+light_rail = "#555860"
+ferry = "#3d5c7d"
+border = "#6c6484"
+region = "#4f4a5f"
+maritime = "#3f566b"
+
+[[layer]]
+name = "earth"
+[layer.fill]
+land = "land"
+
+[[layer]]
+name = "landcover"
+[layer.fill]
+forest = "forest"
+grass = "grass"
+wetland = "wetland"
+sand = "sand"
+shrub = "shrub"
+
+[[layer]]
+name = "landuse"
+[layer.fill]
+park = "park"
+cemetery = "cemetery"
+recreation = "recreation"
+golf = "golf"
+pedestrian = "plaza"
+protected = "protected"
 
 [[layer]]
 name = "water"
 [layer.fill]
-ocean = "#aecde0"
-river = "#a6c8de"
-stream = "#a6c8de"
-lake = "#a9cadf"
-reservoir = "#a9cadf"
-canal = "#a6c8de"
-pond = "#a9cadf"
-water = "#a9cadf"
+ocean = "ocean"
+river = "river"
+stream = "river"
+lake = "lake"
+reservoir = "lake"
+canal = "river"
+pond = "lake"
+water = "lake"
+
+[[layer]]
+name = "transport"
+[layer.line]
+subway = "hidden"
+subway_bridge = "hidden"
+subway_tunnel = "hidden"
+
+[layer.line.motorway]
+width = [[6, 1.0], [9, 2.0], [12, 4.0], [15, 10.0], [18, 30.0]]
+colour = "motorway"
+edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "motorway_edge" }
+end = "round"
+
+[layer.line.motorway_bridge]
+width = [[6, 1.0], [9, 2.0], [12, 4.0], [15, 10.0], [18, 30.0]]
+colour = "motorway"
+edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "motorway_edge" }
+end = "round"
+
+[layer.line.motorway_tunnel]
+width = [[6, 1.0], [9, 2.0], [12, 4.0], [15, 10.0], [18, 30.0]]
+colour = "motorway_tunnel"
+edge = { width = [[9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "motorway_edge" }
+end = "round"
+
+[layer.line.trunk]
+width = [[6, 0.8], [9, 1.6], [12, 3.5], [15, 9.0], [18, 27.0]]
+colour = "trunk"
+edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "trunk_edge" }
+end = "round"
+
+[layer.line.trunk_bridge]
+width = [[6, 0.8], [9, 1.6], [12, 3.5], [15, 9.0], [18, 27.0]]
+colour = "trunk"
+edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "trunk_edge" }
+end = "round"
+
+[layer.line.trunk_tunnel]
+width = [[6, 0.8], [9, 1.6], [12, 3.5], [15, 9.0], [18, 27.0]]
+colour = "trunk_tunnel"
+edge = { width = [[9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "trunk_edge" }
+end = "round"
+
+[layer.line.primary]
+width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
+colour = "road"
+edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_edge" }
+end = "round"
+
+[layer.line.primary_bridge]
+width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
+colour = "road"
+edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_edge" }
+end = "round"
+
+[layer.line.primary_tunnel]
+width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
+colour = "road_tunnel"
+edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.secondary]
+width = [[12, 2.2], [15, 7.0], [18, 21.0]]
+colour = "road"
+edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+end = "round"
+
+[layer.line.secondary_bridge]
+width = [[12, 2.2], [15, 7.0], [18, 21.0]]
+colour = "road"
+edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+end = "round"
+
+[layer.line.secondary_tunnel]
+width = [[12, 2.2], [15, 7.0], [18, 21.0]]
+colour = "road_tunnel"
+edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.tertiary]
+width = [[12, 1.8], [15, 6.0], [18, 19.0]]
+colour = "road"
+edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+end = "round"
+
+[layer.line.tertiary_bridge]
+width = [[12, 1.8], [15, 6.0], [18, 19.0]]
+colour = "road"
+edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+end = "round"
+
+[layer.line.tertiary_tunnel]
+width = [[12, 1.8], [15, 6.0], [18, 19.0]]
+colour = "road_tunnel"
+edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.residential]
+width = [[14, 1.6], [15, 4.0], [18, 16.0]]
+colour = "minor"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.residential_bridge]
+width = [[14, 1.6], [15, 4.0], [18, 16.0]]
+colour = "minor"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.residential_tunnel]
+width = [[14, 1.6], [15, 4.0], [18, 16.0]]
+colour = "road_tunnel"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.living_street]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "minor"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.living_street_bridge]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "minor"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.living_street_tunnel]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "road_tunnel"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.pedestrian]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "pedestrian"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.pedestrian_bridge]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "pedestrian"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.pedestrian_tunnel]
+width = [[14, 1.4], [15, 3.5], [18, 14.0]]
+colour = "road_tunnel"
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.service]
+width = [[15, 2.0], [18, 9.0]]
+colour = "minor"
+edge = { width = [[15, 0.6], [18, 1.2]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.service_bridge]
+width = [[15, 2.0], [18, 9.0]]
+colour = "minor"
+edge = { width = [[15, 0.6], [18, 1.2]], colour = "minor_edge" }
+end = "round"
+
+[layer.line.service_tunnel]
+width = [[15, 2.0], [18, 9.0]]
+colour = "road_tunnel"
+edge = { width = [[15, 0.6], [18, 1.2]], colour = "road_tunnel_edge" }
+end = "round"
+
+[layer.line.steps]
+width = [[15, 1.5], [18, 4.0]]
+colour = "path"
+dash = [1.5, 1.0]
+end = "butt"
+
+[layer.line.steps_bridge]
+width = [[15, 1.5], [18, 4.0]]
+colour = "path"
+dash = [1.5, 1.0]
+end = "butt"
+
+[layer.line.steps_tunnel]
+width = [[15, 1.5], [18, 4.0]]
+colour = "path_tunnel"
+dash = [1.5, 1.0]
+end = "butt"
+
+[layer.line.footway]
+width = [[15, 1.0], [18, 2.5]]
+colour = "path"
+dash = [3.0, 2.0]
+end = "butt"
+
+[layer.line.footway_bridge]
+width = [[15, 1.0], [18, 2.5]]
+colour = "path"
+dash = [3.0, 2.0]
+end = "butt"
+
+[layer.line.footway_tunnel]
+width = [[15, 1.0], [18, 2.5]]
+colour = "path_tunnel"
+dash = [3.0, 2.0]
+end = "butt"
+
+[layer.line.rail]
+width = [[8, 0.8], [12, 1.5], [15, 2.5], [18, 5.0]]
+colour = "rail_dash"
+edge = { width = [[8, 0.4], [12, 0.6], [15, 1.0], [18, 1.5]], colour = "rail" }
+dash = [[[12, 4.0], [18, 12.0]], [[12, 4.0], [18, 12.0]]]
+end = "butt"
+
+[layer.line.rail_bridge]
+width = [[8, 0.8], [12, 1.5], [15, 2.5], [18, 5.0]]
+colour = "rail_dash"
+edge = { width = [[8, 0.4], [12, 0.6], [15, 1.0], [18, 1.5]], colour = "rail" }
+dash = [[[12, 4.0], [18, 12.0]], [[12, 4.0], [18, 12.0]]]
+end = "butt"
+
+[layer.line.rail_tunnel]
+width = [[8, 0.8], [12, 1.2], [15, 2.0], [18, 4.0]]
+colour = "rail_tunnel"
+dash = [[[12, 3.0], [18, 8.0]], [[12, 3.0], [18, 8.0]]]
+end = "butt"
+
+[layer.line.light_rail]
+width = [[12, 0.8], [15, 1.5], [18, 3.0]]
+colour = "light_rail"
+end = "butt"
+
+[layer.line.light_rail_bridge]
+width = [[12, 0.8], [15, 1.5], [18, 3.0]]
+colour = "light_rail"
+end = "butt"
+
+[layer.line.light_rail_tunnel]
+width = [[12, 0.8], [15, 1.2], [18, 2.5]]
+colour = "rail_tunnel"
+dash = [3.0, 3.0]
+end = "butt"
+
+[layer.line.ferry]
+width = [[8, 0.8], [12, 1.2], [15, 1.8], [18, 2.5]]
+colour = "ferry"
+dash = [[[8, 3.0], [15, 6.0]], [[8, 3.0], [15, 5.0]]]
+end = "round"
+
+[[layer]]
+name = "borders"
+
+[layer.line.country]
+width = [[0, 0.6], [4, 1.0], [8, 1.6], [14, 2.5]]
+colour = "border"
+end = "round"
+
+[layer.line.country_disputed]
+width = [[0, 0.6], [4, 1.0], [8, 1.6], [14, 2.5]]
+colour = "border"
+dash = [[[0, 3.0], [14, 8.0]], [[0, 2.0], [14, 5.0]]]
+end = "butt"
+
+[layer.line.region]
+width = [[4, 0.5], [8, 0.9], [14, 1.6]]
+colour = "region"
+dash = [[[4, 3.0], [14, 6.0]], [[4, 1.5], [14, 3.0]]]
+end = "butt"
+
+[layer.line.region_disputed]
+width = [[4, 0.5], [8, 0.9], [14, 1.6]]
+colour = "region"
+dash = [[[4, 1.0], [14, 2.0]], [[4, 2.0], [14, 4.0]]]
+end = "butt"
+
+[layer.line.maritime]
+width = [[0, 0.5], [8, 0.9], [14, 1.4]]
+colour = "maritime"
+end = "round"
+
+[layer.line.maritime_disputed]
+width = [[0, 0.5], [8, 0.9], [14, 1.4]]
+colour = "maritime"
+dash = [[[0, 3.0], [14, 6.0]], [[0, 2.0], [14, 4.0]]]
+end = "butt"

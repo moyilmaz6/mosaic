@@ -2,13 +2,13 @@ mod png;
 
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::mpsc;
 use std::task::{Context, Poll, Waker};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
 use mosaic::{Camera, Map, Report};
 
@@ -22,21 +22,30 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Render one view of an archive with a style to a PNG, with no window.
-    Shot {
-        archive: PathBuf,
-        style: PathBuf,
-        /// The view centre and zoom: <lon>,<lat>,<zoom>.
-        #[arg(long, value_parser = parse_at, allow_hyphen_values = true)]
-        at: At,
-        /// The compass direction at the top of the image, in degrees.
-        #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
-        bearing: f64,
-        /// <width>x<height> in pixels.
-        #[arg(long, value_parser = parse_size)]
-        size: Size,
-        #[arg(short = 'o')]
-        out: PathBuf,
-    },
+    Shot(Shot),
+}
+
+#[derive(Args)]
+struct Shot {
+    archive: PathBuf,
+    style: PathBuf,
+    /// The view centre and zoom: <lon>,<lat>,<zoom>.
+    #[arg(long, value_parser = parse_at, allow_hyphen_values = true)]
+    at: At,
+    /// The compass direction at the top of the image, in degrees.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    bearing: f64,
+    /// <width>x<height> in pixels.
+    #[arg(long, value_parser = parse_size)]
+    size: Size,
+    /// The border view: a country code the tileset has a table for. Absent, every disputed border is drawn as disputed.
+    #[arg(long)]
+    view: Option<String>,
+    /// 0 is night, 1 is day.
+    #[arg(long, default_value_t = 1.0, value_parser = parse_light)]
+    light: f32,
+    #[arg(short = 'o')]
+    out: PathBuf,
 }
 
 #[derive(Clone, Copy)]
@@ -53,15 +62,8 @@ struct Size {
 }
 
 fn main() -> ExitCode {
-    let Command::Shot {
-        archive,
-        style,
-        at,
-        bearing,
-        size,
-        out,
-    } = Cli::parse().command;
-    match shot(&archive, &style, at, bearing, size, &out) {
+    let Command::Shot(shot) = Cli::parse().command;
+    match run(&shot) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mosaic: {e}");
@@ -70,16 +72,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn shot(
-    archive: &Path,
-    style: &Path,
-    at: At,
-    bearing: f64,
-    size: Size,
-    out: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let archive = Archive::open(archive)?;
-    let style = fs::read_to_string(style).map_err(|e| format!("{}: {e}", style.display()))?;
+fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
+    let (at, size, out) = (shot.at, shot.size, &shot.out);
+    let archive = Archive::open(&shot.archive)?;
+    let style =
+        fs::read_to_string(&shot.style).map_err(|e| format!("{}: {e}", shot.style.display()))?;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let (device, queue) =
@@ -112,9 +109,11 @@ fn shot(
         lon: at.lon,
         lat: at.lat,
         zoom: at.zoom,
-        bearing,
+        bearing: shot.bearing,
     });
     map.set_style(&style)?;
+    map.set_view(shot.view.as_deref());
+    map.set_light(shot.light);
     loop {
         let wants = map.requests();
         if wants.is_empty() {
@@ -195,6 +194,13 @@ fn parse_at(text: &str) -> Result<At, String> {
     match parts[..] {
         [lon, lat, zoom] => Ok(At { lon, lat, zoom }),
         _ => Err(format!("{text:?} is not <lon>,<lat>,<zoom>")),
+    }
+}
+
+fn parse_light(text: &str) -> Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(light) if (0.0..=1.0).contains(&light) => Ok(light),
+        _ => Err(format!("{text:?} is not a number from 0 to 1")),
     }
 }
 

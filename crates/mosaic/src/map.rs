@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 
-use tessera::{Decoder, GRID, Manifest, Tile};
+use tessera::{Decoder, GRID, Layer, Manifest, Tile};
 
 use crate::Report;
 use crate::camera::{Camera, View};
 use crate::globe::{MAX_LAT, TileKey};
-use crate::gpu::{DrawCall, DrawUniform, Gpu, Mesh, Shape, grid};
+use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Pipe, grid};
+use crate::look::Look;
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
 
@@ -24,8 +25,9 @@ pub struct Map {
     decoder: Decoder,
     scratch: Tile,
     manifest: Option<Manifest>,
-    style: Option<Style>,
     look: Option<Look>,
+    view: Option<String>,
+    light: f32,
     camera: Camera,
     size: [u32; 2],
     tiles: HashMap<TileKey, Held>,
@@ -35,12 +37,6 @@ pub struct Map {
     caps: [Mesh; 2],
 }
 
-struct Look {
-    space: [f32; 4],
-    base: wgpu::BindGroup,
-    layers: Option<Vec<(usize, wgpu::BindGroup)>>,
-}
-
 struct Held {
     slot: Slot,
     used: u64,
@@ -48,8 +44,13 @@ struct Held {
 
 enum Slot {
     Loading,
-    Ready(Vec<(u16, Mesh)>),
+    Ready(Vec<(u16, Drawn)>),
     Bad,
+}
+
+enum Drawn {
+    Shapes(Mesh),
+    Lines(Lines),
 }
 
 struct Plan {
@@ -78,8 +79,9 @@ impl Map {
             decoder: Decoder::default(),
             scratch: Tile::default(),
             manifest: None,
-            style: None,
             look: None,
+            view: None,
+            light: 1.0,
             camera: Camera {
                 lon: 0.0,
                 lat: 0.0,
@@ -97,28 +99,28 @@ impl Map {
 
     // Refused if it misses the tileset, keeping the old one; a later manifest is checked then.
     pub fn set_style(&mut self, text: &str) -> Result<(), StyleError> {
-        let style = Style::parse(text)?;
-        let layers = match &self.manifest {
-            Some(manifest) => Some(style.check(manifest)?),
-            None => None,
-        };
-        let gpu = &self.gpu;
-        self.look = Some(Look {
-            space: gpu.colour(Some(style.space.0)),
-            base: gpu.paint(&[
-                Some(style.globe.0),
-                Some(style.north_cap.0),
-                Some(style.south_cap.0),
-            ]),
-            layers: layers.map(|layers| {
-                layers
-                    .iter()
-                    .map(|l| (usize::from(l.layer), gpu.paint(&l.fills)))
-                    .collect()
-            }),
-        });
-        self.style = Some(style);
+        let mut look = Look::new(&self.gpu, Style::parse(text)?);
+        if let Some(manifest) = &self.manifest {
+            look.bind(&self.gpu, manifest, self.view.as_deref())?;
+        }
+        self.look = Some(look);
         Ok(())
+    }
+
+    // The border view by country code; `None` draws every disputed border as disputed, and so does a code the tileset has no table for, which is reported.
+    pub fn set_view(&mut self, country: Option<&str>) {
+        self.view = country.map(str::to_owned);
+        if let Some(manifest) = &self.manifest {
+            self.view = held_view(manifest, self.view.take(), &mut self.reports);
+            if let Some(look) = &mut self.look {
+                look.set_view(manifest, self.view.as_deref());
+            }
+        }
+    }
+
+    // 0 is night and 1 is day; between them the colours blend.
+    pub fn set_light(&mut self, light: f32) {
+        self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
     }
 
     pub fn camera(&self) -> Camera {
@@ -202,6 +204,8 @@ impl Map {
         }
         let plan = self.plan(&view);
         let chosen = self.choose(&plan);
+        let look = self.look.as_mut().expect("checked above");
+        let space = look.paint(&self.gpu, self.camera.zoom, self.light);
         let look = self.look.as_ref().expect("checked above");
         let mut calls = Vec::new();
         let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
@@ -212,9 +216,9 @@ impl Map {
             .zip([[FRAC_PI_2, edge, rows, 0.0], [-edge, -FRAC_PI_2, rows, 0.0]])
         {
             calls.push(DrawCall {
-                shape: Shape::Cap,
-                paint: &look.base,
-                mesh,
+                pipe: Pipe::Cap,
+                paint: look.base(),
+                geometry: Geometry::Mesh(mesh),
                 uniform: DrawUniform {
                     origin: [0; 4],
                     cap,
@@ -223,61 +227,81 @@ impl Map {
         }
         for key in &plan.bare {
             calls.push(DrawCall {
-                shape: Shape::Tile,
-                paint: &look.base,
-                mesh: &self.grids[usize::from(key.z / 2).min(6)],
-                uniform: DrawUniform {
-                    origin: key.origin(),
-                    cap: [0.0; 4],
-                },
+                pipe: Pipe::Tile,
+                paint: look.base(),
+                geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
+                uniform: tile_uniform(*key),
             });
         }
-        let layers = look.layers.as_deref().unwrap_or_default();
-        for (at, key) in chosen {
-            let (layer, paint) = &layers[at];
-            let Some(Held {
-                slot: Slot::Ready(meshes),
-                ..
-            }) = self.tiles.get(&key)
-            else {
-                continue;
-            };
-            if let Some((_, mesh)) = meshes.iter().find(|(l, _)| usize::from(*l) == *layer) {
-                calls.push(DrawCall {
-                    shape: Shape::Tile,
-                    paint,
-                    mesh,
-                    uniform: DrawUniform {
-                        origin: key.origin(),
-                        cap: [0.0; 4],
-                    },
-                });
+        for (layer, keys) in look.layers.iter().zip(&chosen) {
+            let paint = &layer.table.group;
+            let drawn: Vec<(TileKey, &Drawn)> = keys
+                .iter()
+                .filter_map(|key| match self.tiles.get(key) {
+                    Some(Held {
+                        slot: Slot::Ready(drawn),
+                        ..
+                    }) => drawn
+                        .iter()
+                        .find(|(l, _)| usize::from(*l) == layer.layer)
+                        .map(|(_, d)| (*key, d)),
+                    _ => None,
+                })
+                .collect();
+            let mut levels = BTreeSet::new();
+            for (key, d) in &drawn {
+                match d {
+                    Drawn::Shapes(mesh) => calls.push(DrawCall {
+                        pipe: Pipe::Tile,
+                        paint,
+                        geometry: Geometry::Mesh(mesh),
+                        uniform: tile_uniform(*key),
+                    }),
+                    Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
+                }
+            }
+            for level in levels {
+                let passes: &[Pipe] = match layer.edges {
+                    true => &[Pipe::Edge, Pipe::Line],
+                    false => &[Pipe::Line],
+                };
+                for &pipe in passes {
+                    for (key, d) in &drawn {
+                        let Drawn::Lines(lines) = d else { continue };
+                        if let Some(run) = lines.runs.iter().find(|r| r.level == level) {
+                            calls.push(DrawCall {
+                                pipe,
+                                paint,
+                                geometry: Geometry::Run(lines, *run),
+                                uniform: tile_uniform(*key),
+                            });
+                        }
+                    }
+                }
             }
         }
-        self.gpu
-            .draw(target, self.size, look.space, &globals, &calls);
+        self.gpu.draw(target, self.size, space, &globals, &calls);
         self.evict();
     }
 
-    fn choose(&mut self, plan: &Plan) -> Vec<(usize, TileKey)> {
+    // Per look layer, the tiles to draw: each needed tile, or its nearest ready ancestor, and never a tile under another chosen one.
+    fn choose(&mut self, plan: &Plan) -> Vec<Vec<TileKey>> {
         let (Some(look), Some(manifest)) = (&self.look, &self.manifest) else {
             return Vec::new();
         };
-        let Some(layers) = &look.layers else {
-            return Vec::new();
-        };
-        let mut chosen = Vec::new();
-        for (at, (layer, _)) in layers.iter().enumerate() {
-            let min_zoom = manifest.layers[*layer].min_zoom;
+        let mut out = Vec::with_capacity(look.layers.len());
+        for layer in &look.layers {
+            let min_zoom = manifest.layers[layer.layer].min_zoom;
             let mut seen = HashSet::new();
-            for &key in &plan.layers[*layer] {
+            let mut chosen = Vec::new();
+            for &key in &plan.layers[layer.layer] {
                 let mut up = Some(key);
                 while let Some(t) = up.filter(|t| t.z >= min_zoom) {
                     if let Some(held) = self.tiles.get_mut(&t) {
                         held.used = self.frame;
                         if matches!(held.slot, Slot::Ready(_)) {
                             if seen.insert(t) {
-                                chosen.push((at, t));
+                                chosen.push(t);
                             }
                             break;
                         }
@@ -285,9 +309,19 @@ impl Map {
                     up = t.parent();
                 }
             }
+            chosen.retain(|t: &TileKey| {
+                let mut up = t.parent();
+                while let Some(p) = up.filter(|p| p.z >= min_zoom) {
+                    if seen.contains(&p) {
+                        return false;
+                    }
+                    up = p.parent();
+                }
+                true
+            });
+            out.push(chosen);
         }
-        chosen.sort_by_key(|&(at, key)| (at, key.z));
-        chosen
+        out
     }
 
     fn plan(&self, view: &View) -> Plan {
@@ -319,25 +353,12 @@ impl Map {
     }
 
     fn arrived(&mut self, manifest: Manifest) {
-        if let Some(style) = &self.style {
-            match style.check(&manifest) {
-                Ok(layers) => {
-                    let gpu = &self.gpu;
-                    if let Some(look) = &mut self.look {
-                        look.layers = Some(
-                            layers
-                                .iter()
-                                .map(|l| (usize::from(l.layer), gpu.paint(&l.fills)))
-                                .collect(),
-                        );
-                    }
-                }
-                Err(e) => {
-                    self.style = None;
-                    self.look = None;
-                    self.reports.push(Report::Style(e));
-                }
-            }
+        self.view = held_view(&manifest, self.view.take(), &mut self.reports);
+        if let Some(look) = &mut self.look
+            && let Err(e) = look.bind(&self.gpu, &manifest, self.view.as_deref())
+        {
+            self.look = None;
+            self.reports.push(Report::Style(e));
         }
         self.manifest = Some(manifest);
     }
@@ -351,8 +372,16 @@ impl Map {
                 self.scratch
                     .layers
                     .iter()
-                    .filter(|l| !l.indices.is_empty())
-                    .map(|l| (l.layer, self.gpu.mesh(&l.corners, &l.classes, &l.indices)))
+                    .filter_map(|layer| match layer {
+                        Layer::Shapes(l) if !l.indices.is_empty() => Some((
+                            l.layer,
+                            Drawn::Shapes(self.gpu.mesh(&l.corners, &l.classes, &l.indices)),
+                        )),
+                        Layer::Lines(l) if !l.points.is_empty() => {
+                            Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points))))
+                        }
+                        _ => None,
+                    })
                     .collect(),
             ),
             Err(error) => {
@@ -384,4 +413,24 @@ impl Map {
             self.tiles.remove(&key);
         }
     }
+}
+
+fn tile_uniform(key: TileKey) -> DrawUniform {
+    DrawUniform {
+        origin: key.origin(),
+        cap: [0.0; 4],
+    }
+}
+
+fn held_view(
+    manifest: &Manifest,
+    view: Option<String>,
+    reports: &mut Vec<Report>,
+) -> Option<String> {
+    let view = view?;
+    if manifest.views.contains_key(&view) {
+        return Some(view);
+    }
+    reports.push(Report::View(view));
+    None
 }

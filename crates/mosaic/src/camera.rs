@@ -244,6 +244,12 @@ impl View {
                 (2.0 * self.focal / self.width) as f32,
                 (2.0 * self.focal / self.height) as f32,
             ],
+            pixels: [
+                (self.width / 2.0) as f32,
+                (self.height / 2.0) as f32,
+                (19.0 - self.camera.zoom).exp2() as f32,
+                0.0,
+            ],
         }
     }
 }

@@ -2,6 +2,7 @@ struct Globals {
     centre: vec4<u32>,
     frame: vec4<f32>,
     screen: vec4<f32>,
+    pixels: vec4<f32>,
 }
 
 struct Draw {
@@ -13,9 +14,20 @@ struct Palette {
     colours: array<vec4<f32>, 256>,
 }
 
+struct Paint {
+    fill: vec4<f32>,
+    edge: vec4<f32>,
+    shape: vec4<f32>,
+}
+
+struct Paints {
+    classes: array<Paint, 256>,
+}
+
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<uniform> draw: Draw;
 @group(1) @binding(0) var<uniform> palette: Palette;
+@group(1) @binding(1) var<uniform> paints: Paints;
 
 struct Corner {
     @location(0) at: vec2<u32>,
@@ -27,8 +39,30 @@ struct Out {
     @location(0) colour: vec4<f32>,
 }
 
+struct Segment {
+    @location(0) shape: vec3<f32>,
+    @location(1) a_at: vec2<u32>,
+    @location(2) a_along: u32,
+    @location(3) a_bits: u32,
+    @location(4) b_at: vec2<u32>,
+    @location(5) b_along: u32,
+    @location(6) b_bits: u32,
+}
+
+struct Stroke {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+    @location(1) dash: vec2<f32>,
+}
+
 const X_STEP: f32 = 1.4629180792671596e-9;
 const Y_STEP: f32 = 2.9258361585343192e-9;
+const END_FIRST: u32 = 1u;
+const END_LAST: u32 = 2u;
+const END_CUT: u32 = 4u;
+const BUTT: u32 = 1u;
+const SQUARE: u32 = 2u;
+const AWAY: vec4<f32> = vec4<f32>(2.0, 2.0, 2.0, 1.0);
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -57,25 +91,10 @@ fn local(cos_d: f32, sin_d: f32, cos_lat: f32, dl: f32) -> vec3<f32> {
     return vec3<f32>(east, cc * sin_d - sc * x, cc * x + sc * sin_d);
 }
 
-fn place(p: vec3<f32>, paint: u32) -> Out {
-    let s = globals.screen;
-    let x = p.x * s.x - p.y * s.y;
-    let y = p.x * s.y + p.y * s.x;
-    let colour = palette.colours[paint];
-    var out: Out;
-    out.position = vec4<f32>(x * s.z, y * s.w, 0.0, globals.frame.w - p.z);
-    if colour.a == 0.0 {
-        out.position = vec4<f32>(2.0, 2.0, 2.0, 1.0);
-    }
-    out.colour = colour;
-    return out;
-}
-
-@vertex
-fn tile(corner: Corner) -> Out {
+fn ground(at: vec2<u32>) -> vec3<f32> {
     let o = draw.origin;
-    let wx = o.x + (corner.at.x << o.z);
-    let wy = o.y + (corner.at.y << o.w);
+    let wx = o.x + (at.x << o.z);
+    let wy = o.y + (at.y << o.w);
     let dl = f32(bitcast<i32>(wx - globals.centre.x)) * X_STEP;
     let dm = -f32(bitcast<i32>(wy - globals.centre.y)) * Y_STEP;
     let mc = globals.frame.x;
@@ -83,7 +102,30 @@ fn tile(corner: Corner) -> Out {
     let k = sech_m * globals.frame.z;
     let sin_d = sinh_s(dm) * k;
     let cos_d = -2.0 * sinh(mc + 0.5 * dm) * sinh_s(0.5 * dm) * k;
-    return place(local(cos_d, sin_d, sech_m, dl), corner.paint);
+    return local(cos_d, sin_d, sech_m, dl);
+}
+
+fn clip(p: vec3<f32>) -> vec4<f32> {
+    let s = globals.screen;
+    let x = p.x * s.x - p.y * s.y;
+    let y = p.x * s.y + p.y * s.x;
+    return vec4<f32>(x * s.z, y * s.w, 0.0, globals.frame.w - p.z);
+}
+
+fn place(p: vec3<f32>, paint: u32) -> Out {
+    let colour = palette.colours[paint];
+    var out: Out;
+    out.position = clip(p);
+    if colour.a == 0.0 {
+        out.position = AWAY;
+    }
+    out.colour = colour;
+    return out;
+}
+
+@vertex
+fn tile(corner: Corner) -> Out {
+    return place(ground(corner.at), corner.paint);
 }
 
 @vertex
@@ -97,4 +139,87 @@ fn cap(corner: Corner) -> Out {
 @fragment
 fn fill(in: Out) -> @location(0) vec4<f32> {
     return in.colour;
+}
+
+fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> Stroke {
+    var out: Stroke;
+    out.position = AWAY;
+    out.colour = vec4<f32>(colour, 1.0);
+    out.dash = vec2<f32>(0.0, 1.0);
+    let a_end = (v.a_bits >> 8u) & 0xffu;
+    let b_end = (v.b_bits >> 8u) & 0xffu;
+    if half <= 0.0 || (a_end & END_LAST) != 0u {
+        return out;
+    }
+    let pa = ground(v.a_at);
+    let pb = ground(v.b_at);
+    let horizon = -globals.frame.w / (1.0 + globals.frame.w);
+    if pa.z < horizon || pb.z < horizon {
+        return out;
+    }
+    let ca = clip(pa);
+    let cb = clip(pb);
+    let px = globals.pixels.xy;
+    let sa = ca.xy / ca.w * px;
+    let sb = cb.xy / cb.w * px;
+    let d = sb - sa;
+    let len = length(d);
+    var dir = vec2<f32>(1.0, 0.0);
+    if len > 1e-6 {
+        dir = d / len;
+    }
+    let at_b = v.shape.x > 0.5;
+    let end = select(a_end, b_end, at_b);
+    var along = v.shape.y;
+    var across = v.shape.z;
+    if (end & END_CUT) == 0u && (end & (END_FIRST | END_LAST)) != 0u {
+        let shape = u32(p.fill.a + 0.5);
+        if shape == BUTT {
+            along = 0.0;
+        } else if shape == SQUARE && along != 0.0 {
+            let m = max(abs(along), abs(across));
+            along /= m;
+            across /= m;
+        }
+    }
+    let base = select(ca, cb, at_b);
+    let s = select(sa, sb, at_b) + (dir * along + vec2<f32>(-dir.y, dir.x) * across) * half;
+    out.position = vec4<f32>(s / px * base.w, 0.0, base.w);
+    if dashed && p.shape.y < 1.0 {
+        let hi = f32(v.a_along >> 16u);
+        let lo = f32(v.a_along & 0xffffu);
+        let phase = fract(fract(hi * p.shape.w) + lo * p.shape.z);
+        let ahead = select(0.0, f32(v.b_along - v.a_along), at_b) + along * half * globals.pixels.z;
+        out.dash = vec2<f32>(phase + ahead * p.shape.z, p.shape.y);
+    }
+    return out;
+}
+
+@vertex
+fn edge(v: Segment) -> Stroke {
+    let p = paints.classes[v.a_bits & 0xffu];
+    let half = select(0.0, p.shape.x + p.edge.a, p.edge.a > 0.0 && p.shape.x > 0.0);
+    return segment(v, p, half, p.edge.rgb, false);
+}
+
+@vertex
+fn line(v: Segment) -> Stroke {
+    let p = paints.classes[v.a_bits & 0xffu];
+    return segment(v, p, p.shape.x, p.fill.rgb, true);
+}
+
+@fragment
+fn stroke(in: Stroke) -> @location(0) vec4<f32> {
+    let step = fwidth(in.dash.x);
+    let f = fract(in.dash.x);
+    let on = in.dash.y;
+    var inside = min(f, on - f);
+    if f > on {
+        inside = -min(f - on, 1.0 - f);
+    }
+    var alpha = clamp(0.5 + inside / max(step, 1e-6), 0.0, 1.0);
+    if on >= 1.0 {
+        alpha = 1.0;
+    }
+    return vec4<f32>(in.colour.rgb, alpha);
 }
