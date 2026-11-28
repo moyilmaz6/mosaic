@@ -65,7 +65,10 @@ final class DemoController: UIViewController {
         let tiles = argument("-tiles").flatMap { URL(string: $0, relativeTo: resources) }
         let chosen = tiles.map { url in places.firstIndex { $0.archive == url.lastPathComponent } ?? 0 } ?? 0
         place.selectedSegmentIndex = chosen
-        map.look = resources.appendingPathComponent("look", isDirectory: true)
+        map.languages = argument("-languages").map(languages(from:)) ?? Locale.preferredLanguages
+        map.look =
+            argument("-look").flatMap { URL(string: $0, relativeTo: resources)?.absoluteURL }
+            ?? resources.appendingPathComponent("look", isDirectory: true)
         map.tiles = tiles?.absoluteURL ?? resources.appendingPathComponent(places[chosen].archive)
         map.camera = argument("-camera").flatMap(camera(from:)) ?? places[chosen].camera
     }
@@ -109,7 +112,9 @@ final class DemoController: UIViewController {
         map.images = images
         map.bubble = Bubble(image: venues.bubble.image, digits: venues.bubble.digits)
         map.pins = venues.pins.map {
-            Pin(id: $0.id, lon: $0.lon, lat: $0.lat, image: $0.image, picture: $0.picture, importance: $0.importance)
+            Pin(
+                id: $0.id, lon: $0.lon, lat: $0.lat, image: $0.image, picture: $0.picture, title: $0.title,
+                importance: $0.importance)
         }
     }
 
@@ -130,6 +135,10 @@ final class DemoController: UIViewController {
 
     private func picture(_ url: URL) -> UIImage? {
         UIImage(contentsOfFile: url.path)
+    }
+
+    private func languages(from text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     private func camera(from text: String) -> Camera? {
@@ -175,6 +184,7 @@ private struct Venues: Decodable {
         let lat: Double
         let image: String
         let picture: String?
+        let title: String?
         let importance: Double
     }
 

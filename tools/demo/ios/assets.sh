@@ -4,7 +4,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 missing=0
 for file in tools/viewer/tiles/world.pmtiles tools/viewer/tiles/rome.pmtiles tools/venues/out/venues.json \
-  tools/venues/out/images tools/venues/out/pictures examples/look/style.toml; do
+  tools/venues/out/images tools/venues/out/pictures examples/look/style.toml examples/look/fonts; do
   if [ ! -e "$root/$file" ]; then
     echo "error: $root/$file is missing" >&2
     missing=1

@@ -1,3 +1,4 @@
+import CoreText
 import MosaicCore
 import UIKit
 import os
@@ -22,6 +23,10 @@ public final class MapView: UIView {
 
     public var light: Double = 1 {
         didSet { applyLight() }
+    }
+
+    public var languages: [String] = [] {
+        didSet { applyLanguages() }
     }
 
     public var camera: Camera {
@@ -203,6 +208,7 @@ public final class MapView: UIView {
         if let style { withText(style) { mosaic_set_style(made, $0) } }
         applyBorderView()
         applyLight()
+        applyLanguages()
         mosaic_set_camera(made, held.core)
         applyPinsFromZoom()
         applyImages()
@@ -244,6 +250,12 @@ public final class MapView: UIView {
                 onCameraMove?(held)
             case MOSAIC_REPORT: report(text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
+            case MOSAIC_FONT_WANTED: askFont(text)
+            case MOSAIC_ICON_WANTED: askIcon(text)
+            case MOSAIC_DEVICE_FONT_WANTED:
+                answerDeviceFont(
+                    core, UInt32(event.lon), sample: text, detail: string(event.detail), weight: event.lat,
+                    italic: event.camera.lon == 1)
             default: break
             }
         }
@@ -318,17 +330,38 @@ public final class MapView: UIView {
         guard let look else { return }
         let looks = self.looks
         let url = look.appendingPathComponent("style.toml")
-        let done: @Sendable (String?, String) -> Void = { [weak self] text, why in
+        lookFile(url) { [weak self] got in self?.loaded(got, url, looks) }
+    }
+
+    private func loaded(_ got: Result<Data, Failure>, _ url: URL, _ looks: Int) {
+        guard looks == self.looks else { return }
+        let place = url.isFileURL ? url.path : url.absoluteString
+        let text: String
+        switch got {
+        case .failure(let failure): return report("look: \(place): \(failure.why)")
+        case .success(let data):
+            guard let read = String(data: data, encoding: .utf8) else {
+                return report("look: \(place) is not UTF-8")
+            }
+            text = read
+        }
+        style = text
+        if let core { withText(text) { mosaic_set_style(core, $0) } }
+        wake()
+    }
+
+    private func lookFile(_ url: URL, _ arrived: @escaping @MainActor (Result<Data, Failure>) -> Void) {
+        let done: @Sendable (Result<Data, Failure>) -> Void = { got in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.loaded(text, why, looks) }
+                MainActor.assumeIsolated { arrived(got) }
             }
         }
         if url.isFileURL {
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
-                    done(try String(contentsOf: url, encoding: .utf8), "")
+                    done(.success(try Data(contentsOf: url, options: .alwaysMapped)))
                 } catch {
-                    done(nil, "look: \(url.path): \(error.localizedDescription)")
+                    done(.failure(Failure(error.localizedDescription)))
                 }
             }
             return
@@ -336,20 +369,81 @@ public final class MapView: UIView {
         URLSession.shared.dataTask(with: url) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard let data, error == nil, status == 200 else {
-                return done(nil, "look: \(url.absoluteString): \(error?.localizedDescription ?? "status \(status)")")
+                return done(.failure(Failure(error?.localizedDescription ?? "status \(status)")))
             }
-            guard let text = String(data: data, encoding: .utf8) else {
-                return done(nil, "look: \(url.absoluteString) is not UTF-8")
-            }
-            done(text, "")
+            done(.success(data))
         }.resume()
     }
 
-    private func loaded(_ text: String?, _ why: String, _ looks: Int) {
-        guard looks == self.looks else { return }
-        guard let text else { return report(why) }
-        style = text
-        if let core { withText(text) { mosaic_set_style(core, $0) } }
+    private func askFont(_ name: String) {
+        guard let look else { return fontArrived(name, .failure(Failure("no look"))) }
+        lookFile(look.appendingPathComponent("fonts/\(name)")) { [weak self] got in self?.fontArrived(name, got) }
+    }
+
+    private func fontArrived(_ name: String, _ got: Result<Data, Failure>) {
+        guard let core else { return }
+        switch got {
+        case .success(let data):
+            let data = data as NSData
+            os_log("mosaic: font %{public}@, %d bytes", name, data.length)
+            let keep = Unmanaged.passRetained(data).toOpaque()
+            let bytes = data.bytes.assumingMemoryBound(to: UInt8.self)
+            withText(name) { mosaic_set_font(core, $0, bytes, data.length, keep, releaseKept) }
+        case .failure(let failure):
+            os_log("mosaic: font %{public}@: %{public}@", name, failure.why)
+            withText(name) { mosaic_set_font(core, $0, nil, 0, nil, nil) }
+        }
+        wake()
+    }
+
+    private func askIcon(_ name: String) {
+        let n = min(3, max(1, Int(traitCollection.displayScale.rounded())))
+        guard let look else { return iconArrived(name, .failure(Failure("no look"))) }
+        lookFile(look.appendingPathComponent("icons/\(name)@\(n)x.png")) { [weak self] got in
+            self?.iconArrived(name, got)
+        }
+    }
+
+    private func iconArrived(_ name: String, _ got: Result<Data, Failure>) {
+        guard let core else { return }
+        let image = (try? got.get()).flatMap { UIImage(data: $0) }
+        withText(name) { text in
+            guard let (width, height, pixels) = image.flatMap(straightPixels) else {
+                return mosaic_set_icon(core, text, 0, 0, nil)
+            }
+            mosaic_set_icon(core, text, width, height, pixels)
+        }
+        wake()
+    }
+
+    private func answerDeviceFont(
+        _ core: OpaquePointer, _ id: UInt32, sample: String, detail: String, weight: Double, italic: Bool
+    ) {
+        let parts = detail.split(separator: " ", maxSplits: 1)
+        let language = parts.count > 1 ? String(parts[1]) as CFString : nil
+        let base = UIFont.systemFont(ofSize: 17, weight: systemWeight(weight)) as CTFont
+        let traits = CTFontSymbolicTraits.traitItalic
+        let styled = italic ? CTFontCreateCopyWithSymbolicTraits(base, 0, nil, traits, traits) ?? base : base
+        let range = CFRange(location: 0, length: (sample as NSString).length)
+        let font = CTFontCreateForStringWithLanguage(styled, sample as CFString, range, language)
+        let name = CTFontCopyPostScriptName(font) as String
+        guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
+            let data = try? NSData(contentsOf: url, options: .alwaysMapped)
+        else {
+            os_log("mosaic: device font %{public}@: %{public}@ has no readable file", detail, name)
+            withText("") { mosaic_set_device_font(core, id, nil, 0, 0, $0, 0, nil, nil, nil, nil) }
+            return wake()
+        }
+        let variation = (CTFontCopyVariation(font) as? [NSNumber: NSNumber]) ?? [:]
+        let axes = variation.sorted { $0.key.uint32Value < $1.key.uint32Value }
+        os_log("mosaic: device font %{public}@: %{public}@ %{public}@", detail, name, url.path)
+        let keep = Unmanaged.passRetained(data).toOpaque()
+        let bytes = data.bytes.assumingMemoryBound(to: UInt8.self)
+        withText(name) {
+            mosaic_set_device_font(
+                core, id, bytes, data.length, 0, $0, axes.count, axes.map { $0.key.uint32Value },
+                axes.map { $0.value.floatValue }, keep, releaseKept)
+        }
         wake()
     }
 
@@ -365,6 +459,14 @@ public final class MapView: UIView {
         wake()
     }
 
+    private func applyLanguages() {
+        guard let core else { return }
+        var tags = Strings()
+        languages.forEach { tags.append($0) }
+        mosaic_set_languages(core, tags.ends.count, tags.bytes, tags.ends)
+        wake()
+    }
+
     private func applyImages() {
         guard let core else { return }
         let c = imageColumns
@@ -377,14 +479,16 @@ public final class MapView: UIView {
         var ids = Strings()
         var kinds = Strings()
         var pictures = Strings()
+        var titles = Strings()
         for pin in pins {
             ids.append(pin.id)
             kinds.append(pin.image)
             pictures.append(pin.picture ?? "")
+            titles.append(pin.title ?? "")
         }
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
-            pictures.bytes, pictures.ends, pins.map { Float($0.importance) })
+            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) })
         wake()
     }
 
@@ -464,6 +568,16 @@ private struct Failure: Error {
     init(_ why: String) {
         self.why = why
     }
+}
+
+private func releaseKept(_ keep: UnsafeMutableRawPointer?) {
+    guard let keep else { return }
+    Unmanaged<NSData>.fromOpaque(keep).release()
+}
+
+private func systemWeight(_ weight: Double) -> UIFont.Weight {
+    let weights: [UIFont.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+    return weights[min(8, max(0, Int((weight / 100).rounded()) - 1))]
 }
 
 private func withText(_ text: String, _ body: (MosaicText) -> Void) {

@@ -6,13 +6,16 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 
-use mosaic_sdk::{Camera, Event, MapView, Range};
+use mosaic_sdk::{Camera, DeviceFont, Event, FontData, Image, MapView, Range};
+
+const DEVICE_FONT_WANTED: u32 = 8;
 
 pub struct MosaicView {
     map: MapView,
     ranges: VecDeque<Range>,
     events: VecDeque<Event>,
     text: String,
+    detail: String,
 }
 
 #[repr(C)]
@@ -45,6 +48,37 @@ pub struct MosaicEvent {
     lon: f64,
     lat: f64,
     camera: MosaicCamera,
+    detail: MosaicText,
+}
+
+pub type MosaicRelease = Option<unsafe extern "C" fn(keep: *mut c_void)>;
+
+struct Kept {
+    bytes: *const u8,
+    len: usize,
+    keep: *mut c_void,
+    release: MosaicRelease,
+}
+
+// SAFETY: the header binds the host to leave the bytes unchanged until released, and to accept the release on any thread.
+unsafe impl Send for Kept {}
+// SAFETY: as for `Send`; the bytes are only ever read.
+unsafe impl Sync for Kept {}
+
+impl AsRef<[u8]> for Kept {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: the host hands `len` readable bytes that live until `release`, which runs only on drop.
+        unsafe { slice(self.bytes, self.len) }
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if let Some(release) = self.release {
+            // SAFETY: the host's release, called once with its own `keep`.
+            unsafe { release(self.keep) };
+        }
+    }
 }
 
 // NULL when there is no GPU for the layer, with the reason written NUL-terminated and cut to `reason_cap`.
@@ -77,6 +111,7 @@ pub unsafe extern "C" fn mosaic_create(
             ranges: VecDeque::new(),
             events: VecDeque::new(),
             text: String::new(),
+            detail: String::new(),
         })),
         Err(why) => {
             if !reason.is_null() && reason_cap > 0 {
@@ -276,6 +311,8 @@ pub unsafe extern "C" fn mosaic_set_pins(
     image_ends: *const u32,
     pictures: *const u8,
     picture_ends: *const u32,
+    titles: *const u8,
+    title_ends: *const u32,
     importance: *const f32,
 ) {
     // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
@@ -283,23 +320,25 @@ pub unsafe extern "C" fn mosaic_set_pins(
         return;
     };
     // SAFETY: the caller hands `count` entries in every column.
-    let (id_ends, lon, lat, image_ends, picture_ends, importance) = unsafe {
+    let (id_ends, lon, lat, image_ends, picture_ends, title_ends, importance) = unsafe {
         (
             slice(id_ends, count),
             slice(lon, count),
             slice(lat, count),
             slice(image_ends, count),
             slice(picture_ends, count),
+            slice(title_ends, count),
             slice(importance, count),
         )
     };
     let len = mosaic_sdk::text_len;
     // SAFETY: the caller hands each string column up to its last end.
-    let (ids, images, pictures) = unsafe {
+    let (ids, images, pictures, titles) = unsafe {
         (
             slice(ids, len(id_ends)),
             slice(images, len(image_ends)),
             slice(pictures, len(picture_ends)),
+            slice(titles, len(title_ends)),
         )
     };
     let pins = mosaic_sdk::pins_from_columns(
@@ -312,6 +351,8 @@ pub unsafe extern "C" fn mosaic_set_pins(
         image_ends,
         pictures,
         picture_ends,
+        titles,
+        title_ends,
         importance,
     );
     match pins {
@@ -379,6 +420,140 @@ pub unsafe extern "C" fn mosaic_set_picture(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_languages(
+    view: *mut MosaicView,
+    count: usize,
+    tags: *const u8,
+    tag_ends: *const u32,
+) {
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    // SAFETY: the caller hands `count` ends and the tags up to the last end.
+    let (tags, tag_ends) = unsafe {
+        let ends = slice(tag_ends, count);
+        (slice(tags, mosaic_sdk::text_len(ends)), ends)
+    };
+    match mosaic_sdk::split(tags, tag_ends) {
+        Ok(order) => view.map.set_languages(&order),
+        Err(why) => view.refuse(format!("languages: {why}")),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_font(
+    view: *mut MosaicView,
+    name: MosaicText,
+    bytes: *const u8,
+    len: usize,
+    keep: *mut c_void,
+    release: MosaicRelease,
+) {
+    let kept = Kept {
+        bytes,
+        len,
+        keep,
+        release,
+    };
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    // SAFETY: the caller hands `name.len` readable bytes.
+    let name = unsafe { string(name) };
+    let data = match bytes.is_null() {
+        true => None,
+        false => Some(FontData::new(kept)),
+    };
+    view.map.set_font(&name, data);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_icon(
+    view: *mut MosaicView,
+    name: MosaicText,
+    width: u32,
+    height: u32,
+    pixels: *const u8,
+) {
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    // SAFETY: the caller hands `name.len` readable bytes.
+    let name = unsafe { string(name) };
+    let image = match pixels.is_null() {
+        true => None,
+        false => {
+            let len = match mosaic_sdk::pixels_len(&[width, height]) {
+                Ok(len) => len,
+                Err(why) => return view.refuse(why),
+            };
+            // SAFETY: the caller hands `width * height * 4` readable bytes.
+            let pixels = unsafe { slice(pixels, len) }.to_vec();
+            Some(Image {
+                width,
+                height,
+                pixels,
+                anchor: [0.5, 0.5],
+            })
+        }
+    };
+    view.map.set_icon(&name, image);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_device_font(
+    view: *mut MosaicView,
+    id: u32,
+    bytes: *const u8,
+    len: usize,
+    index: u32,
+    postscript_name: MosaicText,
+    axis_count: usize,
+    axis_tags: *const u32,
+    axis_values: *const f32,
+    keep: *mut c_void,
+    release: MosaicRelease,
+) {
+    let kept = Kept {
+        bytes,
+        len,
+        keep,
+        release,
+    };
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    let font = match bytes.is_null() {
+        true => None,
+        false => {
+            // SAFETY: the caller hands `postscript_name.len` readable bytes, and `axis_count` tags and values.
+            let (name, tags, values) = unsafe {
+                (
+                    string(postscript_name),
+                    slice(axis_tags, axis_count),
+                    slice(axis_values, axis_count),
+                )
+            };
+            Some(DeviceFont {
+                data: FontData::new(kept),
+                index,
+                name,
+                axes: tags
+                    .iter()
+                    .zip(values)
+                    .map(|(tag, value)| (tag.to_be_bytes(), *value))
+                    .collect(),
+            })
+        }
+    };
+    view.map.set_device_font(id, font);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_press(
     view: *mut MosaicView,
     pointer: u32,
@@ -441,22 +616,28 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
     let Some(event) = view.events.pop_front() else {
         return false;
     };
-    let (kind, text, [lon, lat, zoom, bearing]) = event.into_parts();
+    let (kind, text, detail, [lon, lat, zoom, bearing]) = event.into_parts();
     view.text = text;
-    *out = MosaicEvent {
-        kind,
-        text: MosaicText {
-            ptr: view.text.as_ptr(),
-            len: view.text.len(),
+    view.detail = detail;
+    let camera = match kind {
+        DEVICE_FONT_WANTED => MosaicCamera {
+            lon: zoom,
+            ..MosaicCamera::default()
         },
-        lon,
-        lat,
-        camera: MosaicCamera {
+        _ => MosaicCamera {
             lon,
             lat,
             zoom,
             bearing,
         },
+    };
+    *out = MosaicEvent {
+        kind,
+        text: MosaicText::of(&view.text),
+        lon,
+        lat,
+        camera,
+        detail: MosaicText::of(&view.detail),
     };
     true
 }
@@ -465,9 +646,15 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
 pub unsafe extern "C" fn mosaic_backend(view: *const MosaicView) -> MosaicText {
     // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let backend = unsafe { view.as_ref() }.map_or("", |view| view.map.backend());
-    MosaicText {
-        ptr: backend.as_ptr(),
-        len: backend.len(),
+    MosaicText::of(backend)
+}
+
+impl MosaicText {
+    fn of(text: &str) -> MosaicText {
+        MosaicText {
+            ptr: text.as_ptr(),
+            len: text.len(),
+        }
     }
 }
 

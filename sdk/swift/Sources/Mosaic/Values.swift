@@ -21,14 +21,19 @@ public struct Pin: Equatable, Sendable {
     public var lat: Double
     public var image: String
     public var picture: String?
+    public var title: String?
     public var importance: Double
 
-    public init(id: String, lon: Double, lat: Double, image: String, picture: String? = nil, importance: Double) {
+    public init(
+        id: String, lon: Double, lat: Double, image: String, picture: String? = nil, title: String? = nil,
+        importance: Double
+    ) {
         self.id = id
         self.lon = lon
         self.lat = lat
         self.image = image
         self.picture = picture
+        self.title = title
         self.importance = importance
     }
 }
