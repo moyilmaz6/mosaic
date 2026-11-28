@@ -28,6 +28,8 @@ pub(crate) struct TaskResult {
     pub drops: Vec<Drops>,
     // Per layer.
     pub labels: Vec<LabelStats>,
+    // Per layer.
+    pub raised: Vec<RaisedStats>,
     // Every label candidate written, as (layer, id, the tile's Hilbert index).
     pub sightings: Vec<(u16, u64, u64)>,
 }
@@ -75,6 +77,37 @@ impl LabelStats {
         }
         self.codes += o.codes;
         self.bytes += o.bytes;
+    }
+}
+
+// What a volume or model layer holds, summed over units: volumes count volumes, corners, walls,
+// triangles, those dropped flat and heights clamped; models count rows and sizes clamped.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RaisedStats {
+    pub volumes: u64,
+    pub corners: u64,
+    pub walls: u64,
+    pub triangles: u64,
+    pub dropped: u64,
+    pub clamped: u64,
+    pub rows: u64,
+    pub bytes: u64,
+}
+
+impl RaisedStats {
+    pub fn merge(&mut self, o: RaisedStats) {
+        self.volumes += o.volumes;
+        self.corners += o.corners;
+        self.walls += o.walls;
+        self.triangles += o.triangles;
+        self.dropped += o.dropped;
+        self.clamped += o.clamped;
+        self.rows += o.rows;
+        self.bytes += o.bytes;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.volumes + self.dropped + self.clamped + self.rows == 0
     }
 }
 
@@ -200,6 +233,7 @@ pub(crate) fn run_task(
         timed: vec![Timed::default(); rules.layers.len()],
         drops: vec![Drops::default(); rules.layers.len()],
         labels: vec![LabelStats::default(); rules.layers.len()],
+        raised: vec![RaisedStats::default(); rules.layers.len()],
         sightings: Vec::new(),
     };
     res.counts[Counter::Tasks] = 1;
@@ -348,6 +382,9 @@ impl Walk<'_, '_> {
                     paths::unit(rule, layer, languages, tile, self.window, s, c, shapes)
                 }
                 GeomKind::Line => line::unit(rule, layer, tile, self.window, s, c, shapes),
+                GeomKind::Point if rule.raised.is_some() => {
+                    points::models(rule, layer, tile, self.window, s, c, shapes)
+                }
                 GeomKind::Point => {
                     points::unit(rule, layer, languages, tile, self.window, s, c, shapes)
                 }
@@ -355,6 +392,7 @@ impl Walk<'_, '_> {
             let ns = s.clock.end();
             let done = done?;
             res.drops[usize::from(rule.layer)].add_since(then, c);
+            let mut raised = std::mem::take(&mut s.raised);
             if timed {
                 let t = &mut res.timed[usize::from(rule.layer)];
                 t.units += 1;
@@ -379,6 +417,7 @@ impl Walk<'_, '_> {
                         .map(packed_len)
                         .sum::<usize>();
                     res.sizes[usize::from(rule.layer)].add(len as u64);
+                    raised.bytes = len as u64;
                     for l in &shapes.layers[before..] {
                         let Layer::Labels(labels) = l else { continue };
                         res.labels[usize::from(rule.layer)].add(labels, l);
@@ -391,6 +430,9 @@ impl Walk<'_, '_> {
                         }
                     }
                 }
+            }
+            if rule.raised.is_some() {
+                res.raised[usize::from(rule.layer)].merge(raised);
             }
         }
         if !shapes.layers.is_empty() {

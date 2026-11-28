@@ -115,6 +115,12 @@ impl LayerSource {
             classes: Vec::new(),
             level: None,
             views: false,
+            volumes: false,
+            top: None,
+            base: None,
+            models: false,
+            turn: None,
+            size: None,
             buffer_px: None,
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
@@ -207,6 +213,22 @@ impl LayerSource {
     // Line layers from `division_boundary.line` and label layers from `division.point`: views.
     pub fn views(mut self) -> Self {
         self.views = true;
+        self
+    }
+
+    // A volume layer: the Float expressions of each footprint's top and base, in metres.
+    pub fn volumes(mut self, top: impl Into<String>, base: impl Into<String>) -> Self {
+        self.volumes = true;
+        self.top = Some(top.into());
+        self.base = Some(base.into());
+        self
+    }
+
+    // A model layer: the Float expressions of each model's turn in degrees and its size.
+    pub fn models(mut self, turn: impl Into<String>, size: impl Into<String>) -> Self {
+        self.models = true;
+        self.turn = Some(turn.into());
+        self.size = Some(size.into());
         self
     }
 

@@ -173,6 +173,9 @@ golf = "golf"
 pedestrian = "pedestrian"
 protected = "protected"
 
+# Building id to the model that replaces it; a building listed here is left out of `buildings`.
+[tables.landmark]
+
 # Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
 [[layer]]
 name = "earth"
@@ -276,6 +279,38 @@ classes = ["maritime", "region", "country"]
 
   [layer.let]
   kind = "class == 'maritime' ? 'maritime' : subtype"
+
+# Buildings and building parts, raised. A building with parts is drawn as its parts. Heights are Overture's,
+# else 3 m a floor, else 9 m.
+[[layer]]
+name = "buildings"
+from = ["building.polygon", "building_part.polygon"]
+min_zoom = 14
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+volumes = true
+where = "!(is_underground ?? false) && !(has_parts ?? false) && !has(landmark[building_id ?? id])"
+feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
+class = "subtype == 'religious' ? 'religious' : 'building'"
+classes = ["building", "religious"]
+top = "height ?? num_floors * 3.0 ?? 9.0"
+base = "min_height ?? min_floor * 3.0 ?? 0.0"
+
+# Overture's trees, one model each, the same size and facing.
+[[layer]]
+name = "trees"
+from = "land.point"
+min_zoom = 15
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+models = true
+where = "class == 'tree'"
+class = "'tree'"
+classes = ["tree"]
+turn = "0.0"
+size = "1.0"
 
 # Country, region, town and neighbourhood names, each country's view of disputed places; countries first,
 # then the more prominent, then the more populous.

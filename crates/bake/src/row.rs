@@ -1,7 +1,8 @@
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::fmt::{self, Display, Formatter};
+use std::io::Write;
 
-use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale};
+use kiln_core::{DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_profile::{ClassSchema, ZoomSchema};
 use kiln_settings::AttrKind;
@@ -15,7 +16,10 @@ const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 pub(crate) const FACT: Slot = Slot(3);
 pub(crate) const SCALE: Slot = Slot(4);
-const PATHS: u32 = 5;
+// The feature's GERS id as text, lowercase with dashes.
+pub(crate) const ID: Slot = Slot(5);
+const PATHS: u32 = 6;
+const ID_LEN: usize = 36;
 
 pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
 pub(crate) const ROW_LEVEL: Level = Level(2);
@@ -165,6 +169,7 @@ impl LayerSchema {
             "class" => (CLASS, Type::Str, CLASS_LEVEL),
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
             MERCATOR_SCALE => (SCALE, Type::Float, ROW_LEVEL),
+            "id" => (ID, Type::Str, ROW_LEVEL),
             _ => {
                 let i = self.names.iter().position(|n| n.name == name)?;
                 let held = self.names[i].held()?;
@@ -310,15 +315,45 @@ impl Row for KnownRow<'_> {
     }
 }
 
-// One stored row: a feature row, or in a line layer a range tuple row with its stroke's length and tiebreak.
+// One stored row: a feature row, or in a line layer a range tuple row with its stroke's length, tiebreak and id.
 pub(crate) struct StoreRow<'a, 's> {
     pub columns: &'a [Column<'s>],
     pub row: u32,
     pub fact: f64,
     pub tiebreak: u64,
+    pub id: Option<u128>,
+    pub text: OnceCell<[u8; ID_LEN]>,
 }
 
-impl<'s> StoreRow<'_, 's> {
+impl<'a, 's> StoreRow<'a, 's> {
+    pub fn new(
+        columns: &'a [Column<'s>],
+        row: u32,
+        fact: f64,
+        tiebreak: u64,
+        id: Option<u128>,
+    ) -> StoreRow<'a, 's> {
+        StoreRow {
+            columns,
+            row,
+            fact,
+            tiebreak,
+            id,
+            text: OnceCell::new(),
+        }
+    }
+
+    fn id_text(&self) -> Value<'_> {
+        let Some(id) = self.id else {
+            return Value::Null;
+        };
+        Value::Str(self.text.get_or_init(|| {
+            let mut text = [0; ID_LEN];
+            write!(&mut text[..], "{}", GersId(id)).expect("a GERS id is 36 bytes");
+            text
+        }))
+    }
+
     #[inline]
     fn stored(&self, slot: Slot) -> Option<Stored<'s>> {
         let i = slot.0.checked_sub(PATHS)?;
@@ -334,6 +369,9 @@ impl Row for StoreRow<'_, '_> {
         }
         if slot == SCALE {
             return Value::Float(tiebreak_scale(self.tiebreak));
+        }
+        if slot == ID {
+            return self.id_text();
         }
         match self.stored(slot) {
             Some(Stored::Bool(b)) => Value::Bool(b),

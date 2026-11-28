@@ -10,8 +10,9 @@ use kiln_geom::{
     Status, TileGrid, TileSquare, UnionScratch, ValidScratch, clip_close, clusters, feature_valid,
     reduce_ring, shape_triangles, smooth, snap, union, winding_step,
 };
+use kiln_profile::Raised;
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
-use tessera::ShapeLayer;
+use tessera::{ShapeLayer, VolumeLayer};
 
 use crate::BakeError;
 use crate::attrs::Columns;
@@ -24,6 +25,8 @@ use crate::paths::PathScratch;
 use crate::row::StoreRow;
 use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
 use crate::seams::OnEdge;
+use crate::task::RaisedStats;
+use crate::volume::{Heights, VolumeScratch, volume};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -115,6 +118,12 @@ pub(crate) struct UnitScratch {
     edge_feat: Vec<(u32, u8, u16, u16, bool)>,
     edge_cols: Columns,
     pub(crate) on_edge: Vec<OnEdge>,
+    // Volume layers: per output feature, its stored edges on the tile's border with its inside in the
+    // tile, as (feature, border bit, lo, hi) in tile units.
+    walls: Vec<(u32, u8, u16, u16)>,
+    volume: VolumeScratch,
+    // What a volume or model unit wrote and dropped; the task takes it after each unit.
+    pub(crate) raised: RaisedStats,
 }
 
 impl UnitScratch {
@@ -148,16 +157,27 @@ impl UnitScratch {
             },
         );
         for &(f, side, lo, hi, inward) in &self.edge_feat {
-            if let Some(class) = class_of(layer, &self.edge_cols, f) {
-                self.on_edge.push(OnEdge {
-                    side,
-                    layer: rule.layer,
-                    class: class as u32,
-                    lo,
-                    hi,
-                    inward,
-                });
-            }
+            let Some(class) = class_of(layer, &self.edge_cols, f) else {
+                continue;
+            };
+            let key = match rule.raised {
+                Some(Raised::Volumes) => {
+                    let h = heights(&self.edge_cols, f, class, &mut 0);
+                    if h.base >= h.top {
+                        continue;
+                    }
+                    roof_key(h)
+                }
+                _ => class as u64,
+            };
+            self.on_edge.push(OnEdge {
+                side,
+                layer: rule.layer,
+                key,
+                lo,
+                hi,
+                inward,
+            });
         }
     }
 }
@@ -172,12 +192,13 @@ fn store_row<'r, 's>(
 ) -> (u32, u32, StoreRow<'r, 's>) {
     let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
     let feature = shard.view.feature(row);
-    let row = StoreRow {
-        columns: &shard.columns,
+    let row = StoreRow::new(
+        &shard.columns,
         row,
-        fact: feature.fact,
-        tiebreak: feature.tiebreak,
-    };
+        feature.fact,
+        feature.tiebreak,
+        Some(feature.id().0),
+    );
     (prog, saved, row)
 }
 
@@ -432,6 +453,7 @@ pub(crate) fn unit(
     s.saved.clear();
     s.edge_found.clear();
     s.edge_feat.clear();
+    s.walls.clear();
     s.gather.clear();
     s.skipped.clear();
     for (si, src) in rule.sources.iter().enumerate() {
@@ -463,6 +485,15 @@ pub(crate) fn unit(
     s.fill(rule, counts);
     s.clock.to(Phase::Order);
     layer_order(&s.feats, &mut s.order);
+    if rule.raised.is_some() {
+        s.clock.to(Phase::Shapes);
+        let out = volumes(rule, layer, &at, s, counts)?;
+        if out.indices.is_empty() {
+            return Ok(Unit::Empty);
+        }
+        shapes.layers.push(tessera::Layer::Volumes(out));
+        return Ok(Unit::Data);
+    }
     let corners = square_corners(&at);
     if rule.merge {
         s.clock.to(Phase::Merge);
@@ -482,6 +513,102 @@ pub(crate) fn unit(
     counts[Counter::TrianglesOut] += (out.indices.len() / 3) as u64;
     shapes.layers.push(tessera::Layer::Shapes(out));
     Ok(if fill { Unit::Fill } else { Unit::Data })
+}
+
+// Each output feature as one volume, in ascending feature id: rounded heights, a volume with base at or
+// above top left out.
+fn volumes(
+    rule: &Rule<'_>,
+    layer: &LayerOut,
+    at: &At<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> Result<VolumeLayer, BakeError> {
+    let UnitScratch {
+        out,
+        feats,
+        order,
+        cols,
+        walls,
+        volume: scratch,
+        raised,
+        ..
+    } = s;
+    order.sort_unstable_by_key(|&f| {
+        let o = &feats[f as usize];
+        (o.id, o.src, o.shard, o.row)
+    });
+    walls.sort_unstable();
+    let mut volumes = VolumeLayer {
+        layer: rule.layer,
+        ..VolumeLayer::default()
+    };
+    let mut kept = Vec::new();
+    for &f in order.iter() {
+        let Some(class) = class_of(layer, cols, f) else {
+            return Err(BakeError::Class {
+                tile: at.tile,
+                layer: layer.name.clone(),
+                class: cols
+                    .text(0, f)
+                    .map(|v| String::from_utf8_lossy(v).into_owned()),
+            });
+        };
+        let h = heights(cols, f, class, &mut raised.clamped);
+        if h.base >= h.top {
+            raised.dropped += 1;
+            continue;
+        }
+        let from = walls.partition_point(|w| w.0 < f);
+        let to = walls.partition_point(|w| w.0 <= f);
+        kept.clear();
+        kept.extend(walls[from..to].iter().map(|w| (w.1, w.2, w.3)));
+        let (corners, triangles) = (volumes.corners.len(), volumes.indices.len());
+        if !volume(
+            out,
+            f as usize,
+            h,
+            &kept,
+            rule.check_union,
+            scratch,
+            &mut volumes,
+            raised,
+        ) {
+            return Err(at.union_failed());
+        }
+        counts[Counter::FeaturesOut] += 1;
+        counts[Counter::VerticesOut] += (volumes.corners.len() - corners) as u64;
+        counts[Counter::TrianglesOut] += ((volumes.indices.len() - triangles) / 3) as u64;
+    }
+    Ok(volumes)
+}
+
+// The rounded heights of a volume row: columns 1 and 2 hold its top and base in metres, null as 0.
+fn heights(cols: &Columns, f: u32, class: usize, clamped: &mut u64) -> Heights {
+    let per_m = f64::from((1.0 / tessera::HEIGHT_STEP_M).round());
+    let mut step = |c: usize| {
+        let v = (cols.get(c, f).map_or(0.0, f64::from_bits) * per_m).round();
+        if !(0.0..=f64::from(u16::MAX)).contains(&v) {
+            *clamped += 1;
+        }
+        if v.is_nan() {
+            0
+        } else {
+            v.clamp(0.0, f64::from(u16::MAX)) as u16
+        }
+    };
+    let top = step(1);
+    let base = step(2);
+    Heights {
+        class: class as u16,
+        base,
+        top,
+    }
+}
+
+// A roof's seam key, as Tessera's volume seam check keys it: class, base, top from the high bits down.
+fn roof_key(h: Heights) -> u64 {
+    u64::from(h.class) << 32 | u64::from(h.base) << 16 | u64::from(h.top)
 }
 
 fn class_of(layer: &LayerOut, cols: &Columns, f: u32) -> Option<usize> {
@@ -823,7 +950,7 @@ fn local_feature(
         w = winding_step(w, at.cell_corner, GridXY::default(), segments);
     }
     if kept.chains.is_empty() && w <= 0 {
-        keep_edges(at, found, s);
+        keep_edges(at, found, None, s);
         return Ok(());
     }
     if let Some(sm) = rule.smooth {
@@ -833,12 +960,20 @@ fn local_feature(
     if signed {
         counts[Counter::PathSlow] += 1;
     }
+    let made = s.feats.len();
     finish(rule, found, f, false, signed, at, s, counts)?;
-    keep_edges(at, found, s);
+    keep_edges(at, found, walled(rule, s, made), s);
     Ok(())
 }
 
-fn keep_edges(at: &At<'_>, found: Found, s: &mut UnitScratch) {
+// A volume layer's feature that `finish` kept: its index among the unit's features.
+fn walled(rule: &Rule<'_>, s: &UnitScratch, before: usize) -> Option<u32> {
+    (rule.raised.is_some() && s.feats.len() > before).then_some(before as u32)
+}
+
+// Records the feature's stored edges on the tile's border, for the seam check and, with `walls` its
+// index among the unit's features, those with its inside in the tile for its volume's walls.
+fn keep_edges(at: &At<'_>, found: Found, walls: Option<u32>, s: &mut UnitScratch) {
     let f = s.edge_found.len() as u32;
     for &(bit, a, b, inward) in &s.part.on {
         let (p, q) = (at.grid.shape_point(a), at.grid.shape_point(b));
@@ -846,6 +981,9 @@ fn keep_edges(at: &At<'_>, found: Found, s: &mut UnitScratch) {
         let (lo, hi) = (u.min(v) as u16, u.max(v) as u16);
         if lo < hi {
             s.edge_feat.push((f, bit, lo, hi, inward));
+            if let Some(w) = walls.filter(|_| inward) {
+                s.walls.push((w, bit, lo, hi));
+            }
         }
     }
     if s.edge_feat.last().is_some_and(|e| e.0 == f) {
@@ -1442,7 +1580,7 @@ fn settle(
             saved,
         };
         if kept.chains.is_empty() && w <= 0 {
-            keep_edges(at, found, s);
+            keep_edges(at, found, None, s);
             continue;
         }
         counts[Counter::PathGeneral] += 1;
@@ -1454,8 +1592,9 @@ fn settle(
         if signed {
             counts[Counter::PathSlow] += 1;
         }
+        let made = s.feats.len();
         finish(rule, found, f, false, signed, at, s, counts)?;
-        keep_edges(at, found, s);
+        keep_edges(at, found, walled(rule, s, made), s);
     }
     Ok(())
 }

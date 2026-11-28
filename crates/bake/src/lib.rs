@@ -15,6 +15,7 @@ mod seams;
 mod task;
 mod unit;
 mod views;
+mod volume;
 mod window;
 
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ use kiln_core::report::{DropReport, LabelReport, LayerReport, PhaseReport, Run, 
 use kiln_core::{Bbox, Budget, Counter, Counts, GeomKind, Node, Resources, ZoomRange, project};
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
-use kiln_profile::Profile;
+use kiln_profile::{Profile, Raised};
 use kiln_store::{Extent, Store, StoreError};
 use tessera::{Kind, LayerInfo, Manifest, SeamError, Side};
 
@@ -35,7 +36,7 @@ pub use bind::{BindError, BoundProfile, bind, explain};
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, run_order, store_extent, zoom_range};
 use crate::seams::Seams;
-use crate::task::{Drops, LabelStats, SizeStats, TaskResult, run_task};
+use crate::task::{Drops, LabelStats, RaisedStats, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,12 +225,16 @@ pub fn bake(
         sizes,
         drops,
         labels,
+        raised,
         mut sightings,
     } = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
     once_per_zoom(&rules, &mut sightings)?;
     run.add_counts(&counts);
     run.add_layers(layer_reports(&rules, sizes));
     run.add_labels(label_reports(&rules, labels));
+    for note in raised_notes(&rules, &raised) {
+        run.add_note(note);
+    }
     run.add_drops(drop_reports(&rules, &drops));
     run.add_zooms(zoom_reports(&zoom_counts));
     run.add_phases(phase_reports(&rules, &timed));
@@ -278,6 +283,8 @@ fn manifest(
         .map(|l| LayerInfo {
             name: l.name.clone(),
             kind: match l.kind {
+                _ if l.raised == Some(Raised::Volumes) => Kind::Volumes,
+                _ if l.raised == Some(Raised::Models) => Kind::Models,
                 _ if l.labels => Kind::Labels,
                 GeomKind::Line => Kind::Lines,
                 _ => Kind::Shapes,
@@ -303,6 +310,7 @@ struct Totals {
     sizes: BTreeMap<(u16, u8), SizeStats>,
     drops: Vec<Drops>,
     labels: BTreeMap<(u16, u8), LabelStats>,
+    raised: BTreeMap<(u16, u8), RaisedStats>,
     // (layer, zoom, candidate id, tile Hilbert index).
     sightings: Vec<(u16, u8, u64, u64)>,
 }
@@ -322,6 +330,12 @@ impl Totals {
         }
         for (layer, stats) in (0u16..).zip(&r.labels).filter(|(_, s)| s.candidates > 0) {
             self.labels.entry((layer, r.zoom)).or_default().merge(stats);
+        }
+        for (layer, stats) in (0u16..).zip(&r.raised).filter(|(_, s)| !s.is_empty()) {
+            self.raised
+                .entry((layer, r.zoom))
+                .or_default()
+                .merge(*stats);
         }
         self.sightings.extend(
             r.sightings
@@ -373,6 +387,27 @@ fn label_reports(
             name_bytes: by_tag(&s.name_bytes),
             codes: s.codes,
             bytes: s.bytes,
+        })
+        .collect()
+}
+
+// What each volume and model layer holds per zoom, one note each.
+fn raised_notes(
+    rules: &BoundProfile<'_>,
+    raised: &BTreeMap<(u16, u8), RaisedStats>,
+) -> Vec<String> {
+    raised
+        .iter()
+        .map(|(&(layer, zoom), s)| {
+            let l = &rules.layers[usize::from(layer)];
+            let what = match l.raised {
+                Some(Raised::Volumes) => format!(
+                    "{} volumes, {} corners, {} walls, {} triangles, {} dropped flat, {} heights clamped",
+                    s.volumes, s.corners, s.walls, s.triangles, s.dropped, s.clamped
+                ),
+                _ => format!("{} rows, {} sizes clamped", s.rows, s.clamped),
+            };
+            format!("layer {}, zoom {zoom}: {what}, {} bytes", l.name, s.bytes)
         })
         .collect()
 }

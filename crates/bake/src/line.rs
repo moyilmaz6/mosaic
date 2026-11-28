@@ -579,18 +579,13 @@ pub(crate) fn fill_rows(
     cols.fill(rule, frame, saved, counts, keys.len(), |i| {
         let (prog, src, shard, stroke, tuple) = split_key(keys[i]);
         let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
-        let (fact, tiebreak) = if rule.stroke_rows {
+        let (fact, tiebreak, id) = if rule.stroke_rows {
             let f = shard.view.feature(stroke);
-            (f.fact, f.tiebreak)
+            (f.fact, f.tiebreak, Some(f.id().0))
         } else {
-            (0.0, 0)
+            (0.0, 0, None)
         };
-        let row = StoreRow {
-            columns: &shard.columns,
-            row: tuple,
-            fact,
-            tiebreak,
-        };
+        let row = StoreRow::new(&shard.columns, tuple, fact, tiebreak, id);
         (prog, NONE, row)
     });
 }

@@ -10,7 +10,7 @@ use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
-use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
+use crate::row::{CLASS_LEVEL, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
     Anchors, ClassProgram, Cut, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE, OutType,
     Outputs, Rule, ShardRule, Smooth, Source, margin,
@@ -146,6 +146,7 @@ fn bind_with<'s>(
         if explain {
             notes.push(LayerNote {
                 kind: layer.kind,
+                raised: layer.raised,
                 labels: layer
                     .labels
                     .as_ref()
@@ -171,6 +172,7 @@ fn bind_with<'s>(
             name: layer.name.clone(),
             kind: layer.kind,
             labels: layer.labels.is_some(),
+            raised: layer.raised,
             min_zoom: layer.min_zoom,
             max_zoom: top,
             classes: layer.classes.clone(),
@@ -625,6 +627,7 @@ impl<'a, 's> Shape<'a, 's> {
             layer: self.index,
             zoom: z,
             kind: layer.kind,
+            raised: layer.raised,
             buffer,
             margin,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
@@ -691,7 +694,7 @@ fn class_program_of(
     Some((program, gate))
 }
 
-// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m or mercator_scale.
+// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m, mercator_scale or id.
 fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
     programs.iter().any(|cp| {
         let columns = outputs.columns.iter().map(|&(i, _)| i);
@@ -699,7 +702,7 @@ fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool 
             .range
             .outputs()
             .chain(columns)
-            .any(|i| cp.program.reads(i, FACT) || cp.program.reads(i, SCALE))
+            .any(|i| [FACT, SCALE, ID].iter().any(|&s| cp.program.reads(i, s)))
     })
 }
 

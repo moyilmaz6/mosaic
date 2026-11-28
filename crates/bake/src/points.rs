@@ -1,7 +1,7 @@
 use kiln_core::{Counter, Counts, GRID_SHIFT, GridRect, GridXY, Node};
 use kiln_geom::TileGrid;
 use kiln_store::BLOCK;
-use tessera::Tile;
+use tessera::{Layer, ModelLayer, ModelRow, SIZE_ONE, Tile};
 
 use crate::BakeError;
 use crate::attrs::{feature_id, part_gers};
@@ -23,6 +23,115 @@ pub(crate) fn unit(
     counts: &mut Counts,
     out: &mut Tile,
 ) -> Result<Unit, BakeError> {
+    if !find(rule, tile, window, s, counts) {
+        return Ok(Unit::Empty);
+    }
+    s.clock.to(Phase::Points);
+    let frame = tile_frame(tile);
+    let grid = TileGrid::new(tile, frame, EXTENT);
+    let UnitScratch {
+        feats,
+        points,
+        cols,
+        label,
+        ..
+    } = s;
+    label.offers.clear();
+    label.path.clear();
+    for (i, (f, &at)) in (0u32..).zip(feats.iter().zip(points.iter())) {
+        let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
+        label.offers.push(Offer {
+            row: i,
+            id: feature_id(part_gers(f.id, f.part)),
+            at,
+            on_tile: on_tile(grid.point(at)),
+            path: 0..0,
+            view: shard.views.get(f.row as usize).copied().unwrap_or(0),
+        });
+    }
+    emit(rule, layer, languages, tile, cols, label, counts, out)
+}
+
+// A model layer's rows: each point of the tile, half-open, places the model its class names, sorted by
+// model, then y, then x.
+pub(crate) fn models(
+    rule: &Rule<'_>,
+    layer: &LayerOut,
+    tile: Node,
+    window: &Window<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+    out: &mut Tile,
+) -> Result<Unit, BakeError> {
+    if !find(rule, tile, window, s, counts) {
+        return Ok(Unit::Empty);
+    }
+    s.clock.to(Phase::Points);
+    let grid = TileGrid::new(tile, tile_frame(tile), EXTENT);
+    let cols = &s.cols;
+    let mut rows = Vec::with_capacity(s.feats.len());
+    for (f, &at) in (0u32..).zip(&s.points) {
+        if !cols.shown(f) {
+            continue;
+        }
+        let text = cols.text(0, f);
+        let Some(model) = text.and_then(|v| layer.classes.iter().position(|c| c.as_bytes() == v))
+        else {
+            return Err(BakeError::Class {
+                tile,
+                layer: layer.name.clone(),
+                class: text.map(|v| String::from_utf8_lossy(v).into_owned()),
+            });
+        };
+        let number = |c: usize| cols.get(c, f).map(f64::from_bits);
+        let turn = number(1).unwrap_or(0.0) / 360.0;
+        let turn = if turn.is_finite() {
+            (turn.rem_euclid(1.0) * 65536.0).round() as u32 as u16
+        } else {
+            0
+        };
+        let size = (number(2).unwrap_or(1.0) * f64::from(SIZE_ONE)).round();
+        if !(1.0..=255.0).contains(&size) {
+            s.raised.clamped += 1;
+        }
+        let size = if size.is_nan() {
+            SIZE_ONE
+        } else {
+            size.clamp(1.0, 255.0) as u8
+        };
+        let [x, y] = on_tile(grid.point(at)).map(|v| v as u16);
+        rows.push(ModelRow {
+            at: [x, y],
+            turn,
+            model: model as u8,
+            size,
+        });
+    }
+    if rows.is_empty() {
+        return Ok(Unit::Empty);
+    }
+    rows.sort_unstable_by_key(|r| (r.model, r.at[1], r.at[0], r.turn, r.size));
+    let n = rows.len() as u64;
+    s.raised.rows += n;
+    counts[Counter::PointsOut] += n;
+    counts[Counter::FeaturesOut] += n;
+    counts[Counter::VerticesOut] += n;
+    out.layers.push(Layer::Models(ModelLayer {
+        layer: rule.layer,
+        rows,
+    }));
+    Ok(Unit::Data)
+}
+
+// The points of the tile, half-open, that the rule shows, in the unit's features and points with their
+// columns filled; false when there are none.
+fn find(
+    rule: &Rule<'_>,
+    tile: Node,
+    window: &Window<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> bool {
     let r = tile.rect();
     let frame = tile_frame(tile);
     let side = 1i64 << (32 - GRID_SHIFT - u32::from(tile.z));
@@ -52,33 +161,11 @@ pub(crate) fn unit(
     counts[Counter::PointsTested] += tested;
     counts[Counter::PointsMatched] += s.feats.len() as u64;
     if s.feats.is_empty() {
-        return Ok(Unit::Empty);
+        return false;
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
-    s.clock.to(Phase::Points);
-    let grid = TileGrid::new(tile, frame, EXTENT);
-    let UnitScratch {
-        feats,
-        points,
-        cols,
-        label,
-        ..
-    } = s;
-    label.offers.clear();
-    label.path.clear();
-    for (i, (f, &at)) in (0u32..).zip(feats.iter().zip(points.iter())) {
-        let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
-        label.offers.push(Offer {
-            row: i,
-            id: feature_id(part_gers(f.id, f.part)),
-            at,
-            on_tile: on_tile(grid.point(at)),
-            path: 0..0,
-            view: shard.views.get(f.row as usize).copied().unwrap_or(0),
-        });
-    }
-    emit(rule, layer, languages, tile, cols, label, counts, out)
+    true
 }
 
 // The points of one window cell inside the tile (`side` grid steps from the frame origin) that the

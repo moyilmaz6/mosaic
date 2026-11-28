@@ -13,7 +13,9 @@ const ROLE_SLOTS: [Slot; 2] = [SUBTYPE, CLASS];
 // The dataset's stored per-feature number (`DatasetId::fact`).
 const FACT: Slot = Slot(3);
 const SCALE: Slot = Slot(4);
-const COLUMNS: u32 = 5;
+// The feature's GERS id as text, lowercase with dashes.
+const ID: Slot = Slot(5);
+const COLUMNS: u32 = 6;
 
 const CLASS_LEVEL: Level = Level(1);
 const ROW_LEVEL: Level = Level(2);
@@ -127,7 +129,7 @@ impl LogicalSchema {
         out
     }
 
-    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact and the scale.
+    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale and the id.
     pub fn stored(&self, slot: Slot) -> Option<&'static str> {
         let i = slot.0.checked_sub(COLUMNS)? as usize;
         match self.spec.columns.get(i) {
@@ -162,7 +164,7 @@ impl LogicalSchema {
 
     // Every name `slot` may resolve, maps without their keys.
     fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        ["zoom", "class", "subtype", MERCATOR_SCALE]
+        ["zoom", "class", "subtype", MERCATOR_SCALE, "id"]
             .into_iter()
             .filter(|n| self.slot(n).is_some())
             .chain(self.fact)
@@ -221,6 +223,7 @@ impl Schema for LogicalSchema {
         match name {
             "zoom" => Some((ZOOM, Type::Int, Level(0))),
             MERCATOR_SCALE => Some((SCALE, Type::Float, ROW_LEVEL)),
+            "id" => Some((ID, Type::Str, ROW_LEVEL)),
             _ if let Some(r) = self.role(name) => vocabulary(self.spec, self.key[r])
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),

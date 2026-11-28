@@ -277,12 +277,7 @@ fn places_seen(
         let (prog, src, shard, row) = rows[i];
         let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
         let f = shard.view.feature(row);
-        let store = StoreRow {
-            columns: &shard.columns,
-            row,
-            fact: f.fact,
-            tiebreak: f.tiebreak,
-        };
+        let store = StoreRow::new(&shard.columns, row, f.fact, f.tiebreak, Some(f.id().0));
         (prog, NONE, store)
     });
     for (i, &(_, src, shard, row)) in (0u32..).zip(&rows) {
@@ -337,6 +332,7 @@ mod tests {
             name: "borders".to_owned(),
             kind: GeomKind::Line,
             labels: false,
+            raised: None,
             min_zoom: 0,
             max_zoom: 6,
             classes: (0..bases)

@@ -6,7 +6,7 @@ use kiln_expr::{Eval, Frame, Program, Saved};
 use kiln_store::{Column, ShardView};
 
 use crate::row::StoreRow;
-use kiln_profile::Check;
+use kiln_profile::{Check, Raised};
 
 pub(crate) const EXTENT: u32 = tessera::GRID as u32;
 
@@ -24,6 +24,7 @@ pub(crate) struct LayerOut {
     pub name: String,
     pub kind: GeomKind,
     pub labels: bool,
+    pub raised: Option<Raised>,
     pub min_zoom: u8,
     pub max_zoom: u8,
     // The profile's classes, then in a layer with views each base's disputed class and the view classes.
@@ -55,6 +56,8 @@ pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
     pub kind: GeomKind,
+    // Volumes from polygons, models from points: columns 1 and 2 are their two numbers.
+    pub raised: Option<Raised>,
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,
@@ -232,12 +235,7 @@ impl Rule<'_> {
         if cp.gate.row.is_empty() {
             return Some((p, NONE));
         }
-        let r = StoreRow {
-            columns: &shard.columns,
-            row,
-            fact: f.fact,
-            tiebreak: f.tiebreak,
-        };
+        let r = StoreRow::new(&shard.columns, row, f.fact, f.tiebreak, Some(f.id().0));
         let mut e = cp.program.row(&r, frame);
         if !self.passes(&cp.gate.row, &mut e, counts) {
             return None;

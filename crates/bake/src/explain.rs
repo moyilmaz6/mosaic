@@ -3,6 +3,7 @@ use std::fmt::{self, Display, Formatter};
 
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Expr, Level, Program, Type};
+use kiln_profile::Raised;
 
 use crate::bind::BoundProfile;
 use crate::rule::{NONE, Outputs};
@@ -26,6 +27,7 @@ const CLASSES_SHOWN: usize = 16;
 // What a layer's bind decided, kept for `explain`.
 pub(crate) struct LayerNote {
     pub kind: GeomKind,
+    pub raised: Option<Raised>,
     // For a label layer, where its candidates stand.
     pub labels: Option<String>,
     // The layer's datasets, and whether the store holds each.
@@ -157,6 +159,19 @@ impl Display for Explain<'_, '_> {
             )?;
             if let Some(labels) = &note.labels {
                 writeln!(f, "  labels: {labels}")?;
+            }
+            match note.raised {
+                Some(Raised::Volumes) => writeln!(
+                    f,
+                    "  volumes: each footprint raised from base to top, in steps of {} m",
+                    tessera::HEIGHT_STEP_M
+                )?,
+                Some(Raised::Models) => writeln!(
+                    f,
+                    "  models: the model class names at each point, turned by turn and scaled by size in 1/{} steps",
+                    tessera::SIZE_ONE
+                )?,
+                None => {}
             }
             if note.zooms.is_empty() {
                 writeln!(f, "  no data in the store")?;

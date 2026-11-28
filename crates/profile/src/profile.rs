@@ -62,6 +62,8 @@ pub struct Layer {
     pub views: bool,
     // Label layers: attributes `class`, `name`, `name:<tag>` per language, then `language` and `code` when set.
     pub labels: Option<Labels>,
+    // Volume layers: attributes `class`, `top`, `base`; model layers: `class`, `turn`, `size`.
+    pub raised: Option<Raised>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
     pub merge: Merge,
@@ -78,10 +80,31 @@ pub struct Labels {
     pub path: bool,
 }
 
+// A layer drawn standing on the map: footprints raised into volumes, or models placed at points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raised {
+    Volumes,
+    Models,
+}
+
+impl Raised {
+    // The names of its two Float attributes, after `class`.
+    pub const fn numbers(self) -> [&'static str; 2] {
+        match self {
+            Raised::Volumes => [Layer::TOP, Layer::BASE],
+            Raised::Models => [Layer::TURN, Layer::SIZE],
+        }
+    }
+}
+
 impl Layer {
     pub const NAME: &'static str = "name";
     pub const LANGUAGE: &'static str = "language";
     pub const CODE: &'static str = "code";
+    pub const TOP: &'static str = "top";
+    pub const BASE: &'static str = "base";
+    pub const TURN: &'static str = "turn";
+    pub const SIZE: &'static str = "size";
 
     // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
     pub const KNOBS: [&'static str; 5] = [
@@ -318,9 +341,13 @@ pub(crate) fn layer_unit(
         let level = layer.labels.is_none() && layer.kind == GeomKind::Line && name == "level";
         let text = layer.labels.is_some()
             && (name == Layer::NAME || name == Layer::LANGUAGE || name.starts_with("name:"));
+        let number = layer
+            .raised
+            .is_some_and(|r| r.numbers().contains(&name.as_str()));
         let name = format!("attributes.{name}");
         match a.ty {
             Some(ColumnType::F32) => unit.output(name, Type::Float, &a.expr),
+            None if number => unit.output(name, Type::Float, &a.expr),
             None if level => unit.output(name, Type::Int, &a.expr),
             None if text => unit.output(name, Type::Str, &a.expr),
             None => unit.output_any(name, &a.expr),
@@ -474,19 +501,41 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
-    let what = match (kind, l.labels) {
-        (GeomKind::Polygon, false) => "a shape layer",
-        (GeomKind::Line, false) => "a line layer",
-        (GeomKind::Point, false) => {
+    let raised = match (l.volumes, l.models) {
+        (true, true) => {
+            return Err("volumes and models: a layer is of one kind".to_owned());
+        }
+        (true, false) => Some(Raised::Volumes),
+        (false, true) => Some(Raised::Models),
+        (false, false) => None,
+    };
+    let what = match (kind, l.labels, raised) {
+        (_, true, Some(_)) => {
+            return Err("labels and volumes or models: a layer is of one kind".to_owned());
+        }
+        (GeomKind::Polygon, false, Some(Raised::Volumes)) => "a volume layer",
+        (_, false, Some(Raised::Volumes)) => {
+            return Err("a volume layer reads polygon datasets".to_owned());
+        }
+        (GeomKind::Point, false, Some(Raised::Models)) => "a model layer",
+        (_, false, Some(Raised::Models)) => {
             return Err(
-                "a point dataset needs labels = true: Tessera draws points only as labels"
+                "a model layer reads point datasets (native points and <type>.polygon.label)"
                     .to_owned(),
             );
         }
-        (GeomKind::Polygon, true) => {
+        (GeomKind::Polygon, false, None) => "a shape layer",
+        (GeomKind::Line, false, None) => "a line layer",
+        (GeomKind::Point, false, None) => {
+            return Err(
+                "a point dataset needs labels = true or models = true: Tessera draws points only as labels and models"
+                    .to_owned(),
+            );
+        }
+        (GeomKind::Polygon, true, None) => {
             return Err("a label layer reads point datasets (native points and <type>.polygon.label) or line datasets".to_owned());
         }
-        (_, true) => "a label layer",
+        (_, true, None) => "a label layer",
     };
     let line = kind == GeomKind::Line;
     let class = l
@@ -521,8 +570,56 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.buffer_px.is_some() {
         return Err(format!("buffer_px: {what} is cut exactly at the tile edge"));
     }
-    if kind != GeomKind::Polygon && l.merge.union() {
-        return Err("merge is only for shape layers".to_owned());
+    if (kind != GeomKind::Polygon || raised.is_some()) && l.merge.union() {
+        return Err(match raised {
+            Some(Raised::Volumes) => {
+                "merge is refused on volume layers: every volume keeps its own heights".to_owned()
+            }
+            _ => "merge is only for shape layers".to_owned(),
+        });
+    }
+    let numbers = [
+        (
+            Layer::TOP,
+            &l.top,
+            Raised::Volumes,
+            "each volume's top in metres",
+        ),
+        (
+            Layer::BASE,
+            &l.base,
+            Raised::Volumes,
+            "each volume's base in metres",
+        ),
+        (
+            Layer::TURN,
+            &l.turn,
+            Raised::Models,
+            "each model's turn in degrees clockwise from north",
+        ),
+        (
+            Layer::SIZE,
+            &l.size,
+            Raised::Models,
+            "each model's size, 1.0 as made",
+        ),
+    ];
+    for (key, value, of, meaning) in numbers {
+        match (value, raised == Some(of)) {
+            (None, true) => {
+                return Err(format!(
+                    "{what} needs {key}, the Float expression of {meaning}"
+                ));
+            }
+            (Some(_), false) => {
+                let (layer, flag) = match of {
+                    Raised::Volumes => ("volume", "volumes"),
+                    Raised::Models => ("model", "models"),
+                };
+                return Err(format!("{key} is only for {layer} layers ({flag} = true)"));
+            }
+            _ => {}
+        }
     }
     if kind != GeomKind::Polygon && l.smooth.is_some() {
         return Err("smooth is only for shape layers".to_owned());
@@ -601,6 +698,16 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     } else {
         None
     };
+    if let Some(r) = raised {
+        let exprs = match r {
+            Raised::Volumes => [l.top, l.base],
+            Raised::Models => [l.turn, l.size],
+        };
+        for (key, expr) in r.numbers().into_iter().zip(exprs) {
+            let expr = expr.expect("checked above");
+            attributes.push((key.to_owned(), Attribute { expr, ty: None }));
+        }
+    }
     if line && labels.is_none() {
         attributes.push((
             "level".to_owned(),
@@ -624,6 +731,7 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         classes: l.classes,
         views: l.views,
         labels,
+        raised,
         tolerance_px: l.tolerance_px,
         min_size_px: l.min_size_px,
         merge: l.merge,

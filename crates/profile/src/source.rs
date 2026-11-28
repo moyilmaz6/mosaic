@@ -120,6 +120,21 @@ pub struct LayerSource {
     // Line layers from `division_boundary.line` and label layers from `division.point`: classes and tables per country's view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub views: bool,
+    // A volume layer from polygon datasets: each footprint raised from `base` to `top`, Floats in metres.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volumes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    // A model layer from point datasets: the model `class` names at each point, turned `turn` degrees
+    // clockwise from north and `size` times as large as made, both Floats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub models: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,

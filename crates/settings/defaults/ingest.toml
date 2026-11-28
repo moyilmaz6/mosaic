@@ -79,6 +79,7 @@ attributes = [
   { path = "min_height", kind = "float" },
   { path = "num_floors", kind = "int" },
   { path = "min_floor", kind = "int" },
+  { path = "is_underground", kind = "bool" },
   { path = "building_id", kind = "string" },
   { path = "roof_shape", kind = "string" },
   { path = "roof_height", kind = "float" },
@@ -132,9 +133,9 @@ attributes = [
   { path = "version", kind = "int" },
 ]
 
-[dataset."land.point"]                  # peaks, volcanoes, saddles, islands
-# Named natural features to label; drops trees, which are 99.7% of the rows.
-where = "class in ['peak', 'volcano', 'saddle', 'hill', 'island', 'islet', 'archipelago', 'peninsula', 'mountain_range', 'plateau']"
+[dataset."land.point"]                  # peaks, volcanoes, saddles, islands, trees
+# Named natural features to label, and trees for the model layer; trees are 99.7% of the rows.
+where = "class in ['peak', 'volcano', 'saddle', 'hill', 'island', 'islet', 'archipelago', 'peninsula', 'mountain_range', 'plateau', 'tree']"
 ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },

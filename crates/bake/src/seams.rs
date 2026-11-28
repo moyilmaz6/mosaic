@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_core::{Counter, Counts, Node, WorldRect};
 use tessera::{
-    END_CUT, GRID, Layer, LineLayer, LinePoint, Manifest, SeamError, ShapeLayer, Side, Tile,
-    check_corner, check_seam,
+    END_CUT, GRID, Kind, Layer, LineLayer, LinePoint, Manifest, SeamError, ShapeLayer, Side, Tile,
+    VolumeCorner, VolumeLayer, check_corner, check_seam,
 };
 
 use crate::BakeError;
@@ -77,11 +77,13 @@ struct Corner {
     left: u8,
 }
 
+// A stored outline on a tile's border; `key` is a shape's class, or a roof's class and heights as
+// Tessera's volume seam check keys them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnEdge {
     pub side: u8,
     pub layer: u16,
-    pub class: u32,
+    pub key: u64,
     pub lo: u16,
     pub hi: u16,
     pub inward: bool,
@@ -90,7 +92,7 @@ pub(crate) struct OnEdge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Excuse {
     layer: u16,
-    class: u32,
+    key: u64,
     lo: u16,
     hi: u16,
     faces: usize,
@@ -400,8 +402,8 @@ fn compare(
         return check_seam(manifest, &a.tile, side, &b.tile);
     }
     let (fa, fb, along_x) = fixed(side);
-    let sa = strip(&a.tile, fa, along_x, lo, hi, &excused, 0);
-    let sb = strip(&b.tile, fb, along_x, lo, hi, &excused, 1);
+    let sa = strip(manifest, &a.tile, fa, along_x, lo, hi, &excused, 0);
+    let sb = strip(manifest, &b.tile, fb, along_x, lo, hi, &excused, 1);
     check_seam(manifest, &sa, side, &sb)
 }
 
@@ -412,7 +414,7 @@ fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excu
         Side::West => Side::East,
         Side::East => Side::West,
     };
-    let mut ends: Vec<(u16, u32, u16, usize, i32)> = Vec::new();
+    let mut ends: Vec<(u16, u64, u16, usize, i32)> = Vec::new();
     let recorded = a
         .iter()
         .filter(|e| e.side == bit(side))
@@ -425,15 +427,15 @@ fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excu
     for (e, faces) in recorded {
         let (l, h) = (e.lo.max(lo), e.hi.min(hi));
         if l < h {
-            ends.push((e.layer, e.class, l, faces, 1));
-            ends.push((e.layer, e.class, h, faces, -1));
+            ends.push((e.layer, e.key, l, faces, 1));
+            ends.push((e.layer, e.key, h, faces, -1));
         }
     }
     ends.sort_unstable();
     let mut out: Vec<Excuse> = Vec::new();
     for run in ends.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
         let mut depth = [0i32; 2];
-        for (k, &(layer, class, at, faces, step)) in run.iter().enumerate() {
+        for (k, &(layer, key, at, faces, step)) in run.iter().enumerate() {
             depth[faces] += step;
             let Some(&(.., next, _, _)) = run.get(k + 1) else {
                 break;
@@ -448,12 +450,12 @@ fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excu
                 continue;
             };
             match out.last_mut() {
-                Some(x) if (x.layer, x.class, x.faces, x.hi) == (layer, class, faces, at) => {
+                Some(x) if (x.layer, x.key, x.faces, x.hi) == (layer, key, faces, at) => {
                     x.hi = next;
                 }
                 _ => out.push(Excuse {
                     layer,
-                    class,
+                    key,
                     lo: at,
                     hi: next,
                     faces,
@@ -464,7 +466,9 @@ fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excu
     out
 }
 
+#[expect(clippy::too_many_arguments)]
 fn strip(
+    manifest: &Manifest,
     tile: &Tile,
     fixed: u16,
     along_x: bool,
@@ -487,10 +491,31 @@ fn strip(
         kept.classes.extend([ci, cj, ci]);
         kept.indices.extend([n, n + 1, n + 2]);
     };
+    let push_roof = |kept: &mut VolumeLayer, u: u16, v: u16, key: u64| {
+        let n = kept.corners.len() as u32;
+        let corner = |p: [u16; 2]| VolumeCorner {
+            at: p,
+            base: (key >> 16) as u16,
+            top: key as u16,
+            class: (key >> 32) as u16,
+            wall: 0,
+        };
+        kept.corners
+            .extend([at(u, fixed), at(v, fixed), at(u, off)].map(corner));
+        kept.indices.extend([n, n + 1, n + 2]);
+    };
     let others = || excused.iter().filter(|e| e.faces != me);
+    let on = |p: [u16; 2], q: [u16; 2]| {
+        (p[across] == fixed && q[across] == fixed).then(|| {
+            (
+                p[along].min(q[along]).max(lo),
+                p[along].max(q[along]).min(hi),
+            )
+        })
+    };
     let mut out = Tile::default();
     for layer in &tile.layers {
-        let layer = match layer {
+        match layer {
             Layer::Lines(l) => {
                 let points = l
                     .points
@@ -502,50 +527,53 @@ fn strip(
                     layer: l.layer,
                     points,
                 }));
-                continue;
             }
-            Layer::Shapes(l) => l,
-            Layer::Labels(_) | Layer::Volumes(_) | Layer::Models(_) => continue,
-        };
-        let mut kept = ShapeLayer {
-            layer: layer.layer,
-            ..ShapeLayer::default()
-        };
-        for t in layer.indices.as_chunks::<3>().0 {
-            for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-                let (i, j) = (t[i] as usize, t[j] as usize);
-                let (p, q) = (layer.corners[i], layer.corners[j]);
-                if p[across] != fixed || q[across] != fixed {
-                    continue;
-                }
-                let (u, v) = (
-                    p[along].min(q[along]).max(lo),
-                    p[along].max(q[along]).min(hi),
-                );
-                if u >= v {
-                    continue;
-                }
-                let (ci, cj) = (layer.classes[i], layer.classes[j]);
-                if ci != cj {
-                    push(&mut kept, u, v, ci, cj);
-                    continue;
-                }
-                let mut from = u;
-                for e in others().filter(|e| (e.layer, e.class) == (layer.layer, ci)) {
-                    if e.hi <= from || e.lo >= v {
-                        continue;
+            Layer::Shapes(layer) => {
+                let mut kept = ShapeLayer {
+                    layer: layer.layer,
+                    ..ShapeLayer::default()
+                };
+                for t in layer.indices.as_chunks::<3>().0 {
+                    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                        let (i, j) = (t[i] as usize, t[j] as usize);
+                        let Some((u, v)) = on(layer.corners[i], layer.corners[j]) else {
+                            continue;
+                        };
+                        if u >= v {
+                            continue;
+                        }
+                        let (ci, cj) = (layer.classes[i], layer.classes[j]);
+                        if ci != cj {
+                            push(&mut kept, u, v, ci, cj);
+                            continue;
+                        }
+                        let mine =
+                            others().filter(|e| (e.layer, e.key) == (layer.layer, u64::from(ci)));
+                        unexcused(mine, u, v, |a, b| push(&mut kept, a, b, ci, ci));
                     }
-                    if e.lo > from {
-                        push(&mut kept, from, e.lo, ci, ci);
-                    }
-                    from = from.max(e.hi);
                 }
-                if from < v {
-                    push(&mut kept, from, v, ci, ci);
-                }
+                out.layers.push(Layer::Shapes(kept));
             }
+            Layer::Volumes(layer) => {
+                let mut kept = VolumeLayer {
+                    layer: layer.layer,
+                    ..VolumeLayer::default()
+                };
+                for t in layer.indices.as_chunks::<3>().0 {
+                    for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                        let (p, q) = (layer.corners[t[i] as usize], layer.corners[t[j] as usize]);
+                        let Some((u, v)) = on(p.at, q.at).filter(|(u, v)| u < v) else {
+                            continue;
+                        };
+                        let key = roof_key(p);
+                        let mine = others().filter(|e| (e.layer, e.key) == (layer.layer, key));
+                        unexcused(mine, u, v, |a, b| push_roof(&mut kept, a, b, key));
+                    }
+                }
+                out.layers.push(Layer::Volumes(kept));
+            }
+            Layer::Labels(_) | Layer::Models(_) => {}
         }
-        out.layers.push(Layer::Shapes(kept));
     }
     for e in others() {
         let slot = out
@@ -553,14 +581,23 @@ fn strip(
             .iter()
             .position(|l| l.index() == e.layer)
             .unwrap_or_else(|| {
-                out.layers.push(Layer::Shapes(ShapeLayer {
-                    layer: e.layer,
-                    ..ShapeLayer::default()
-                }));
+                out.layers
+                    .push(match manifest.layers[usize::from(e.layer)].kind {
+                        Kind::Volumes => Layer::Volumes(VolumeLayer {
+                            layer: e.layer,
+                            ..VolumeLayer::default()
+                        }),
+                        _ => Layer::Shapes(ShapeLayer {
+                            layer: e.layer,
+                            ..ShapeLayer::default()
+                        }),
+                    });
                 out.layers.len() - 1
             });
-        if let Layer::Shapes(l) = &mut out.layers[slot] {
-            push(l, e.lo, e.hi, e.class, e.class);
+        match &mut out.layers[slot] {
+            Layer::Shapes(l) => push(l, e.lo, e.hi, e.key as u32, e.key as u32),
+            Layer::Volumes(l) => push_roof(l, e.lo, e.hi, e.key),
+            _ => {}
         }
     }
     out.layers.retain(|l| match l {
@@ -571,6 +608,33 @@ fn strip(
         Layer::Models(l) => !l.rows.is_empty(),
     });
     out
+}
+
+// The stretch u..v less the excused stretches, in order along the edge, as `each(from, to)`.
+fn unexcused<'e>(
+    excused: impl Iterator<Item = &'e Excuse>,
+    u: u16,
+    v: u16,
+    mut each: impl FnMut(u16, u16),
+) {
+    let mut from = u;
+    for e in excused {
+        if e.hi <= from || e.lo >= v {
+            continue;
+        }
+        if e.lo > from {
+            each(from, e.lo);
+        }
+        from = from.max(e.hi);
+    }
+    if from < v {
+        each(from, v);
+    }
+}
+
+// A roof corner's seam key: class, base, top from the high bits down.
+fn roof_key(c: VolumeCorner) -> u64 {
+    u64::from(c.class) << 32 | u64::from(c.base) << 16 | u64::from(c.top)
 }
 
 fn corner_tiles(z: u8, cx: u32, cy: u32) -> [Option<Node>; 4] {
@@ -592,14 +656,10 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
 
 // What the seam and corner checks read of a tile: the triangles touching its border and the cut points of its lines.
 pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
-    let on_side = |p: [u16; 2], q: [u16; 2]| {
-        (p[0] == q[0] && (p[0] == 0 || p[0] == GRID))
-            || (p[1] == q[1] && (p[1] == 0 || p[1] == GRID))
-    };
     let mut out = Tile::default();
     let mut new = Vec::new();
     for layer in &tile.layers {
-        let layer = match layer {
+        match layer {
             Layer::Lines(l) => {
                 let points: Vec<LinePoint> = l
                     .points
@@ -613,40 +673,85 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
                         points,
                     }));
                 }
-                continue;
             }
-            Layer::Shapes(l) => l,
-            Layer::Labels(_) | Layer::Volumes(_) | Layer::Models(_) => continue,
-        };
-        let mut kept = ShapeLayer {
-            layer: layer.layer,
-            ..ShapeLayer::default()
-        };
-        new.clear();
-        new.resize(layer.corners.len(), u32::MAX);
-        for t in layer.indices.as_chunks::<3>().0 {
-            let c = t.map(|i| layer.corners[i as usize]);
-            if !(on_side(c[0], c[1]) || on_side(c[1], c[2]) || on_side(c[2], c[0])) {
-                continue;
-            }
-            for &i in t {
-                let slot = &mut new[i as usize];
-                if *slot == u32::MAX {
-                    *slot = kept.corners.len() as u32;
-                    kept.corners.push(layer.corners[i as usize]);
-                    kept.classes.push(layer.classes[i as usize]);
+            Layer::Shapes(l) => {
+                let mut kept = ShapeLayer {
+                    layer: l.layer,
+                    ..ShapeLayer::default()
+                };
+                kept.indices = on_border(
+                    &l.indices,
+                    |i| l.corners[i],
+                    &mut new,
+                    |i| {
+                        kept.corners.push(l.corners[i]);
+                        kept.classes.push(l.classes[i]);
+                    },
+                );
+                if !kept.indices.is_empty() {
+                    out.layers.push(Layer::Shapes(kept));
                 }
-                kept.indices.push(*slot);
             }
-        }
-        if !kept.indices.is_empty() {
-            out.layers.push(Layer::Shapes(kept));
+            Layer::Volumes(l) => {
+                let mut kept = VolumeLayer {
+                    layer: l.layer,
+                    ..VolumeLayer::default()
+                };
+                kept.indices = on_border(
+                    &l.indices,
+                    |i| l.corners[i].at,
+                    &mut new,
+                    |i| {
+                        kept.corners.push(l.corners[i]);
+                    },
+                );
+                if !kept.indices.is_empty() {
+                    out.layers.push(Layer::Volumes(kept));
+                }
+            }
+            Layer::Labels(_) | Layer::Models(_) => {}
         }
     }
     Edges {
         tile: out,
         on: on.to_vec(),
     }
+}
+
+// The triangles of `indices` with an edge along the tile's border, indexing the corners `take` copies in
+// the order they are first used.
+fn on_border(
+    indices: &[u32],
+    at: impl Fn(usize) -> [u16; 2],
+    new: &mut Vec<u32>,
+    mut take: impl FnMut(usize),
+) -> Vec<u32> {
+    let on_side = |p: [u16; 2], q: [u16; 2]| {
+        (p[0] == q[0] && (p[0] == 0 || p[0] == GRID))
+            || (p[1] == q[1] && (p[1] == 0 || p[1] == GRID))
+    };
+    new.clear();
+    let mut kept = Vec::new();
+    let mut taken = 0;
+    for t in indices.as_chunks::<3>().0 {
+        let c = t.map(|i| at(i as usize));
+        if !(on_side(c[0], c[1]) || on_side(c[1], c[2]) || on_side(c[2], c[0])) {
+            continue;
+        }
+        for &i in t {
+            let i = i as usize;
+            if new.len() <= i {
+                new.resize(i + 1, u32::MAX);
+            }
+            if new[i] == u32::MAX {
+                new[i] = taken;
+                taken += 1;
+                take(i);
+            }
+            kept.push(new[i]);
+        }
+    }
+    kept
 }
 
 #[cfg(test)]
@@ -674,7 +779,7 @@ mod tests {
                 .map(|&(side, inward)| OnEdge {
                     side,
                     layer: 0,
-                    class: 0,
+                    key: 0,
                     lo: 0,
                     hi: GRID,
                     inward,

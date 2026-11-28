@@ -157,7 +157,7 @@ fn origin<'l>(
         _ => {
             if let Some(name) = key.strip_prefix("attributes.") {
                 let (_, a) = layer.attributes.iter().find(|(n, _)| n == name)?;
-                if layer.labels.is_some() {
+                if layer.labels.is_some() || layer.raised.is_some() {
                     let key = if name == Layer::NAME {
                         "local_name"
                     } else {
