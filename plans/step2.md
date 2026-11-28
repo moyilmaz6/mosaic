@@ -235,6 +235,23 @@ The SDK's names for view and light are fixed at step 3 (`plans/sdk.md`). These a
     not compared. `check_corner` wants every (class, level, along) among the four tiles' cut points at the corner
     an even number of times, so a line that touches the corner and turns back pairs with itself.
 
+- Piece 1 is in: store version 7 with `ALONG`, every name as in "Shared names".
+  - `along_steps` orders its two points first, so (a, b) and (b, a) give the same value; it uses only Kiln's own
+    maths, so it is the same on the Mac and the server.
+  - A stroke's along is the running sum over the vertices kept at the store zoom, from 0 at its first vertex, in
+    the stored direction. A sum past `u32` stops the ingest, naming the stroke.
+  - `cut` takes one more output, `along`, after `keep`. `CellView::along` is indexed like `xy`; piece i's slice is
+    `cell.vertices(i)`. The report counts `store.bytes.along`.
+  - Strokes are built per zoom-8 cell, and a stroke ends at that cell's border. So along starts again at 0 where
+    a line crosses a zoom-8 cell border or the date line, and the line has a real end there on both sides. Tile
+    seams are not affected: `check_seam` compares cuts, not real ends.
+
+## Open with MOY
+
+- Dashes start again where a line crosses a zoom-8 cell border (about every 150 km) or the date line. Item 2 said
+  they continue exactly across every tile edge. Shown to MOY with a render of a dashed border on such a border,
+  and the cost of carrying the distance across.
+
 ## Lines layout
 
 Proposed for item 1. Every number is little-endian. After the tile header, a layer in the body opens with its

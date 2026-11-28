@@ -1,11 +1,12 @@
 use kiln_core::{GRID_SHIFT, KeepZoom, Node, Pos};
 
-// A ring (unclosed, oriented) or a line; `index` is each vertex's part-vertex index (unstored vertices dropped).
+// A ring (unclosed, oriented) or a line; `index` is each vertex's part-vertex index (unstored vertices dropped); `along` is empty for a ring.
 #[derive(Clone, Copy, Debug)]
 pub struct Part<'a> {
     pub xy: &'a [Pos],
     pub index: &'a [u32],
     pub keep: &'a [KeepZoom],
+    pub along: &'a [u32],
     pub closed: bool,
 }
 
@@ -32,13 +33,14 @@ pub struct CutScratch {
     walk: Vec<[u32; 2]>,
 }
 
-// Pieces per cell of level `grid` (<= 28) into `s.pieces`, vertices appended to xy and keep; a crossed cell with no vertex gets staircases only.
+// Pieces per cell of level `grid` (<= 28) into `s.pieces`, vertices appended to xy, keep and along; a crossed cell with no vertex gets staircases only.
 pub fn cut(
     part: Part<'_>,
     grid: u8,
     s: &mut CutScratch,
     xy: &mut Vec<Pos>,
     keep: &mut Vec<KeepZoom>,
+    along: &mut Vec<u32>,
 ) {
     let CutScratch {
         pieces,
@@ -59,6 +61,7 @@ pub fn cut(
         let start = xy.len() as u32;
         xy.extend_from_slice(part.xy);
         keep.extend_from_slice(part.keep);
+        along.extend_from_slice(part.along);
         pieces.push(CutPiece {
             cell: cell[0],
             offset: part.index[0],
@@ -82,6 +85,7 @@ pub fn cut(
         pieces,
         xy,
         keep,
+        along,
     };
 
     let start = if part.closed {
@@ -117,6 +121,7 @@ struct Out<'a, 'p> {
     pieces: &'a mut Vec<CutPiece>,
     xy: &'a mut Vec<Pos>,
     keep: &'a mut Vec<KeepZoom>,
+    along: &'a mut Vec<u32>,
 }
 
 impl Out<'_, '_> {
@@ -129,10 +134,13 @@ impl Out<'_, '_> {
         } else {
             (a, 0, n - 1)
         };
-        let first = self.xy.len();
+        let (first, first_along) = (self.xy.len(), self.along.len());
         let push = |out: &mut Self, p: usize| {
             out.xy.push(out.part.xy[p % n]);
             out.keep.push(out.part.keep[p % n]);
+            if let Some(&a) = out.part.along.get(p % n) {
+                out.along.push(a);
+            }
         };
 
         let closed = self.part.closed;
@@ -144,6 +152,7 @@ impl Out<'_, '_> {
         let left = self.xy.len() - first;
         self.xy[first..].reverse();
         self.keep[first..].reverse();
+        self.along[first_along..].reverse();
         for p in a..a + count {
             push(self, p);
         }
@@ -252,11 +261,19 @@ mod tests {
             xy: &xy,
             index: &index,
             keep: &keep,
+            along: &[],
             closed,
         };
         let grid = 2;
         let (mut s, mut out_xy, mut out_keep) = (CutScratch::default(), Vec::new(), Vec::new());
-        cut(part, grid, &mut s, &mut out_xy, &mut out_keep);
+        cut(
+            part,
+            grid,
+            &mut s,
+            &mut out_xy,
+            &mut out_keep,
+            &mut Vec::new(),
+        );
 
         let n = xy.len();
         let mut seen = vec![0u32; n];

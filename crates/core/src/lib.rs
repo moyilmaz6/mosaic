@@ -22,6 +22,6 @@ pub use node::{BASE_LEVEL, Node};
 pub use resources::Resources;
 pub use rusage::{Usage, thread_cpu_s, usage};
 pub use world::{
-    Frame, GRID_SHIFT, GRID_STEPS, GridRect, GridXY, Pos, WorldRect, WorldXY, grid_point, project,
-    project_pos, tiebreak, tiebreak_scale, unproject, world_per_px,
+    Frame, GRID_SHIFT, GRID_STEPS, GridRect, GridXY, Pos, WorldRect, WorldXY, along_steps,
+    grid_point, project, project_pos, tiebreak, tiebreak_scale, unproject, world_per_px,
 };

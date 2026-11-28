@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Result, StoreError, io_err};
 
-pub const FORMAT: u32 = 6;
+pub const FORMAT: u32 = 7;
 pub(crate) const FILE: &str = "manifest.toml";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

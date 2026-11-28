@@ -20,6 +20,8 @@ pub(crate) struct Chunk {
     pub wide: Vec<WideDesc>,
     pub xy: Vec<Pos>,
     pub keep: Vec<KeepZoom>,
+    // Strokes: parallel to `xy`; empty otherwise.
+    pub along: Vec<u32>,
     // One per listed attribute, in settings order; values of the features in order.
     pub attrs: Vec<AttrColumn>,
     // Strokes: each feature's ranges from `FeatDesc::range`, tuple ids local to the tuple table in force.
@@ -231,6 +233,7 @@ impl Chunk {
             wide: Vec::new(),
             xy: Vec::with_capacity(vertices),
             keep: Vec::with_capacity(vertices),
+            along: Vec::new(),
             attrs: attrs
                 .iter()
                 .map(|a| AttrColumn::new(a.kind, rows))
@@ -257,6 +260,7 @@ impl Chunk {
             + size_of_val(self.wide.as_slice())
             + size_of_val(self.xy.as_slice())
             + size_of_val(self.keep.as_slice())
+            + size_of_val(self.along.as_slice())
             + size_of_val(self.classes.lens.as_slice())
             + self.classes.bytes.len()
             + attrs) as u64
@@ -527,6 +531,7 @@ impl Chunk {
         put(out, &self.wide);
         put_xy(out, &self.xy);
         put(out, &self.keep);
+        put(out, &self.along);
         put_columns(out, &self.attrs);
         put(out, &self.ranges);
         match &self.tuples {
@@ -555,6 +560,7 @@ impl Chunk {
             wide: r.vec(),
             xy: get_xy(&mut r.0),
             keep: r.vec(),
+            along: r.vec(),
             attrs: r.columns(),
             ranges: r.vec(),
             tuples: match r.u64() {

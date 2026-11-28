@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use kiln_core::{
-    Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Pos, WorldXY, grid_point,
+    Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GersId, KeepZoom, Pos, WorldXY, grid_point,
     thread_cpu_s, tiebreak, unproject,
 };
 use kiln_geom::KeepRule;
@@ -36,7 +36,7 @@ const SLICE: usize = 8192;
 const PARTS: usize = 16;
 
 // Peak bytes a line shard in flight holds per input vertex of its join cells.
-pub(crate) const BYTES_PER_VERTEX: u64 = 136;
+pub(crate) const BYTES_PER_VERTEX: u64 = 140;
 // Bytes an input vertex counts toward `shard_bytes` when line shards are cut.
 const LINE_SHARD_BYTES_PER_VERTEX: u64 = 16; // ph
 
@@ -488,7 +488,7 @@ pub(crate) fn run(
                 let splits = matched.as_ref().map_or(&[][..], |m| m.splits(st as u32));
                 let chain = w.chain(st);
                 let tags = tagged.then_some(&mut tags);
-                a.stroke(&c, ct, chain, splits, limits, rule, &mut chunk, tags);
+                a.stroke(&c, ct, chain, splits, limits, rule, &mut chunk, tags)?;
                 let row = chunk.features.len() - 1;
                 let f = &chunk.features[row];
                 ends.extend(
@@ -500,8 +500,10 @@ pub(crate) fn run(
             }
             chunk.counts[Counter::ChunkBytes] = chunk.bytes();
             timed(cpu);
-            ((chunk, tags), ends)
+            Ok(((chunk, tags), ends))
         })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
         .unzip();
     // Centre lines likewise, each range tagged with its line's index in the cell.
     let centre_units = batches(
@@ -534,7 +536,7 @@ pub(crate) fn run(
                     rule,
                     &mut chunk,
                     Some(&mut tags),
-                );
+                )?;
                 let row = chunk.features.len() - 1;
                 let f = &chunk.features[row];
                 ends.extend(
@@ -546,8 +548,10 @@ pub(crate) fn run(
             }
             chunk.counts[Counter::ChunkBytes] = chunk.bytes();
             timed(cpu);
-            ((chunk, tags), ends)
+            Ok(((chunk, tags), ends))
         })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
         .unzip();
     drop(blocks);
     drop(chunks);
@@ -1284,12 +1288,12 @@ impl Assembly {
         rule: KeepRule,
         chunk: &mut Chunk,
         tags: Option<&mut Vec<u32>>,
-    ) {
+    ) -> Result<()> {
         self.gather(c, ct, chain);
         self.split(splits);
         let key = stroke_key(c, chain);
         let class = c.class(chain[0]);
-        self.put(key, class, limits, rule, chunk, tags);
+        self.put(key, class, limits, rule, chunk, tags)
     }
 
     // Tags every range with the zoom of the split covering it, cutting ranges at split ends.
@@ -1330,7 +1334,7 @@ impl Assembly {
         rule: KeepRule,
         chunk: &mut Chunk,
         tags: Option<&mut Vec<u32>>,
-    ) {
+    ) -> Result<()> {
         let xy = &self.xy;
         let length_m = length_m(xy);
         let size: f64 = xy
@@ -1346,13 +1350,20 @@ impl Assembly {
         let first_piece = chunk.pieces.len();
         let part = chunk.parts.len() as u32;
         let range = chunk.ranges.len() as u32;
-        self.shaper.line(
-            chunk,
-            rule,
-            xy,
-            &mut self.starts,
-            [local, 0, u32::from(class)],
-        );
+        self.shaper
+            .line(
+                chunk,
+                rule,
+                xy,
+                &mut self.starts,
+                [local, 0, u32::from(class)],
+            )
+            .ok_or_else(|| {
+                let id = GersId(u128::from(key.0) << 64 | u128::from(key.1));
+                IngestError::Source(format!(
+                    "stroke {id}: longer than u32::MAX along units (about 640,000 km)"
+                ))
+            })?;
         map::finish_pieces(chunk, first_piece);
         let pieces = (chunk.pieces.len() - first_piece) as u64;
         chunk.ranges.extend(
@@ -1392,6 +1403,7 @@ impl Assembly {
         counts[Counter::LinePieces] += pieces;
         counts[Counter::FeaturesMapped] += 1;
         counts[Counter::PartsMapped] += 1;
+        Ok(())
     }
 }
 

@@ -187,6 +187,9 @@ fn open_shard(
     if ranged || e.ranges > 0 {
         m.require(tag::FIRST_RANGE, size(e.features + 1, 4))?;
         m.require(tag::RANGES, size(e.ranges, size_of::<RangeRow>()))?;
+        m.require(tag::ALONG, size(e.vertices, 4))?;
+    } else if m.sections.iter().any(|s| s.tag == tag::ALONG) {
+        return Err(m.bad("along outside a line dataset"));
     }
     for s in &m.sections {
         let field = |base: u32| {
@@ -199,7 +202,7 @@ fn open_shard(
         let len = match s.tag {
             tag::RUNS => size_of::<ClassRun>() as u64,
             tag::CLASSES => size_of::<ClassEntry>() as u64,
-            tag::FIRST_RANGE => 4,
+            tag::FIRST_RANGE | tag::ALONG => 4,
             tag::RANGES => size_of::<RangeRow>() as u64,
             tag::WIDE => size_of::<WideRow>() as u64,
             t if t >= tag::tuple(0, 0) => field(tag::tuple(0, 0))?,
@@ -289,6 +292,7 @@ pub struct ShardView<'a> {
     wide: &'a [WideRow],
     first_range: &'a [u32],
     ranges: &'a [RangeRow],
+    along: &'a [u32],
     base: &'a [u8],
     sections: &'a [Section],
     files: &'a ShardFiles,
@@ -307,10 +311,12 @@ pub struct CellView<'a> {
     pub block_keep: &'a [KeepZoom],
     pub xy: &'a [Pos],
     pub keep: &'a [KeepZoom],
+    // A line dataset's along per vertex, parallel to `xy`; empty otherwise.
+    pub along: &'a [u32],
 }
 
 impl CellView<'_> {
-    // Piece i's range of `xy` and `keep`.
+    // Piece i's range of `xy`, `keep` and `along`.
     #[inline]
     pub fn vertices(&self, i: usize) -> Range<usize> {
         let end = self
@@ -366,6 +372,7 @@ impl<'a> ShardView<'a> {
             wide: section(b, s, tag::WIDE),
             first_range: section(b, s, tag::FIRST_RANGE),
             ranges: section(b, s, tag::RANGES),
+            along: section(b, s, tag::ALONG),
             base: b,
             sections: s,
             files: f,
@@ -405,7 +412,10 @@ impl<'a> ShardView<'a> {
         advise(base, self.blocks, blocks.clone());
         advise(keep, self.block_keep, blocks);
         advise(base, self.xy, vertices.clone());
-        advise(base, self.keep, vertices);
+        advise(base, self.keep, vertices.clone());
+        if !self.along.is_empty() {
+            advise(base, self.along, vertices);
+        }
     }
 
     // Every cell's z13 Hilbert index, ascending.
@@ -428,7 +438,12 @@ impl<'a> ShardView<'a> {
             blocks: &self.blocks[blocks.clone()],
             block_keep: &self.block_keep[blocks],
             xy: &self.xy[vertices.clone()],
-            keep: &self.keep[vertices],
+            keep: &self.keep[vertices.clone()],
+            along: if self.along.is_empty() {
+                &[]
+            } else {
+                &self.along[vertices]
+            },
         }
     }
 

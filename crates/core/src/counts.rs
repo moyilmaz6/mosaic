@@ -80,6 +80,7 @@ counters! {
     BytesParts => "store.bytes.parts",
     BytesPieces => "store.bytes.pieces",
     BytesVertices => "store.bytes.vertices",
+    BytesAlong => "store.bytes.along",
     BytesAttributes => "store.bytes.attributes",
     BytesCells => "store.bytes.cells",
     BytesInteriors => "store.bytes.interiors",

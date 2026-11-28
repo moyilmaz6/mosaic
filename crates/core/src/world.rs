@@ -87,6 +87,26 @@ pub fn unproject(p: WorldXY) -> (f64, f64) {
     (lon, lat.to_degrees())
 }
 
+// Along units per radian of great circle: 2^28 per full turn.
+const ALONG_PER_RADIAN: f64 = (1u32 << 27) as f64 / PI;
+
+// Great-circle length of a-b by haversine in along units (2π / 2^28 radians), nearest, ties to even; the same for (b, a).
+pub fn along_steps(a: Pos, b: Pos) -> u32 {
+    let (a, b) = (a.min(b), a.max(b));
+    let at = |p: Pos| {
+        let (lon, lat) = unproject(p.into());
+        (lon.to_radians(), lat.to_radians())
+    };
+    let ((lon1, lat1), (lon2, lat2)) = (at(a), at(b));
+    let (s_lat, s_lon) = (
+        math::sin((lat2 - lat1) / 2.0),
+        math::sin((lon2 - lon1) / 2.0),
+    );
+    let h = s_lat * s_lat + math::cos(lat1) * math::cos(lat2) * s_lon * s_lon;
+    let radians = 2.0 * math::asin(h.sqrt().min(1.0));
+    (radians * ALONG_PER_RADIAN).round_ties_even() as u32
+}
+
 // 62-bit Hilbert index of a position, the east edge read as the west edge.
 pub fn tiebreak(p: Pos) -> u64 {
     let p = WorldXY::from(p).wrapped();

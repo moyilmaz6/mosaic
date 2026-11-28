@@ -18,7 +18,7 @@ pub struct Head {
     pub fact: f64,
 }
 
-// Element counts of a shard's sections; `features` excludes the closing row. Ranges and tuples (line datasets) are optional sections.
+// Element counts of a shard's sections; `features` excludes the closing row. Ranges, along and tuples (line datasets) are optional sections.
 #[derive(Clone, Debug, Default)]
 pub struct ShardSizes {
     pub features: usize,
@@ -103,6 +103,8 @@ pub struct ShardMut<'a> {
     // features + 1 rows, or none without ranges.
     pub first_range: &'a mut [u32],
     pub ranges: &'a mut [RangeRow],
+    // Parallel to `xy`, or none without ranges.
+    pub along: &'a mut [u32],
     pub attrs: Vec<AttrMut<'a>>,
     pub tuple_attrs: Vec<AttrMut<'a>>,
 }
@@ -264,6 +266,7 @@ impl ShardBuf {
         if ranges {
             l.push::<u32>(tag::FIRST_RANGE, sizes.features + 1);
             l.push::<RangeRow>(tag::RANGES, sizes.ranges);
+            l.push::<u32>(tag::ALONG, sizes.vertices);
         }
         push_attrs(&mut l, sizes.features, &sizes.attrs, tag::attr);
         push_attrs(&mut l, sizes.tuples, &sizes.tuple_attrs, tag::tuple);
@@ -312,12 +315,14 @@ impl ShardBuf {
             wide: c.take(),
             first_range: &mut [],
             ranges: &mut [],
+            along: &mut [],
             attrs: Vec::new(),
             tuple_attrs: Vec::new(),
         };
         if self.ranges {
             s.first_range = c.take();
             s.ranges = c.take();
+            s.along = c.take();
         }
         s.attrs = c.attrs(&self.attrs);
         s.tuple_attrs = c.attrs(&self.tuple_attrs);

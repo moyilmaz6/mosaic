@@ -10,7 +10,8 @@ use arrow_array::{
 use bytemuck::Zeroable;
 use kiln_core::{
     BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, OvertureType, Pos, Role, Simplify, project_pos, thread_cpu_s, tiebreak, unproject,
+    Node, OvertureType, Pos, Role, Simplify, along_steps, project_pos, thread_cpu_s, tiebreak,
+    unproject,
 };
 use kiln_geom::{
     CutScratch, InteriorScratch, KeepRule, KeepScratch, LabelScratch, Part, WindingScratch,
@@ -198,6 +199,7 @@ pub(crate) struct Shaper {
     xy: Vec<Pos>,
     index: Vec<u32>,
     stored_keep: Vec<KeepZoom>,
+    along: Vec<u32>,
     nodes: Vec<(Node, i8)>,
     keep_scratch: KeepScratch,
     cut: CutScratch,
@@ -217,7 +219,9 @@ impl Shaper {
         anchors: &[u32],
         at: [u32; 3],
     ) -> bool {
-        self.part(chunk, rule, xy, anchors, &[], true, at);
+        self.keep_stored(chunk, rule, xy, anchors, &[], true);
+        self.along.clear();
+        self.cut_stored(chunk, true, at);
         self.interiors(chunk, at[0], at[1]);
         let n = self.xy.len();
         (0..n).any(|i| {
@@ -227,7 +231,7 @@ impl Shaper {
     }
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
-    // its vertices numbered as stored; `starts` (ascending) become stored numbers.
+    // its vertices numbered as stored; `starts` (ascending) become stored numbers. None when its along passes u32.
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
@@ -235,11 +239,21 @@ impl Shaper {
         xy: &[Pos],
         starts: &mut [u32],
         at: [u32; 3],
-    ) {
-        self.part(chunk, rule, xy, &[], starts, false, at);
+    ) -> Option<()> {
+        self.keep_stored(chunk, rule, xy, &[], starts, false);
+        self.along.clear();
+        let mut total = 0u32;
+        for (i, &p) in self.xy.iter().enumerate() {
+            if i > 0 {
+                total = total.checked_add(along_steps(self.xy[i - 1], p))?;
+            }
+            self.along.push(total);
+        }
+        self.cut_stored(chunk, false, at);
         for s in starts {
             *s = self.index.partition_point(|&i| i < *s) as u32;
         }
+        Some(())
     }
 
     // Vertices present at `store` after the last `line`.
@@ -247,9 +261,7 @@ impl Shaper {
         self.xy.len()
     }
 
-    // A ring's vertices keep their part-vertex numbers; a stroke's are numbered as stored.
-    #[expect(clippy::too_many_arguments)]
-    fn part(
+    fn keep_stored(
         &mut self,
         chunk: &mut Chunk,
         rule: KeepRule,
@@ -257,7 +269,6 @@ impl Shaper {
         anchors: &[u32],
         always: &[u32],
         closed: bool,
-        [local, part, class]: [u32; 3],
     ) {
         self.keep.clear();
         keep_zooms(
@@ -284,6 +295,10 @@ impl Shaper {
         let counts = &mut chunk.counts;
         counts[Counter::VerticesStored] += self.xy.len() as u64;
         counts[Counter::VerticesNeverKept] += (xy.len() - self.xy.len()) as u64;
+    }
+
+    // A ring's vertices keep their part-vertex numbers; a stroke's are numbered as stored.
+    fn cut_stored(&mut self, chunk: &mut Chunk, closed: bool, [local, part, class]: [u32; 3]) {
         let index = if closed {
             &self.index[..]
         } else {
@@ -297,13 +312,16 @@ impl Shaper {
                 xy: &self.xy,
                 index,
                 keep: &self.stored_keep,
+                along: &self.along,
                 closed,
             },
             BASE_LEVEL,
             &mut self.cut,
             &mut chunk.xy,
             &mut chunk.keep,
+            &mut chunk.along,
         );
+        let counts = &mut chunk.counts;
         let pieces = &self.cut.pieces;
         if pieces.len() > 1 {
             counts[Counter::PiecesCut] += pieces.len() as u64;

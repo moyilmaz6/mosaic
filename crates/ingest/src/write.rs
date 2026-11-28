@@ -142,6 +142,7 @@ pub(crate) fn write_shard(
         wide: wide_out,
         first_range,
         ranges: range_rows,
+        along,
         attrs: attr_out,
         tuple_attrs: tuple_out,
     } = shard.slices();
@@ -170,7 +171,7 @@ pub(crate) fn write_shard(
                 block_keep,
             };
             let starts = walk_pieces(chunks, features, pieces, &mut out);
-            copy_vertices(chunks, features, pieces, &starts, xy, vertex_keep);
+            copy_vertices(chunks, features, pieces, &starts, xy, vertex_keep, along);
         });
         s.spawn(move |_| {
             for ((&(k, winding), key), row) in
@@ -220,6 +221,7 @@ pub(crate) fn write_shard(
             ]),
         ),
         (Counter::BytesVertices, bytes(&[section::XY, section::KEEP])),
+        (Counter::BytesAlong, bytes(&[section::ALONG])),
         (
             Counter::BytesAttributes,
             shard.section_bytes(|t| (section::attr(0, 0)..section::tuple(0, 0)).contains(&t)),
@@ -752,14 +754,21 @@ fn copy_vertices(
     starts: &[u64],
     xy: &mut [Pos],
     keep: &mut [KeepZoom],
+    along: &mut [u32],
 ) {
     let lens = starts.windows(2).map(|w| (w[1] - w[0]) as usize);
     let xy_blocks = split_mut(xy, lens.clone());
-    let keep_blocks = split_mut(keep, lens);
+    let keep_blocks = split_mut(keep, lens.clone());
+    let along_blocks = if along.is_empty() {
+        lens.map(|_| &mut [][..]).collect()
+    } else {
+        split_mut(along, lens)
+    };
     keys.par_chunks(GATHER)
         .zip(xy_blocks)
         .zip(keep_blocks)
-        .for_each(|((keys, mut xy), mut keep)| {
+        .zip(along_blocks)
+        .for_each(|(((keys, mut xy), mut keep), mut along)| {
             for k in keys {
                 let c = f.order[(k[1] >> 32) as usize][0] as usize;
                 let chunk = &chunks[c];
@@ -769,8 +778,13 @@ fn copy_vertices(
                 x.copy_from_slice(&chunk.xy[src.clone()]);
                 xy = rest;
                 let (kp, rest) = std::mem::take(&mut keep).split_at_mut(p.count as usize);
-                kp.copy_from_slice(&chunk.keep[src]);
+                kp.copy_from_slice(&chunk.keep[src.clone()]);
                 keep = rest;
+                if !along.is_empty() {
+                    let (a, rest) = std::mem::take(&mut along).split_at_mut(p.count as usize);
+                    a.copy_from_slice(&chunk.along[src]);
+                    along = rest;
+                }
             }
         });
 }

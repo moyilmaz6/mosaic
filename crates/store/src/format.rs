@@ -3,7 +3,7 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 6;
+pub(crate) const VERSION: u32 = 7;
 
 // counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -43,6 +43,7 @@ pub(crate) mod tag {
     pub const FIRST_RANGE: u32 = 15;
     pub const RANGES: u32 = 16;
     pub const WIDE: u32 = 17;
+    pub const ALONG: u32 = 18;
     pub const PART_KEEP: u32 = 1;
     pub const PIECE_KEEP: u32 = 2;
     pub const BLOCK_KEEP: u32 = 3;

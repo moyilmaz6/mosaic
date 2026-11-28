@@ -103,6 +103,7 @@ struct Piece<'a> {
     keep: KeepZoom,
     xy: &'a [Pos],
     vertex_keep: &'a [KeepZoom],
+    along: &'a [u32],
 }
 
 fn piece(key: [u64; 2], p: Piece) -> u128 {
@@ -120,6 +121,10 @@ fn piece(key: [u64; 2], p: Piece) -> u128 {
     for (xy, k) in p.xy.iter().zip(p.vertex_keep) {
         m.add(u64::from(xy[0]) << 32 | u64::from(xy[1]))
             .add(k.0 as u64);
+    }
+    m.add(p.along.len() as u64);
+    for &a in p.along {
+        m.add(u64::from(a));
     }
     m.finish()
 }
@@ -327,7 +332,8 @@ pub(crate) fn chunks(
                         class: classes[usize::from(p.class)],
                         keep: own.keep.max(outer.keep),
                         xy: &c.xy[vertices.clone()],
-                        vertex_keep: &c.keep[vertices],
+                        vertex_keep: &c.keep[vertices.clone()],
+                        along: c.along.get(vertices).unwrap_or_default(),
                     },
                 ));
             }
@@ -460,7 +466,8 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
                         class: classes[usize::from(cell.runs[run].class)],
                         keep: cell.piece_keep[j],
                         xy: &cell.xy[v.clone()],
-                        vertex_keep: &cell.keep[v],
+                        vertex_keep: &cell.keep[v.clone()],
+                        along: cell.along.get(v).unwrap_or_default(),
                     },
                 )
             }))
