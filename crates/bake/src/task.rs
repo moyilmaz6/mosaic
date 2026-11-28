@@ -378,7 +378,6 @@ impl Walk<'_, '_> {
                     for l in &shapes.layers[before..] {
                         let Layer::Labels(labels) = l else { continue };
                         res.labels[usize::from(rule.layer)].add(labels, l);
-                        // A run of tiles writes the same candidates into each; the first two show it.
                         let first = tile.hilbert();
                         let tiles = [first, first + 1];
                         for c in &labels.candidates {

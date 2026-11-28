@@ -462,7 +462,7 @@ pub(crate) fn unit(
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
     s.clock.to(Phase::Order);
-    layer_order(rule, &s.feats, &s.cols, &mut s.order);
+    layer_order(&s.feats, &mut s.order);
     let corners = square_corners(&at);
     if rule.merge {
         s.clock.to(Phase::Merge);

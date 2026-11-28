@@ -170,21 +170,14 @@ impl Fonts {
         self.faces.len()
     }
 
+    // A new look asks again for its files and unanswered device fonts; slots are never reused, so old glyph images stay unread.
     pub fn set_faces(&mut self, faces: Vec<FaceSpec>) {
-        let named: HashSet<&str> = faces
-            .iter()
-            .flat_map(|f| f.scripts.iter().flat_map(|(_, chain)| chain))
-            .map(String::as_str)
-            .collect();
-        self.files.retain(|name, _| named.contains(name.as_str()));
-        let slots = &mut self.slots;
-        self.looks.retain(|(name, _), slot| {
-            let keep = named.contains(name.as_str());
-            if !keep {
-                slots[usize::from(*slot)] = None;
-            }
-            keep
-        });
+        self.files.clear();
+        for (_, slot) in self.looks.drain() {
+            self.slots[usize::from(slot)] = None;
+        }
+        self.devices.retain(|_, d| !matches!(d, Device::Asked));
+        self.asks.clear();
         self.faces = faces;
     }
 

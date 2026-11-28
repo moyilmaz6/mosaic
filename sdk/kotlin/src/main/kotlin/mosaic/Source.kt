@@ -38,14 +38,20 @@ internal fun openSource(url: String, assets: AssetManager): Source = when {
 internal fun readText(url: String, assets: AssetManager): String = readBytes(url, assets).decodeToString()
 
 internal fun readBuffer(url: String, assets: AssetManager): ByteBuffer = when {
-    url.startsWith(ASSET) -> assets.openFd(Uri.decode(url.removePrefix(ASSET))).use { asset ->
-        FileInputStream(asset.fileDescriptor).channel.use { it.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length) }
+    url.startsWith(ASSET) -> try {
+        assets.openFd(Uri.decode(url.removePrefix(ASSET))).use { asset ->
+            FileInputStream(asset.fileDescriptor).channel.use { it.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length) }
+        }
+    } catch (e: IOException) {
+        direct(readBytes(url, assets))
     }
     url.startsWith("file:") -> RandomAccessFile(File(URI(url)), "r").use { file ->
         file.channel.map(FileChannel.MapMode.READ_ONLY, 0, file.length())
     }
-    else -> readBytes(url, assets).let { bytes -> ByteBuffer.allocateDirect(bytes.size).put(bytes).also { it.flip() } }
+    else -> direct(readBytes(url, assets))
 }
+
+private fun direct(bytes: ByteArray): ByteBuffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).also { it.flip() }
 
 internal fun readBytes(url: String, assets: AssetManager): ByteArray = when {
     url.startsWith(ASSET) -> assets.open(Uri.decode(url.removePrefix(ASSET))).use { it.readBytes() }

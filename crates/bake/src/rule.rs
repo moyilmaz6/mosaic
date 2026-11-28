@@ -68,8 +68,6 @@ pub(crate) struct Rule<'s> {
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // The rank's type, on label layers.
-    pub rank: Option<OutType>,
     // Line layers whose per-range outputs read length_m or mercator_scale at this zoom: their rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,

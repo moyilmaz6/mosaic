@@ -513,9 +513,7 @@ fn face(name: String, file: FaceFile) -> Result<FaceSpec, StyleError> {
         if chain.is_empty() {
             return Err(StyleError::Chain { face: name, code });
         }
-        let not_a_file =
-            |n: &&String| n.is_empty() || *n == "." || *n == ".." || n.contains(['/', '\\']);
-        if let Some(bad) = chain.iter().find(not_a_file) {
+        if let Some(bad) = chain.iter().find(|n| !file_name(n)) {
             return Err(StyleError::FontFile {
                 face: name,
                 name: bad.clone(),
@@ -529,6 +527,10 @@ fn face(name: String, file: FaceFile) -> Result<FaceSpec, StyleError> {
         italic: file.italic,
         scripts,
     })
+}
+
+fn file_name(name: &str) -> bool {
+    !(name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']))
 }
 
 fn face_index(
@@ -573,7 +575,11 @@ impl LabelStyle {
             return Err(bad("text names each part once"));
         }
         let icon = match file.icon {
-            Some(icon) if icon.name.is_empty() => return Err(bad("an icon has a name")),
+            Some(icon) if !file_name(&icon.name) => {
+                return Err(bad(
+                    "an icon's name is a file name in icons/, with no slash",
+                ));
+            }
             Some(icon) => Some(IconLook {
                 tint: icon.tint.map(|t| names.tone(at, t)).transpose()?,
                 name: icon.name,

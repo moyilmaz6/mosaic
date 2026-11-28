@@ -386,7 +386,8 @@ Fixed here so pieces can be built side by side. "Proposed calls" and "Label layo
 - **`languages`** lists the languages a tileset carries, in Overture's tags (item 5).
   - A tag reads `names.common[<tag>]`. When that is absent, it reads the tag less its last part: `zh-Hans` reads
     `zh`, `pt-BR` reads `pt`.
-  - A name equal to the local name is not stored, since Mosaic falls back to it.
+  - A name equal to the local name is stored as an empty text, which means "the same as the local name"
+    (`plans/step4-followup.md`, fix 1).
   - `names::expand` is rewritten for this. The made spellings stay untouched and keep working ("Settled with
     MOY", 5): `[transliteration]`, `transliterate()`, `script()`, `name_script` and
     `examples/transliteration.toml`.
@@ -488,8 +489,9 @@ Proposed for item 7. Every number is little-endian. A label layer in the body:
 - **Texts:**
   - the local column holds every candidate;
   - other columns hold indices in ascending order;
-  - every text is non-empty UTF-8 with no control characters;
-  - a language's text differs from the local name.
+  - every text is UTF-8 with no control characters, non-empty except in a language column, where empty means
+    "the same as the local name" (`plans/step4-followup.md` fix 1);
+  - a language's non-empty text differs from the local name.
 - **Storage.** Candidates, path points, indices and ends are stored as wrapping differences per field from the
   previous one. Text bytes are stored as they are.
 - **Manifest.** `languages` at the top level. A label layer has kind `"labels"`, its zoom range and its class list.

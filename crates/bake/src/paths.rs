@@ -17,8 +17,6 @@ use crate::rule::{Anchors, EXTENT, LayerOut, Rule};
 use crate::unit::{Unit, UnitScratch, tile_frame};
 use crate::window::Window;
 
-// Per stroke row of one shard: the along at each of its range starts, then at its last vertex; read from
-// every piece of the shard once, so that a run's ends are the same from every tile.
 #[derive(Default)]
 pub(crate) struct Alongs {
     shard: u32,
@@ -120,9 +118,6 @@ struct Walks {
     ahead: Vec<[f64; 2]>,
 }
 
-// A label layer's candidates along lines: per run of a stroke (a stretch whose outputs are all equal) an anchor
-// at its middle and at every multiple of the zoom's spacing at least half a spacing from it, owned by the tile
-// that holds it, half-open.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn unit(
     rule: &Rule<'_>,
@@ -213,7 +208,7 @@ impl Paths<'_, '_> {
                 .expect("every range of a seen stroke is projected") as u32
         };
         let cols = self.cols;
-        let rank = cols.sort_column();
+        let rank = cols.rank_column();
         let same = |a: u32, b: u32| {
             a == b
                 || (cols.shown(a) == cols.shown(b)
@@ -353,8 +348,6 @@ fn between(a: GridXY, b: GridXY, along: [u64; 2], at: u64) -> GridXY {
     }
 }
 
-// The kept vertices from the anchor along the chain, forward or back, until `reach` grid steps of path, the
-// run's end at along `bound`, or the chain's end; the last point is where it stops.
 #[expect(clippy::too_many_arguments)]
 fn walk(
     xy: &[GridXY],

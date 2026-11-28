@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use tessera::{GRID, LabelLayer, NO_LANGUAGE};
+use tessera::{GRID, LabelLayer, NO_LANGUAGE, anchor_every};
 
 use crate::camera::{Camera, View};
 use crate::globe::{TileKey, tile_point};
@@ -15,7 +15,7 @@ use crate::look::LabelLook;
 use crate::pins::{Pins, Shown, widened};
 use crate::smoothstep;
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
-use crate::text::{GlyphInstance, GlyphKey, Shape, Shaped, ShapedGlyph, Text};
+use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Text};
 use crate::vec::Vec3;
 use path::Laid;
 use place::{Grid, NO_OWNER, Rect, contains, grow};
@@ -159,13 +159,9 @@ fn step(a: [i16; 2], b: [i16; 2]) -> f64 {
     (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
 }
 
-fn anchor_spacing(px: u16, z: u8, at: Vec3) -> f64 {
-    let px = u64::from(px);
-    let along = match 20u8.checked_sub(z) {
-        Some(up) => px << up,
-        None => (px >> (z - 20)).max(1),
-    };
-    along as f64 * f64::from(GRID) * 2f64.powi(i32::from(z) - 28) / at.x.hypot(at.y)
+// Grid steps of a zoom `z` tile for `every` along units at `at`.
+fn grid_steps(every: u64, z: u8, at: Vec3) -> f64 {
+    every as f64 * f64::from(GRID) * 2f64.powi(i32::from(z) - 28) / at.x.hypot(at.y)
 }
 
 // One label layer's look and its chosen tiles, deepest first.
@@ -204,26 +200,27 @@ impl<'a> Scene<'a> {
         h.finish()
     }
 
-    // The name in the first matched language that has one, else the local name, with the language to shape it in.
+    // The name in the first matched language that has one, else the local name, with the language to shape it in; an empty name in a language is the local name.
     fn name(&self, tile: &'a TileLabels, i: usize) -> (&'a str, Option<&'a str>) {
+        let local = tile.text(0, i).unwrap_or_default();
         for &c in self.columns {
             if let Some(text) = tile.text(1 + c, i) {
+                let text = if text.is_empty() { local } else { text };
                 return (text, Some(self.languages[c].as_str()));
             }
         }
-        let local = tile.layer.candidates[i].local;
-        let language = match local {
+        let language = match tile.layer.candidates[i].local {
             NO_LANGUAGE => None,
             l => self.languages.get(usize::from(l)).map(String::as_str),
         };
-        (tile.text(0, i).unwrap_or_default(), language)
+        (local, language)
     }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
-    // A map label by layer, id, and its position in its anchor's stretch, in 256ths of the anchor spacing.
-    Map(usize, u64, i32),
+    // A map label by layer, id, and its position in its anchor's stretch, in along units from the anchor.
+    Map(usize, u64, i64),
     Venue(String),
 }
 
@@ -294,8 +291,9 @@ struct Block {
 
 impl Block {
     fn new(parts: Vec<Arc<Shaped>>) -> Block {
-        let width = parts.iter().map(|p| p.width).fold(0.0, f32::max);
-        let height = parts.iter().map(|p| p.height).sum();
+        let rows = rows(&parts);
+        let width = rows.iter().map(|r| r.width).fold(0.0, f32::max);
+        let height = rows.iter().map(|r| r.height).sum();
         Block {
             parts,
             width,
@@ -308,22 +306,56 @@ impl Block {
     }
 }
 
-// A label's icon, by its rect in the kind atlas, and the code drawn centred on it.
+// A label's icon by name, read from the kind atlas when drawn, its size in pixels, and the code drawn centred on it.
 struct Badge {
-    rect: [u16; 4],
+    icon: String,
+    size: [u16; 2],
     code: Option<Arc<Shaped>>,
 }
 
 impl Badge {
     // Device pixels: a code widens the icon to fit it with 0.3 em clear on each side.
     fn size(&self, px: f64) -> [f64; 2] {
-        let width = f64::from(self.rect[2]);
+        let width = f64::from(self.size[0]);
         let width = match &self.code {
             Some(code) => width.max((f64::from(code.width) * px + 2.0 * SHIELD_SIDE * px).ceil()),
             None => width,
         };
-        [width, f64::from(self.rect[3])]
+        [width, f64::from(self.size[1])]
     }
+}
+
+// Lines drawn as one: a line across, or Mongolian lines as columns side by side, each line with its top in its part; ems.
+struct Row<'a> {
+    lines: Vec<(&'a ShapedLine, f32)>,
+    vertical: bool,
+    width: f32,
+    height: f32,
+}
+
+fn rows(parts: &[Arc<Shaped>]) -> Vec<Row<'_>> {
+    let mut rows: Vec<Row> = Vec::new();
+    for part in parts {
+        let first = rows.len();
+        for (n, line) in part.lines.iter().enumerate() {
+            let top = n as f32 * LINE;
+            let joins = rows.len() > first;
+            match rows.last_mut() {
+                Some(row) if joins && row.vertical && line.vertical => {
+                    row.lines.push((line, top));
+                    row.width += LINE;
+                    row.height = row.height.max(line.width);
+                }
+                _ => rows.push(Row {
+                    lines: vec![(line, top)],
+                    vertical: line.vertical,
+                    width: if line.vertical { LINE } else { line.width },
+                    height: if line.vertical { line.width } else { LINE },
+                }),
+            }
+        }
+    }
+    rows
 }
 
 enum Form {
@@ -384,7 +416,7 @@ struct Offer<'a> {
     tile: &'a TileLabels,
     i: usize,
     // A path label's position: its key, and grid steps from its anchor along its path.
-    position: i32,
+    position: i64,
     along: f64,
     place: Vec3,
     at: [f64; 2],
@@ -399,9 +431,11 @@ struct Fit<'f> {
     side: Option<Side>,
 }
 
+// `Waiting` for a font or icon the host was asked for; `Later` for this frame's budget, holding the boxes it would take.
 enum Placing {
     Placed(Form),
     Waiting,
+    Later(Vec<Rect>),
     Skipped,
 }
 
@@ -411,7 +445,7 @@ enum IconAsk {
 }
 
 enum Icon {
-    Held([u16; 4]),
+    Held([u16; 2]),
     Waiting,
     Missing,
 }
@@ -430,11 +464,12 @@ pub(crate) struct Labels {
     key: Option<u64>,
     camera: Option<Camera>,
     last: Option<f64>,
+    placed_at: Option<Camera>,
     due: bool,
-    waiting: bool,
+    later: bool,
+    unfinished: bool,
     fading: bool,
     taps: Vec<(Rect, String)>,
-    known: HashSet<GlyphKey>,
     icons: HashMap<String, IconAsk>,
     icon_asks: Vec<String>,
     stats: Stats,
@@ -446,10 +481,15 @@ impl Labels {
         self.due = true;
     }
 
-    // Another frame is wanted: a fade runs, a pass is due, or labels wait for this frame's budget; a wait on a font or icon the host has not answered asks for none.
-    pub(crate) fn busy(&self, fonts_asked: bool) -> bool {
-        let asked = fonts_asked || self.icons.values().any(|a| matches!(a, IconAsk::Asked));
-        self.fading || self.due || (self.waiting && !asked)
+    // Another frame is wanted: a fade runs, a pass is due, or labels wait for the frame's budget or atlas room; an answer from the host makes a pass due.
+    pub(crate) fn busy(&self) -> bool {
+        self.fading || self.due || self.later || self.unfinished
+    }
+
+    pub(crate) fn forget_icons(&mut self) {
+        self.icons.clear();
+        self.icon_asks.clear();
+        self.due = true;
     }
 
     pub(crate) fn stats(&mut self) -> Stats {
@@ -497,20 +537,32 @@ impl Labels {
         let camera = scene.view.camera();
         let moving = self.camera.is_some_and(|c| c != camera);
         self.camera = Some(camera);
-        if self.key != Some(key) {
+        if self.key != Some(key) || self.panned(scene.view) {
             self.due = true;
         }
         let rested = self.last.is_none_or(|last| now - last >= EVERY);
-        if (self.due || self.waiting) && (!moving || rested) {
+        if (self.due || self.later) && (!moving || rested) {
             self.pass(scene, text, gpu.queue(), now);
             self.key = Some(key);
         }
         self.draw(scene, text, gpu, now)
     }
 
+    // Whether the view's centre has moved more than the margin from where the last pass placed labels.
+    fn panned(&self, view: &View) -> bool {
+        let Some(c) = self.placed_at else {
+            return false;
+        };
+        let [w, h] = view.size();
+        match view.project(c.lon, c.lat) {
+            None => true,
+            Some([x, y]) => (x - w / 2.0).abs() > w * MARGIN || (y - h / 2.0).abs() > h * MARGIN,
+        }
+    }
+
     fn icon(&mut self, pins: &Pins, name: &str) -> Icon {
         if let Some(rect) = pins.icon(name) {
-            return Icon::Held(rect);
+            return Icon::Held([rect[2], rect[3]]);
         }
         match self.icons.get(name) {
             Some(IconAsk::Missing) => Icon::Missing,
@@ -528,8 +580,10 @@ impl Labels {
         let spent = self.stats.shaping_ms + self.stats.glyphs_ms;
         self.due = false;
         self.last = Some(now);
-        let mut waiting = false;
+        self.placed_at = Some(scene.view.camera());
+        let mut later = false;
         let view = scene.view;
+        let disc = view.disc();
         let zoom = view.camera().zoom as f32;
         let scale = view.scale();
         let [w, h] = view.size();
@@ -561,31 +615,33 @@ impl Labels {
                 };
                 let shaped = match self.shape(text, name, None, title.face, true) {
                     Shape::Ready(s) => s,
-                    Shape::Waiting => {
-                        waiting = true;
+                    Shape::Later => {
+                        later = true;
                         continue;
                     }
-                    Shape::Missing => continue,
+                    Shape::Waiting | Shape::Missing => continue,
                 };
-                let (bw, bh) = (f64::from(shaped.width) * px, f64::from(shaped.height) * px);
+                let block = Block::new(vec![shaped]);
+                let [bw, bh] = block.size(px);
                 let cx = (d.rect[0] + d.rect[2]) / 2.0;
                 let top = d.rect[3] + pad;
-                let r = grow([cx - bw / 2.0, top, cx + bw / 2.0, top + bh], pad);
-                if grid.hits(r, d.pin) {
-                    continue;
-                }
-                if !self.ready(text, queue, glyphs_of(&shaped)) {
-                    waiting = true;
+                let text_box = [cx - bw / 2.0, top, cx + bw / 2.0, top + bh];
+                let r = grow(text_box, pad);
+                if !on_disc(disc, text_box) || grid.hits(r, d.pin) {
                     continue;
                 }
                 grid.insert(r, NO_OWNER);
+                if !self.ready(text, queue, glyphs_of(&block.parts[0])) {
+                    later = true;
+                    continue;
+                }
                 let id = scene.pins.pin(d.pin).id.clone();
                 placed.insert(
                     Key::Venue(id.clone()),
                     Draw {
                         place: scene.pins.place(d.pin),
                         form: Form::Under {
-                            block: Block::new(vec![shaped]),
+                            block,
                             under: [cx - d.at[0], d.rect[3] - d.at[1]],
                         },
                         styled: Styled::Title(Arc::clone(title)),
@@ -611,11 +667,11 @@ impl Labels {
                         continue;
                     }
                     let anchor = tile.places[i];
-                    // Past the tile's zoom a path label is also offered at evenly spaced points of the stretch its anchor owns, half an anchor spacing each way.
-                    let (splits, spacing) = match (c.path, source.look.spacing_px) {
-                        (0, _) | (_, None) => (1, 0.0),
-                        (_, Some(px)) => (split, anchor_spacing(px, key.z, anchor)),
+                    let (splits, every) = match (c.path, source.look.spacing_px) {
+                        (0, _) | (_, None) => (1, 0),
+                        (_, Some(px)) => (split, anchor_every(u32::from(px), key.z)),
                     };
+                    let spacing = grid_steps(every, key.z, anchor);
                     for j in -(splits / 2)..splits - splits / 2 {
                         let along = f64::from(j) * spacing / f64::from(splits);
                         let place = match j {
@@ -635,7 +691,7 @@ impl Labels {
                             source: s,
                             tile,
                             i,
-                            position: j * ((1 << SPLITS) / splits),
+                            position: i64::from(j) * every as i64 / i64::from(splits),
                             along,
                             place: place.unwrap_or(anchor),
                             at,
@@ -704,16 +760,19 @@ impl Labels {
                 side,
             };
             let placing = match o.tile.layer.candidates[o.i].path {
-                0 => self.point_label(text, queue, scene.pins, &mut grid, &o, &fit),
-                _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
+                0 => self.point_label(text, queue, scene.pins, disc, &mut grid, &o, &fit),
+                _ => self.path_label(text, queue, view, disc, &mut grid, &o, &fit),
             };
             let form = match placing {
                 Placing::Placed(form) => form,
-                Placing::Waiting => {
-                    waiting = true;
+                Placing::Later(boxes) => {
+                    for r in boxes {
+                        grid.insert(r, NO_OWNER);
+                    }
+                    later = true;
                     continue;
                 }
-                Placing::Skipped => continue,
+                Placing::Waiting | Placing::Skipped => continue,
             };
             repeats[o.source].entry(first).or_default().push(o.at);
             placed.insert(
@@ -751,16 +810,18 @@ impl Labels {
                 }
             }
         }
-        self.waiting = waiting;
+        self.later = later;
         let work = self.stats.shaping_ms + self.stats.glyphs_ms - spent;
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn path_label(
         &mut self,
         text: &mut Text,
         queue: &wgpu::Queue,
         view: &View,
+        disc: ([f64; 2], f64),
         grid: &mut Grid,
         o: &Offer,
         fit: &Fit,
@@ -769,6 +830,7 @@ impl Labels {
         let shaped = match self.shape(text, s, language, o.look.face, false) {
             Shape::Ready(s) => s,
             Shape::Waiting => return Placing::Waiting,
+            Shape::Later => return Placing::Later(Vec::new()),
             Shape::Missing => return Placing::Skipped,
         };
         let Some((points, anchor)) = o.tile.path_at(o.i, o.along) else {
@@ -777,8 +839,8 @@ impl Labels {
         let Some((laid, true)) = lay_path(view, &points, anchor, &shaped, fit.px) else {
             return Placing::Skipped;
         };
-        let half = fit.px / 2.0 + fit.pad;
-        let boxes: Vec<Rect> = glyphs_of(&shaped)
+        let half = fit.px / 2.0;
+        let squares: Vec<Rect> = glyphs_of(&shaped)
             .zip(&laid)
             .filter(|(g, _)| g.advance > 0.0)
             .map(|(_, l)| {
@@ -786,11 +848,15 @@ impl Labels {
                 [x - half, y - half, x + half, y + half]
             })
             .collect();
+        if !squares.iter().all(|r| on_disc(disc, *r)) {
+            return Placing::Skipped;
+        }
+        let boxes: Vec<Rect> = squares.into_iter().map(|r| grow(r, fit.pad)).collect();
         if boxes.iter().any(|r| grid.hits(*r, NO_OWNER)) {
             return Placing::Skipped;
         }
         if !self.ready(text, queue, glyphs_of(&shaped)) {
-            return Placing::Waiting;
+            return Placing::Later(boxes);
         }
         for r in boxes {
             grid.insert(r, NO_OWNER);
@@ -802,11 +868,13 @@ impl Labels {
         })
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn point_label(
         &mut self,
         text: &mut Text,
         queue: &wgpu::Queue,
         pins: &Pins,
+        disc: ([f64; 2], f64),
         grid: &mut Grid,
         o: &Offer,
         fit: &Fit,
@@ -814,7 +882,7 @@ impl Labels {
         let art = match &o.look.icon {
             None => None,
             Some(icon) => match self.icon(pins, &icon.name) {
-                Icon::Held(rect) => Some(rect),
+                Icon::Held(size) => Some((icon.name.clone(), size)),
                 Icon::Waiting => return Placing::Waiting,
                 Icon::Missing => None,
             },
@@ -825,11 +893,12 @@ impl Labels {
                 Shape::Ready(shaped) if part == Part::Code && art.is_some() => code = Some(shaped),
                 Shape::Ready(shaped) => shapes.push(shaped),
                 Shape::Waiting => return Placing::Waiting,
+                Shape::Later => return Placing::Later(Vec::new()),
                 Shape::Missing => return Placing::Skipped,
             }
         }
         let block = Block::new(shapes);
-        let badge = art.map(|rect| Badge { rect, code });
+        let badge = art.map(|(icon, size)| Badge { icon, size, code });
         let icon = badge.as_ref().map(|b| b.size(fit.px));
         let sides = match (icon, block.parts.is_empty()) {
             (Some(_), false) => fit
@@ -841,12 +910,11 @@ impl Labels {
         };
         let chosen = sides.into_iter().find_map(|side| {
             let (t, i) = point_boxes(o.at, fit.px, block.size(fit.px), icon, side);
-            let boxes: Vec<Rect> = [t, i]
-                .into_iter()
-                .flatten()
-                .map(|r| grow(r, fit.pad))
-                .collect();
-            (!boxes.iter().any(|r| grid.hits(*r, NO_OWNER))).then_some((side, boxes))
+            let drawn: Vec<Rect> = [t, i].into_iter().flatten().collect();
+            let boxes: Vec<Rect> = drawn.iter().map(|r| grow(*r, fit.pad)).collect();
+            let free = drawn.iter().all(|r| on_disc(disc, *r))
+                && !boxes.iter().any(|r| grid.hits(*r, NO_OWNER));
+            free.then_some((side, boxes))
         });
         let Some((side, boxes)) = chosen else {
             return Placing::Skipped;
@@ -858,7 +926,7 @@ impl Labels {
             .flat_map(|p| glyphs_of(p))
             .chain(on_icon.into_iter().flat_map(glyphs_of));
         if !self.ready(text, queue, glyphs) {
-            return Placing::Waiting;
+            return Placing::Later(boxes);
         }
         for r in boxes {
             grid.insert(r, NO_OWNER);
@@ -883,14 +951,15 @@ impl Labels {
             states,
             taps,
             fading,
+            unfinished,
             ..
         } = self;
         taps.clear();
         *fading = false;
+        *unfinished = false;
         let (mut out, mut icons) = (Vec::new(), Vec::new());
         for state in states.values_mut() {
             let px = f64::from(state.draw.styled.size().at(zoom)) * scale;
-            // A path label that no longer fits its path fades out, laid without the fit rules meanwhile.
             let laid = match &state.draw.form {
                 Form::Path {
                     shaped,
@@ -946,7 +1015,10 @@ impl Labels {
                         px,
                         &paint,
                     );
-                    if whole && let Some(pin) = &d.pin {
+                    if whole
+                        && state.shown
+                        && let Some(pin) = &d.pin
+                    {
                         taps.push(([left, top, left + bw, top + bh], pin.clone()));
                     }
                     whole
@@ -955,7 +1027,11 @@ impl Labels {
                     let size = badge.as_ref().map(|b| b.size(px));
                     let (t, i) = point_boxes(at, px, block.size(px), size, *side);
                     let mut whole = true;
-                    if let (Some(b), Some(r)) = (badge, i) {
+                    let rect = badge.as_ref().map(|b| scene.pins.icon(&b.icon));
+                    if rect == Some(None) {
+                        continue;
+                    }
+                    if let (Some(b), Some(r), Some(Some(rect))) = (badge, i, rect) {
                         let corner = [r[0].round(), r[1].round()];
                         let tint = s
                             .icon()
@@ -964,7 +1040,7 @@ impl Labels {
                         widened(
                             &mut icons,
                             corner.map(|v| v as f32),
-                            b.rect,
+                            rect,
                             (r[2] - r[0]) as u32,
                             paint.opacity,
                             tint,
@@ -1015,6 +1091,7 @@ impl Labels {
             if !whole {
                 out.truncate(first);
                 icons.truncate(first_icon);
+                *unfinished = true;
             }
         }
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
@@ -1043,19 +1120,18 @@ impl Labels {
         glyphs: impl Iterator<Item = &'g ShapedGlyph>,
     ) -> bool {
         let start = clock();
-        let mut ready = true;
-        for g in glyphs {
-            if text.glyph(queue, g.key).is_none() {
-                ready = false;
-                break;
-            }
-            if self.known.insert(g.key) {
-                self.stats.glyphs += 1;
-            }
-        }
+        let ready = glyphs
+            .into_iter()
+            .all(|g| text.glyph(queue, g.key).is_some());
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
         ready
     }
+}
+
+fn on_disc((centre, radius): ([f64; 2], f64), r: Rect) -> bool {
+    [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]
+        .iter()
+        .all(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]) <= radius)
 }
 
 fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {
@@ -1086,7 +1162,7 @@ fn point_boxes(
     (text, Some(icon))
 }
 
-// Upright glyphs for text parts stacked from `corner`, each line aligned within `width`; false when a glyph has no image yet.
+// Upright glyphs for text parts stacked from `corner`, each row aligned within `width`, a Mongolian line turned a quarter clockwise to read down; false when a glyph has no image yet.
 #[expect(clippy::too_many_arguments)]
 fn upright(
     out: &mut Vec<GlyphInstance>,
@@ -1100,15 +1176,16 @@ fn upright(
     paint: &Paint,
 ) -> bool {
     let mut top = corner[1];
-    for part in parts {
-        for line in &part.lines {
-            let free = width - f64::from(line.width) * px;
-            let lx = corner[0]
-                + match align {
-                    Align::Start => 0.0,
-                    Align::Centre => free / 2.0,
-                    Align::End => free,
-                };
+    for row in rows(parts) {
+        let free = width - f64::from(row.width) * px;
+        let left = corner[0]
+            + match align {
+                Align::Start => 0.0,
+                Align::Centre => free / 2.0,
+                Align::End => free,
+            };
+        for (k, &(line, line_top)) in row.lines.iter().enumerate() {
+            let right = left + (k + 1) as f64 * f64::from(LINE) * px;
             for g in &line.glyphs {
                 let Some(a) = text.glyph(queue, g.key) else {
                     return false;
@@ -1116,13 +1193,17 @@ fn upright(
                 if a.size[0] <= 0.0 || a.size[1] <= 0.0 {
                     continue;
                 }
+                let x = f64::from(g.x + a.offset[0]) * px;
+                let y = f64::from(g.y - line_top + a.offset[1]) * px;
+                let (w, h) = (f64::from(a.size[0]) * px, f64::from(a.size[1]) * px);
+                let (origin, across, down) = match row.vertical {
+                    false => ([left + x, top + y], [w, 0.0], [0.0, h]),
+                    true => ([right - y, top + x], [0.0, w], [-h, 0.0]),
+                };
                 out.push(GlyphInstance {
-                    origin: [
-                        (lx + f64::from(g.x + a.offset[0]) * px) as f32,
-                        (top + f64::from(g.y + a.offset[1]) * px) as f32,
-                    ],
-                    x: [(f64::from(a.size[0]) * px) as f32, 0.0],
-                    y: [0.0, (f64::from(a.size[1]) * px) as f32],
+                    origin: origin.map(|v| v as f32),
+                    x: across.map(|v| v as f32),
+                    y: down.map(|v| v as f32),
                     rect: a.rect,
                     layer: a.layer,
                     fill: paint.fill,
@@ -1132,7 +1213,7 @@ fn upright(
                 });
             }
         }
-        top += f64::from(part.height) * px;
+        top += f64::from(row.height) * px;
     }
     true
 }

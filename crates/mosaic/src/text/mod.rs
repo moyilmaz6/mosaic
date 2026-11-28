@@ -15,6 +15,7 @@ use gpu::Glyphs;
 use shape::{Cache, Itemized};
 
 pub use fonts::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, covers, faces};
+pub(crate) use shape::LINE;
 
 const BUDGET: f32 = 4000.0;
 const SHAPE_PER_RUN: f32 = 2.0;
@@ -29,10 +30,12 @@ pub(crate) struct FaceSpec {
     pub scripts: Vec<([u8; 4], Vec<String>)>,
 }
 
+// `Waiting` for a font the host was asked for; `Later` for this frame's budget.
 #[derive(Clone, Debug)]
 pub(crate) enum Shape {
     Ready(Arc<Shaped>),
     Waiting,
+    Later,
     Missing,
 }
 
@@ -44,11 +47,12 @@ pub(crate) struct Shaped {
     pub height: f32,
 }
 
-// Ems, display order; a glyph's `x` is its pen position from the line's left end.
+// Ems, display order; a glyph's `x` is its pen position from the line's left end; `vertical` for a line in the Mongolian script.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapedLine {
     pub glyphs: Vec<ShapedGlyph>,
     pub width: f32,
+    pub vertical: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -103,6 +107,7 @@ pub(crate) struct Text {
     glyphs: Glyphs,
     uploads: Vec<Upload>,
     budget: f32,
+    made: usize,
 }
 
 impl Text {
@@ -119,6 +124,7 @@ impl Text {
             glyphs: Glyphs::new(device, format, frame),
             uploads: Vec::new(),
             budget: BUDGET,
+            made: 0,
         }
     }
 
@@ -159,7 +165,7 @@ impl Text {
             }
         };
         if self.budget <= 0.0 {
-            return Shape::Waiting;
+            return Shape::Later;
         }
         self.budget -= SHAPE_PER_RUN * items.len() as f32 + SHAPE_PER_BYTE * text.len() as f32;
         let Some(shaped) = shape::layout(
@@ -192,6 +198,7 @@ impl Text {
         let loaded = self.fonts.loaded(key.font)?;
         let (field, work) = sdf::field(&loaded.scaler, key.glyph);
         self.budget -= work as f32 * FIELD_PER_TEST;
+        self.made += 1;
         let Some(field) = field else {
             let empty = AtlasGlyph {
                 rect: [0; 4],
@@ -227,6 +234,11 @@ impl Text {
         };
         self.atlas.insert(key, glyph);
         Some(glyph)
+    }
+
+    // Glyph images made since the last call.
+    pub(crate) fn made(&mut self) -> usize {
+        std::mem::take(&mut self.made)
     }
 
     pub(crate) fn asks(&mut self) -> Vec<Ask> {

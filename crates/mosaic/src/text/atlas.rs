@@ -100,7 +100,7 @@ impl Atlas {
                     .enumerate()
                     .min_by_key(|(_, l)| l.used)
                     .expect("at least one layer");
-                if layer.used == self.frame {
+                if layer.used + 1 >= self.frame {
                     return None;
                 }
                 self.glyphs

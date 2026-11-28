@@ -376,12 +376,15 @@ public final class MapView: UIView {
     }
 
     private func askFont(_ name: String) {
-        guard let look else { return fontArrived(name, .failure(Failure("no look"))) }
-        lookFile(look.appendingPathComponent("fonts/\(name)")) { [weak self] got in self?.fontArrived(name, got) }
+        let looks = self.looks
+        guard let look else { return fontArrived(name, .failure(Failure("no look")), looks) }
+        lookFile(look.appendingPathComponent("fonts/\(name)")) { [weak self] got in
+            self?.fontArrived(name, got, looks)
+        }
     }
 
-    private func fontArrived(_ name: String, _ got: Result<Data, Failure>) {
-        guard let core else { return }
+    private func fontArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
+        guard looks == self.looks, let core else { return }
         switch got {
         case .success(let data):
             let data = data as NSData
@@ -398,14 +401,15 @@ public final class MapView: UIView {
 
     private func askIcon(_ name: String) {
         let n = min(3, max(1, Int(traitCollection.displayScale.rounded())))
-        guard let look else { return iconArrived(name, .failure(Failure("no look"))) }
+        let looks = self.looks
+        guard let look else { return iconArrived(name, .failure(Failure("no look")), looks) }
         lookFile(look.appendingPathComponent("icons/\(name)@\(n)x.png")) { [weak self] got in
-            self?.iconArrived(name, got)
+            self?.iconArrived(name, got, looks)
         }
     }
 
-    private func iconArrived(_ name: String, _ got: Result<Data, Failure>) {
-        guard let core else { return }
+    private func iconArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
+        guard looks == self.looks, let core else { return }
         let image = (try? got.get()).flatMap { UIImage(data: $0) }
         withText(name) { text in
             guard let (width, height, pixels) = image.flatMap(straightPixels) else {

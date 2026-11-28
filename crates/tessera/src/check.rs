@@ -154,7 +154,7 @@ fn check_texts(
         }
         let bytes = &texts.bytes[start..end];
         start = end;
-        if bytes.is_empty() {
+        if bytes.is_empty() && !language {
             return fault(LabelFault::Empty { column });
         }
         let Ok(text) = std::str::from_utf8(bytes) else {

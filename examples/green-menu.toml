@@ -288,7 +288,7 @@ tolerance_px = 0.1
 min_size_px = 1.0
 labels = true
 views = true
-where = "has(kind)"
+where = "has(kind) && !claim"
 feature_min_zoom = "place_min_zoom[kind]"
 class = "kind"
 classes = ["country", "region", "capital", "city", "town", "village", "district", "neighbourhood"]
@@ -299,6 +299,8 @@ label_grid = { size_px = 64, limit = 8 }
 
   [layer.let]
   kind = "subtype == 'locality' && 'country' in capital_of_divisions.subtype ? 'capital' : place_class[subtype == 'locality' ? class : subtype]"
+  # A disputed area's extent, a country point under a user-assigned code; Kosovo's XK is a place.
+  claim = "subtype == 'country' && (country ?? '') in ['XA', 'XB', 'XC', 'XD', 'XE', 'XF', 'XG', 'XH', 'XI', 'XJ', 'XL', 'XM', 'XN', 'XO', 'XP', 'XQ', 'XR', 'XS', 'XT', 'XU', 'XV', 'XW', 'XX', 'XY', 'XZ']"
 
 # Seas and bays from their points, lakes and reservoirs from their label points; larger first, and other points
 # after every area.

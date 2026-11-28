@@ -12,7 +12,7 @@ use super::fonts::{Fonts, Pick};
 use super::{GlyphKey, Shaped, ShapedGlyph, ShapedLine};
 
 const CAPACITY: usize = 4096;
-const LINE: f32 = 1.2;
+pub(crate) const LINE: f32 = 1.2;
 const ASCENT: f32 = 0.9;
 const MAX_LINE: f32 = 8.0;
 const SAMPLE: usize = 32;
@@ -210,6 +210,7 @@ pub(crate) fn layout(
     let mut out = Vec::with_capacity(lines.len());
     for (n, line) in lines.into_iter().enumerate() {
         let baseline = n as f32 * LINE + ASCENT;
+        let vertical = first_script(&text[line.clone()]) == Some(Script::Mongolian);
         let (levels, runs) = bidi.visual_runs(line);
         let mut glyphs = Vec::new();
         let mut pen = 0.0;
@@ -236,7 +237,11 @@ pub(crate) fn layout(
                 }
             }
         }
-        out.push(ShapedLine { glyphs, width: pen });
+        out.push(ShapedLine {
+            glyphs,
+            width: pen,
+            vertical,
+        });
     }
     let width = out.iter().map(|l| l.width).fold(0.0, f32::max);
     let height = out.len() as f32 * LINE;
@@ -245,6 +250,10 @@ pub(crate) fn layout(
         width,
         height,
     })
+}
+
+fn first_script(text: &str) -> Option<Script> {
+    text.chars().map(|c| c.script()).find(|s| real(*s))
 }
 
 fn cjk(c: char) -> bool {
@@ -282,12 +291,13 @@ fn break_lines(text: &str, width_of: &dyn Fn(Range<usize>) -> f32) -> Vec<Range<
     let Some(first) = words.first().cloned() else {
         return whole(text);
     };
+    let mongolian = |r: &Range<usize>| first_script(&text[r.clone()]) == Some(Script::Mongolian);
     let mut width = width_of(first.clone());
     let mut lines = vec![first];
     for word in words.into_iter().skip(1) {
         let line = lines.last_mut().expect("one line at least");
         let joined = width_of(line.end..word.end);
-        if width + joined > MAX_LINE {
+        if width + joined > MAX_LINE || mongolian(line) != mongolian(&word) {
             width = width_of(word.clone());
             lines.push(word);
         } else {

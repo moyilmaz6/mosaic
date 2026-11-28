@@ -270,6 +270,11 @@ impl Pins {
         Ok(())
     }
 
+    pub(crate) fn forget_icons(&mut self) {
+        self.icons.clear();
+        self.icon_rects.clear();
+    }
+
     // An icon's rect in the kind atlas; its size is the rect's.
     pub(crate) fn icon(&self, name: &str) -> Option<[u16; 4]> {
         self.icon_rects.get(name).copied()

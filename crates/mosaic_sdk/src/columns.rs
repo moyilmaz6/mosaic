@@ -125,6 +125,16 @@ pub fn pins_from_columns(
             "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles and importance"
         ));
     }
+    if let Some((i, _)) = titles
+        .iter()
+        .enumerate()
+        .find(|(_, t)| t.chars().any(char::is_control))
+    {
+        return Err(format!(
+            "pins: the title of pin {:?} has a control character",
+            ids[i]
+        ));
+    }
     let pins = ids
         .into_iter()
         .zip(images)

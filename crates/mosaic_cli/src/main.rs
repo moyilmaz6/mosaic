@@ -355,7 +355,7 @@ impl Venues {
 // Font files, read once each as the asks need them.
 struct DeviceFonts {
     files: Vec<PathBuf>,
-    read: HashMap<PathBuf, Option<Arc<Vec<u8>>>>,
+    used: HashMap<PathBuf, Arc<Vec<u8>>>,
 }
 
 struct Shared(Arc<Vec<u8>>);
@@ -384,23 +384,28 @@ impl DeviceFonts {
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         Ok(DeviceFonts {
             files,
-            read: HashMap::new(),
+            used: HashMap::new(),
         })
     }
 
     fn find(&mut self, ask: &DeviceAsk) -> Option<DeviceFont> {
         for path in &self.files {
-            let read = self
-                .read
-                .entry(path.clone())
-                .or_insert_with(|| fs::read(path).ok().map(Arc::new));
-            let Some(bytes) = read.clone() else { continue };
+            let bytes = match self.used.get(path) {
+                Some(bytes) => Arc::clone(bytes),
+                None => match fs::read(path) {
+                    Ok(bytes) => Arc::new(bytes),
+                    Err(_) => continue,
+                },
+            };
             let Some(face) = mosaic::faces(&bytes)
                 .into_iter()
                 .find(|f| mosaic::covers(&bytes, f.index, &ask.sample))
             else {
                 continue;
             };
+            self.used
+                .entry(path.clone())
+                .or_insert_with(|| Arc::clone(&bytes));
             println!(
                 "device font for {} {:?}: {} {}",
                 ask.script,

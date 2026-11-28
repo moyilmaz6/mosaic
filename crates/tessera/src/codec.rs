@@ -391,7 +391,7 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{END_CUT, END_FIRST, END_LAST, GRID, LayerInfo};
+    use crate::{END_CUT, END_FIRST, END_LAST, GRID, LayerInfo, NO_LANGUAGE};
 
     fn manifest() -> Manifest {
         let layer = |name: &str, kind: Kind, classes: &[&str]| LayerInfo {
@@ -403,14 +403,17 @@ mod tests {
             disputed: Default::default(),
             spacing_px: None,
         };
-        Manifest::new(
+        let mut m = Manifest::new(
             0x0102_0304_0506_0708,
             vec![
                 layer("earth", Kind::Shapes, &["land"]),
                 layer("water", Kind::Shapes, &["ocean", "lake"]),
                 layer("transport", Kind::Lines, &["road", "rail"]),
+                layer("names", Kind::Labels, &["city", "street"]),
             ],
-        )
+        );
+        m.languages = vec!["en".to_owned(), "fr".to_owned()];
+        m
     }
 
     fn square(layer: u16, class: u32) -> Layer {
@@ -445,6 +448,46 @@ mod tests {
         }
     }
 
+    fn labels() -> LabelLayer {
+        let texts = |at: &[u16], words: &[&str]| {
+            let mut t = Texts::default();
+            for (&a, w) in at.iter().zip(words) {
+                t.at.push(a);
+                t.bytes.extend_from_slice(w.as_bytes());
+                t.ends.push(t.bytes.len() as u32);
+            }
+            t
+        };
+        LabelLayer {
+            layer: 3,
+            candidates: vec![
+                Candidate {
+                    id: 7,
+                    rank: 1,
+                    at: [100, 200],
+                    path: 0,
+                    class: 0,
+                    local: 0,
+                },
+                Candidate {
+                    id: 5,
+                    rank: 2,
+                    at: [300, 400],
+                    path: 3,
+                    class: 1,
+                    local: NO_LANGUAGE,
+                },
+            ],
+            path: vec![[290, 380], [300, 400], [320, 410]],
+            texts: vec![
+                texts(&[0, 1], &["Roma", "Via"]),
+                texts(&[0], &["Rome"]),
+                texts(&[0, 1], &["", "Rue"]),
+                texts(&[1], &["A1"]),
+            ],
+        }
+    }
+
     fn raw(mark: &[u8; 4], version: u32, stamp: u64, unpacked: u32, body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(mark);
@@ -475,12 +518,12 @@ mod tests {
     fn tessera_tile_golden_bytes_and_round_trip() {
         let m = manifest();
         let t = Tile {
-            layers: vec![square(0, 0), Layer::Lines(lines())],
+            layers: vec![square(0, 0), Layer::Lines(lines()), Layer::Labels(labels())],
         };
         let mut bytes = Vec::new();
         encode(&m, &t, &mut bytes).unwrap();
         let golden_body: Vec<u8> = [
-            &[2, 0][..],
+            &[3, 0][..],
             &[0, 0, 4, 0, 0, 0, 2, 0, 0, 0],
             &[0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 32, 0, 224, 0, 0],
             &[0; 16],
@@ -493,6 +536,22 @@ mod tests {
             &[40, 0, 226, 255, 40, 0, 0, 0, 0, 2, 0, 0],
             &[166, 31, 176, 255, 162, 3, 0, 0, 255, 3, 3, 0],
             &[64, 255, 250, 255, 200, 0, 0, 0, 0, 253, 0, 0],
+            &[3, 0, 2, 0, 0, 0, 3, 0, 0, 0],
+            &[
+                7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 100, 0, 200, 0, 0, 0, 0, 0,
+            ],
+            &[
+                254, 255, 255, 255, 255, 255, 255, 255, 1, 0, 0, 0, 200, 0, 200, 0, 3, 0, 1, 255,
+            ],
+            &[34, 1, 124, 1, 10, 0, 20, 0, 20, 0, 10, 0],
+            &[2, 0, 0, 0, 1, 0, 4, 0, 0, 0, 3, 0, 0, 0],
+            b"RomaVia",
+            &[1, 0, 0, 0, 4, 0, 0, 0],
+            b"Rome",
+            &[2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0],
+            b"Rue",
+            &[1, 0, 1, 0, 2, 0, 0, 0],
+            b"A1",
         ]
         .concat();
         let header: Vec<u8> = [
@@ -582,7 +641,7 @@ mod tests {
             "layers out of order",
         );
         refuse(&tile(&m, &[square(0, 0), square(0, 0)]), "a layer twice");
-        refuse(&layers(square(3, 0)), "layer outside the manifest");
+        refuse(&layers(square(4, 0)), "layer outside the manifest");
         refuse(&layers(square(2, 0)), "shapes under a line layer");
         let mut l = lines();
         l.layer = 1;
@@ -645,5 +704,59 @@ mod tests {
             "lines out of class order",
         );
         assert!(d.decode(&good, &m, &mut out).is_ok());
+    }
+
+    // Mosaic decodes label tiles fetched over the network: a bad one is an error, never a crash.
+    #[test]
+    fn decoder_refuses_every_malformed_label_body_without_panicking() {
+        let m = manifest();
+        let good = body(&[Layer::Labels(labels())]);
+        let wrap = |b: &[u8]| raw(&MARK, VERSION, m.stamp, b.len() as u32, b);
+        let mut d = Decoder::default();
+        let mut out = Tile::default();
+        assert!(d.decode(&wrap(&good), &m, &mut out).is_ok());
+        let mut refuse = |b: &[u8], what: &str| {
+            assert!(d.decode(&wrap(b), &m, &mut out).is_err(), "{what}");
+        };
+        for n in 0..good.len() {
+            refuse(&good[..n], "a body cut short");
+        }
+        let edit = |at: usize, bytes: &[u8]| {
+            let mut b = good.clone();
+            b[at..at + bytes.len()].copy_from_slice(bytes);
+            b
+        };
+        refuse(&edit(4, &u32::MAX.to_le_bytes()), "a huge candidate count");
+        refuse(
+            &edit(4, &3u32.to_le_bytes()),
+            "a candidate count past the end",
+        );
+        refuse(&edit(8, &u32::MAX.to_le_bytes()), "a huge path point count");
+        refuse(
+            &edit(8, &4u32.to_le_bytes()),
+            "a path point count past the end",
+        );
+        refuse(&edit(8, &2u32.to_le_bytes()), "a path point count short");
+        refuse(&edit(48, &2u16.to_le_bytes()), "path totals that disagree");
+        refuse(&edit(48, &4u16.to_le_bytes()), "a path past its points");
+        refuse(&edit(48, &1u16.to_le_bytes()), "a path of one point");
+        refuse(
+            &edit(64, &u16::MAX.to_le_bytes()),
+            "a text count past the end",
+        );
+        refuse(&edit(68, &5u16.to_le_bytes()), "a text index out of range");
+        refuse(&edit(68, &0u16.to_le_bytes()), "a text index twice");
+        refuse(&edit(116, &9u16.to_le_bytes()), "a code index out of range");
+        refuse(
+            &edit(74, &u32::MAX.to_le_bytes()),
+            "ends going back past the bytes",
+        );
+        refuse(&edit(70, &u32::MAX.to_le_bytes()), "an end past the bytes");
+        refuse(&edit(70, &0u32.to_le_bytes()), "an empty local name");
+        refuse(&edit(80, &[0xff]), "a text that is not UTF-8");
+        refuse(&edit(80, b"\n"), "a text with a control character");
+        refuse(&edit(51, &[2]), "a language past the manifest's");
+        refuse(&edit(50, &[2]), "a class outside the list");
+        refuse(&edit(52, &[0, 0, 0, 0]), "an anchor off its path");
     }
 }

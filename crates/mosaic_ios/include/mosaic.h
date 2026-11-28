@@ -11,8 +11,7 @@ typedef struct { uint64_t offset, len; } MosaicRange;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
 enum { MOSAIC_FONT_WANTED = 6, MOSAIC_ICON_WANTED = 7, MOSAIC_DEVICE_FONT_WANTED = 8 };
-// For kind 8: `text` is the sample, `detail` the script code, then a space and the language if there is one; `lon` is
-// the ask's id, `lat` its weight, and `camera.lon` 1 for italic. `detail` is empty for the other kinds.
+// Kind 8: `text` sample, `detail` "<script>[ <language>]", `lon` ask id, `lat` weight, `camera.lon` 1 if italic.
 typedef struct { uint32_t kind; MosaicText text; double lon, lat; MosaicCamera camera; MosaicText detail; } MosaicEvent;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
 typedef void (*MosaicRelease)(void *keep);

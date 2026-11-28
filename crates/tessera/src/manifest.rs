@@ -33,6 +33,15 @@ pub struct LayerInfo {
     pub spacing_px: Option<u16>,
 }
 
+// Along units between a path layer's anchors at zoom `z`: `spacing_px` at the equator, halving at each zoom so that every anchor of a zoom is one of the next zoom's.
+pub fn anchor_every(spacing_px: u32, z: u8) -> u64 {
+    let px = u64::from(spacing_px);
+    match 20u8.checked_sub(z) {
+        Some(up) => px << up,
+        None => (px >> (z - 20)).max(1),
+    }
+}
+
 // Country code, then layer name, then view class, to the class it shows as; `None` is not drawn.
 pub type Views = BTreeMap<String, BTreeMap<String, BTreeMap<String, Option<String>>>>;
 

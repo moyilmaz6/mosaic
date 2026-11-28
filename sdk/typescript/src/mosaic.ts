@@ -420,7 +420,7 @@ export class MapView {
     let bytes: Uint8Array | undefined;
     if (folder !== null) {
       try {
-        const res = await fetch(new URL(`fonts/${name}`, folder));
+        const res = await fetch(new URL(`fonts/${encodeURIComponent(name)}`, folder));
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
         bytes = new Uint8Array(await res.arrayBuffer());
       } catch {

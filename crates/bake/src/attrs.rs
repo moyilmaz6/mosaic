@@ -147,9 +147,9 @@ impl Columns {
         on.then(|| self.values[a * self.n + f])
     }
 
-    // The sort key's column.
+    // The rank's column.
     #[inline]
-    pub fn sort_column(&self) -> usize {
+    pub fn rank_column(&self) -> usize {
         self.count
     }
 

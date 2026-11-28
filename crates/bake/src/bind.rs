@@ -212,7 +212,6 @@ struct Bound {
     views: Vec<Program>,
     view_of: Vec<usize>,
     outputs: Outputs,
-    rank: Option<OutType>,
     label: Option<LabelRule>,
     // Per store path of the schema: the path when an expression reads it.
     paths: Vec<Option<String>>,
@@ -251,7 +250,7 @@ impl<'a, 's> Shape<'a, 's> {
             return Ok(shape);
         }
         let schema = LayerSchema::new(layer.kind, &shape.datasets);
-        let (program, outputs, rank) = compile(profile, layer, &schema, registry).map_err(expr)?;
+        let (program, outputs) = compile(profile, layer, &schema, registry).map_err(expr)?;
         let mut views = vec![program];
         let mut lacking: Vec<Vec<usize>> = vec![Vec::new()];
         let mut view_of = Vec::with_capacity(shape.datasets.len());
@@ -260,7 +259,7 @@ impl<'a, 's> Shape<'a, 's> {
             let v = match lacking.iter().position(|l| *l == lacks) {
                 Some(v) => v,
                 None => {
-                    let (view, ..) =
+                    let (view, _) =
                         compile(profile, layer, &schema.seen_from(d), registry).map_err(expr)?;
                     views.push(view);
                     lacking.push(lacks);
@@ -330,7 +329,6 @@ impl<'a, 's> Shape<'a, 's> {
             views,
             view_of,
             outputs,
-            rank,
             label,
         });
         Ok(shape)
@@ -399,7 +397,6 @@ impl<'a, 's> Shape<'a, 's> {
     fn cut(&self, z: u8, tolerance: f64, min_size: f64) -> Cut {
         let limits = self.limits;
         if self.layer.kind == GeomKind::Point {
-            // A point's part and vertex are kept from zoom 0, whatever the tolerance.
             let t = KeepZoom::threshold(z, 1.0);
             return Cut {
                 part_t: t,
@@ -608,7 +605,6 @@ impl<'a, 's> Shape<'a, 's> {
                 .max()
                 .unwrap_or(0);
             let buffer = match spacing {
-                // A path runs `spacing_px` past its anchor, which lies in the tile.
                 Some((px, _)) => (world_per_px(z) * f64::from(px)).ceil() as i64,
                 None => ((1i64 << 19) >> z).max(1),
             };
@@ -618,7 +614,7 @@ impl<'a, 's> Shape<'a, 's> {
         };
         let label = b.label.map(|l| LabelRule {
             anchors: spacing.map(|(px, path)| Anchors {
-                every: anchor_every(px, z),
+                every: tessera::anchor_every(px, z),
                 reach: f64::from(px) * steps_per_px,
                 path,
             }),
@@ -637,7 +633,6 @@ impl<'a, 's> Shape<'a, 's> {
             sources,
             programs,
             outputs: b.outputs.clone(),
-            rank: b.rank,
             stroke_rows,
             grid,
             label,
@@ -727,7 +722,7 @@ fn compile(
     layer: &Layer,
     schema: &dyn Schema,
     registry: &Registry,
-) -> Result<(Program, Outputs, Option<OutType>), ExprError> {
+) -> Result<(Program, Outputs), ExprError> {
     let program = Program::compile(&profile.unit(layer), schema, registry)?;
     let typed = |name: &str| {
         let i = program.output(name).expect("the layer's unit declares it");
@@ -743,7 +738,6 @@ fn compile(
         .collect();
     let attrs = columns.len();
     columns.extend(layer.rank.iter().map(|_| typed("rank")));
-    let rank = layer.rank.as_ref().map(|_| columns[attrs].1);
     let outputs = Outputs {
         filter: program.output("where"),
         min_zoom: program.output("feature_min_zoom"),
@@ -751,7 +745,7 @@ fn compile(
         columns,
         attrs,
     };
-    Ok((program, outputs, rank))
+    Ok((program, outputs))
 }
 
 const TOLERANCE: usize = 0;
@@ -824,16 +818,6 @@ impl Knobs {
                 }
             }
         }
-    }
-}
-
-// Along units between the anchors of zoom `z`: `px` at the equator, halving at each zoom so that every
-// anchor of a zoom is one of the next zoom's.
-fn anchor_every(px: u32, z: u8) -> u64 {
-    let px = u64::from(px);
-    match 20u8.checked_sub(z) {
-        Some(up) => px << up,
-        None => (px >> (z - 20)).max(1),
     }
 }
 

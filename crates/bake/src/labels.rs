@@ -73,7 +73,7 @@ pub(crate) fn emit(
         .views
         .as_ref()
         .map_or(layer.classes.len(), |v| v.bases);
-    let rank_column = cols.sort_column();
+    let rank_column = cols.rank_column();
     s.kept.clear();
     for (i, o) in s.offers.iter().enumerate() {
         if !cols.shown(o.row) || !cols.text(lr.name, o.row).is_some_and(stored) {
@@ -168,11 +168,10 @@ pub(crate) fn emit(
         let name = cols.text(lr.name, o.row).expect("kept with a name");
         push(&mut l.texts[0], ci, name);
         for j in 0..lr.languages {
-            if let Some(t) = cols.text(lr.name + 1 + j, o.row)
-                && t != name
-                && stored(t)
-            {
-                push(&mut l.texts[1 + j], ci, t);
+            match cols.text(lr.name + 1 + j, o.row) {
+                Some(t) if t == name => push(&mut l.texts[1 + j], ci, &[]),
+                Some(t) if stored(t) => push(&mut l.texts[1 + j], ci, t),
+                _ => {}
             }
         }
         let Some(c) = lr.code else { continue };

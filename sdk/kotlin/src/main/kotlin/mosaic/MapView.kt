@@ -366,6 +366,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     private fun answerFont(name: String) {
         val view = handle
+        val generation = lookGeneration
         val url = lookFolder()?.let { it + "fonts/" + Uri.encode(name) }
         val assets = context.assets
         pool.execute {
@@ -377,7 +378,7 @@ class MapView(context: Context) : SurfaceView(context) {
                 }
             }
             main.post {
-                if (handle != view) return@post
+                if (handle != view || generation != lookGeneration) return@post
                 Native.setFont(view, name.encodeToByteArray(), data)
                 request()
             }
@@ -386,6 +387,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     private fun answerIcon(name: String) {
         val view = handle
+        val generation = lookGeneration
         val scale = resources.displayMetrics.density.roundToInt().coerceIn(1, 3)
         val url = lookFolder()?.let { it + "icons/" + Uri.encode("$name@${scale}x.png") }
         val assets = context.assets
@@ -399,7 +401,7 @@ class MapView(context: Context) : SurfaceView(context) {
             }
             val pixels = bitmap?.let(::pixelsOf)
             main.post {
-                if (handle != view) return@post
+                if (handle != view || generation != lookGeneration) return@post
                 Native.setIcon(view, name.encodeToByteArray(), bitmap?.width ?: 0, bitmap?.height ?: 0, pixels)
                 request()
             }
@@ -408,6 +410,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     private fun answerDeviceFont(id: Int, sample: String, detail: String, weight: Int, italic: Boolean) {
         val view = handle
+        val generation = lookGeneration
         val script = detail.substringBefore(' ')
         val language = detail.substringAfter(' ', "").ifEmpty { null }
         pool.execute {
@@ -417,7 +420,7 @@ class MapView(context: Context) : SurfaceView(context) {
                 null
             }
             main.post {
-                if (handle != view) return@post
+                if (handle != view || generation != lookGeneration) return@post
                 Native.setDeviceFont(view, id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
                 request()
             }

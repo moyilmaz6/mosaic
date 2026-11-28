@@ -62,13 +62,22 @@ pub(crate) fn expand(layer: &mut Layer, languages: &[String]) {
         .iter()
         .position(|(n, _)| n == Layer::NAME)
         .expect("a label layer has a name");
+    if languages.is_empty() {
+        return;
+    }
+    let local = layer.attributes[at].1.expr.clone();
     let common = |tag: &str| format!("squash_spaces(names.common['{tag}'])");
-    let generated = languages.iter().map(|tag| {
-        let expr = match tag.rsplit_once('-') {
-            Some((parent, _)) => format!("{} ?? {}", common(tag), common(parent)),
-            None => common(tag),
-        };
-        (format!("name:{tag}"), Attribute { expr, ty: None })
-    });
+    let generated = languages
+        .iter()
+        .map(|tag| {
+            let expr = match tag.rsplit_once('-') {
+                Some((parent, _)) => format!("{} ?? {}", common(tag), common(parent)),
+                None => common(tag),
+            };
+            (format!("name:{tag}"), expr)
+        })
+        .chain([("name_script".to_owned(), format!("script({local})"))])
+        .map(|(name, expr)| (name, Attribute { expr, ty: None }))
+        .collect::<Vec<_>>();
     layer.attributes.splice(at + 1..at + 1, generated);
 }

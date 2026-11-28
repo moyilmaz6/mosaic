@@ -46,8 +46,6 @@ pub struct Map {
     languages: Vec<String>,
     columns: Vec<usize>,
     asked: Vec<Ask>,
-    fonts_asked: HashSet<String>,
-    devices_asked: HashSet<u32>,
 }
 
 struct Held {
@@ -116,18 +114,19 @@ impl Map {
             languages: Vec::new(),
             columns: Vec::new(),
             asked: Vec::new(),
-            fonts_asked: HashSet::new(),
-            devices_asked: HashSet::new(),
         }
     }
 
-    // Refused if it misses the tileset, keeping the old one; a later manifest is checked then.
+    // Refused if it misses the tileset, keeping the old one; a later manifest is checked then. A new look asks again for its fonts and icons.
     pub fn set_style(&mut self, text: &str) -> Result<(), StyleError> {
         let mut look = Look::new(&self.gpu, Style::parse(text)?);
         if let Some(manifest) = &self.manifest {
             look.bind(&self.gpu, manifest, self.view.as_deref())?;
         }
         self.text.set_faces(look.faces().to_vec());
+        self.asked.clear();
+        self.labels.forget_icons();
+        self.pins.forget_icons();
         self.look = Some(look);
         self.labels.invalidate();
         Ok(())
@@ -142,14 +141,12 @@ impl Map {
 
     // A look font the map asked for; `None`: it could not be read.
     pub fn set_font(&mut self, name: &str, data: Option<FontData>) {
-        self.fonts_asked.remove(name);
         self.text.set_font(name, data);
         self.labels.invalidate();
     }
 
     // The device font for an ask by its id; `None`: the device has none.
     pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
-        self.devices_asked.remove(&id);
         self.text.set_device_font(id, font);
         self.labels.invalidate();
     }
@@ -182,7 +179,10 @@ impl Map {
 
     // The label work since the last call.
     pub fn stats(&mut self) -> Stats {
-        self.labels.stats()
+        Stats {
+            glyphs: self.text.made(),
+            ..self.labels.stats()
+        }
     }
 
     // The border view by country code; `None` draws every disputed border as disputed, and so does a code the tileset has no table for, which is reported.
@@ -268,8 +268,7 @@ impl Map {
 
     // A slide, a fade or a placement is running, so another frame is wanted.
     pub fn busy(&self) -> bool {
-        let asked = !self.fonts_asked.is_empty() || !self.devices_asked.is_empty();
-        self.pins.busy() || (self.look.is_some() && self.labels.busy(asked))
+        self.pins.busy() || (self.look.is_some() && self.labels.busy())
     }
 
     // Forgets the archive; `requests` starts again from its first bytes.
@@ -505,18 +504,7 @@ impl Map {
     }
 
     fn gather(&mut self) {
-        for ask in self.text.asks() {
-            match &ask {
-                Ask::Font(name) => {
-                    self.fonts_asked.insert(name.clone());
-                }
-                Ask::DeviceFont(d) => {
-                    self.devices_asked.insert(d.id);
-                }
-                Ask::Picture(_) | Ask::Icon(_) => {}
-            }
-            self.asked.push(ask);
-        }
+        self.asked.append(&mut self.text.asks());
     }
 
     fn match_languages(&mut self) {

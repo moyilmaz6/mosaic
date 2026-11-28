@@ -200,6 +200,12 @@ impl View {
         ])
     }
 
+    // The globe's outline on screen: its centre and radius in device pixels.
+    pub(crate) fn disc(&self) -> ([f64; 2], f64) {
+        let radius = self.focal / (self.altitude * (2.0 + self.altitude)).sqrt();
+        ([self.width / 2.0, self.height / 2.0], radius)
+    }
+
     pub(crate) fn tile_zoom(&self) -> u8 {
         let z = self.camera.zoom + self.camera.lat.to_radians().cos().log2();
         z.floor().clamp(0.0, f64::from(MAX_TILE_ZOOM)) as u8
