@@ -178,7 +178,6 @@ fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec
     Ok(merge(runs))
 }
 
-// Roof edges on the seam, keyed by class, base and top, in the high bits down to the low.
 fn roof_coverage(layer: Option<&VolumeLayer>, fixed: u16, along_x: bool) -> Vec<Run> {
     let Some(layer) = layer else {
         return Vec::new();
@@ -194,9 +193,8 @@ fn roof_coverage(layer: Option<&VolumeLayer>, fixed: u16, along_x: bool) -> Vec<
             if p.at[across] != fixed || q.at[across] != fixed {
                 continue;
             }
-            let key = u64::from(p.class) << 32 | u64::from(p.base) << 16 | u64::from(p.top);
             runs.push((
-                key,
+                p.seam_key(),
                 p.at[along].min(q.at[along]),
                 p.at[along].max(q.at[along]),
             ));

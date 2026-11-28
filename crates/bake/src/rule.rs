@@ -56,7 +56,6 @@ pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
     pub kind: GeomKind,
-    // Volumes from polygons, models from points: columns 1 and 2 are their two numbers.
     pub raised: Option<Raised>,
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.

@@ -52,8 +52,6 @@ pub(crate) fn unit(
     emit(rule, layer, languages, tile, cols, label, counts, out)
 }
 
-// A model layer's rows: each point of the tile, half-open, places the model its class names, sorted by
-// model, then y, then x.
 pub(crate) fn models(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -123,8 +121,6 @@ pub(crate) fn models(
     Ok(Unit::Data)
 }
 
-// The points of the tile, half-open, that the rule shows, in the unit's features and points with their
-// columns filled; false when there are none.
 fn find(
     rule: &Rule<'_>,
     tile: Node,

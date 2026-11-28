@@ -12,6 +12,22 @@ On 28 November 2026:
 - Fixes 1 to 9 are all made in the same pass. That is the main session's order, told to MOY and not objected to:
   they are bugs and tidying with no trade-off.
 
+## Done
+
+The pass is in, on 28 November 2026. All nine fixes are closed and tests 1, 2 and 3 are written.
+
+- Checks after it: format, clippy on the workspace and the wasm, iOS simulator and Android targets, 37 tests and
+  the TypeScript build pass. No bake output changed, so the archives stay.
+- Test 3 was written first and panicked on the old reader ("attempt to multiply with overflow"); it passes now.
+- Fix 2, run through the review's probe: both fingers up or down at 2, 6, 12 and 20 points an event tilt and do
+  not pan (12 and 20 panned before). A pinch zooms, a sideways pan pans, one finger up and one down turns and
+  zooms. One finger moving alone starts a pinch or turn after 24 points, where it was 8.
+- Fix 5 and 6, seen: Rome at zoom 17 and 60 degrees draws the same raised tiles and triangles; 1.18% of pixels
+  differ, along shadow edges. The world at zoom 4.5 is byte-identical.
+- After the pass the main session cut the step's remaining comments of more than one line to the code rule.
+- Left as it is: the model reader takes a negative or fractional offset or count as 0. It cannot overflow, and a
+  count of 0 is refused.
+
 ## What the checks showed
 
 Run on 28 November 2026 at `c6f3cc8`.

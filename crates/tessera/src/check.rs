@@ -112,7 +112,6 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
             return Err((i, VolumeFault::Wall(c.wall)));
         }
     }
-    // Directed roof edges by position, with their volume's class and heights.
     let mut edges = HashSet::new();
     for ids in layer.indices.as_chunks::<3>().0 {
         let first = ids[0] as usize;

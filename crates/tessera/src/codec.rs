@@ -528,6 +528,8 @@ mod tests {
                 layer("water", Kind::Shapes, &["ocean", "lake"]),
                 layer("transport", Kind::Lines, &["road", "rail"]),
                 layer("names", Kind::Labels, &["city", "street"]),
+                layer("buildings", Kind::Volumes, &["building"]),
+                layer("trees", Kind::Models, &["tree.glb", "pine.glb"]),
             ],
         );
         m.languages = vec!["en".to_owned(), "fr".to_owned()];
@@ -606,6 +608,46 @@ mod tests {
         }
     }
 
+    fn volumes() -> VolumeLayer {
+        let corner = |at: [u16; 2], wall: u16| VolumeCorner {
+            at,
+            base: 2,
+            top: 30,
+            class: 0,
+            wall,
+        };
+        VolumeLayer {
+            layer: 4,
+            corners: vec![
+                corner([100, 200], 1),
+                corner([300, 200], 1),
+                corner([300, 400], 1),
+                corner([100, 200], 0),
+            ],
+            indices: vec![0, 1, 2],
+        }
+    }
+
+    fn models() -> ModelLayer {
+        ModelLayer {
+            layer: 5,
+            rows: vec![
+                ModelRow {
+                    at: [500, 600],
+                    turn: 16_384,
+                    model: 0,
+                    size: 64,
+                },
+                ModelRow {
+                    at: [400, 700],
+                    turn: 49_152,
+                    model: 1,
+                    size: 32,
+                },
+            ],
+        }
+    }
+
     fn raw(mark: &[u8; 4], version: u32, stamp: u64, unpacked: u32, body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(mark);
@@ -636,12 +678,18 @@ mod tests {
     fn tessera_tile_golden_bytes_and_round_trip() {
         let m = manifest();
         let t = Tile {
-            layers: vec![square(0, 0), Layer::Lines(lines()), Layer::Labels(labels())],
+            layers: vec![
+                square(0, 0),
+                Layer::Lines(lines()),
+                Layer::Labels(labels()),
+                Layer::Volumes(volumes()),
+                Layer::Models(models()),
+            ],
         };
         let mut bytes = Vec::new();
         encode(&m, &t, &mut bytes).unwrap();
         let golden_body: Vec<u8> = [
-            &[3, 0][..],
+            &[5, 0][..],
             &[0, 0, 4, 0, 0, 0, 2, 0, 0, 0],
             &[0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 32, 0, 224, 0, 0],
             &[0; 16],
@@ -670,6 +718,15 @@ mod tests {
             b"Rue",
             &[1, 0, 1, 0, 2, 0, 0, 0],
             b"A1",
+            &[4, 0, 4, 0, 0, 0, 1, 0, 0, 0],
+            &[100, 0, 200, 0, 2, 0, 30, 0, 0, 0, 1, 0],
+            &[200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[56, 255, 56, 255, 0, 0, 0, 0, 0, 0, 255, 255],
+            &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+            &[5, 0, 2, 0, 0, 0],
+            &[244, 1, 88, 2, 0, 64, 0, 64],
+            &[156, 255, 100, 0, 0, 128, 1, 224],
         ]
         .concat();
         let header: Vec<u8> = [
@@ -693,6 +750,16 @@ mod tests {
         };
         let gpu: &[u8] = bytemuck::cast_slice(&l.points);
         assert_eq!(gpu[36..48], [0, 32, 10, 0, 232, 3, 0, 0, 0, 5, 2, 0]);
+        let Layer::Volumes(v) = &back.layers[3] else {
+            panic!("a volume layer");
+        };
+        let gpu: &[u8] = bytemuck::cast_slice(&v.corners);
+        assert_eq!(gpu[12..24], [44, 1, 200, 0, 2, 0, 30, 0, 0, 0, 1, 0]);
+        let Layer::Models(r) = &back.layers[4] else {
+            panic!("a model layer");
+        };
+        let gpu: &[u8] = bytemuck::cast_slice(&r.rows);
+        assert_eq!(gpu[8..16], [144, 1, 188, 2, 0, 192, 1, 32]);
     }
 
     // A bad tile is skipped and reported, never a crash.
@@ -759,7 +826,7 @@ mod tests {
             "layers out of order",
         );
         refuse(&tile(&m, &[square(0, 0), square(0, 0)]), "a layer twice");
-        refuse(&layers(square(4, 0)), "layer outside the manifest");
+        refuse(&layers(square(6, 0)), "layer outside the manifest");
         refuse(&layers(square(2, 0)), "shapes under a line layer");
         let mut l = lines();
         l.layer = 1;
@@ -876,5 +943,61 @@ mod tests {
         refuse(&edit(51, &[2]), "a language past the manifest's");
         refuse(&edit(50, &[2]), "a class outside the list");
         refuse(&edit(52, &[0, 0, 0, 0]), "an anchor off its path");
+    }
+
+    // Tiles arrive over the network and must never panic.
+    #[test]
+    fn decoder_refuses_every_malformed_volume_and_model_body_without_panicking() {
+        let m = manifest();
+        let wrap = |b: &[u8]| raw(&MARK, VERSION, m.stamp, b.len() as u32, b);
+        let mut d = Decoder::default();
+        let mut out = Tile::default();
+        let volume = body(&[Layer::Volumes(volumes())]);
+        let model = body(&[Layer::Models(models())]);
+        assert!(d.decode(&wrap(&volume), &m, &mut out).is_ok());
+        assert!(d.decode(&wrap(&model), &m, &mut out).is_ok());
+        let mut refuse = |b: &[u8], what: &str| {
+            assert!(d.decode(&wrap(b), &m, &mut out).is_err(), "{what}");
+        };
+        for n in 0..volume.len() {
+            refuse(&volume[..n], "a volume body cut short");
+        }
+        for n in 0..model.len() {
+            refuse(&model[..n], "a model body cut short");
+        }
+        let edit = |good: &[u8], at: usize, bytes: &[u8]| {
+            let mut b = good.to_vec();
+            b[at..at + bytes.len()].copy_from_slice(bytes);
+            b
+        };
+        refuse(
+            &edit(&volume, 4, &u32::MAX.to_le_bytes()),
+            "a huge corner count",
+        );
+        refuse(
+            &edit(&volume, 4, &5u32.to_le_bytes()),
+            "a corner count past the end",
+        );
+        refuse(
+            &edit(&volume, 8, &u32::MAX.to_le_bytes()),
+            "a huge triangle count",
+        );
+        refuse(
+            &edit(&volume, 8, &2u32.to_le_bytes()),
+            "a triangle count past the end",
+        );
+        refuse(
+            &edit(&volume, 68, &3u32.to_le_bytes()),
+            "an index out of range",
+        );
+        refuse(&edit(&volume, 58, &[0, 0]), "a wall on the last corner");
+        refuse(
+            &edit(&model, 4, &u32::MAX.to_le_bytes()),
+            "a huge row count",
+        );
+        refuse(
+            &edit(&model, 4, &3u32.to_le_bytes()),
+            "a row count past the end",
+        );
     }
 }

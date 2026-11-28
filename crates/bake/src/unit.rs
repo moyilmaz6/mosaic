@@ -12,7 +12,7 @@ use kiln_geom::{
 };
 use kiln_profile::Raised;
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
-use tessera::{ShapeLayer, VolumeLayer};
+use tessera::{ShapeLayer, VolumeCorner, VolumeLayer};
 
 use crate::BakeError;
 use crate::attrs::Columns;
@@ -118,14 +118,10 @@ pub(crate) struct UnitScratch {
     edge_feat: Vec<(u32, u8, u16, u16, bool)>,
     edge_cols: Columns,
     pub(crate) on_edge: Vec<OnEdge>,
-    // Volume layers: per output feature, its stored edges on the tile's border with its inside in the
-    // tile, as (feature, border bit, lo, hi) in tile units.
     walls: Vec<(u32, u8, u16, u16)>,
-    // Each output feature's dataset and id, with its index, and the chains a cell beyond the tile adds.
     ids: Vec<(u8, u128, u32)>,
     beyond: Chains,
     volume: VolumeScratch,
-    // What a volume or model unit wrote and dropped; the task takes it after each unit.
     pub(crate) raised: RaisedStats,
 }
 
@@ -169,7 +165,13 @@ impl UnitScratch {
                     if h.base >= h.top {
                         continue;
                     }
-                    roof_key(h)
+                    VolumeCorner {
+                        class: h.class,
+                        base: h.base,
+                        top: h.top,
+                        ..VolumeCorner::default()
+                    }
+                    .seam_key()
                 }
                 _ => class as u64,
             };
@@ -520,8 +522,6 @@ pub(crate) fn unit(
     Ok(if fill { Unit::Fill } else { Unit::Data })
 }
 
-// Each output feature as one volume, in ascending feature id: rounded heights, a volume with base at or
-// above top left out.
 fn volumes(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -609,11 +609,6 @@ fn heights(cols: &Columns, f: u32, class: usize, clamped: &mut u64) -> Heights {
         base,
         top,
     }
-}
-
-// A roof's seam key, as Tessera's volume seam check keys it: class, base, top from the high bits down.
-fn roof_key(h: Heights) -> u64 {
-    u64::from(h.class) << 32 | u64::from(h.base) << 16 | u64::from(h.top)
 }
 
 fn class_of(layer: &LayerOut, cols: &Columns, f: u32) -> Option<usize> {
@@ -976,8 +971,6 @@ fn walled(rule: &Rule<'_>, s: &UnitScratch, before: usize) -> Option<u32> {
     (rule.raised.is_some() && s.feats.len() > before).then_some(before as u32)
 }
 
-// Records the feature's stored edges on the tile's border, for the seam check and, with `walls` its
-// index among the unit's features, those with its inside in the tile for its volume's walls.
 fn keep_edges(at: &At<'_>, found: Found, walls: Option<u32>, s: &mut UnitScratch) {
     let f = s.edge_found.len() as u32;
     for &(bit, a, b, inward) in &s.part.on {
@@ -996,8 +989,6 @@ fn keep_edges(at: &At<'_>, found: Found, walls: Option<u32>, s: &mut UnitScratch
     }
 }
 
-// The store keeps an edge along a cell's min edge in that cell only: where the tile's east or south
-// border begins a cell, the walls of the tile's volumes along it come from that cell's pieces.
 fn walls_beyond(rule: &Rule<'_>, window: &Window<'_>, at: &At<'_>, s: &mut UnitScratch) {
     let r = at.tile.rect();
     let size = 1i64 << CELL_SHIFT;

@@ -361,17 +361,15 @@ impl View {
         }
         let (eye, n) = (self.eye(), f64::from(SAMPLES));
         let (x0, y0) = (f64::from(t.x), f64::from(t.y));
-        let grid: Vec<Vec3> = (0..=SAMPLES)
-            .flat_map(|j| {
-                (0..=SAMPLES)
-                    .map(move |i| tile_point(t.z, x0 + f64::from(i) / n, y0 + f64::from(j) / n))
-            })
-            .collect();
-        let row = SAMPLES as usize + 1;
+        const ROW: usize = SAMPLES as usize + 1;
+        let grid: [Vec3; ROW * ROW] = std::array::from_fn(|k| {
+            let (i, j) = ((k % ROW) as f64, (k / ROW) as f64);
+            tile_point(t.z, x0 + i / n, y0 + j / n)
+        });
         let mut spare = 0.0f64;
-        for j in 0..row - 1 {
-            for i in 0..row - 1 {
-                let at = |a: usize, b: usize| grid[(j + b) * row + i + a];
+        for j in 0..ROW - 1 {
+            for i in 0..ROW - 1 {
+                let at = |a: usize, b: usize| grid[(j + b) * ROW + i + a];
                 let across = (at(0, 0) - at(1, 1))
                     .length()
                     .max((at(1, 0) - at(0, 1)).length());

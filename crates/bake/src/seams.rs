@@ -77,8 +77,7 @@ struct Corner {
     left: u8,
 }
 
-// A stored outline on a tile's border; `key` is a shape's class, or a roof's class and heights as
-// Tessera's volume seam check keys them.
+// A stored outline on a tile's border; `key` is a shape's class or a roof's `seam_key`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnEdge {
     pub side: u8,
@@ -565,7 +564,7 @@ fn strip(
                         let Some((u, v)) = on(p.at, q.at).filter(|(u, v)| u < v) else {
                             continue;
                         };
-                        let key = roof_key(p);
+                        let key = p.seam_key();
                         let mine = others().filter(|e| (e.layer, e.key) == (layer.layer, key));
                         unexcused(mine, u, v, |a, b| push_roof(&mut kept, a, b, key));
                     }
@@ -630,11 +629,6 @@ fn unexcused<'e>(
     if from < v {
         each(from, v);
     }
-}
-
-// A roof corner's seam key: class, base, top from the high bits down.
-fn roof_key(c: VolumeCorner) -> u64 {
-    u64::from(c.class) << 32 | u64::from(c.base) << 16 | u64::from(c.top)
 }
 
 fn corner_tiles(z: u8, cx: u32, cy: u32) -> [Option<Node>; 4] {
@@ -718,8 +712,6 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     }
 }
 
-// The triangles of `indices` with an edge along the tile's border, indexing the corners `take` copies in
-// the order they are first used.
 fn on_border(
     indices: &[u32],
     at: impl Fn(usize) -> [u16; 2],

@@ -7,6 +7,7 @@ const PINCH_ZOOM: f64 = 1.0 / 100.0;
 const TURN_MIN: f64 = 8.0;
 const TILT_SLOP: f64 = 8.0;
 const TILT_MIN: f64 = 4.0;
+const TILT_WAIT: f64 = 3.0 * TILT_SLOP;
 const TILT_RATE: f64 = 0.3;
 const TAP_TIME: f64 = 0.3;
 const TAP_SLOP: f64 = 8.0;
@@ -123,13 +124,21 @@ impl Input {
                 Pair::Undecided(starts) => {
                     let now_at = [self.down[0].1, self.down[1].1];
                     let d = [sub(now_at[0], starts[0]), sub(now_at[1], starts[1])];
-                    if d[0][0].hypot(d[0][1]).max(d[1][0].hypot(d[1][1])) < TILT_SLOP * scale {
+                    let moved = d.map(|d| d[0].hypot(d[1]));
+                    let (lead, rest) = if moved[0] >= moved[1] { (0, 1) } else { (1, 0) };
+                    if moved[lead] < TILT_SLOP * scale {
+                        return false;
+                    }
+                    let upright = |d: [f64; 2]| d[1].abs() >= 2.0 * d[0].abs();
+                    if upright(d[lead])
+                        && moved[rest] < TILT_MIN * scale
+                        && moved[lead] < TILT_WAIT * scale
+                    {
                         return false;
                     }
                     let vertical = d[0][1] * d[1][1] > 0.0
-                        && d.iter().all(|d| {
-                            d[1].abs() >= TILT_MIN * scale && d[1].abs() >= 2.0 * d[0].abs()
-                        });
+                        && d.iter()
+                            .all(|&d| d[1].abs() >= TILT_MIN * scale && upright(d));
                     if vertical {
                         self.pair = Pair::Tilt;
                         let by = -(d[0][1] + d[1][1]) / scale * TILT_RATE / 2.0;

@@ -78,8 +78,7 @@ pub struct LabelLayer {
     pub texts: Vec<Texts>,
 }
 
-// One corner of a volume's roof or outline, laid out as the GPU's vertex buffer reads it.
-// `base` and `top` are in `HEIGHT_STEP_M`; `wall` is 1 when the edge to the next corner is a real outline edge.
+// A volume corner as the GPU reads it: heights in `HEIGHT_STEP_M`, `wall` 1 when the edge to the next corner is real.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct VolumeCorner {
@@ -90,6 +89,13 @@ pub struct VolumeCorner {
     pub wall: u16,
 }
 
+impl VolumeCorner {
+    // The key a roof edge on a seam is matched by: class, base, top from the high bits down.
+    pub fn seam_key(&self) -> u64 {
+        u64::from(self.class) << 32 | u64::from(self.base) << 16 | u64::from(self.top)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VolumeLayer {
     // Index into the manifest's layer list.
@@ -98,8 +104,7 @@ pub struct VolumeLayer {
     pub indices: Vec<u32>,
 }
 
-// One placed model, laid out as the GPU's instance buffer reads it.
-// `turn` is clockwise from north in 1/65,536 of a turn; `size` is in 1/64 steps.
+// A placed model as the GPU reads it: `turn` clockwise from north in 1/65,536 of a turn, `size` in 1/64 steps.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct ModelRow {

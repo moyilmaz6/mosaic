@@ -76,14 +76,14 @@ impl Light {
         };
         let row = |axis: Vec3, (lo, hi): (f64, f64), cells: f64| {
             let a = axis.dot(anchor);
-            let mut length = (hi - lo).max(1.0).log2().ceil().exp2();
+            let mut length = (((hi - lo).max(1.0).log2() * 4.0).ceil() / 4.0).exp2();
             let origin = loop {
                 let step = length / cells;
                 let origin = a + ((lo - a) / step).floor() * step;
                 if origin + length >= hi {
                     break origin;
                 }
-                length *= 2.0;
+                length *= 0.25f64.exp2();
             };
             let k = EARTH_RADIUS_M / length;
             [
@@ -95,7 +95,7 @@ impl Light {
         };
         let side = f64::from(SHADOW_SIDE);
         let (low, high) = span(w);
-        let rise = RAISED_M / self.elevation.sin();
+        let rise = RAISED_M * self.elevation.sin();
         [
             row(u, span(u), side),
             row(v, span(v), side),

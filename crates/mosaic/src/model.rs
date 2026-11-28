@@ -74,7 +74,7 @@ pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
     if buffer
         .get("byteLength")
         .and_then(Value::as_u64)
-        .is_none_or(|n| n as usize > bin.len())
+        .is_none_or(|n| size(n) > bin.len())
     {
         return refuse("the buffer is longer than the BIN chunk");
     }
@@ -108,19 +108,16 @@ pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
     }
 
     let matrix = node_matrix(node)?;
-    let normal_matrix = normal_matrix(&matrix)?;
+    let (normal, mirrored) = normal_matrix(&matrix)?;
+    let transform = Transform {
+        matrix,
+        normal,
+        mirrored,
+    };
 
     let mut data = ModelData::default();
     for primitive in primitives {
-        read_primitive(
-            &root,
-            bin,
-            primitive,
-            &matrix,
-            &normal_matrix,
-            srgb,
-            &mut data,
-        )?;
+        read_primitive(&root, bin, primitive, &transform, srgb, &mut data)?;
     }
     if data.indices.is_empty() {
         return refuse("the model has no triangle");
@@ -149,11 +146,14 @@ fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
         let (Some(length), Some(kind)) = (word(at), word(at + 4)) else {
             return refuse("a chunk is cut short");
         };
-        let body = bytes
-            .get(at + 8..at + 8 + length as usize)
-            .map_or_else(|| refuse("a chunk is cut short"), Ok)?;
+        let Some(body) = (at + 8)
+            .checked_add(length as usize)
+            .and_then(|end| bytes.get(at + 8..end))
+        else {
+            return refuse("a chunk is cut short");
+        };
         found.push((kind, body));
-        at += 8 + (length as usize).next_multiple_of(4);
+        at += 8 + body.len().next_multiple_of(4);
     }
     match found[..] {
         [(JSON_CHUNK, json), (BIN_CHUNK, bin)] => Ok((json, bin)),
@@ -170,6 +170,10 @@ fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     }
 }
 
+fn size(n: u64) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
+}
+
 fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
@@ -178,6 +182,12 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 }
 
 type Matrix = [[f64; 4]; 4];
+
+struct Transform {
+    matrix: Matrix,
+    normal: [[f64; 3]; 3],
+    mirrored: bool,
+}
 
 fn floats<const N: usize>(value: Option<&Value>) -> Result<Option<[f64; N]>> {
     let Some(value) = value else { return Ok(None) };
@@ -234,8 +244,8 @@ fn node_matrix(node: &Value) -> Result<Matrix> {
     }))
 }
 
-// The inverse transpose of the matrix's upper 3x3.
-fn normal_matrix(m: &Matrix) -> Result<[[f64; 3]; 3]> {
+// The inverse transpose of the matrix's upper 3x3, and whether the matrix mirrors.
+fn normal_matrix(m: &Matrix) -> Result<([[f64; 3]; 3], bool)> {
     let a = |r: usize, c: usize| m[r][c];
     let cofactor = |r: usize, c: usize| {
         let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
@@ -246,9 +256,8 @@ fn normal_matrix(m: &Matrix) -> Result<[[f64; 3]; 3]> {
     if det.abs() < 1e-12 {
         return refuse("the node's transform cannot be turned over");
     }
-    Ok(std::array::from_fn(|r| {
-        std::array::from_fn(|c| cofactor(r, c) / det)
-    }))
+    let inverse = std::array::from_fn(|r| std::array::from_fn(|c| cofactor(r, c) / det));
+    Ok((inverse, det < 0.0))
 }
 
 struct Accessor<'a> {
@@ -259,7 +268,7 @@ struct Accessor<'a> {
 }
 
 fn accessor<'a>(root: &Value, bin: &'a [u8], index: u64, kind: &str) -> Result<Accessor<'a>> {
-    let Some(acc) = array(root, "accessors").get(index as usize) else {
+    let Some(acc) = array(root, "accessors").get(size(index)) else {
         return refuse("an accessor does not exist");
     };
     if acc.get("sparse").is_some() {
@@ -283,30 +292,38 @@ fn accessor<'a>(root: &Value, bin: &'a [u8], index: u64, kind: &str) -> Result<A
             ));
         }
     };
-    let count = acc.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let number = |v: &Value, key: &str| size(v.get(key).and_then(Value::as_u64).unwrap_or(0));
+    let count = number(acc, "count");
+    if count == 0 || count > bin.len() / width {
+        return refuse("an accessor reaches outside its buffer");
+    }
     let Some(view) = acc
         .get("bufferView")
         .and_then(Value::as_u64)
-        .and_then(|v| array(root, "bufferViews").get(v as usize))
+        .and_then(|v| array(root, "bufferViews").get(size(v)))
     else {
         return refuse("an accessor has no buffer view");
     };
     if view.get("buffer").and_then(Value::as_u64).unwrap_or(0) != 0 {
         return refuse("a buffer view names a buffer that is not read");
     }
-    let number = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
-    let offset = number(view, "byteOffset") + number(acc, "byteOffset");
     let stride = match number(view, "byteStride") {
         0 => width,
         s if s >= width => s,
         _ => return refuse("a buffer view's stride is shorter than its element"),
     };
-    let end = match count {
-        0 => offset,
-        n => offset + stride * (n - 1) + width,
+    let offset = number(view, "byteOffset").checked_add(number(acc, "byteOffset"));
+    let end = offset.and_then(|o| {
+        stride
+            .checked_mul(count - 1)?
+            .checked_add(width)?
+            .checked_add(o)
+    });
+    let view_end = number(view, "byteOffset").checked_add(number(view, "byteLength"));
+    let (Some(offset), Some(end), Some(view_end)) = (offset, end, view_end) else {
+        return refuse("an accessor reaches outside its buffer");
     };
-    let view_end = number(view, "byteOffset") + number(view, "byteLength");
-    if count == 0 || end > view_end || end > bin.len() {
+    if end > view_end || end > bin.len() {
         return refuse("an accessor reaches outside its buffer");
     }
     Ok(Accessor {
@@ -340,8 +357,7 @@ fn read_primitive(
     root: &Value,
     bin: &[u8],
     primitive: &Value,
-    matrix: &Matrix,
-    normal_matrix: &[[f64; 3]; 3],
+    transform: &Transform,
     srgb: bool,
     data: &mut ModelData,
 ) -> Result<()> {
@@ -389,6 +405,7 @@ fn read_primitive(
     if base + positions.count > MAX_VERTICES {
         return refuse(format!("more than {MAX_VERTICES} vertices"));
     }
+    let (matrix, normal_matrix) = (&transform.matrix, &transform.normal);
     for i in 0..positions.count {
         let p = positions.vec3(i).map(f64::from);
         let n = normals.vec3(i).map(f64::from);
@@ -408,6 +425,7 @@ fn read_primitive(
             colour,
         });
     }
+    let first = data.indices.len();
     for i in 0..indices.count {
         let index = indices.index(i) as usize;
         if index >= positions.count {
@@ -415,13 +433,18 @@ fn read_primitive(
         }
         data.indices.push((base + index) as u16);
     }
+    if transform.mirrored {
+        for triangle in data.indices[first..].as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
+    }
     Ok(())
 }
 
 fn colour(root: &Value, primitive: &Value, srgb: bool) -> Result<[u8; 4]> {
     let mut factor = [1.0; 4];
     if let Some(index) = primitive.get("material").and_then(Value::as_u64) {
-        let Some(material) = array(root, "materials").get(index as usize) else {
+        let Some(material) = array(root, "materials").get(size(index)) else {
             return refuse("a material does not exist");
         };
         if material
@@ -462,4 +485,82 @@ fn colour(root: &Value, primitive: &Value, srgb: bool) -> Result<[u8; 4]> {
         channel(factor[2]),
         255,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::{BIN_CHUNK, JSON_CHUNK, MAGIC, read};
+
+    fn glb(root: &Value, bin: &[u8]) -> Vec<u8> {
+        let mut json = serde_json::to_vec(root).unwrap();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut bin = bin.to_vec();
+        bin.resize(bin.len().next_multiple_of(4), 0);
+        let total = 12 + 8 + json.len() + 8 + bin.len();
+        let mut out = Vec::new();
+        for word in [MAGIC, 2, total as u32, json.len() as u32, JSON_CHUNK] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(&json);
+        for word in [bin.len() as u32, BIN_CHUNK] {
+            out.extend(word.to_le_bytes());
+        }
+        out.extend(&bin);
+        out
+    }
+
+    fn triangle() -> (Value, Vec<u8>) {
+        let mut bin = Vec::new();
+        for v in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            bin.extend(v.iter().flat_map(|c| c.to_le_bytes()));
+        }
+        for _ in 0..3 {
+            bin.extend([0.0f32, 0.0, 1.0].iter().flat_map(|c| c.to_le_bytes()));
+        }
+        bin.extend([0u16, 1, 2].iter().flat_map(|i| i.to_le_bytes()));
+        let root = json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": bin.len() }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+                { "buffer": 0, "byteOffset": 72, "byteLength": 6 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+                { "bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR" }
+            ],
+            "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0, "NORMAL": 1 }, "indices": 2 }] }],
+            "nodes": [{ "mesh": 0 }]
+        });
+        (root, bin)
+    }
+
+    // Model files arrive over the network, and a panic ends the app.
+    #[test]
+    fn hostile_files_are_refused() {
+        let (root, bin) = triangle();
+        assert!(read(&glb(&root, &bin), true).is_ok());
+
+        let mut huge = root.clone();
+        huge["accessors"][0]["count"] = json!(u64::MAX);
+        assert!(read(&glb(&huge, &bin), true).is_err());
+
+        let mut wrapping = root.clone();
+        wrapping["bufferViews"][0]["byteOffset"] = json!(u64::MAX);
+        wrapping["accessors"][0]["byteOffset"] = json!(1);
+        assert!(read(&glb(&wrapping, &bin), true).is_err());
+
+        let mut wide = root.clone();
+        wide["bufferViews"][0]["byteStride"] = json!(u64::MAX);
+        assert!(read(&glb(&wide, &bin), true).is_err());
+
+        let mut oversized = glb(&root, &bin);
+        let bin_at = oversized.len() - bin.len().next_multiple_of(4) - 8;
+        oversized[bin_at..bin_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(read(&oversized, true).is_err());
+    }
 }

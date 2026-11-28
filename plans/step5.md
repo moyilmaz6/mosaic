@@ -651,12 +651,12 @@ building. Physical order is the data's, as `plans/look.md` rule 6 allows.
 - **The shadow map.** One `Depth16Unorm` texture of `SHADOW_SIDE` (2048) square, 8 MiB, made once.
   - Its box: light-space axes `w = sun`, `u = normalise(cross(up, sun))` (east when the sun is straight up), `v =
     cross(w, u)`. The box spans, along `u` and `v`, the view's `footprint(REACH)` with `REACH = 2 D`, and along `w`
-    from the lowest footprint point to the highest plus `RAISED_M / sin(el)`, so casters standing off screen still
+    from the lowest footprint point to the highest plus `RAISED_M * sin(el)`, so casters standing off screen still
     cast into it.
-  - Each side's length rounds up to a power of two in metres and its origin snaps to whole texels, so panning does
-    not make shadows shimmer.
-  - Precision: depth spans at most `RAISED_M / sin(10 degrees)` plus the footprint, about 6 km: 9 cm a step, and
-    2 cm at 45 degrees.
+  - Each side's length rounds up to a quarter of an octave in metres and its origin snaps to whole texels, so
+    panning does not make shadows shimmer.
+  - Precision: depth spans `RAISED_M * sin(el)` plus the footprint; the rise is under 1 km, at most 1.5 cm a step,
+    and 1.1 cm at 45 degrees.
   - The shadow pass draws roofs, walls and models with a light-space vertex stage and no fragment stage, no culling,
     and depth bias constant 2, slope 2.0, clamp 0 (GLES has no clamp).
   - Receivers offset their point by 1.5 texels along their normal before the light transform, against acne.

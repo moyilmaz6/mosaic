@@ -24,12 +24,9 @@ pub(crate) struct TaskResult {
     pub counts: Counts,
     // Data unit sizes, per layer.
     pub sizes: Vec<SizeStats>,
-    // Per layer.
     pub timed: Vec<Timed>,
     pub drops: Vec<Drops>,
-    // Per layer.
     pub labels: Vec<LabelStats>,
-    // Per layer.
     pub raised: Vec<RaisedStats>,
     // Every label candidate written, as (layer, id, the tile's Hilbert index).
     pub sightings: Vec<(u16, u64, u64)>,
@@ -81,8 +78,7 @@ impl LabelStats {
     }
 }
 
-// What a volume or model layer holds, summed over units: volumes count volumes, corners, walls,
-// triangles, those dropped flat and heights clamped; models count rows and sizes clamped.
+// What a volume or model layer holds, summed over units.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RaisedStats {
     pub volumes: u64,

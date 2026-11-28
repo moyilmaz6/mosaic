@@ -195,8 +195,11 @@ impl Map {
         }
     }
 
-    // A model file the map asked for, copied; `None`: it could not be read. A missing or refused file is reported and its rows stay undrawn.
+    // A model file the map asked for, copied; `None`: it could not be read. One it did not ask for is dropped.
     pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
+        if !matches!(self.models.get(name), Some(ModelSlot::Asked)) {
+            return;
+        }
         let read = match bytes {
             None => Err("missing".to_owned()),
             Some(bytes) => {

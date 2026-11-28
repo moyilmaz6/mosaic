@@ -19,8 +19,6 @@ pub(crate) struct Heights {
     pub top: u16,
 }
 
-// One feature's stored outline edge on a tile border with its inside in the tile: the border's
-// `TileSquare::edge_lines` bit and its stretch along it, in tile units.
 pub(crate) type Kept = (u8, u16, u16);
 
 // One thread's buffers for writing volumes; nothing in them outlives a feature but capacity.
@@ -38,9 +36,6 @@ pub(crate) struct VolumeScratch {
     corner_at: HashMap<u32, u32>,
 }
 
-// Appends feature `f` of `rings` (tile units) as one volume: its rings turned and split where its roof
-// triangles or its kept border stretches need a corner, each edge's wall from the real-edge rule, then
-// its roof. False when neither the feature nor its union triangulates.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn volume(
     rings: &Rings,
@@ -170,8 +165,6 @@ fn border(p: GridXY) -> u8 {
     u8::from(p.x == 0) | u8::from(p.x == E) << 1 | u8::from(p.y == 0) << 2 | u8::from(p.y == E) << 3
 }
 
-// An edge off the tile's border is a real outline edge; one along it is a tile cut unless a kept stretch
-// of the feature on that border covers it.
 fn real(a: GridXY, b: GridXY, kept: &[Kept]) -> bool {
     let line = border(a) & border(b);
     if line == 0 {
@@ -184,8 +177,6 @@ fn real(a: GridXY, b: GridXY, kept: &[Kept]) -> bool {
         .any(|&(k, l, h)| k == bit && i32::from(l) <= lo && hi <= i32::from(h))
 }
 
-// Feature `f` of `src` into `dst` as one feature: outer rings turned as triangles are and holes the other
-// way, each edge along a border split at the ends of the kept stretches inside it.
 fn prepare(src: &Rings, f: usize, kept: &[Kept], dst: &mut Rings, stops: &mut Vec<GridXY>) {
     dst.clear();
     for p in src.features[f].clone() {
