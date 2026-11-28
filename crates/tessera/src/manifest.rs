@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
 pub const MAX_CLASSES: usize = 256;
 
@@ -13,6 +14,7 @@ pub const MAX_CLASSES: usize = 256;
 pub enum Kind {
     Shapes,
     Lines,
+    Labels,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +38,8 @@ pub struct Manifest {
     pub grid: u32,
     pub layers: Vec<LayerInfo>,
     pub views: Views,
+    // The profile's language tags; a label layer has one text column per entry.
+    pub languages: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +55,7 @@ impl Manifest {
             grid: u32::from(GRID),
             layers,
             views: Views::new(),
+            languages: Vec::new(),
         }
     }
 
@@ -79,6 +84,11 @@ impl Manifest {
             return Err(Error::ManifestGrid {
                 found: self.grid,
                 expected: u32::from(GRID),
+            });
+        }
+        if self.languages.len() > MAX_LANGUAGES {
+            return Err(Error::ManifestLanguages {
+                found: self.languages.len(),
             });
         }
         for l in &self.layers {

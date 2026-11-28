@@ -1,7 +1,11 @@
+use std::collections::HashSet;
+
 use crate::{
-    END_CUT, END_FIRST, END_LAST, Error, GRID, Layer, LineFault, LineLayer, Manifest, ShapeLayer,
-    Tile,
+    END_CUT, END_FIRST, END_LAST, Error, GRID, LabelFault, LabelLayer, Layer, LineFault, LineLayer,
+    MAX_CANDIDATES, Manifest, NO_LANGUAGE, ShapeLayer, Texts, Tile,
 };
+
+const LABEL_GRID: i16 = GRID as i16;
 
 // The content checks; `Decoder::decode` and `encode` both run it.
 pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
@@ -29,7 +33,148 @@ pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
                     fault,
                 })?
             }
+            Layer::Labels(l) => check_labels(&info.classes, manifest.languages.len(), l).map_err(
+                |(candidate, fault)| Error::Label {
+                    layer: info.name.clone(),
+                    candidate,
+                    fault,
+                },
+            )?,
         }
+    }
+    Ok(())
+}
+
+fn check_labels(
+    classes: &[String],
+    languages: usize,
+    layer: &LabelLayer,
+) -> Result<(), (usize, LabelFault)> {
+    let expected = languages + 2;
+    if layer.texts.len() != expected {
+        return Err((
+            0,
+            LabelFault::Columns {
+                found: layer.texts.len(),
+                expected,
+            },
+        ));
+    }
+    let count = layer.candidates.len();
+    if count > MAX_CANDIDATES {
+        return Err((0, LabelFault::TooMany(count)));
+    }
+    let mut ids = HashSet::with_capacity(count);
+    let mut before: Option<(u32, u64)> = None;
+    let mut used = 0usize;
+    for (i, c) in layer.candidates.iter().enumerate() {
+        let fault = |f| Err((i, f));
+        let [x, y] = c.at;
+        if !(0..LABEL_GRID).contains(&x) || !(0..LABEL_GRID).contains(&y) {
+            return fault(LabelFault::OffTile { x, y });
+        }
+        if before.is_some_and(|b| b >= (c.rank, c.id)) {
+            return fault(LabelFault::Order);
+        }
+        before = Some((c.rank, c.id));
+        if !ids.insert(c.id) {
+            return fault(LabelFault::Duplicate(c.id));
+        }
+        if usize::from(c.class) >= classes.len() {
+            return fault(LabelFault::Class(c.class));
+        }
+        if c.local != NO_LANGUAGE && usize::from(c.local) >= languages {
+            return fault(LabelFault::Language(c.local));
+        }
+        match c.path {
+            0 => {}
+            1 => return fault(LabelFault::PathLength(1)),
+            n => {
+                let points = layer.path.get(used..used + usize::from(n)).ok_or((
+                    i,
+                    LabelFault::PathRuns {
+                        points: n,
+                        available: layer.path.len() - used,
+                    },
+                ))?;
+                if points.windows(2).any(|w| w[0] == w[1]) {
+                    return fault(LabelFault::Repeat);
+                }
+                if !points.contains(&c.at) {
+                    return fault(LabelFault::Anchor);
+                }
+                used += usize::from(n);
+            }
+        }
+    }
+    if used != layer.path.len() {
+        return Err((
+            count,
+            LabelFault::PathTotal {
+                found: layer.path.len(),
+                expected: used,
+            },
+        ));
+    }
+    for (column, texts) in layer.texts.iter().enumerate() {
+        check_texts(column, texts, &layer.texts[0], count)?;
+    }
+    Ok(())
+}
+
+// Column 0 is the local names; it is checked first, so reading it for the others is safe.
+fn check_texts(
+    column: usize,
+    texts: &Texts,
+    local: &Texts,
+    count: usize,
+) -> Result<(), (usize, LabelFault)> {
+    if texts.at.len() != texts.ends.len() {
+        return Err((
+            0,
+            LabelFault::ColumnCounts {
+                column,
+                at: texts.at.len(),
+                ends: texts.ends.len(),
+            },
+        ));
+    }
+    let mut start = 0usize;
+    for (i, (&index, &end)) in texts.at.iter().zip(&texts.ends).enumerate() {
+        let candidate = usize::from(index);
+        let fault = |f| Err((candidate, f));
+        if candidate >= count || (i > 0 && index <= texts.at[i - 1]) {
+            return fault(LabelFault::ColumnIndex { column, index });
+        }
+        let end = end as usize;
+        if end < start || end > texts.bytes.len() {
+            return fault(LabelFault::Ends { column });
+        }
+        let bytes = &texts.bytes[start..end];
+        start = end;
+        if bytes.is_empty() {
+            return fault(LabelFault::Empty { column });
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return fault(LabelFault::Utf8 { column });
+        };
+        if text.chars().any(char::is_control) {
+            return fault(LabelFault::Control { column });
+        }
+        if column > 0
+            && local
+                .at
+                .binary_search(&index)
+                .is_ok_and(|j| local.get(j) == Some(bytes))
+        {
+            return fault(LabelFault::SameAsLocal { column });
+        }
+    }
+    if start != texts.bytes.len() {
+        return Err((0, LabelFault::Ends { column }));
+    }
+    if column == 0 && texts.at.len() != count {
+        return Err((0, LabelFault::LocalMissing));
     }
     Ok(())
 }

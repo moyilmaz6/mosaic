@@ -189,6 +189,14 @@ fn packed_len(l: &Layer) -> usize {
     match l {
         Layer::Shapes(l) => 10 + 8 * l.corners.len() + 4 * l.indices.len(),
         Layer::Lines(l) => 6 + size_of::<tessera::LinePoint>() * l.points.len(),
+        Layer::Labels(l) => {
+            10 + 20 * l.candidates.len()
+                + 4 * l.path.len()
+                + l.texts
+                    .iter()
+                    .map(|t| 2 + 6 * t.at.len() + t.bytes.len())
+                    .sum::<usize>()
+        }
     }
 }
 

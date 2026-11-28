@@ -5,7 +5,8 @@ use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 
 use crate::{
-    Error, Kind, Layer, LineLayer, LinePoint, Manifest, ShapeLayer, Tile, VERSION, check_tile,
+    Candidate, Error, Kind, LabelLayer, Layer, LineLayer, LinePoint, Manifest, ShapeLayer, Texts,
+    Tile, VERSION, check_tile,
 };
 
 pub const MARK: [u8; 4] = *b"TSRA";
@@ -13,6 +14,8 @@ pub const HEADER_LEN: usize = 20;
 // The shortest layer head: a line layer's manifest index u16 and point count u32.
 const LAYER_HEAD_LEN: usize = 6;
 const POINT_LEN: usize = 12;
+const CANDIDATE_LEN: usize = 20;
+const PATH_POINT_LEN: usize = 4;
 const DEFLATE_RATIO: u64 = 1032;
 
 // Checks the tile, then writes header and Deflate body into `out`, replacing what it held.
@@ -40,7 +43,49 @@ fn write_layer(body: &mut Vec<u8>, layer: &Layer) -> Result<(), Error> {
     match layer {
         Layer::Shapes(l) => write_shapes(body, l),
         Layer::Lines(l) => write_lines(body, l),
+        Layer::Labels(l) => write_labels(body, l),
     }
+}
+
+fn write_labels(body: &mut Vec<u8>, layer: &LabelLayer) -> Result<(), Error> {
+    let candidates = u32::try_from(layer.candidates.len()).map_err(|_| Error::TooLarge)?;
+    let path = u32::try_from(layer.path.len()).map_err(|_| Error::TooLarge)?;
+    body.extend_from_slice(&layer.layer.to_le_bytes());
+    body.extend_from_slice(&candidates.to_le_bytes());
+    body.extend_from_slice(&path.to_le_bytes());
+    let mut prev = Candidate::default();
+    for c in &layer.candidates {
+        body.extend_from_slice(&c.id.wrapping_sub(prev.id).to_le_bytes());
+        body.extend_from_slice(&c.rank.wrapping_sub(prev.rank).to_le_bytes());
+        body.extend_from_slice(&c.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
+        body.extend_from_slice(&c.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
+        body.extend_from_slice(&c.path.wrapping_sub(prev.path).to_le_bytes());
+        body.push(c.class.wrapping_sub(prev.class));
+        body.push(c.local.wrapping_sub(prev.local));
+        prev = *c;
+    }
+    let mut prev = [0i16; 2];
+    for &p in &layer.path {
+        body.extend_from_slice(&p[0].wrapping_sub(prev[0]).to_le_bytes());
+        body.extend_from_slice(&p[1].wrapping_sub(prev[1]).to_le_bytes());
+        prev = p;
+    }
+    for texts in &layer.texts {
+        let count = u16::try_from(texts.at.len()).map_err(|_| Error::TooLarge)?;
+        body.extend_from_slice(&count.to_le_bytes());
+        let mut prev = 0u16;
+        for &at in &texts.at {
+            body.extend_from_slice(&at.wrapping_sub(prev).to_le_bytes());
+            prev = at;
+        }
+        let mut prev = 0u32;
+        for &end in &texts.ends {
+            body.extend_from_slice(&end.wrapping_sub(prev).to_le_bytes());
+            prev = end;
+        }
+        body.extend_from_slice(&texts.bytes);
+    }
+    Ok(())
 }
 
 fn write_lines(body: &mut Vec<u8>, layer: &LineLayer) -> Result<(), Error> {
@@ -154,6 +199,7 @@ impl Decoder {
             match &mut tile.layers[i] {
                 Layer::Shapes(l) => read_shapes(&mut cursor, index, l)?,
                 Layer::Lines(l) => read_lines(&mut cursor, index, l)?,
+                Layer::Labels(l) => read_labels(&mut cursor, index, manifest.languages.len(), l)?,
             }
         }
         if !cursor.0.is_empty() {
@@ -167,7 +213,85 @@ fn empty(kind: Kind) -> Layer {
     match kind {
         Kind::Shapes => Layer::Shapes(ShapeLayer::default()),
         Kind::Lines => Layer::Lines(LineLayer::default()),
+        Kind::Labels => Layer::Labels(LabelLayer::default()),
     }
+}
+
+fn read_labels(
+    cursor: &mut Cursor,
+    index: u16,
+    languages: usize,
+    layer: &mut LabelLayer,
+) -> Result<(), Error> {
+    layer.layer = index;
+    let candidates = cursor.u32()? as usize;
+    let points = cursor.u32()? as usize;
+    let mut prev = Candidate::default();
+    layer.candidates.clear();
+    layer.candidates.extend(
+        cursor
+            .take(candidates, CANDIDATE_LEN)?
+            .as_chunks::<CANDIDATE_LEN>()
+            .0
+            .iter()
+            .map(|c| {
+                prev = Candidate {
+                    id: prev
+                        .id
+                        .wrapping_add(u64::from_le_bytes(c[0..8].try_into().expect("8 bytes"))),
+                    rank: prev.rank.wrapping_add(u32_at(c, 8)),
+                    at: [
+                        prev.at[0].wrapping_add(i16::from_le_bytes([c[12], c[13]])),
+                        prev.at[1].wrapping_add(i16::from_le_bytes([c[14], c[15]])),
+                    ],
+                    path: prev.path.wrapping_add(u16::from_le_bytes([c[16], c[17]])),
+                    class: prev.class.wrapping_add(c[18]),
+                    local: prev.local.wrapping_add(c[19]),
+                };
+                prev
+            }),
+    );
+    let mut prev = [0i16; 2];
+    layer.path.clear();
+    layer.path.extend(
+        cursor
+            .take(points, PATH_POINT_LEN)?
+            .as_chunks::<PATH_POINT_LEN>()
+            .0
+            .iter()
+            .map(|c| {
+                prev = [
+                    prev[0].wrapping_add(i16::from_le_bytes([c[0], c[1]])),
+                    prev[1].wrapping_add(i16::from_le_bytes([c[2], c[3]])),
+                ];
+                prev
+            }),
+    );
+    layer.texts.resize_with(languages + 2, Texts::default);
+    for texts in &mut layer.texts {
+        let count = usize::from(cursor.u16()?);
+        let mut prev = 0u16;
+        texts.at.clear();
+        texts
+            .at
+            .extend(cursor.take(count, 2)?.as_chunks::<2>().0.iter().map(|c| {
+                prev = prev.wrapping_add(u16::from_le_bytes(*c));
+                prev
+            }));
+        let mut prev = 0u32;
+        texts.ends.clear();
+        texts
+            .ends
+            .extend(cursor.take(count, 4)?.as_chunks::<4>().0.iter().map(|c| {
+                prev = prev.wrapping_add(u32::from_le_bytes(*c));
+                prev
+            }));
+        texts.bytes.clear();
+        texts
+            .bytes
+            .extend_from_slice(cursor.take(prev as usize, 1)?);
+    }
+    Ok(())
 }
 
 fn read_lines(cursor: &mut Cursor, index: u16, layer: &mut LineLayer) -> Result<(), Error> {
@@ -372,7 +496,7 @@ mod tests {
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &2u32.to_le_bytes(),
+            &3u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]

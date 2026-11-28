@@ -251,6 +251,7 @@ impl Style {
                 let word = |k| match k {
                     Kind::Shapes => ("shapes", "fill"),
                     Kind::Lines => ("lines", "line"),
+                    Kind::Labels => ("labels", "label"),
                 };
                 return Err(StyleError::Kind {
                     layer: info.name.clone(),

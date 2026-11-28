@@ -42,6 +42,8 @@ pub enum Error {
         view: String,
         target: String,
     },
+    #[error("manifest has {found} languages (at most 255)")]
+    ManifestLanguages { found: usize },
     #[error("bad tile mark")]
     Mark,
     #[error("version {found}, expected {expected}")]
@@ -98,6 +100,60 @@ pub enum Error {
         point: usize,
         fault: LineFault,
     },
+    #[error("layer {layer}: candidate {candidate}: {fault}")]
+    Label {
+        layer: String,
+        candidate: usize,
+        fault: LabelFault,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LabelFault {
+    #[error("{found} text columns, expected {expected}")]
+    Columns { found: usize, expected: usize },
+    #[error("{0} candidates, above the most a layer holds")]
+    TooMany(usize),
+    #[error("at ({x}, {y}), off the tile")]
+    OffTile { x: i16, y: i16 },
+    #[error("not after the candidate before it in rank, then id order")]
+    Order,
+    #[error("id {0} is used twice")]
+    Duplicate(u64),
+    #[error("a path of {0} point(s)")]
+    PathLength(u16),
+    #[error("path of {points} points runs past the {available} left")]
+    PathRuns { points: u16, available: usize },
+    #[error("paths hold {found} points, the candidates count {expected}")]
+    PathTotal { found: usize, expected: usize },
+    #[error("the anchor is not a point of its path")]
+    Anchor,
+    #[error("a path point equal to the one before")]
+    Repeat,
+    #[error("class {0}, outside the list")]
+    Class(u8),
+    #[error("language {0}, neither below the manifest's count nor unknown")]
+    Language(u8),
+    #[error("column {column}: {at} indices, {ends} ends")]
+    ColumnCounts {
+        column: usize,
+        at: usize,
+        ends: usize,
+    },
+    #[error("column {column}: index {index} is not above the one before, or not a candidate")]
+    ColumnIndex { column: usize, index: u16 },
+    #[error("the local name column does not hold every candidate")]
+    LocalMissing,
+    #[error("column {column}: ends are not rising, or do not end at the bytes' end")]
+    Ends { column: usize },
+    #[error("column {column}: an empty text")]
+    Empty { column: usize },
+    #[error("column {column}: a text that is not UTF-8")]
+    Utf8 { column: usize },
+    #[error("column {column}: a text with a control character")]
+    Control { column: usize },
+    #[error("column {column}: the same text as the local name")]
+    SameAsLocal { column: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

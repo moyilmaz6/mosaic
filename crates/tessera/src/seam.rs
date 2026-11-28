@@ -37,6 +37,7 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
                     });
                 }
             }
+            Kind::Labels => {}
             Kind::Lines => {
                 let cuts_a = edge_cuts(lines(a, index), a_fixed, along_x);
                 let cuts_b = edge_cuts(lines(b, index), b_fixed, along_x);

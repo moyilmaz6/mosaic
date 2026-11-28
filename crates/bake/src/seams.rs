@@ -505,6 +505,7 @@ fn strip(
                 continue;
             }
             Layer::Shapes(l) => l,
+            Layer::Labels(_) => continue,
         };
         let mut kept = ShapeLayer {
             layer: layer.layer,
@@ -565,6 +566,7 @@ fn strip(
     out.layers.retain(|l| match l {
         Layer::Shapes(l) => !l.indices.is_empty(),
         Layer::Lines(l) => !l.points.is_empty(),
+        Layer::Labels(l) => !l.candidates.is_empty(),
     });
     out
 }
@@ -612,6 +614,7 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
                 continue;
             }
             Layer::Shapes(l) => l,
+            Layer::Labels(_) => continue,
         };
         let mut kept = ShapeLayer {
             layer: layer.layer,
