@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use tessera::Tile;
 
 use crate::BakeError;
-use crate::attrs::{Columns, feature_id, mix64};
+use crate::attrs::{Columns, mix64};
 use crate::bind::BoundProfile;
 use crate::clock::Phase;
 use crate::labels::{LabelScratch, Offer, emit, on_tile};
@@ -21,12 +21,13 @@ use crate::window::Window;
 // every piece of the shard once, so that a run's ends are the same from every tile.
 #[derive(Default)]
 pub(crate) struct Alongs {
+    shard: u32,
     first: Vec<u32>,
     along: Vec<u32>,
 }
 
 impl Alongs {
-    fn of(view: &ShardView<'_>) -> Alongs {
+    fn of(shard: u32, view: &ShardView<'_>) -> Alongs {
         let rows = view.features().len();
         let mut first = Vec::with_capacity(rows + 1);
         let mut total = 0u32;
@@ -61,12 +62,20 @@ impl Alongs {
                 *end = (*end).max(cell.along[r - 1]);
             }
         }
-        Alongs { first, along }
+        Alongs {
+            shard,
+            first,
+            along,
+        }
     }
 
     fn row(&self, row: u32) -> &[u32] {
         let r = row as usize;
         &self.along[self.first[r] as usize..self.first[r + 1] as usize]
+    }
+
+    fn stroke(&self, row: u32) -> u64 {
+        mix64(u64::from(self.shard) << 32 | u64::from(row))
     }
 }
 
@@ -83,9 +92,11 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>) {
             }
         }
     }
+    wanted.sort_unstable_by_key(|w| (w.0, w.1));
     let built: HashMap<(DatasetId, usize), Arc<Alongs>> = wanted
         .into_par_iter()
-        .map(|(ds, k, view)| ((ds, k), Arc::new(Alongs::of(&view))))
+        .enumerate()
+        .map(|(i, (ds, k, view))| ((ds, k), Arc::new(Alongs::of(i as u32, &view))))
         .collect();
     for rule in rules.zooms.iter_mut().flatten().filter(|r| anchored(r)) {
         for src in &mut rule.sources {
@@ -210,7 +221,7 @@ impl Paths<'_, '_> {
                     && cols.get(rank, a) == cols.get(rank, b))
         };
         let (lo, hi) = (u64::from(c.along[0]), u64::from(c.along[c.along.len() - 1]));
-        let stroke_id = feature_id(shard.view.feature(c.row).id().0);
+        let stroke_id = shard.alongs.stroke(c.row);
         let every = self.anchors.every;
         let mut j = 0;
         while j < ranges.len() {
