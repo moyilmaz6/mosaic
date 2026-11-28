@@ -6,7 +6,11 @@ that plan, this file is the newer one.
 
 ## Agreed by MOY
 
-Nothing yet. The fixes are the main session's to order; the tests wait for MOY.
+On 28 November 2026:
+
+- Tests 1, 2 and 3 are all written. MOY: "yes write all three".
+- Fixes 1 to 9 are all made in the same pass. That is the main session's order, told to MOY and not objected to:
+  they are bugs and tidying with no trade-off.
 
 ## What the checks showed
 
