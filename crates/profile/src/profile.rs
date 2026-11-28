@@ -51,8 +51,7 @@ pub struct Layer {
     pub feature_max_zoom: Option<String>,
     pub sort: Option<String>,
     pub label_grid: Option<LabelGrid>,
-    // Shape and line layers: the class list in manifest order; the class expression is the attribute
-    // `class`, and a line layer's level expression the attribute `level`.
+    // Shape and line layers: the classes in manifest order, named by the attribute `class`; a line's level is the attribute `level`.
     pub classes: Vec<String>,
     // Line layers from `division_boundary.line`: the bake adds view classes and tables.
     pub views: bool,
@@ -492,12 +491,6 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     }
     if l.buffer_px.is_some() {
         return Err(format!("buffer_px: {what} is cut exactly at the tile edge"));
-    }
-    if let Merge::Lines(_) = l.merge {
-        return Err(
-            "merge = { min_length_px = ... } is refused: it joins lines inside one tile, which breaks seams"
-                .to_owned(),
-        );
     }
     if l.label_grid.is_some() {
         return Err("label_grid is only for point layers".to_owned());

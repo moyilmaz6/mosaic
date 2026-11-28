@@ -123,16 +123,8 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
             map.deliver(range, archive.range(range.offset, range.len));
         }
     }
-    for report in map.reports() {
-        if let Report::Style(e) = report {
-            return Err(e.into());
-        }
-        eprintln!("mosaic: {report}");
-    }
+    check(map.reports())?;
     map.render(&texture.create_view(&Default::default()));
-    for report in map.reports() {
-        eprintln!("mosaic: {report}");
-    }
 
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -166,6 +158,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         timeout: None,
     })?;
     rx.recv()??;
+    check(map.reports())?;
     let pixels: Vec<u8> = slice
         .get_mapped_range()?
         .chunks_exact(padded as usize)
@@ -174,6 +167,21 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         .collect();
     fs::write(out, png::encode(size.width, size.height, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(())
+}
+
+fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {
+    let mut gpu = 0;
+    for report in reports {
+        if let Report::Style(e) = report {
+            return Err(e.into());
+        }
+        gpu += usize::from(matches!(report, Report::Gpu(_)));
+        eprintln!("mosaic: {report}");
+    }
+    if gpu > 0 {
+        return Err(format!("the GPU reported {gpu} errors; no image written").into());
+    }
     Ok(())
 }
 

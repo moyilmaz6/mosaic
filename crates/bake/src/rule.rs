@@ -27,17 +27,14 @@ pub(crate) struct LayerOut {
     pub max_zoom: u8,
     // The profile's classes, then in a layer with views each base's disputed class and the view classes.
     pub classes: Vec<String>,
-    // A line layer with views: each view class mapped to its class with no view.
     pub disputed: BTreeMap<String, String>,
     pub views: Option<LayerViews>,
 }
 
-// A line layer's border classes: a range's class is its base class, the profile's, turned by the
-// range's view code (`ShardRule::views`): 0 plain, 1 disputed, 2 + i the layer's view combo i.
 #[derive(Default)]
 pub(crate) struct LayerViews {
     pub bases: usize,
-    // By view code, then base class: the class shown, or None where no range has the pair.
+    // By view code (0 plain, 1 disputed, 2 + i the layer's view combo i), then base class: the class shown, or None where no range has the pair.
     pub classes: Vec<Option<u8>>,
 }
 

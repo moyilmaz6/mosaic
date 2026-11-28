@@ -59,6 +59,21 @@ Each carries one line saying why it exists.
 5. `style_refuses_every_gap_by_name` (`crates/mosaic/src/style.rs`): a style's refusals are the design loop's
    only feedback. Every refusal names its layer and class or field.
 
+## As closed
+
+All eight fixes and five tests are in. The world, Rome's region and Rome bake with `check_seams` on; line counts,
+points and seams are the same as before, and the renders are identical.
+
+- Fix 1 needed one more rule than written: wherever a collapsed point is itself drawn, as a line's end, it takes
+  the along of its run's last vertex. Every tile that draws the point sees the whole run, so tiles agree when the
+  point lies on an edge. The hairpin case failed before the fix and passes with it.
+- Fix 4: corners checked went from 4,800 to 5,588 on the world and from 22,987 to 23,703 on Rome's region.
+- Fix 5: after a rebuild with no change to ingest, `rome.toml` skips the ingest and takes 1.9 s. The build id used
+  to cover the code of the eight store crates, their dependencies and the toolchain. So the store `VERSION` is
+  also bumped when a dependency or toolchain change could alter what ingest writes.
+- Test 5 found that a refusal raised while TOML parses a class entry gives the line and the entry's table, not the
+  layer's name. Left as it is; the test pins what those refusals do name.
+
 ## Verification
 
 - Mac: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,

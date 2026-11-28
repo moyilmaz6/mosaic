@@ -165,3 +165,94 @@ impl LayerInfo {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIEW: &str = "country|accepted_by|IN";
+
+    fn good() -> Manifest {
+        let mut m = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: "borders".to_owned(),
+                kind: Kind::Lines,
+                min_zoom: 0,
+                max_zoom: 6,
+                classes: ["country", "country_disputed", VIEW]
+                    .map(str::to_owned)
+                    .into(),
+                disputed: [(VIEW.to_owned(), "country_disputed".to_owned())].into(),
+            }],
+        );
+        let table = [(VIEW.to_owned(), Some("country".to_owned()))].into();
+        m.views = [("IN".to_owned(), [("borders".to_owned(), table)].into())].into();
+        m
+    }
+
+    fn refused(m: &Manifest) -> Error {
+        let err = m.to_json().expect_err("a bad manifest is never written");
+        let bytes = serde_json::to_vec(m).unwrap();
+        assert!(Manifest::from_json(&bytes).is_err(), "nor read");
+        err
+    }
+
+    // The manifest is the contract between Kiln and Mosaic.
+    #[test]
+    fn manifest_refuses_bad_view_tables() {
+        let bytes = good().to_json().unwrap();
+        assert_eq!(Manifest::from_json(&bytes).unwrap(), good());
+
+        let mut m = good();
+        m.layers[0]
+            .disputed
+            .insert("region|accepted_by|IN".to_owned(), "country".to_owned());
+        assert!(matches!(refused(&m), Error::ViewClass { .. }));
+
+        let mut m = good();
+        m.layers[0]
+            .disputed
+            .insert(VIEW.to_owned(), "lake".to_owned());
+        assert!(matches!(refused(&m), Error::ViewTarget { .. }));
+
+        let mut m = good();
+        m.views
+            .get_mut("IN")
+            .unwrap()
+            .get_mut("borders")
+            .unwrap()
+            .clear();
+        assert!(matches!(refused(&m), Error::ViewEntries { .. }));
+
+        let mut m = good();
+        let table = [(VIEW.to_owned(), None)].into();
+        m.views.insert("PK".to_owned(), BTreeMap::new());
+        assert!(matches!(refused(&m), Error::ViewEntries { .. }));
+        m.views
+            .insert("PK".to_owned(), [("borders".to_owned(), table)].into());
+        assert!(m.to_json().is_ok());
+
+        let mut m = good();
+        m.layers[0]
+            .disputed
+            .insert(VIEW.to_owned(), VIEW.to_owned());
+        assert!(matches!(refused(&m), Error::ViewTarget { .. }));
+
+        let mut m = good();
+        let shows = m.views.get_mut("IN").unwrap().get_mut("borders").unwrap();
+        shows.insert(VIEW.to_owned(), Some(VIEW.to_owned()));
+        assert!(matches!(refused(&m), Error::ViewShows { .. }));
+
+        let mut m = good();
+        m.layers[0]
+            .classes
+            .extend((0..253).map(|i| format!("c{i}")));
+        assert!(m.to_json().is_ok());
+        m.layers[0].classes.push("c253".to_owned());
+        assert!(matches!(
+            refused(&m),
+            Error::ManifestLayer { classes: 257, .. }
+        ));
+    }
+}

@@ -3,7 +3,7 @@ use std::ops::Range;
 use kiln_core::{Counter, Counts, Frame, GridRect, GridXY, Node, Pos, along_steps};
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{Chains, Lines, TileGrid, clip_line, split_cells};
-use kiln_store::BLOCK;
+use kiln_store::{BLOCK, RangeRow};
 use tessera::{END_CUT, END_FIRST, END_LAST, Layer, LineLayer, LinePoint, Tile};
 
 use crate::BakeError;
@@ -32,24 +32,33 @@ pub(crate) struct LineScratch {
     bounds: Vec<Bound>,
     // `row_key`s of the ranges the chains show; sorted and distinct once gathered.
     tuples: Vec<u128>,
-    // Per tuple key: the line it draws as, or None where hidden.
     drawn: Vec<Option<Drawn>>,
-    // One span in tile units, its along per point.
+    out: Drawing,
+}
+
+#[derive(Default)]
+pub(crate) struct Drawing {
     path: Vec<GridXY>,
-    path_along: Vec<u32>,
+    path_along: Vec<[u32; 2]>,
     clipped: Lines,
-    // Per clipped line: what it draws as.
     lines: Vec<Drawn>,
     order: Vec<u32>,
     split: Vec<GridXY>,
     steps: Vec<u64>,
 }
 
-// What a line draws as, in tile order: level, then class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Drawn {
-    level: i16,
-    class: u8,
+pub(crate) struct Drawn {
+    pub level: i16,
+    pub class: u8,
+}
+
+// One kept chain in frame grid steps: each vertex's along, and whether the stroke goes on before its first vertex and after its last.
+#[derive(Clone, Copy)]
+pub(crate) struct ChainRef<'a> {
+    pub xy: &'a [GridXY],
+    pub along: &'a [u32],
+    pub goes_on: [bool; 2],
 }
 
 // A piece of a stroke the unit reads, sorted so that a stroke's pieces of one world copy follow the
@@ -79,17 +88,15 @@ struct ChainMeta {
     bounds: Range<u32>,
     // The stroke's range in effect at the chain's start.
     first: u32,
-    // The stroke goes on before the chain's first vertex and after its last.
     goes_on: [bool; 2],
 }
 
-// Where range `range` starts on a chain: at its kept vertex k, or at parameter `on` of the kept
-// segment ending at vertex k.
-#[derive(Clone, Copy)]
-struct Bound {
-    range: u32,
-    k: u32,
-    on: Option<(i64, i64)>,
+// Where range `range` starts on a chain: at its kept vertex k, or at parameter `on` of the kept segment ending at vertex k.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bound {
+    pub range: u32,
+    pub k: u32,
+    pub on: Option<(i64, i64)>,
 }
 
 // What a scan of one dataset measures against.
@@ -132,8 +139,6 @@ pub(crate) fn row_key(prog: u32, src: u8, shard: u16, stroke: u32, tuple: u32) -
         | u128::from(tuple)
 }
 
-// The tile's line layer: every chain read one tile unit past the tile, cut into spans of one class
-// and level, snapped to the tile grid, clipped exactly, split at the shape cells, along spread.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -185,15 +190,12 @@ pub(crate) fn unit(
     s.clock.to(Phase::Lines);
     let grid = TileGrid::new(tile, frame, EXTENT);
     spans(rule, &grid, &mut s.line, counts);
-    let points = write(tile, &mut s.line);
+    let points = s.line.out.write(tile);
     if points.is_empty() {
         return Ok(Unit::Empty);
     }
-    let l = &s.line;
-    counts[Counter::FeaturesOut] += l.lines.len() as u64;
-    counts[Counter::LineSpansOut] += l.lines.len() as u64;
+    counts[Counter::FeaturesOut] += s.line.out.lines.len() as u64;
     counts[Counter::VerticesOut] += points.len() as u64;
-    counts[Counter::LineVerticesOut] += points.len() as u64;
     out.layers.push(Layer::Lines(LineLayer {
         layer: rule.layer,
         points,
@@ -211,8 +213,8 @@ impl LineScratch {
         self.bounds.clear();
         self.tuples.clear();
         self.drawn.clear();
-        self.clipped.clear();
-        self.lines.clear();
+        self.out.clipped.clear();
+        self.out.lines.clear();
     }
 }
 
@@ -422,48 +424,18 @@ fn stroke(
             continue;
         }
         counts[Counter::LineChains] += 1;
-        // Range starts outside the run's inside vertices lie in pieces the unit does not read, whose
-        // projections fall outside the square: they are absorbed at the chain's ends.
         let end = run[run.len() - 1].offset + run[run.len() - 1].count;
-        let j0 = ranges.partition_point(|r| r.start <= ix[0]).max(1) - 1;
+        let at = |v: u32| {
+            let q = run.partition_point(|h| h.offset <= v).checked_sub(1)?;
+            let h = Some(&run[q]).filter(|h| v < h.offset + h.count)?;
+            let piece = sc.piece(h);
+            Some(piece.at(piece.left + (v - h.offset) as usize))
+        };
         let b0 = bounds.len() as u32;
-        let mut k = 0;
-        for (j, r) in ranges.iter().enumerate().skip(j0 + 1) {
-            if r.start >= end {
-                break;
-            }
-            k += ix[k..].partition_point(|&i| i < r.start);
-            if k == 0 || k >= xy.len() {
-                continue;
-            }
-            let on = if ix[k] == r.start {
-                None
-            } else {
-                let q = run.partition_point(|h| h.offset <= r.start);
-                let Some(h) = q
-                    .checked_sub(1)
-                    .map(|q| &run[q])
-                    .filter(|h| r.start < h.offset + h.count)
-                else {
-                    continue;
-                };
-                let piece = sc.piece(h);
-                let v = piece.left + (r.start - h.offset) as usize;
-                let (n, d) = on_segment(piece.at(v), xy[k - 1], xy[k]);
-                let after = bounds[b0 as usize..].last().and_then(|p| {
-                    let (pn, pd) = p.on.filter(|_| p.k as usize == k)?;
-                    (i128::from(n) * i128::from(pd) < i128::from(pn) * i128::from(d))
-                        .then_some((pn, pd))
-                });
-                Some(after.unwrap_or((n, d)))
-            };
-            bounds.push(Bound {
-                range: j as u32,
-                k: k as u32,
-                on,
-            });
-            tuples.push(key(r.tuple));
-        }
+        let j0 = locate(ranges, ix, xy, end, at, |b| {
+            bounds.push(b);
+            tuples.push(key(ranges[b.range as usize].tuple));
+        });
         tuples.push(key(ranges[j0].tuple));
         let (head, tail) = (sc.piece(&run[0]), sc.piece(&run[run.len() - 1]));
         metas.push(ChainMeta {
@@ -479,8 +451,54 @@ fn stroke(
     }
 }
 
-// Where the vertex at `p`, dropped by the keep filter, lies on the kept segment a-b over it: its
-// parameter along the segment's longer axis, clamped to 0..=1.
+// The range in effect at a chain's first vertex, and each later range start inside `end` located on the chain; `at` is a stroke vertex's position where the chain's pieces hold it.
+pub(crate) fn locate(
+    ranges: &[RangeRow],
+    ix: &[u32],
+    xy: &[GridXY],
+    end: u32,
+    at: impl Fn(u32) -> Option<GridXY>,
+    mut found: impl FnMut(Bound),
+) -> usize {
+    // Range starts outside the run's inside vertices lie in pieces the unit does not read, whose
+    // projections fall outside the square: they are absorbed at the chain's ends.
+    let j0 = ranges.partition_point(|r| r.start <= ix[0]).max(1) - 1;
+    let mut last: Option<Bound> = None;
+    let mut k = 0;
+    for (j, r) in ranges.iter().enumerate().skip(j0 + 1) {
+        if r.start >= end {
+            break;
+        }
+        k += ix[k..].partition_point(|&i| i < r.start);
+        if k == 0 || k >= xy.len() {
+            continue;
+        }
+        let on = if ix[k] == r.start {
+            None
+        } else {
+            let Some(p) = at(r.start) else {
+                continue;
+            };
+            let (n, d) = on_segment(p, xy[k - 1], xy[k]);
+            let after = last.and_then(|p| {
+                let (pn, pd) = p.on.filter(|_| p.k as usize == k)?;
+                (i128::from(n) * i128::from(pd) < i128::from(pn) * i128::from(d))
+                    .then_some((pn, pd))
+            });
+            Some(after.unwrap_or((n, d)))
+        };
+        let b = Bound {
+            range: j as u32,
+            k: k as u32,
+            on,
+        };
+        found(b);
+        last = Some(b);
+    }
+    j0
+}
+
+// Where the vertex at `p`, dropped by the keep filter, lies on the kept segment a-b over it: its parameter along the segment's longer axis, clamped to 0..=1.
 fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> (i64, i64) {
     let d = |u: i32, v: i32| i64::from(u) - i64::from(v);
     let (dx, dy) = (d(b.x, a.x), d(b.y, a.y));
@@ -550,7 +568,6 @@ pub(crate) fn split_key(k: u128) -> (u32, u8, u16, u32, u32) {
     )
 }
 
-// Each projected row's class and level, the class turned by the range's view code in a layer with views.
 fn drawn(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -590,8 +607,7 @@ fn drawn(
             Some(views) => {
                 let (_, src, shard, _, tuple) = split_key(key);
                 let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
-                let code = shard.views.get(tuple as usize).copied().unwrap_or(0);
-                views.class(base, code)
+                views.class(base, shard.views[tuple as usize])
             }
         }
         .ok_or_else(|| class_error(name()))?;
@@ -606,8 +622,7 @@ fn drawn(
     Ok(())
 }
 
-// Each chain cut where what its ranges draw changes; each span snapped to the tile grid, then clipped
-// to the tile exactly.
+// One line per run of a chain's ranges with equal shown rows, snapped then clipped; a hidden run is a gap.
 fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Counts) {
     let LineScratch {
         chains,
@@ -616,10 +631,7 @@ fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Cou
         bounds,
         tuples,
         drawn,
-        path,
-        path_along,
-        clipped,
-        lines,
+        out,
         ..
     } = l;
     for m in metas.iter() {
@@ -628,119 +640,168 @@ fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Cou
         let stroke = if rule.stroke_rows { m.row } else { 0 };
         let key = |j: u32| {
             let t = row_key(m.prog, m.src, m.shard, stroke, ranges[j as usize].tuple);
-            drawn[tuples.binary_search(&t).unwrap_or(0)]
+            let i = tuples
+                .binary_search(&t)
+                .expect("`stroke` projects every range a chain shows");
+            drawn[i]
         };
         let span = m.xy.start as usize..m.xy.end as usize;
-        let (xy, al) = (&chains.xy[span.clone()], &along[span]);
-        let mut emit = |a: Bound, b: Bound, goes_on: [bool; 2], d: Drawn| {
-            path.clear();
-            path_along.clear();
-            let (from, to) = (a.k as usize - usize::from(a.on.is_some()), b.k as usize);
-            for i in from..=to.max(from) {
-                let q = grid.point(xy[i]);
-                if path.last() != Some(&q) {
-                    path.push(q);
-                    path_along.push(al[i]);
-                }
-            }
-            if path.len() < 2 {
-                counts[Counter::LinesDroppedSnap] += 1;
-                return;
-            }
-            let kept = |i: usize| grid.point(xy[i]) != grid.point(xy[i + 1]);
-            let trim = [a.on.filter(|_| kept(from)), b.on.filter(|_| kept(to - 1))];
-            let before = clipped.lines.len();
-            clip_line(path, path_along, trim, TILE_GRID, goes_on, clipped);
-            lines.extend((before..clipped.lines.len()).map(|_| d));
+        let chain = ChainRef {
+            xy: &chains.xy[span.clone()],
+            along: &along[span],
+            goes_on: m.goes_on,
         };
+        let starts = bounds[m.bounds.start as usize..m.bounds.end as usize]
+            .iter()
+            .map(|&b| (b, key(b.range)));
+        out.chain(grid, chain, key(m.first), starts, counts);
+    }
+}
+
+impl Drawing {
+    // `first` is what the chain draws from its first vertex, each of `starts` what it draws from there on; None is hidden.
+    pub(crate) fn chain(
+        &mut self,
+        grid: &TileGrid,
+        c: ChainRef<'_>,
+        first: Option<Drawn>,
+        starts: impl IntoIterator<Item = (Bound, Option<Drawn>)>,
+        counts: &mut Counts,
+    ) {
         let mut start = Bound {
-            range: m.first,
+            range: 0,
             k: 0,
             on: None,
         };
-        let mut start_goes_on = m.goes_on[0];
-        let mut t = key(m.first);
-        for &b in &bounds[m.bounds.start as usize..m.bounds.end as usize] {
-            let next = key(b.range);
+        let (mut t, mut start_goes_on) = (first, c.goes_on[0]);
+        for (b, next) in starts {
             if next == t {
                 continue;
             }
             if let Some(d) = t {
-                emit(start, b, [start_goes_on, false], d);
+                self.span(grid, c, [start, b], [start_goes_on, false], d, counts);
             }
             (start, t, start_goes_on) = (b, next, false);
         }
         let end = Bound {
             range: 0,
-            k: xy.len() as u32 - 1,
+            k: c.xy.len() as u32 - 1,
             on: None,
         };
         if let Some(d) = t {
-            emit(start, end, [start_goes_on, m.goes_on[1]], d);
+            self.span(
+                grid,
+                c,
+                [start, end],
+                [start_goes_on, c.goes_on[1]],
+                d,
+                counts,
+            );
         }
     }
-}
 
-// The clipped lines in tile order, by level then class, each split at the shape cells with its along
-// spread between its ends by drawn ground length.
-fn write(tile: Node, l: &mut LineScratch) -> Vec<LinePoint> {
-    let LineScratch {
-        clipped,
-        lines,
-        order,
-        split,
-        steps,
-        ..
-    } = l;
-    order.clear();
-    order.extend(0..lines.len() as u32);
-    order.sort_by_key(|&i| lines[i as usize]);
-    let across = cells_across(tile.z);
-    let pos = |p: GridXY| -> Pos {
-        let world = |t: u32, v: i32| {
-            let w = (i64::from(t) << (32 - u32::from(tile.z))) + ((i64::from(v) << 19) >> tile.z);
-            (w >> kiln_core::GRID_SHIFT).clamp(0, 1 << 28) as u32
-        };
-        [world(tile.x, p.x), world(tile.y, p.y)]
-    };
-    let mut points = Vec::new();
-    for &i in order.iter() {
-        let i = i as usize;
-        let d = lines[i];
-        let r = clipped.lines[i].start as usize..clipped.lines[i].end as usize;
-        split_cells(&clipped.xy[r.clone()], across, EXTENT as i32, split);
-        let (a0, a1) = (clipped.along[r.start], clipped.along[r.end - 1]);
-        steps.clear();
-        let mut total = 0u64;
-        steps.push(0);
-        for w in split.windows(2) {
-            total += u64::from(along_steps(pos(w[0]), pos(w[1])));
-            steps.push(total);
-        }
-        let [first_cut, last_cut] = clipped.cuts[i];
-        let n = split.len();
-        for (k, (p, &at)) in split.iter().zip(steps.iter()).enumerate() {
-            let along = match k {
-                k if k == n - 1 => a1,
-                _ if total == 0 => a0,
-                _ => {
-                    a0 + (u128::from(a1.saturating_sub(a0)) * u128::from(at) / u128::from(total))
-                        as u32
+    fn span(
+        &mut self,
+        grid: &TileGrid,
+        c: ChainRef<'_>,
+        [a, b]: [Bound; 2],
+        goes_on: [bool; 2],
+        d: Drawn,
+        counts: &mut Counts,
+    ) {
+        let Drawing {
+            path,
+            path_along,
+            clipped,
+            lines,
+            ..
+        } = self;
+        path.clear();
+        path_along.clear();
+        let (from, to) = (a.k as usize - usize::from(a.on.is_some()), b.k as usize);
+        for i in from..=to.max(from) {
+            let q = grid.point(c.xy[i]);
+            if path.last() == Some(&q) {
+                if let Some(a) = path_along.last_mut() {
+                    a[1] = c.along[i];
                 }
-            };
-            let end = match k {
-                0 => END_FIRST | if first_cut { END_CUT } else { 0 },
-                k if k == n - 1 => END_LAST | if last_cut { END_CUT } else { 0 },
-                _ => 0,
-            };
-            points.push(LinePoint {
-                at: [p.x as u16, p.y as u16],
-                along,
-                class: d.class,
-                end,
-                level: d.level,
-            });
+            } else {
+                path.push(q);
+                path_along.push([c.along[i]; 2]);
+            }
         }
+        if path.len() < 2 {
+            counts[Counter::LinesDroppedSnap] += 1;
+            return;
+        }
+        let kept = |i: usize| grid.point(c.xy[i]) != grid.point(c.xy[i + 1]);
+        let trim = [a.on.filter(|_| kept(from)), b.on.filter(|_| kept(to - 1))];
+        let before = clipped.lines.len();
+        clip_line(path, path_along, trim, TILE_GRID, goes_on, clipped);
+        lines.extend((before..clipped.lines.len()).map(|_| d));
     }
-    points
+
+    // The lines in tile order, each split at the shape cells with its along spread between its ends by drawn ground length.
+    pub(crate) fn write(&mut self, tile: Node) -> Vec<LinePoint> {
+        let Drawing {
+            clipped,
+            lines,
+            order,
+            split,
+            steps,
+            ..
+        } = self;
+        order.clear();
+        order.extend(0..lines.len() as u32);
+        order.sort_by_key(|&i| lines[i as usize]);
+        let across = cells_across(tile.z);
+        let pos = |p: GridXY| -> Pos {
+            let world = |t: u32, v: i32| {
+                let w =
+                    (i64::from(t) << (32 - u32::from(tile.z))) + ((i64::from(v) << 19) >> tile.z);
+                (w >> kiln_core::GRID_SHIFT).clamp(0, 1 << 28) as u32
+            };
+            [world(tile.x, p.x), world(tile.y, p.y)]
+        };
+        let mut points = Vec::new();
+        for &i in order.iter() {
+            let i = i as usize;
+            let d = lines[i];
+            let r = clipped.lines[i].start as usize..clipped.lines[i].end as usize;
+            split_cells(&clipped.xy[r.clone()], across, EXTENT as i32, split);
+            let (a0, a1) = (clipped.along[r.start], clipped.along[r.end - 1]);
+            steps.clear();
+            let mut total = 0u64;
+            steps.push(0);
+            for w in split.windows(2) {
+                total += u64::from(along_steps(pos(w[0]), pos(w[1])));
+                steps.push(total);
+            }
+            let [first_cut, last_cut] = clipped.cuts[i];
+            let n = split.len();
+            for (k, (p, &at)) in split.iter().zip(steps.iter()).enumerate() {
+                let along = match k {
+                    k if k == n - 1 => a1,
+                    _ if total == 0 => a0,
+                    _ => {
+                        a0 + (u128::from(a1.saturating_sub(a0)) * u128::from(at)
+                            / u128::from(total)) as u32
+                    }
+                };
+                let end = match k {
+                    0 => END_FIRST | if first_cut { END_CUT } else { 0 },
+                    k if k == n - 1 => END_LAST | if last_cut { END_CUT } else { 0 },
+                    _ => 0,
+                };
+                points.push(LinePoint {
+                    at: [p.x as u16, p.y as u16],
+                    along,
+                    class: d.class,
+                    end,
+                    level: d.level,
+                });
+            }
+        }
+        points
+    }
 }

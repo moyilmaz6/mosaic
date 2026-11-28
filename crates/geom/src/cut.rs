@@ -257,23 +257,38 @@ mod tests {
         let xy: Vec<Pos> = points.iter().map(|&(x, y)| [x * W, y * W]).collect();
         let keep: Vec<KeepZoom> = keeps.iter().map(|&k| KeepZoom(k)).collect();
         let index: Vec<u32> = (0..xy.len() as u32).collect();
+        let along: Vec<u32> = if closed {
+            Vec::new()
+        } else {
+            index.iter().map(|&i| 1000 * i + 7).collect()
+        };
         let part = Part {
             xy: &xy,
             index: &index,
             keep: &keep,
-            along: &[],
+            along: &along,
             closed,
         };
         let grid = 2;
         let (mut s, mut out_xy, mut out_keep) = (CutScratch::default(), Vec::new(), Vec::new());
+        let mut out_along = Vec::new();
         cut(
             part,
             grid,
             &mut s,
             &mut out_xy,
             &mut out_keep,
-            &mut Vec::new(),
+            &mut out_along,
         );
+        if closed {
+            assert!(out_along.is_empty());
+        } else {
+            assert_eq!(out_along.len(), out_xy.len());
+            for (p, a) in out_xy.iter().zip(&out_along) {
+                let source = xy.iter().position(|q| q == p).unwrap();
+                assert_eq!(*a, along[source], "vertex {p:?} carries its source's along");
+            }
+        }
 
         let n = xy.len();
         let mut seen = vec![0u32; n];
@@ -299,7 +314,7 @@ mod tests {
         );
     }
 
-    // Tiles are rebuilt from pieces and must be exact.
+    // Tiles are rebuilt from pieces and must be exact, along included.
     #[test]
     fn every_vertex_is_in_one_piece_and_staircases_fall_outward() {
         let ring = [(1, 1), (5, 1), (6, 3), (6, 6), (2, 6), (1, 4)];

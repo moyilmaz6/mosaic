@@ -1513,11 +1513,141 @@ fn vertices(out: &Rings, order: &[u32]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use kiln_core::Pos;
-    use kiln_geom::{TriScratch, triangulate, winding_at};
-    use tessera::{Kind, LayerInfo, Manifest, Side, Tile, check_seam};
+    use kiln_core::{Pos, along_steps};
+    use kiln_geom::{CutPiece, CutScratch, Part, TriScratch, cut, triangulate, winding_at};
+    use kiln_store::RangeRow;
+    use tessera::{
+        END_CUT, Kind, LayerInfo, LineLayer, Manifest, Side, Tile, check_corner, check_seam,
+        check_tile,
+    };
 
     use super::*;
+    use crate::chain::join_part;
+    use crate::line::{ChainRef, Drawing, Drawn, locate};
+
+    type Stroke = (Vec<Pos>, Vec<KeepZoom>, Vec<(u32, u8)>);
+
+    fn lines(strokes: &[Stroke], t: KeepZoom, node: Node) -> Tile {
+        let r = node.rect();
+        let frame = Frame {
+            x: r.min_x,
+            y: r.min_y,
+        };
+        let (ox, oy) = (-(frame.x >> GRID_SHIFT), -(frame.y >> GRID_SHIFT));
+        let cells = CellBox::of(grow(r, (1i64 << 19) >> node.z));
+        let grid = TileGrid::new(node, frame, EXTENT);
+        let (mut out, mut counts) = (Drawing::default(), Counts::default());
+        let inside = |p: &CutPiece| p.end - p.start - u32::from(p.left) - u32::from(p.right);
+        for (xy, keep, classes) in strokes {
+            let index: Vec<u32> = (0..xy.len() as u32).collect();
+            let along: Vec<u32> = std::iter::once(0)
+                .chain(xy.windows(2).scan(0, |a, w| {
+                    *a += along_steps(w[0], w[1]);
+                    Some(*a)
+                }))
+                .collect();
+            let part = Part {
+                xy,
+                index: &index,
+                keep,
+                along: &along,
+                closed: false,
+            };
+            let mut s = CutScratch::default();
+            let (mut cxy, mut ckeep, mut calong) = (Vec::new(), Vec::new(), Vec::new());
+            cut(part, BASE_LEVEL, &mut s, &mut cxy, &mut ckeep, &mut calong);
+            let mut read: Vec<CutPiece> = s
+                .pieces
+                .iter()
+                .filter(|p| {
+                    (cells.x0..=cells.x1).contains(&i64::from(p.cell[0]))
+                        && (cells.y0..=cells.y1).contains(&p.cell[1])
+                })
+                .copied()
+                .collect();
+            read.sort_by_key(|p| (p.offset, inside(p)));
+            let piece = |i: usize| {
+                let p = &read[i];
+                let v = p.start as usize..p.end as usize;
+                PieceRef {
+                    xy: &cxy[v.clone()],
+                    keep: &ckeep[v.clone()],
+                    along: &calong[v],
+                    left: usize::from(p.left),
+                    right: usize::from(p.right),
+                    offset: p.offset,
+                    ox,
+                    oy,
+                }
+            };
+            let ranges: Vec<RangeRow> = classes
+                .iter()
+                .map(|&(start, class)| RangeRow {
+                    start,
+                    tuple: u32::from(class),
+                })
+                .collect();
+            let (mut links, mut chains) = (Vec::new(), Chains::default());
+            let (mut ix, mut al) = (Vec::new(), Vec::new());
+            join_part(
+                read.len(),
+                piece,
+                false,
+                t,
+                &mut links,
+                &mut chains,
+                |i, _, a| {
+                    ix.push(i);
+                    al.push(a);
+                },
+            );
+            let mut first = 0;
+            for c in &chains.chains {
+                let last = first
+                    + links[first..]
+                        .iter()
+                        .position(|&x| !x)
+                        .unwrap_or(read.len() - 1 - first);
+                let run = first..=last;
+                first = last + 1;
+                let span = c.xy.start as usize..c.xy.end as usize;
+                let (xy, ix, along) = (&chains.xy[span.clone()], &ix[span.clone()], &al[span]);
+                if xy.len() < 2 {
+                    continue;
+                }
+                let at = |v: u32| {
+                    let i = run.clone().rev().find(|&i| read[i].offset <= v)?;
+                    let h = Some(&read[i]).filter(|h| v < h.offset + inside(h))?;
+                    let p = piece(i);
+                    Some(p.at(p.left + (v - h.offset) as usize))
+                };
+                let end = read[last].offset + inside(&read[last]);
+                let mut bounds = Vec::new();
+                let j0 = locate(&ranges, ix, xy, end, at, |b| bounds.push(b));
+                let drawn = |j: usize| {
+                    Some(Drawn {
+                        level: 0,
+                        class: classes[j].1,
+                    })
+                };
+                let chain = ChainRef {
+                    xy,
+                    along,
+                    goes_on: [piece(*run.start()).left != 0, piece(last).right != 0],
+                };
+                let starts = bounds.iter().map(|&b| (b, drawn(b.range as usize)));
+                out.chain(&grid, chain, drawn(j0), starts, &mut counts);
+            }
+        }
+        let points = out.write(node);
+        Tile {
+            layers: if points.is_empty() {
+                Vec::new()
+            } else {
+                vec![tessera::Layer::Lines(LineLayer { layer: 0, points })]
+            },
+        }
+    }
 
     fn shape(rings: &[(Vec<Pos>, Vec<KeepZoom>)], t: KeepZoom, node: Node) -> Tile {
         let r = node.rect();
@@ -1679,6 +1809,130 @@ mod tests {
                     for (k, l, side) in pairs.into_iter().filter(|p| p.0 < 3 && p.1 < 3) {
                         let seam = check_seam(&manifest, &tiles[i][j], side, &tiles[k][l]);
                         assert!(seam.is_ok(), "{i},{j} {side:?}: {seam:?} for {rings:?}");
+                    }
+                }
+            }
+        }
+
+        const LZ: u8 = 13;
+        let size = 1i64 << (32 - GRID_SHIFT - u32::from(LZ));
+        let (tx, ty) = (4000i64, 4095i64);
+        let raw = |x: i64, y: i64| [(tx * size + x) as u32, (ty * size + y) as u32];
+        let at = |u: i64, v: i64| raw(4 * u, 4 * v);
+        let kept = |n: usize| vec![KeepZoom(0); n];
+        let manifest = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: "transport".to_owned(),
+                kind: Kind::Lines,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes: vec!["road".to_owned(), "rail".to_owned()],
+                disputed: Default::default(),
+            }],
+        );
+        let (edge, hairpin) = (2 * size, 4 * 12000);
+        let cases: [(&str, Vec<Stroke>); 4] = [
+            (
+                "a segment along an edge",
+                vec![(
+                    vec![
+                        at(4000, 1000),
+                        at(8192, 3000),
+                        at(8192, 20000),
+                        at(12000, 23000),
+                    ],
+                    kept(4),
+                    vec![(0, 0)],
+                )],
+            ),
+            (
+                "a line through a corner",
+                vec![
+                    (
+                        vec![at(1000, 1000), at(15000, 15000)],
+                        kept(2),
+                        vec![(0, 0)],
+                    ),
+                    (vec![at(16000, 384), at(384, 16000)], kept(2), vec![(0, 0)]),
+                ],
+            ),
+            (
+                "a hairpin that collapses on snap across a piece boundary",
+                [false, true]
+                    .map(|back| {
+                        let mut xy = vec![
+                            at(20000, 4000),
+                            raw(edge - 1, hairpin - 1),
+                            raw(edge + 1, hairpin + 1),
+                            raw(edge - 1, hairpin + 1),
+                            at(-80000, 13000),
+                        ];
+                        if back {
+                            xy.reverse();
+                        }
+                        (xy, kept(5), vec![(0, 0)])
+                    })
+                    .into(),
+            ),
+            (
+                "a class change at an edge",
+                vec![
+                    (
+                        vec![at(3000, 20000), at(8192, 20500), at(19000, 21000)],
+                        kept(3),
+                        vec![(0, 0), (1, 1)],
+                    ),
+                    (
+                        vec![at(3000, 23000), at(8192, 23500), at(19000, 24000)],
+                        vec![KeepZoom(0), KeepZoom(100), KeepZoom(0)],
+                        vec![(0, 0), (1, 1)],
+                    ),
+                ],
+            ),
+        ];
+        for (name, strokes) in &cases {
+            let tiles: Vec<Vec<Tile>> = (0..3)
+                .map(|i| {
+                    (0..3)
+                        .map(|j| {
+                            let node = Node {
+                                z: LZ,
+                                x: (tx + i) as u32,
+                                y: (ty + j) as u32,
+                            };
+                            lines(strokes, t, node)
+                        })
+                        .collect()
+                })
+                .collect();
+            let cuts = tiles.iter().flatten().flat_map(|t| &t.layers).any(|l| {
+                matches!(l, tessera::Layer::Lines(l) if l.points.iter().any(|p| p.end & END_CUT != 0))
+            });
+            assert!(cuts, "{name}: no line crosses a tile edge");
+            for i in 0..3 {
+                for j in 0..3 {
+                    let tile = check_tile(&manifest, &tiles[i][j]);
+                    assert!(tile.is_ok(), "{name}: {i},{j}: {tile:?}");
+                    let pairs = [(i + 1, j, Side::East), (i, j + 1, Side::South)];
+                    for (k, l, side) in pairs.into_iter().filter(|p| p.0 < 3 && p.1 < 3) {
+                        let seam = check_seam(&manifest, &tiles[i][j], side, &tiles[k][l]);
+                        assert!(seam.is_ok(), "{name}: {i},{j} {side:?}: {seam:?}");
+                    }
+                    if i < 2 && j < 2 {
+                        let four = [
+                            &tiles[i][j],
+                            &tiles[i + 1][j],
+                            &tiles[i][j + 1],
+                            &tiles[i + 1][j + 1],
+                        ];
+                        let corner = check_corner(&manifest, four);
+                        assert!(
+                            corner.is_ok(),
+                            "{name}: corner {},{}: {corner:?}",
+                            i + 1,
+                            j + 1
+                        );
                     }
                 }
             }

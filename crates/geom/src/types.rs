@@ -56,8 +56,7 @@ impl RingGroups {
     }
 }
 
-// Lines in tile units: each line's points with their along, and whether its first and last points are
-// cuts at the tile edge.
+// Lines in tile units: each point's along, and whether each line's first and last points are cuts at the tile edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lines {
     pub xy: Vec<GridXY>,

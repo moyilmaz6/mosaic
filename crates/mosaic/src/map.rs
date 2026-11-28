@@ -286,7 +286,6 @@ impl Map {
         self.evict();
     }
 
-    // Per look layer, the tiles to draw: each needed tile, or its nearest ready ancestor, and never a tile under another chosen one.
     fn choose(&mut self, plan: &Plan) -> Vec<Vec<TileKey>> {
         let (Some(look), Some(manifest)) = (&self.look, &self.manifest) else {
             return Vec::new();

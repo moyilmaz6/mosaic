@@ -190,18 +190,11 @@ pub struct LabelGrid {
     pub limit: ZoomValue,
 }
 
-// `merge`: true unions equal-attribute polygons; `min_length_px` tunes it for lines.
+// `merge`: true unions equal-attribute polygons.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Merge {
     Union(bool),
-    Lines(LineMerge),
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct LineMerge {
-    pub min_length_px: ZoomValue,
 }
 
 impl Merge {
@@ -211,13 +204,6 @@ impl Merge {
 
     pub fn union(&self) -> bool {
         *self == Merge::Union(true)
-    }
-
-    pub fn lines(&self) -> Option<&LineMerge> {
-        match self {
-            Merge::Lines(m) => Some(m),
-            _ => None,
-        }
     }
 }
 

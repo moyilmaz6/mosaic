@@ -280,7 +280,6 @@ fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
     let mut h = blake3::Hasher::new();
     for part in [
         &kiln_store::FORMAT.to_le_bytes()[..],
-        &INGEST_CODE_ID[..],
         settings.as_bytes(),
         source.as_bytes(),
         format!("{:?}", opts.bbox).as_bytes(),

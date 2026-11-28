@@ -560,7 +560,6 @@ impl<'a, 's> Shape<'a, 's> {
             radius: px * steps_per_px,
             tol: tolerance * steps_per_px,
         });
-        // A line unit reads one tile unit past the tile: what it snaps onto the tile's edge.
         let (buffer, margin) = if line {
             let tolerance = programs
                 .iter()

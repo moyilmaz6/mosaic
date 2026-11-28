@@ -13,6 +13,7 @@ pub(crate) const CLASSES: usize = tessera::MAX_CLASSES;
 const DISC: u32 = 8;
 const TEMPLATE_LEN: u32 = 6 + 2 * DISC * 3;
 const POINT: u64 = size_of::<LinePoint>() as u64;
+const ERRORS: usize = 16;
 
 pub(crate) type Palette = [[f32; 4]; CLASSES];
 pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
@@ -113,9 +114,11 @@ impl Gpu {
                 .map(|l| l.trim().trim_start_matches("- "))
                 .filter(|l| !l.is_empty() && *l != "Caused by:")
                 .collect();
-            sink.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(lines.join(": "));
+            let line = lines.join(": ");
+            let mut errors = sink.lock().unwrap_or_else(PoisonError::into_inner);
+            if errors.len() < ERRORS && !errors.contains(&line) {
+                errors.push(line);
+            }
         }));
         let uniform = |binding: u32, size: usize, dynamic: bool| wgpu::BindGroupLayoutEntry {
             binding,
@@ -267,7 +270,7 @@ impl Gpu {
         }
     }
 
-    // The device's errors since the last call, each on one line.
+    // The device's distinct errors since the last call, at most `ERRORS`, each on one line.
     pub(crate) fn errors(&self) -> Vec<String> {
         std::mem::take(&mut *self.errors.lock().unwrap_or_else(PoisonError::into_inner))
     }

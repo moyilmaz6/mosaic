@@ -156,15 +156,10 @@ impl TileSquare {
     }
 }
 
-// Clips a line (no two consecutive points equal, `along` per point) to the half-open `rect`: a stretch
-// along a max edge is outside. Crossings are `TileSquare`'s, along at one interpolated in whole numbers
-// from the segment's ends in canonical order. `trim` starts the line part way along its first segment
-// and ends it part way along its last, as (num, den) of the segment from its first point: real ends,
-// as is a crossing of that segment rounded onto the trim point. `goes_on` says the line continues
-// before its first and after its last point. Appends each piece with whether its ends are cuts.
+// Clips a line (no two equal consecutive points; `along` is each point's when arrived at and when left, and drawn with the latter) to the half-open `rect`; `trim` starts and ends it part way along its first and last segment.
 pub fn clip_line(
     xy: &[GridXY],
-    along: &[u32],
+    along: &[[u32; 2]],
     trim: [Option<(i64, i64)>; 2],
     rect: GridRect,
     goes_on: [bool; 2],
@@ -186,7 +181,7 @@ pub fn clip_line(
     let mut open: Option<(usize, bool)> = None;
     for (i, w) in xy.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
-        let ends = [along[i], along[i + 1]];
+        let ends = [along[i][1], along[i + 1][0]];
         let Some((c, t_in, t_out)) = sq.line(a, b) else {
             if let Some(start) = open.take() {
                 close(out, start, true, i);
@@ -219,7 +214,7 @@ pub fn clip_line(
                 sq.along(a, b, side, ends),
                 Some(true),
             ),
-            (None, None) => (b, ends[1], None),
+            (None, None) => (b, along[i + 1][1], None),
         };
         if out.xy.last() != Some(&p) {
             out.xy.push(p);
@@ -236,7 +231,6 @@ pub fn clip_line(
     }
 }
 
-// The point at parameter `t` of a-b, from its ends in canonical order.
 fn point_at(a: GridXY, b: GridXY, (n, d): Ratio) -> GridXY {
     let (p, q, n) = if a <= b { (a, b, n) } else { (b, a, d - n) };
     let [dx, dy] = vector(p, q);
@@ -246,7 +240,6 @@ fn point_at(a: GridXY, b: GridXY, (n, d): Ratio) -> GridXY {
     }
 }
 
-// The along at parameter `t` of a-b, `along` its ends', from its ends in canonical order.
 fn along_at(a: GridXY, b: GridXY, (n, d): Ratio, along: [u32; 2]) -> u32 {
     let (n, [ap, aq]) = if a <= b {
         (n, along)
@@ -267,8 +260,7 @@ fn end_line(out: &mut Lines, (start, first_cut): (usize, bool), last_cut: bool) 
     }
 }
 
-// The points of `xy` (inside 0..=extent) with a point added wherever a segment crosses a line of the
-// grid of `across` cells, in order; no two consecutive points equal.
+// `xy` (inside 0..=extent) with a point added wherever a segment crosses a line of the grid of `across` cells.
 pub fn split_cells(xy: &[GridXY], across: u32, extent: i32, out: &mut Vec<GridXY>) {
     out.clear();
     out.extend(xy.first());
@@ -299,8 +291,6 @@ pub fn split_cells(xy: &[GridXY], across: u32, extent: i32, out: &mut Vec<GridXY
     }
 }
 
-// Where a segment from coordinate `from` to `to` crosses the grid lines strictly between them, as
-// (num, den) of its parameter, den > 0, in order along it.
 fn grid_crossings(from: i32, to: i32, step: i32, across: u32) -> impl Iterator<Item = (i64, i64)> {
     let (lo, hi) = (from.min(to), from.max(to));
     let first = (lo.div_euclid(step) + 1).max(1);
@@ -551,7 +541,6 @@ impl Square {
         }
     }
 
-    // The along at the crossing with `side`, `along` being a-b's ends: the same for a segment and its twin.
     fn along(&self, a: GridXY, b: GridXY, side: Side, along: [u32; 2]) -> u32 {
         let (p, q, [ap, aq]) = if a <= b {
             (a, b, along)

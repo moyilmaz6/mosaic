@@ -499,3 +499,170 @@ fn hex(text: &str) -> Option<Rgb> {
     let at = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
     Some([at(0)?, at(2)?, at(4)?].map(|c| f32::from(c) / 255.0))
 }
+
+#[cfg(test)]
+mod tests {
+    use tessera::LayerInfo;
+
+    use super::*;
+
+    const VIEW: &str = "country|accepted_by|IN";
+
+    const STYLE: &str = r##"space = "ink"
+globe = "sea"
+north_cap = "sea"
+south_cap = "land"
+
+[colours.day]
+ink = "#000000"
+sea = "#2040a0"
+land = "#20a040"
+road = "#ffffff"
+border = "#808080"
+
+[colours.night]
+ink = "#000000"
+sea = "#102050"
+land = "#105020"
+road = "#808080"
+border = "#404040"
+
+[[layer]]
+name = "earth"
+[layer.fill]
+land = "land"
+
+[[layer]]
+name = "transport"
+[layer.line]
+rail = "hidden"
+[layer.line.road]
+width = [[6, 1.0], [15, 8.0]]
+colour = "road"
+end = "round"
+edge = { width = 1.0, colour = "border" }
+dash = [4.0, 2.0]
+
+[[layer]]
+name = "borders"
+[layer.line]
+country_disputed = "hidden"
+[layer.line.country]
+width = 1.0
+colour = "border"
+end = "butt"
+"##;
+
+    fn manifest() -> Manifest {
+        let layer = |name: &str, kind, classes: &[&str]| LayerInfo {
+            name: name.to_owned(),
+            kind,
+            min_zoom: 0,
+            max_zoom: 15,
+            classes: classes.iter().map(|c| (*c).to_owned()).collect(),
+            disputed: BTreeMap::new(),
+        };
+        let mut borders = layer(
+            "borders",
+            Kind::Lines,
+            &["country", "country_disputed", VIEW],
+        );
+        borders
+            .disputed
+            .insert(VIEW.to_owned(), "country_disputed".to_owned());
+        Manifest::new(
+            1,
+            vec![
+                layer("earth", Kind::Shapes, &["land"]),
+                layer("transport", Kind::Lines, &["road", "rail"]),
+                borders,
+            ],
+        )
+    }
+
+    // A style's refusals are the design loop's only feedback.
+    #[test]
+    fn style_refuses_every_gap_by_name() {
+        let manifest = manifest();
+        let bound = |text: &str| Style::parse(text).and_then(|s| s.bind(&manifest).map(|_| ()));
+        assert!(bound(STYLE).is_ok());
+        let road = "layer transport, class road";
+        let cases: &[(&str, &str, &[&str])] = &[
+            ("rail = \"hidden\"\n", "", &["transport", "rail"]),
+            (
+                "country_disputed = \"hidden\"\n",
+                "country_disputed = \"hidden\"\n\"country|accepted_by|IN\" = \"hidden\"\n",
+                &["borders", VIEW],
+            ),
+            ("name = \"borders\"", "name = \"lakes\"", &["borders"]),
+            (
+                "[layer.fill]\nland = \"land\"",
+                "[layer.line.land]\nwidth = 1.0\ncolour = \"land\"\nend = \"round\"",
+                &["earth"],
+            ),
+            (
+                "name = \"transport\"\n",
+                "name = \"transport\"\n[layer.fill]\nroad = \"road\"\n",
+                &["transport"],
+            ),
+            ("name = \"transport\"", "name = \"earth\"", &["earth"]),
+            (
+                "colour = \"road\"",
+                "colour = \"tarmac\"",
+                &[road, "tarmac"],
+            ),
+            (
+                "edge = { width = 1.0, colour = \"border\" }",
+                "edge = { width = 1.0, colour = \"kerb\" }",
+                &[road, "kerb"],
+            ),
+            ("globe = \"sea\"", "globe = \"abyss\"", &["globe", "abyss"]),
+            ("road = \"#808080\"\n", "", &["road", "night"]),
+            (
+                "ink = \"#000000\"\n",
+                "hidden = \"#000000\"\n",
+                &["\"hidden\""],
+            ),
+            (
+                "[[6, 1.0], [15, 8.0]]",
+                "[[6, 1.0], [15, -8.0]]",
+                &[road, "width"],
+            ),
+            (
+                "width = 1.0, colour",
+                "width = -1.0, colour",
+                &[road, "edge width"],
+            ),
+            ("dash = [4.0, 2.0]", "dash = [0.0, 2.0]", &[road, "dash"]),
+            (
+                "dash = [4.0, 2.0]",
+                "dash = [4.0, -2.0]",
+                &[road, "dash gap"],
+            ),
+            (
+                "[[6, 1.0], [15, 8.0]]",
+                "[[15, 1.0], [6, 8.0]]",
+                &["[layer.line.road]", "`width`"],
+            ),
+            (
+                "end = \"round\"",
+                "end = \"pointy\"",
+                &["[layer.line.road]", "`end`", "pointy"],
+            ),
+            (
+                "colour = \"road\"",
+                "colur = \"road\"",
+                &["[layer.line.road]", "`colur`"],
+            ),
+            ("sea = \"#2040a0\"", "sea = \"blue\"", &["sea", "blue"]),
+        ];
+        for &(from, to, names) in cases {
+            assert!(STYLE.contains(from), "{from:?}");
+            let text = STYLE.replace(from, to);
+            let refusal = bound(&text).expect_err(to).to_string();
+            for name in names {
+                assert!(refusal.contains(name), "{refusal:?} does not name {name:?}");
+            }
+        }
+    }
+}

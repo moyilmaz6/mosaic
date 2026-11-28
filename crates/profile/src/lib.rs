@@ -13,8 +13,8 @@ pub use builder::Builder;
 pub use gate::Check;
 pub use profile::{Keys, Layer, Profile, Table};
 pub use source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
-    Scalar, TransliterationSource, TransliterationTable, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
+    TransliterationSource, TransliterationTable, ZoomValue,
 };
 pub use zoom::{ClassSchema, ZoomSchema};
 

@@ -15,19 +15,15 @@ use crate::rule::{LayerOut, LayerViews, Rule};
 
 const MODES: [&str; 2] = ["accepted_by", "disputed_by"];
 
-// A border's perspective: its mode (an index into MODES) and the countries it names, sorted.
 type Combo = (usize, Vec<String>);
 
-// One layer with views: its perspectives, and its view classes as (name, base class, perspective),
-// sorted by name.
 struct Found {
     layer: usize,
     combos: Vec<Combo>,
-    named: Vec<(String, usize, usize)>,
+    pairs: BTreeSet<(usize, usize)>,
 }
 
-// Before the first tile: every range's view code in the layers with views, their view classes, and
-// one table per country named in any perspective.
+// Before the first tile: every range's view code, the view classes, and one table per country named in any perspective.
 pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views, BakeError> {
     let mut found: Vec<Found> = Vec::new();
     for li in 0..rules.layers.len() {
@@ -69,30 +65,34 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
             }
             bases_seen(rule, bases, &rules.layers[li], &mut pairs);
         }
-        let classes = &rules.layers[li].classes;
-        let mut named: Vec<(String, usize, usize)> = pairs
+        found.push(Found {
+            layer: li,
+            combos,
+            pairs,
+        });
+    }
+    tables(&mut rules.layers, &found)
+}
+
+fn tables(layers: &mut [LayerOut], found: &[Found]) -> Result<Views, BakeError> {
+    let mut named_by_layer: Vec<Vec<(String, usize, usize)>> = Vec::new();
+    for f in found {
+        let layer = &mut layers[f.layer];
+        let bases = layer.classes.len();
+        let base_names = layer.classes.clone();
+        let mut named: Vec<(String, usize, usize)> = f
+            .pairs
             .iter()
             .map(|&(b, c)| {
-                let (mode, codes) = &combos[c];
-                let name = format!("{}|{}|{}", classes[b], MODES[*mode], codes.join(","));
+                let (mode, codes) = &f.combos[c];
+                let name = format!("{}|{}|{}", base_names[b], MODES[*mode], codes.join(","));
                 (name, b, c)
             })
             .collect();
         named.sort();
-        found.push(Found {
-            layer: li,
-            combos,
-            named,
-        });
-    }
-    for f in &found {
-        let layer = &mut rules.layers[f.layer];
-        let bases = layer.classes.len();
-        let base_names = layer.classes.clone();
         layer
             .classes
             .extend(base_names.iter().map(|b| format!("{b}_disputed")));
-        let named = &f.named;
         let count = layer.classes.len() + named.len();
         if count > MAX_CLASSES {
             return Err(BakeError::Classes {
@@ -105,7 +105,7 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
             table[b] = Some(b as u8);
             table[bases + b] = Some((bases + b) as u8);
         }
-        for (name, b, c) in named {
+        for (name, b, c) in &named {
             table[(2 + c) * bases + b] = Some(layer.classes.len() as u8);
             layer
                 .disputed
@@ -116,18 +116,21 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
             bases,
             classes: table,
         });
+        named_by_layer.push(named);
     }
     let countries: BTreeSet<&String> = found
         .iter()
-        .flat_map(|f| f.named.iter().flat_map(|&(_, _, c)| &f.combos[c].1))
+        .flat_map(|f| f.combos.iter().flat_map(|(_, codes)| codes))
         .collect();
     let mut views = Views::new();
     for country in countries {
         let per_layer = views.entry(country.clone()).or_default();
-        for f in found.iter().filter(|f| !f.named.is_empty()) {
-            let layer = &rules.layers[f.layer];
-            let table = f
-                .named
+        for (f, named) in found.iter().zip(&named_by_layer) {
+            if named.is_empty() {
+                continue;
+            }
+            let layer = &layers[f.layer];
+            let table = named
                 .iter()
                 .map(|(name, b, c)| {
                     let base = &layer.classes[*b];
@@ -146,7 +149,6 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
     Ok(views)
 }
 
-// A range tuple's view code: 2 + its perspective's index in `combos`, else 1 where disputed, else 0.
 fn code(
     layer: &str,
     t: u32,
@@ -186,7 +188,6 @@ fn code(
     )))
 }
 
-// The (base class, perspective) pairs of the rule's shown ranges with a perspective.
 fn bases_seen(
     rule: &Rule<'_>,
     bases: usize,
@@ -235,5 +236,125 @@ fn bases_seen(
         let (_, src, shard, _, tuple) = split_key(key);
         let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
         pairs.insert((base, usize::from(shard.views[tuple as usize]) - 2));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::GeomKind;
+    use tessera::{Kind, LayerInfo, Manifest};
+
+    use super::*;
+
+    fn layer(bases: usize) -> LayerOut {
+        let names = ["country", "region"];
+        LayerOut {
+            name: "borders".to_owned(),
+            kind: GeomKind::Line,
+            min_zoom: 0,
+            max_zoom: 6,
+            classes: (0..bases)
+                .map(|b| names.get(b).map_or(format!("c{b}"), |n| (*n).to_owned()))
+                .collect(),
+            disputed: BTreeMap::new(),
+            views: Some(LayerViews::default()),
+        }
+    }
+
+    fn combo(mode: usize, codes: &[&str]) -> Combo {
+        (mode, codes.iter().map(|c| (*c).to_owned()).collect())
+    }
+
+    // The tables are what a viewer reads by name.
+    #[test]
+    fn border_view_tables_follow_the_view_rule() {
+        let mut layers = [layer(2)];
+        let found = [Found {
+            layer: 0,
+            combos: vec![
+                combo(0, &["IN"]),
+                combo(1, &["CN", "PK"]),
+                combo(0, &["XX"]),
+            ],
+            pairs: [(0, 0), (0, 1), (1, 1)].into(),
+        }];
+        let views = tables(&mut layers, &found).unwrap();
+        let l = &layers[0];
+        let (accepted, disputed, region) = (
+            "country|accepted_by|IN",
+            "country|disputed_by|CN,PK",
+            "region|disputed_by|CN,PK",
+        );
+        assert_eq!(
+            l.classes,
+            [
+                "country",
+                "region",
+                "country_disputed",
+                "region_disputed",
+                accepted,
+                disputed,
+                region
+            ]
+        );
+        let no_view: BTreeMap<String, String> = [
+            (accepted, "country_disputed"),
+            (disputed, "country_disputed"),
+            (region, "region_disputed"),
+        ]
+        .map(|(v, t)| (v.to_owned(), t.to_owned()))
+        .into();
+        assert_eq!(l.disputed, no_view);
+        let lv = l.views.as_ref().unwrap();
+        assert_eq!((lv.class(0, 0), lv.class(1, 1)), (Some(0), Some(3)));
+        assert_eq!(
+            (lv.class(0, 2), lv.class(0, 3), lv.class(1, 3)),
+            (Some(4), Some(5), Some(6))
+        );
+        assert_eq!((lv.class(1, 2), lv.class(0, 4)), (None, None));
+
+        let countries: Vec<&str> = views.keys().map(String::as_str).collect();
+        assert_eq!(
+            countries,
+            ["CN", "IN", "PK", "XX"],
+            "a country only hidden rows name still gets a table"
+        );
+        let shown = |country: &str, view: &str| views[country]["borders"][view].clone();
+        let named = |c: &str| Some(c.to_owned());
+        assert_eq!(shown("IN", accepted), named("country"));
+        assert_eq!(shown("IN", disputed), named("country"));
+        assert_eq!(shown("CN", accepted), None);
+        assert_eq!(shown("CN", disputed), named("country_disputed"));
+        assert_eq!(shown("PK", region), named("region_disputed"));
+        assert_eq!(shown("XX", accepted), None);
+        assert_eq!(shown("XX", region), named("region"));
+
+        let mut manifest = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: l.name.clone(),
+                kind: Kind::Lines,
+                min_zoom: l.min_zoom,
+                max_zoom: l.max_zoom,
+                classes: l.classes.clone(),
+                disputed: l.disputed.clone(),
+            }],
+        );
+        manifest.views = views;
+        assert!(manifest.to_json().is_ok());
+
+        let full = |bases: usize, pairs: &[(usize, usize)]| {
+            let found = [Found {
+                layer: 0,
+                combos: vec![combo(0, &["IN"]), combo(1, &["IN"])],
+                pairs: pairs.iter().copied().collect(),
+            }];
+            tables(&mut [layer(bases)], &found)
+        };
+        assert!(full(127, &[(0, 0), (0, 1)]).is_ok());
+        assert!(matches!(
+            full(128, &[(0, 0)]),
+            Err(BakeError::Classes { count: 257, .. })
+        ));
     }
 }

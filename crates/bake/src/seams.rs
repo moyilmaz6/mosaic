@@ -38,17 +38,11 @@ impl Block {
         Node { z: self.z, x, y }
     }
 
-    // The corners on the block's border, x wrapped, each once.
     fn corners(&self) -> Vec<(u32, u32)> {
         let (x, y, s) = (self.x, self.y, self.side);
         let across = 1u32 << self.z;
         let mut out: Vec<(u32, u32)> = (y..=y + s)
-            .flat_map(|cy| {
-                let step = if cy == y || cy == y + s { 1 } else { s };
-                (x..=x + s)
-                    .step_by(step as usize)
-                    .map(move |cx| (cx % across, cy))
-            })
+            .flat_map(|cy| (x..=x + s).map(move |cx| (cx % across, cy)))
             .collect();
         out.sort_unstable();
         out.dedup();
@@ -74,13 +68,10 @@ pub(crate) struct Seams<'m> {
     bound: Option<WorldRect>,
     extent: Option<WorldRect>,
     open: Mutex<HashMap<(u8, u32, u32), Open>>,
-    // Tile corners by zoom and corner position, waiting for their tiles.
     corners: Mutex<HashMap<(u8, u32, u32), Corner>>,
     checked: AtomicU64,
 }
 
-// The tiles at one corner as they arrive: north-west, north-east, south-west, south-east; a tile
-// beyond the world's north or south edge is empty and never arrives.
 struct Corner {
     tiles: [Option<Arc<Edges>>; 4],
     left: u8,
@@ -265,9 +256,6 @@ impl<'m> Seams<'m> {
         }
     }
 
-    // The corners on the blocks' borders whose tiles have now all arrived; a corner inside one
-    // block joins four equal tiles of a run with no data, and one any of whose tiles is outside the
-    // bake or whose point is outside the store's extent is not checked.
     fn corners_of(&self, blocks: &[(Block, Arc<Edges>)]) -> Vec<(Node, [Option<Arc<Edges>>; 4])> {
         let mut ready = Vec::new();
         let mut corners = self.corners.lock().unwrap_or_else(PoisonError::into_inner);
@@ -581,8 +569,6 @@ fn strip(
     out
 }
 
-// The tiles meeting at corner (cx, cy) of zoom z: north-west, north-east, south-west, south-east;
-// None beyond the world's north or south edge.
 fn corner_tiles(z: u8, cx: u32, cy: u32) -> [Option<Node>; 4] {
     let across = 1u32 << z;
     let (w, e) = ((cx + across - 1) % across, cx % across);
@@ -600,8 +586,7 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
-// What the seam and corner checks read of a tile: the triangles touching its border, and the cut points
-// of its lines, all on the border.
+// What the seam and corner checks read of a tile: the triangles touching its border and the cut points of its lines.
 pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     let on_side = |p: [u16; 2], q: [u16; 2]| {
         (p[0] == q[0] && (p[0] == 0 || p[0] == GRID))
