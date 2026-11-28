@@ -7,7 +7,7 @@ mod motion;
 pub use columns::{
     bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
-pub use mosaic::{Bubble, Camera, Image, Pin, Range};
+pub use mosaic::{Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Pin, Range};
 use mosaic::{Map, Picked, Report, points};
 
 use crate::input::{Input, Lift};
@@ -20,17 +20,36 @@ pub enum Event {
     Camera(Camera),
     Report(String),
     PictureWanted(String),
+    FontWanted(String),
+    IconWanted(String),
+    DeviceFontWanted(DeviceAsk),
 }
 
 impl Event {
-    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted), its text, and lon, lat, zoom and bearing.
-    pub fn into_parts(self) -> (u32, String, [f64; 4]) {
+    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted, 6 font wanted, 7 icon wanted, 8 device font wanted), its text, its detail, and four numbers: lon, lat, zoom and bearing, or for kind 8 the id, weight, 1 or 0 for italic, and 0.
+    pub fn into_parts(self) -> (u32, String, String, [f64; 4]) {
+        let none = String::new();
         match self {
-            Event::PinTap(id) => (1, id, [0.0; 4]),
-            Event::MapTap { lon, lat } => (2, String::new(), [lon, lat, 0.0, 0.0]),
-            Event::Camera(c) => (3, String::new(), [c.lon, c.lat, c.zoom, c.bearing]),
-            Event::Report(text) => (4, text, [0.0; 4]),
-            Event::PictureWanted(name) => (5, name, [0.0; 4]),
+            Event::PinTap(id) => (1, id, none, [0.0; 4]),
+            Event::MapTap { lon, lat } => (2, none.clone(), none, [lon, lat, 0.0, 0.0]),
+            Event::Camera(c) => (3, none.clone(), none, [c.lon, c.lat, c.zoom, c.bearing]),
+            Event::Report(text) => (4, text, none, [0.0; 4]),
+            Event::PictureWanted(name) => (5, name, none, [0.0; 4]),
+            Event::FontWanted(name) => (6, name, none, [0.0; 4]),
+            Event::IconWanted(name) => (7, name, none, [0.0; 4]),
+            Event::DeviceFontWanted(ask) => {
+                let detail = match &ask.language {
+                    Some(language) => format!("{} {language}", ask.script),
+                    None => ask.script,
+                };
+                let numbers = [
+                    f64::from(ask.id),
+                    f64::from(ask.weight),
+                    f64::from(u8::from(ask.italic)),
+                    0.0,
+                ];
+                (8, ask.sample, detail, numbers)
+            }
         }
     }
 }
@@ -198,11 +217,13 @@ impl MapView {
         let reports = self.map.reports();
         self.events
             .extend(reports.iter().map(|r| Event::Report(r.to_string())));
-        let pictures = self.map.asks().into_iter().filter_map(|ask| match ask {
-            mosaic::Ask::Picture(name) => Some(name),
-            _ => None,
+        let asks = self.map.asks().into_iter().map(|ask| match ask {
+            mosaic::Ask::Picture(name) => Event::PictureWanted(name),
+            mosaic::Ask::Font(name) => Event::FontWanted(name),
+            mosaic::Ask::Icon(name) => Event::IconWanted(name),
+            mosaic::Ask::DeviceFont(ask) => Event::DeviceFontWanted(ask),
         });
-        self.events.extend(pictures.map(Event::PictureWanted));
+        self.events.extend(asks);
         let camera = self.map.camera();
         if drawn && self.shown.replace(camera) != Some(camera) {
             self.events.push(Event::Camera(camera));
@@ -298,6 +319,30 @@ impl MapView {
     // Pins and bubbles show from this camera zoom; one that is not finite is reported and ignored.
     pub fn set_pins_from_zoom(&mut self, zoom: f64) {
         self.map.set_pins_from_zoom(zoom);
+        self.dirty = true;
+    }
+
+    // The language order, most preferred first; empty shows every label's local name.
+    pub fn set_languages(&mut self, order: &[String]) {
+        self.map.set_languages(order);
+        self.dirty = true;
+    }
+
+    // The answer to a font event; `None`: it could not be read.
+    pub fn set_font(&mut self, name: &str, data: Option<FontData>) {
+        self.map.set_font(name, data);
+        self.dirty = true;
+    }
+
+    // The answer to an icon event; `None`: it could not be read.
+    pub fn set_icon(&mut self, name: &str, image: Option<Image>) {
+        self.map.set_icon(name, image);
+        self.dirty = true;
+    }
+
+    // The answer to a device font event, by its id; `None`: the device has none.
+    pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
+        self.map.set_device_font(id, font);
         self.dirty = true;
     }
 

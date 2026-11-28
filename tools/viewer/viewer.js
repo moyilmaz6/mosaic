@@ -1,4 +1,4 @@
-// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>, and #<lon>,<lat>,<zoom>,<bearing>.
+// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>.
 import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
@@ -14,6 +14,9 @@ const venues = folder(query.get("venues") ?? "../venues/out/");
 const backend = query.get("backend") === "webgl2" ? "webgl2" : "auto";
 const light = Number.parseFloat(query.get("light") ?? "");
 const pinsFrom = Number.parseFloat(query.get("pins") ?? "4");
+const languages = query.has("languages")
+  ? (query.get("languages") ?? "").split(",").filter(Boolean)
+  : [...navigator.languages];
 const scale = Math.min(3, Math.max(1, Math.round(devicePixelRatio || 1)));
 const SLOW_MS = 2000;
 
@@ -31,6 +34,7 @@ const show = () => {
   const { asked, handed, missing } = notes.pictures;
   notesElement.textContent = [
     view.backend || `starting ${backend}`,
+    languages.length > 0 ? `languages: ${languages.join(", ")}` : "languages: local names",
     notes.tap,
     `pictures: ${asked} asked, ${handed} handed over, ${missing} missing`,
     ...notes.reports,
@@ -102,6 +106,7 @@ addEventListener("hashchange", fromHash);
 view.borderView = query.get("view");
 if (Number.isFinite(light)) view.light = light;
 view.pinsFromZoom = pinsFrom;
+view.languages = languages;
 view.look = look;
 view.tiles = tiles;
 show();

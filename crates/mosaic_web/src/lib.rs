@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Camera, Event, MapView, Range};
+use mosaic_sdk::{Camera, Event, FontData, Image, MapView, Range};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -15,7 +15,7 @@ fn start() {
 }
 
 #[wasm_bindgen(typescript_custom_section)]
-const CORE_EVENT: &str = "export interface CoreEvent { kind: number; text: string; lon: number; lat: number; zoom: number; bearing: number; }";
+const CORE_EVENT: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; }";
 
 #[wasm_bindgen]
 pub struct MapViewCore {
@@ -143,7 +143,7 @@ impl MapViewCore {
         }
     }
 
-    // An empty entry in `pictures` means the pin has no own picture.
+    // An empty entry in `pictures` or `titles` means the pin has none.
     #[wasm_bindgen(js_name = setPins)]
     #[allow(clippy::too_many_arguments)]
     pub fn set_pins(
@@ -156,6 +156,8 @@ impl MapViewCore {
         image_ends: &[u32],
         pictures: &[u8],
         picture_ends: &[u32],
+        titles: &[u8],
+        title_ends: &[u32],
         importance: &[f32],
     ) {
         let pins = mosaic_sdk::pins_from_columns(
@@ -168,6 +170,8 @@ impl MapViewCore {
             image_ends,
             pictures,
             picture_ends,
+            titles,
+            title_ends,
             importance,
         );
         match pins {
@@ -193,6 +197,39 @@ impl MapViewCore {
     #[wasm_bindgen(js_name = setPicture)]
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
         self.view.set_picture(name, width, height, pixels);
+    }
+
+    // The language tags as UTF-8 with their end offsets, most preferred first.
+    #[wasm_bindgen(js_name = setLanguages)]
+    pub fn set_languages(&mut self, tags: &[u8], ends: &[u32]) {
+        match mosaic_sdk::split(tags, ends) {
+            Ok(order) => self.view.set_languages(&order),
+            Err(why) => self.report(format!("languages: {why}")),
+        }
+    }
+
+    // `bytes` absent: the font could not be read.
+    #[wasm_bindgen(js_name = setFont)]
+    pub fn set_font(&mut self, name: &str, bytes: Option<Vec<u8>>) {
+        self.view.set_font(name, bytes.map(FontData::new));
+    }
+
+    // `pixels` absent: the icon could not be read; otherwise RGBA8 with straight alpha, drawn centred.
+    #[wasm_bindgen(js_name = setIcon)]
+    pub fn set_icon(&mut self, name: &str, width: u32, height: u32, pixels: Option<Vec<u8>>) {
+        let image = pixels.map(|pixels| Image {
+            width,
+            height,
+            pixels,
+            anchor: [0.5, 0.5],
+        });
+        self.view.set_icon(name, image);
+    }
+
+    // A browser has no device fonts: the answer is always none.
+    #[wasm_bindgen(js_name = setDeviceFont)]
+    pub fn set_device_font(&mut self, id: u32) {
+        self.view.set_device_font(id, None);
     }
 
     pub fn press(&mut self, pointer: u32, x: f64, y: f64, turning: bool, now: f64) {
@@ -230,7 +267,7 @@ impl MapViewCore {
         self.view.gesture_end();
     }
 
-    // Kind 1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted; `text` holds the id, the report or the picture's name.
+    // Kinds as `Event::into_parts` states them; `lon`, `lat`, `zoom` and `bearing` hold its four numbers.
     #[wasm_bindgen(js_name = nextEvent, unchecked_return_type = "CoreEvent | undefined")]
     pub fn next_event(&mut self) -> JsValue {
         if self.events.is_empty() {
@@ -251,11 +288,12 @@ impl MapViewCore {
 }
 
 fn event(event: Event) -> JsValue {
-    let (kind, text, [lon, lat, zoom, bearing]) = event.into_parts();
+    let (kind, text, detail, [lon, lat, zoom, bearing]) = event.into_parts();
     let out = js_sys::Object::new();
-    let fields: [(&str, JsValue); 6] = [
+    let fields: [(&str, JsValue); 7] = [
         ("kind", kind.into()),
         ("text", text.into()),
+        ("detail", detail.into()),
         ("lon", lon.into()),
         ("lat", lat.into()),
         ("zoom", zoom.into()),

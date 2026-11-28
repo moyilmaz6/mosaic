@@ -13,6 +13,7 @@ export interface Pin {
   lat: number;
   image: string;
   picture?: string;
+  title?: string;
   importance: number;
 }
 
@@ -51,6 +52,10 @@ const MAP_TAP = 2;
 const CAMERA = 3;
 const REPORT = 4;
 const PICTURE_WANTED = 5;
+const FONT_WANTED = 6;
+const ICON_WANTED = 7;
+const DEVICE_FONT_WANTED = 8;
+const MAX_ICON_SCALE = 3;
 const LINE_POINTS = 16;
 const RETRY_MS = 1000;
 
@@ -85,6 +90,7 @@ export class MapView {
   #tilesGeneration = 0;
   #tilesReported = false;
   #look: string | null = null;
+  #lookFolder: URL | null = null;
   #lookGeneration = 0;
   #style: string | null = null;
   #borderView: string | null = null;
@@ -95,6 +101,7 @@ export class MapView {
   #pins: Pin[] = [];
   #bubble: Bubble | null = null;
   #pinsFromZoom = 0;
+  #languages: string[] = [];
 
   constructor(canvas: HTMLCanvasElement, options: MapViewOptions = {}) {
     this.#canvas = canvas;
@@ -216,6 +223,15 @@ export class MapView {
     this.#request();
   }
 
+  get languages(): string[] {
+    return this.#languages;
+  }
+
+  set languages(languages: string[]) {
+    this.#languages = languages;
+    this.#sendLanguages();
+  }
+
   // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
   setPicture(name: string, image: ImageBitmap): void {
     const core = this.#core;
@@ -272,10 +288,18 @@ export class MapView {
     const camera = this.#camera;
     if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing);
     core.setPinsFromZoom(this.#pinsFromZoom);
+    this.#sendLanguages();
     this.#sendImages();
     this.#sendBubble();
     this.#sendPins();
     this.#sized();
+  }
+
+  #sendLanguages(): void {
+    const core = this.#core;
+    if (core === null) return;
+    core.setLanguages(...strings(this.#languages));
+    this.#request();
   }
 
   #sendImages(): void {
@@ -301,7 +325,20 @@ export class MapView {
     const [ids, idEnds] = strings(pins.map((p) => p.id));
     const [images, imageEnds] = strings(pins.map((p) => p.image));
     const [pictures, pictureEnds] = strings(pins.map((p) => p.picture ?? ""));
-    core.setPins(ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, importance);
+    const [titles, titleEnds] = strings(pins.map((p) => p.title ?? ""));
+    core.setPins(
+      ids,
+      idEnds,
+      lon,
+      lat,
+      images,
+      imageEnds,
+      pictures,
+      pictureEnds,
+      titles,
+      titleEnds,
+      importance,
+    );
     this.#request();
   }
 
@@ -364,6 +401,7 @@ export class MapView {
     try {
       const folder = new URL(url, document.baseURI);
       if (!folder.pathname.endsWith("/")) folder.pathname += "/";
+      this.#lookFolder = folder;
       const res = await fetch(new URL("style.toml", folder), { cache: "no-cache" });
       if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
       text = await res.text();
@@ -374,6 +412,46 @@ export class MapView {
     if (generation !== this.#lookGeneration) return;
     this.#style = text;
     this.#core?.setStyle(text);
+    this.#request();
+  }
+
+  async #answerFont(name: string, generation: number): Promise<void> {
+    const folder = this.#lookFolder;
+    let bytes: Uint8Array | undefined;
+    if (folder !== null) {
+      try {
+        const res = await fetch(new URL(`fonts/${name}`, folder));
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        bytes = new Uint8Array(await res.arrayBuffer());
+      } catch {
+        bytes = undefined;
+      }
+    }
+    if (generation !== this.#lookGeneration) return;
+    this.#core?.setFont(name, bytes);
+    this.#request();
+  }
+
+  async #answerIcon(name: string, generation: number): Promise<void> {
+    const folder = this.#lookFolder;
+    let pixels: Uint8Array | undefined;
+    let size = [0, 0];
+    if (folder !== null) {
+      const scale = Math.round(this.#size[2] || devicePixelRatio || 1);
+      const n = Math.min(MAX_ICON_SCALE, Math.max(1, scale));
+      try {
+        const res = await fetch(new URL(`icons/${name}@${n}x.png`, folder));
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        const image = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none" });
+        pixels = this.#pixelsOf(image) ?? undefined;
+        size = [image.width, image.height];
+        image.close();
+      } catch {
+        pixels = undefined;
+      }
+    }
+    if (generation !== this.#lookGeneration) return;
+    this.#core?.setIcon(name, size[0] ?? 0, size[1] ?? 0, pixels);
     this.#request();
   }
 
@@ -448,6 +526,16 @@ export class MapView {
         break;
       case PICTURE_WANTED:
         this.onPictureWanted?.(e.text);
+        break;
+      case FONT_WANTED:
+        void this.#answerFont(e.text, this.#lookGeneration);
+        break;
+      case ICON_WANTED:
+        void this.#answerIcon(e.text, this.#lookGeneration);
+        break;
+      case DEVICE_FONT_WANTED:
+        this.#core?.setDeviceFont(e.lon);
+        this.#request();
         break;
     }
   }

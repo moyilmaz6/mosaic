@@ -88,7 +88,7 @@ pub fn images_from_columns(
     }
 }
 
-// `count` pins as columns; an empty picture name means the pin has no own picture.
+// `count` pins as columns; an empty picture name or title means the pin has none.
 #[allow(clippy::too_many_arguments)]
 pub fn pins_from_columns(
     count: usize,
@@ -100,13 +100,16 @@ pub fn pins_from_columns(
     image_ends: &[u32],
     pictures: &[u8],
     picture_ends: &[u32],
+    titles: &[u8],
+    title_ends: &[u32],
     importance: &[f32],
 ) -> Result<Vec<Pin>, String> {
     let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("pins: {e}"));
-    let (ids, images, pictures) = (
+    let (ids, images, pictures, titles) = (
         text(ids, id_ends)?,
         text(images, image_ends)?,
         text(pictures, picture_ends)?,
+        text(titles, title_ends)?,
     );
     let lens = [
         ids.len(),
@@ -114,27 +117,29 @@ pub fn pins_from_columns(
         lat.len(),
         images.len(),
         pictures.len(),
+        titles.len(),
         importance.len(),
     ];
     if lens.iter().any(|&len| len != count) {
         return Err(format!(
-            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures and importance"
+            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles and importance"
         ));
     }
     let pins = ids
         .into_iter()
         .zip(images)
         .zip(pictures)
+        .zip(titles)
         .zip(lon.iter().zip(lat))
         .zip(importance)
         .map(
-            |((((id, image), picture), (&lon, &lat)), &importance)| Pin {
+            |(((((id, image), picture), title), (&lon, &lat)), &importance)| Pin {
                 id,
                 lon,
                 lat,
                 image,
                 picture: Some(picture).filter(|p| !p.is_empty()),
-                title: None,
+                title: Some(title).filter(|t| !t.is_empty()),
                 importance,
             },
         )
@@ -205,14 +210,29 @@ mod tests {
                 &[1, 2],
                 b"",
                 &[0, 0],
+                b"",
+                &[0, 0],
                 &[1.0; 2],
             )
         };
         assert!(pins(3, &[0.0; 2]).is_err());
         assert!(pins(2, &[0.0; 3]).is_err());
         assert!(
-            pins_from_columns(1, b"a", &[1], &[0.0], &[0.0], b"k", &[2], b"", &[0], &[1.0])
-                .is_err()
+            pins_from_columns(
+                1,
+                b"a",
+                &[1],
+                &[0.0],
+                &[0.0],
+                b"k",
+                &[2],
+                b"",
+                &[0],
+                b"",
+                &[0],
+                &[1.0]
+            )
+            .is_err()
         );
         let pins = pins(2, &[0.0; 2]).unwrap();
         assert_eq!(pins.len(), 2);
