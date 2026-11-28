@@ -10,6 +10,13 @@ checked. Anything it does not cover goes back to the main session, never assumed
 with MOY for step 4 yet. Every rule below that is not quoted from a north-star file is this plan's design, and MOY
 sees it at the sign-off (item 7).
 
+## Settled with MOY
+
+On 28 November 2026:
+
+1. Outside code for drawing text: HarfRust and Skrifa come in, with the 12 packages listed under item 1 below. MOY:
+   "yes bring them in, HarfRust and Skrifa".
+
 ## Waiting on MOY
 
 Asked one at a time, in this order: each one blocks more work than the next.
