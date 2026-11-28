@@ -230,7 +230,7 @@ impl Viewer {
         self.shared.changed();
     }
 
-    // What went wrong since the last call: bad tiles, a bad archive, a style the tileset refused.
+    // What went wrong since the last call: bad tiles, a bad archive, a style the tileset refused, a view with no table, a GPU error.
     pub fn reports(&self) -> Vec<String> {
         let mut state = self.shared.state.borrow_mut();
         state

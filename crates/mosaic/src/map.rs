@@ -190,6 +190,8 @@ impl Map {
 
     // What went wrong since the last call; the map keeps drawing what it has.
     pub fn reports(&mut self) -> Vec<Report> {
+        let gpu = self.gpu.errors().into_iter().map(Report::Gpu);
+        self.reports.extend(gpu);
         std::mem::take(&mut self.reports)
     }
 

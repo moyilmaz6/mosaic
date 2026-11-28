@@ -130,6 +130,9 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         eprintln!("mosaic: {report}");
     }
     map.render(&texture.create_view(&Default::default()));
+    for report in map.reports() {
+        eprintln!("mosaic: {report}");
+    }
 
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);

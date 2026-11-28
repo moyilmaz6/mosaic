@@ -69,6 +69,9 @@ viewer.onCamera(() => {
   }, 200);
 });
 
+const drain = () => {
+  for (const report of viewer.reports()) note(report.startsWith("style") ? "style" : "tiles", report);
+};
 let generation = 0;
 const fetchRange = async (offset, len, gen) => {
   let bytes = new Uint8Array(0);
@@ -92,7 +95,7 @@ const fetchRange = async (offset, len, gen) => {
   }
   if (gen !== generation) return;
   viewer.deliver(offset, len, bytes);
-  for (const report of viewer.reports()) note(report.startsWith("style") ? "style" : "tiles", report);
+  drain();
 };
 viewer.onRequests(() => {
   const ranges = viewer.requests();
@@ -125,6 +128,7 @@ const stamp = async (url) => {
 const seen = { style: await stamp(style), tiles: await stamp(tiles) };
 await loadStyle();
 const watch = async () => {
+  drain();
   const [s, t] = await Promise.all([stamp(style), stamp(tiles)]);
   if (s !== seen.style) {
     seen.style = s;

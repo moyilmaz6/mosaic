@@ -1,5 +1,6 @@
 use std::f32::consts::PI;
 use std::num::NonZeroU64;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
 use tessera::LinePoint;
@@ -94,6 +95,7 @@ pub(crate) struct Gpu {
     paints_layout: wgpu::BindGroupLayout,
     multisampled: Option<([u32; 2], wgpu::TextureView)>,
     uniforms: Vec<u8>,
+    errors: Arc<Mutex<Vec<String>>>,
 }
 
 impl Gpu {
@@ -102,6 +104,19 @@ impl Gpu {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
     ) -> Gpu {
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&errors);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            let text = error.to_string();
+            let lines: Vec<&str> = text
+                .lines()
+                .map(|l| l.trim().trim_start_matches("- "))
+                .filter(|l| !l.is_empty() && *l != "Caused by:")
+                .collect();
+            sink.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(lines.join(": "));
+        }));
         let uniform = |binding: u32, size: usize, dynamic: bool| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX,
@@ -200,11 +215,15 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: None,
-                        write_mask: match stroke {
-                            false => wgpu::ColorWrites::ALL,
-                            true => wgpu::ColorWrites::COLOR,
-                        },
+                        blend: stroke.then_some(wgpu::BlendState {
+                            color: wgpu::BlendComponent::REPLACE,
+                            alpha: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::Zero,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
                 multiview_mask: None,
@@ -244,7 +263,13 @@ impl Gpu {
             paints_layout,
             multisampled: None,
             uniforms: Vec::new(),
+            errors,
         }
+    }
+
+    // The device's errors since the last call, each on one line.
+    pub(crate) fn errors(&self) -> Vec<String> {
+        std::mem::take(&mut *self.errors.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub(crate) fn mesh(&self, corners: &[[u16; 2]], classes: &[u32], indices: &[u32]) -> Mesh {

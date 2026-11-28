@@ -25,6 +25,8 @@ pub enum Report {
     View(String),
     #[error("tile {}/{}/{}: {error}", key.z, key.x, key.y)]
     Tile { key: TileKey, error: tessera::Error },
+    #[error("gpu: {0}")]
+    Gpu(String),
 }
 
 // The device every host asks for: WebGL2's limits and no optional features, except the largest 2D texture, which is the adapter's.
