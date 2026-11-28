@@ -19,8 +19,11 @@ On 28 November 2026:
 2. Which names show: the zoom table of item 2 below is written into the profiles and the look as starting
    values. It is config, not built in. Other businesses and landmarks, airports and stations, and ocean names on
    the globe are not in this step; each can be added as a profile layer with its data. MOY: "yes go with that".
+3. The download: Overture's `division` place points for the whole world may be fetched on `playbox`, one file of at
+   most 0.59 GB, taking total downloads to at most 9.97 GB. MOY: "sure".
 
-To resume: items 3 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built.
+To resume: items 4 to 7 below are still open, asked one at a time in that order. Nothing of step 4 is built, and
+the place points are not downloaded yet.
 
 ## Waiting on MOY
 
