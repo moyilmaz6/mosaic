@@ -11,7 +11,7 @@ there is no ingest and no bake, and no piece connects to the server.
 
 ## Settled with MOY
 
-MOY answered items 1 to 9 on 28 November 2026. Item 10 stays open, under "Waiting on MOY". Where this plan goes
+MOY answered items 1 to 9 and 11 on 28 November 2026. Item 10 stays open, under "Waiting on MOY". Where this plan goes
 beyond an answer, the detail is the plan's design, not MOY's decision, and the sections below say so.
 
 1. **A style pixel is a point**: a CSS pixel on the web, a point on iOS, a dp on Android. Agreed. "Points and
@@ -96,6 +96,11 @@ beyond an answer, the detail is the plan's design, not MOY's decision, and the s
    iPhones, `arm64-v8a` Android phones, no 32-bit or x86 phone builds) is this plan's proposal. MOY was told and has
    not objected, but did not confirm it separately.
 9. **Fling and double tap to zoom: added.** Agreed. "The shared layer" below holds the rules.
+11. **Always the latest stable.** Asked which Gradle runs the Android builds, MOY said: "Always the latest stable!
+    You can upgrade my gradle if needed as well". On 28 November 2026 the main session installed Gradle 9.9.3
+    through SDKMAN and made it the Mac's default; 9.2.1 stays installed. The Android builds pin the latest stable
+    plugins of that day: Android Gradle Plugin 9.5.3 and Kotlin Gradle Plugin 2.4.21. No Gradle wrapper is checked
+    in.
 
 ## Waiting on MOY
 
@@ -119,21 +124,6 @@ beyond an answer, the detail is the plan's design, not MOY's decision, and the s
     | Performance | Nothing waits on pictures nobody sees | The app decodes every picture before the map can use one |
     | Accuracy | Every call has behaviour that is built and checked at this step | Two config entries with no behaviour to check |
     | Elegance | Rule 2 gains one named exception | No exception, but empty calls and a memory budget the app must manage |
-
-11. **Which Gradle runs the Android builds.** The installed Gradle is 9.2.1. The Android Gradle Plugin in the cache,
-    9.5.1, refuses Gradle older than 9.6.0 (its own version check). A Gradle 9.8.2 distribution is already unpacked
-    on this Mac, in `~/.gradle/wrapper/dists/gradle-9.8.2-bin/8wepis63pzuhrlfaiy04bagwu/gradle-9.8.2`, from another
-    project's wrapper. Gradle deletes such copies when no build has used them for a while, so it cannot be run from
-    there. Recommended: the main session copies it to `~/.sdkman/candidates/gradle/9.8.2` and makes it SDKMAN's
-    current Gradle. Nothing is downloaded; 9.2.1 stays installed. Other projects that run the installed `gradle`
-    would get 9.8.2.
-
-    | Trade-off | Recommended: install the 9.8.2 already on the Mac | A checked-in Gradle wrapper for 9.8.2 | An older plugin that runs on Gradle 9.2.1 |
-    | --- | --- | --- | --- |
-    | Efficiency | 165 MB copied once; nothing downloaded | Nothing downloaded here; any other machine downloads the distribution from Gradle's servers | The older plugin's whole tree downloads; none of it is cached |
-    | Performance | The same builds | The same builds | The same builds, once cached |
-    | Accuracy | Another Mac must install Gradle 9.6 or newer itself | Every machine runs the same Gradle, checked by checksum | Which older plugin version runs on 9.2.1 cannot be checked on this Mac without the network |
-    | Elegance | Gradle is a Mac tool, like the Rust targets and the NDK | A binary jar and a downloader in the repository | An older plugin than the one already here |
 
 ## What exists at the end
 
@@ -170,12 +160,11 @@ Checked on 28 November 2026, on this Mac.
 - JVM and Gradle:
   - Temurin 21.0.13.1 is `JAVA_HOME` and runs Gradle. Temurin 23.0.2 and 25 are also installed, and Gradle once
     provisioned a Temurin 17 into `~/.gradle/jdks`.
-  - Gradle 9.2.1 is installed through SDKMAN. Gradle 8.14.5 and 9.8.2 distributions are unpacked in
-    `~/.gradle/wrapper/dists/`, from other projects.
-  - The Android Gradle Plugin 9.5.1 is in the Gradle cache. It requires Gradle 9.6.0 or newer and a JDK of 17 or
-    newer. Its defaults are NDK 28.2.13676358 and build-tools 36.0.0, both installed. Its Kotlin is built in: it
+  - Gradle 9.9.3 is installed through SDKMAN and is the default (item 11); 9.2.1 is also installed.
+  - The latest stable Android Gradle Plugin is 9.5.3. Version 9.5.1 is in the Gradle cache; 9.5.3 is not. 9.5.1
+    requires Gradle 9.6.0 or newer and a JDK of 17 or newer. Its defaults are NDK 28.2.13676358 and build-tools 36.0.0, both installed. Its Kotlin is built in: it
     brings the Kotlin Gradle Plugin 2.2.10, which is not cached.
-  - The Kotlin Gradle Plugin 2.4.21 is cached, with its build for Gradle 9.6 and newer, and `kotlin-stdlib` 2.4.21.
+  - The Kotlin Gradle Plugin 2.4.21, the latest stable, is cached, with its build for Gradle 9.6 and newer, and `kotlin-stdlib` 2.4.21.
     Its compiler (`kotlin-compiler-embeddable` 2.4.21) is not; 2.4.10's is.
   - Not in the cache: the plugin marker files for `com.android.library`, `com.android.application` and
     `org.jetbrains.kotlin.android`, aapt2 for macOS, and R8. More of the plugin's tree may be missing; only a build
@@ -212,7 +201,7 @@ Not checked yet:
 
 - That wgpu 30 draws on the iOS simulator's Metal and on the Android emulator's Vulkan. The bare clear-colour frame
   each phone piece starts with settles it.
-- That the Android Gradle Plugin 9.5.1 with the Kotlin Gradle Plugin 2.4.21 builds on Gradle 9.8.2 here, and what
+- That the Android Gradle Plugin 9.5.3 with the Kotlin Gradle Plugin 2.4.21 builds on Gradle 9.9.3 here, and what
   the first build downloads. Piece 4's first build settles both.
 
 ## Where it runs
@@ -224,7 +213,7 @@ Everything runs on the Mac. No piece runs Kiln or connects to the server.
 - The iOS simulator and the Android emulator can also read an archive over HTTP from `serve.py`: the simulator at
   `http://localhost:8765/`, the emulator at `http://10.0.2.2:8765/`. This is only so the native HTTP fetching is
   checked.
-- The main session does the approved Mac setup (item 7), and item 11 once MOY answers, before pieces 3 and 4 start.
+- The main session does the approved Mac setup (items 7 and 11) before pieces 3 and 4 start.
 
 ## Sample venues
 
@@ -284,7 +273,7 @@ These are fixed here so pieces can be built side by side. "Proposed calls" gives
 | Event kinds across the bindings | `1` pin tap, `2` map tap, `3` camera, `4` report, `5` picture wanted |
 | Time | Seconds as `f64` on the host's monotonic clock: `CADisplayLink.timestamp`, `Choreographer` frame time, `requestAnimationFrame`'s time |
 | Screen positions in calls | Device pixels of the surface, from its top left |
-| Versions | iOS 18.0; Android `minSdk = 29`, `compileSdk = 36`, `targetSdk = 36`; `ndkVersion = "28.2.13676358"`; Android Gradle Plugin `9.5.1`; Kotlin Gradle Plugin `2.4.21` |
+| Versions | iOS 18.0; Android `minSdk = 29`, `compileSdk = 36`, `targetSdk = 36`; `ndkVersion = "28.2.13676358"`; Android Gradle Plugin `9.5.3`; Kotlin Gradle Plugin `2.4.21` |
 | `.gitignore` | Gains `/sdk/swift/MosaicCore.xcframework/`, `/sdk/kotlin/build/`, `/sdk/kotlin/.gradle/`, `/sdk/kotlin/.kotlin/`, `/sdk/typescript/dist/`, `/tools/demo/android/build/`, `/tools/demo/android/.gradle/`, `/tools/demo/android/.kotlin/`, `/tools/demo/ios/out/`, `/tools/venues/out/`; `/tools/viewer/pkg/` goes |
 
 ## Points and pixels
@@ -495,7 +484,7 @@ every call.
 
 ## The Android build
 
-Item 7 settles Gradle; this section is the plan's layout for it. The Gradle that runs it is item 11.
+Item 7 settles Gradle; this section is the plan's layout for it. Gradle 9.9.3 runs it (item 11).
 
 - **Two Gradle builds.** `sdk/kotlin` is a build of its own, so the AAR is made without the demo.
   `tools/demo/android` is a second build that includes the first (`includeBuild`), so one command builds the Rust
@@ -504,11 +493,11 @@ Item 7 settles Gradle; this section is the plan's layout for it. The Gradle that
   (`pluginManagement`) and for dependencies (`dependencyResolutionManagement`, with `FAIL_ON_PROJECT_REPOS`).
   Google's Maven is asked only for groups matching `com\.android.*`, `androidx.*` and `com\.google.*`. No Gradle
   Plugin Portal.
-- **Plugins, pinned exactly.** `id("com.android.library") version "9.5.1"` in the SDK and
-  `id("com.android.application") version "9.5.1"` in the demo, the version already cached. The plugin's Kotlin is
-  built in, so neither build applies a Kotlin plugin. `id("org.jetbrains.kotlin.android") version "2.4.21" apply
-  false` in both puts the cached Kotlin Gradle Plugin 2.4.21 on the build's classpath in place of 2.2.10, which is
-  not cached. No other plugin.
+- **Plugins, pinned exactly.** `id("com.android.library") version "9.5.3"` in the SDK and
+  `id("com.android.application") version "9.5.3"` in the demo, the latest stable. The plugin's Kotlin is built in,
+  so neither build applies a Kotlin plugin. `id("org.jetbrains.kotlin.android") version "2.4.21" apply false` in
+  both puts the latest stable Kotlin Gradle Plugin on the build's classpath in place of the older one the plugin
+  brings. No other plugin.
 - **No library dependencies.** The SDK and the demo use only the Android platform and the Kotlin standard library.
   No AndroidX. The AAR carries no dependency list, so an app that takes it brings its own Kotlin standard library,
   as every Kotlin app does.
@@ -535,9 +524,9 @@ Item 7 settles Gradle; this section is the plan's layout for it. The Gradle that
 - **The demo's manifest** allows cleartext to `10.0.2.2` only, through a network security config.
 - **Commands.** `gradle -p sdk/kotlin assembleRelease` writes the AAR. `gradle -p tools/demo/android
   assembleRelease` writes the APK, building the AAR on the way.
-- **Downloads.** Whatever the cache lacks comes from the two repositories on the first build: at least the three
-  plugin marker files, aapt2 for macOS, R8 and the Kotlin 2.4.21 compiler. Piece 4 first runs the demo build once
-  with `--offline` and lists in its report what was missing, then builds online.
+- **Downloads.** Whatever the cache lacks comes from the two repositories on the first build: the Android Gradle
+  Plugin 9.5.3 and its tree, the plugin marker files, aapt2 for macOS, R8 and the Kotlin 2.4.21 compiler. Piece 4
+  lists in its report what the first build downloaded.
 
 ## Proposed calls
 
@@ -751,7 +740,7 @@ Each piece has one owner.
 
 - The main session edits `rust-toolchain.toml` and `.gitignore` first, as in "Shared names".
 - Pieces 0, 1 and 5 run side by side against the names above.
-- Pieces 2, 3 and 4 run side by side once 0 and 1 are in and the Mac setup is done. Piece 4 also waits for item 11.
+- Pieces 2, 3 and 4 run side by side once 0 and 1 are in and the Mac setup is done.
 
 ### 0. Core pins (`crates/mosaic`, `crates/mosaic_cli`, `crates/pmtiles`)
 
