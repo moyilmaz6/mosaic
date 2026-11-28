@@ -87,8 +87,20 @@ union and triangulated again.
   `cells.repaired` per zoom (Italy has 4477), shapes thread time per zoom and bake time (Italy is at +59% and
   +11%), corners, triangles and archive bytes.
 
-## Not known yet
+## Measured
 
-- The real numbers for Italy and the world.
-- Whether real refused pieces are as few as the synthetic ones (about a fifth of today's repairs).
+Rome, Italy and the world bake with `check_seams` on and no area failure. Against commit `86d1aa6`:
+
+| Job | Triangles | Archive bytes | Bake time | Pieces repaired |
+| --- | --- | --- | --- | --- |
+| Rome | 1,055,567 to 1,055,758 | 5,811,690 to 5,317,272 (-8.5%) | 1.4 s to 1.4 s | 20 |
+| Italy | 77,763,044 to 77,776,144 (+0.017%) | 408,514,257 to 388,570,573 (-4.9%) | 100.6 s to 98.1 s | 623 |
+| World | 2,033,773 to 2,033,640 | 8,849,324 to 9,056,845 (+2.3%) | 9.2 s to 7.5 s | 278 |
+
+- Italy's time in shapes fell from 149.5 s to 109.1 s of thread time.
+- The sweep refused only cell pieces at zoom 11 and below, each one also invalid by `feature_valid`: mostly spikes
+  of no width that rounding leaves on a cell line. It refused no valid polygon.
+- The archive sizes moved with the order of the triangles, which changes how well a tile compresses; the triangle
+  counts barely moved.
+- `triangulate` also refuses a ring wound the wrong way, which the contract implies.
 - The frontier rule is tested by random cases, not proven.

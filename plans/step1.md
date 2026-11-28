@@ -94,6 +94,8 @@ Rust 1.100.0 as `cargo +1.100.0`), not on the Mac.
 - A tile's arrays are the GPU's arrays: class is one `u32` per corner. The device takes the adapter's own largest
   texture.
 - The review ran once; its approved fixes and tests are in `plans/step1-followup.md`.
+- The triangulator is a sweep that is exact or refuses (`plans/step1-triangles.md`). Rome, Italy and the world
+  bake with `check_seams` on at commit `cce095f`.
 
 ## Shared names
 
