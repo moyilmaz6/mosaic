@@ -20,7 +20,7 @@ mod winding;
 
 pub use clip::{ClipScratch, Span, TileSquare, clip_close, clip_lines};
 pub use cluster::{ClusterScratch, clusters};
-pub use curve::{CellScratch, cut_cells};
+pub use curve::{CellScratch, ShapeError, shape_triangles};
 pub use cut::{CutPiece, CutScratch, Part, cut, walk};
 pub use interior::{InteriorScratch, holds_cell, interior_nodes};
 pub use keep::{KeepRule, KeepScratch, keep_zooms};

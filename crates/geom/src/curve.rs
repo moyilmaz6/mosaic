@@ -1,8 +1,11 @@
+use std::ops::RangeInclusive;
+
 use kiln_core::{GridRect, GridXY};
 
 use crate::clip::{ClipScratch, clip_cell};
+use crate::valid::area2;
 use crate::{
-    Chain, Chains, RingGroups, Rings, Status, UnionScratch, ValidScratch, feature_valid, union,
+    Chain, Chains, RingGroups, Rings, Status, TriScratch, UnionScratch, triangulate, union,
     winding_at,
 };
 
@@ -12,51 +15,87 @@ pub struct CellScratch {
     strip: Rings,
     strip_chains: Chains,
     clip: ClipScratch,
+    pieces: Rings,
+    repair: Repair,
+}
+
+#[derive(Default)]
+struct Repair {
     groups: RingGroups,
     unioned: Rings,
     status: Vec<Status>,
     union: UnionScratch,
-    valid: ValidScratch,
+    tri: TriScratch,
+    indexes: Vec<u32>,
 }
 
-// Feature `f` of `rings` (tile units) cut along a `cells` x `cells` grid, one feature per covered cell appended; how many needed a union.
-pub fn cut_cells(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeError {
+    Union,
+    Area { covered: i128, area: i128 },
+}
+
+// Feature `f` of `rings` (tile units) cut along a `cells` x `cells` grid and triangulated, three points per triangle appended to `out`; how many pieces needed a union.
+pub fn shape_triangles(
     rings: &Rings,
     f: usize,
     cells: u32,
     extent: i32,
     s: &mut CellScratch,
-    out: &mut Rings,
-) -> Option<u32> {
-    let side = extent / cells.max(1) as i32;
+    out: &mut Vec<GridXY>,
+) -> Result<u32, ShapeError> {
+    let cells = cells.max(1);
+    let side = extent / cells as i32;
     let Some(b) = bounds(rings, f) else {
-        return Some(0);
+        return Ok(0);
     };
-    let span = |lo: i32, hi: i32| (lo / side).max(0)..=((hi - 1) / side).min(cells as i32 - 1);
-    let (columns, rows) = (span(b.min_x, b.max_x), span(b.min_y, b.max_y));
-    if columns.start() == columns.end() && rows.start() == rows.end() {
-        copy_feature(rings, f, out);
-        return Some(0);
-    }
-    let CellScratch {
-        feature,
-        strip,
-        strip_chains,
-        clip,
-        groups,
-        unioned,
-        status,
-        union: us,
-        valid,
-    } = s;
-    let mut repaired = 0;
-    chains_of(rings, f, feature);
     let tile = GridRect {
         min_x: 0,
         min_y: 0,
         max_x: extent,
         max_y: extent,
     };
+    let (columns, rows) = (
+        span(b.min_x, b.max_x, side, cells),
+        span(b.min_y, b.max_y, side, cells),
+    );
+    if cells == 1 || (columns.start() == columns.end() && rows.start() == rows.end()) {
+        return s.repair.piece(rings, f, tile, out).map(u32::from);
+    }
+    if !cut_cells(rings, f, columns, side, cells, tile, s) {
+        return Err(ShapeError::Union);
+    }
+    let CellScratch { pieces, repair, .. } = s;
+    let mut repaired = 0;
+    for g in 0..pieces.features.len() {
+        repaired += u32::from(repair.piece(pieces, g, tile, out)?);
+    }
+    Ok(repaired)
+}
+
+fn span(lo: i32, hi: i32, side: i32, cells: u32) -> RangeInclusive<i32> {
+    (lo / side).max(0)..=((hi - 1) / side).min(cells as i32 - 1)
+}
+
+fn cut_cells(
+    rings: &Rings,
+    f: usize,
+    columns: RangeInclusive<i32>,
+    side: i32,
+    cells: u32,
+    tile: GridRect,
+    s: &mut CellScratch,
+) -> bool {
+    let CellScratch {
+        feature,
+        strip,
+        strip_chains,
+        clip,
+        pieces,
+        repair,
+    } = s;
+    pieces.clear();
+    chains_of(rings, f, feature);
     for i in columns {
         let column = GridRect {
             min_x: i * side,
@@ -65,42 +104,123 @@ pub fn cut_cells(
         };
         strip.clear();
         let w = winding_at(corner(column), segments(rings, f));
-        let signed = clip_cell(feature, column, tile, w, clip, strip);
-        if (signed || !valid_or_empty(strip, valid, &mut repaired))
-            && !resolve(strip, tile, groups, us, unioned, status)
-        {
-            return None;
+        if clip_cell(feature, column, tile, w, clip, strip) && !repair.resolve(strip, tile) {
+            return false;
         }
         let Some(sb) = bounds(strip, 0) else {
             continue;
         };
         chains_of(strip, 0, strip_chains);
-        for j in span(sb.min_y, sb.max_y) {
+        for j in span(sb.min_y, sb.max_y, side, cells) {
             let cell = GridRect {
                 min_y: j * side,
                 max_y: (j + 1) * side,
                 ..column
             };
             let w = winding_at(corner(cell), segments(strip, 0));
-            let signed = clip_cell(strip_chains, cell, tile, w, clip, out);
-            if (signed || !valid_or_empty(out, valid, &mut repaired))
-                && !resolve(out, tile, groups, us, unioned, status)
+            if clip_cell(strip_chains, cell, tile, w, clip, pieces) && !repair.resolve(pieces, tile)
             {
-                return None;
+                return false;
             }
-            if out.features.last().is_some_and(|p| p.is_empty()) {
-                out.features.pop();
+            if pieces.features.last().is_some_and(|p| p.is_empty()) {
+                pieces.features.pop();
             }
         }
     }
-    Some(repaired)
+    true
 }
 
-fn valid_or_empty(rings: &Rings, s: &mut ValidScratch, repaired: &mut u32) -> bool {
-    let f = rings.features.len() - 1;
-    let ok = rings.features[f].is_empty() || feature_valid(rings, f, s);
-    *repaired += u32::from(!ok);
-    ok
+impl Repair {
+    fn piece(
+        &mut self,
+        src: &Rings,
+        g: usize,
+        tile: GridRect,
+        out: &mut Vec<GridXY>,
+    ) -> Result<bool, ShapeError> {
+        let repaired = !triangles(src, g, &mut self.tri, &mut self.indexes);
+        if repaired
+            && !(self.unite(src, g, tile)
+                && triangles(&self.unioned, 0, &mut self.tri, &mut self.indexes))
+        {
+            return Err(ShapeError::Union);
+        }
+        let (src, g) = if repaired {
+            (&self.unioned, 0)
+        } else {
+            (src, g)
+        };
+        let area = feature_area(src, g);
+        let covered = self
+            .indexes
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| area2(&t.map(|k| src.xy[k as usize])))
+            .sum();
+        if covered != area {
+            return Err(ShapeError::Area { covered, area });
+        }
+        out.extend(self.indexes.iter().map(|&k| src.xy[k as usize]));
+        Ok(repaired)
+    }
+
+    fn unite(&mut self, src: &Rings, f: usize, tile: GridRect) -> bool {
+        self.groups.clear();
+        copy_feature(src, f, &mut self.groups.rings);
+        self.groups.groups.push(0..1);
+        union(
+            &self.groups,
+            false,
+            Some(tile),
+            &mut self.union,
+            &mut self.unioned,
+            &mut self.status,
+        );
+        self.status[0] != Status::Failed
+    }
+
+    fn resolve(&mut self, out: &mut Rings, tile: GridRect) -> bool {
+        let f = out.features.len() - 1;
+        let done = self.unite(out, f, tile);
+        let p0 = out.features[f].start as usize;
+        let r0 = out
+            .polygons
+            .get(p0)
+            .map_or(out.rings.len(), |p| p.start as usize);
+        let x0 = out.rings.get(r0).map_or(out.xy.len(), |r| r.start as usize);
+        out.features.truncate(f);
+        out.polygons.truncate(p0);
+        out.rings.truncate(r0);
+        out.xy.truncate(x0);
+        copy_feature(&self.unioned, 0, out);
+        done
+    }
+}
+
+fn triangles(src: &Rings, g: usize, tri: &mut TriScratch, out: &mut Vec<u32>) -> bool {
+    out.clear();
+    src.features[g].clone().all(|p| {
+        let rings = &src.polygons[p as usize];
+        triangulate(
+            &src.xy,
+            &src.rings[rings.start as usize..rings.end as usize],
+            tri,
+            out,
+        )
+    })
+}
+
+fn feature_area(src: &Rings, g: usize) -> i128 {
+    src.features[g]
+        .clone()
+        .flat_map(|p| src.polygons[p as usize].clone().enumerate())
+        .map(|(k, r)| {
+            let r = &src.rings[r as usize];
+            let a = area2(&src.xy[r.start as usize..r.end as usize]).abs();
+            if k == 0 { a } else { -a }
+        })
+        .sum()
 }
 
 fn corner(r: GridRect) -> GridXY {
@@ -118,33 +238,6 @@ fn segments(rings: &Rings, f: usize) -> impl Iterator<Item = (GridXY, GridXY)> +
             (0..xy.len()).map(move |i| (xy[i], xy[(i + 1) % xy.len()]))
         })
     })
-}
-
-fn resolve(
-    out: &mut Rings,
-    tile: GridRect,
-    groups: &mut RingGroups,
-    us: &mut UnionScratch,
-    unioned: &mut Rings,
-    status: &mut Vec<Status>,
-) -> bool {
-    let f = out.features.len() - 1;
-    groups.clear();
-    copy_feature(out, f, &mut groups.rings);
-    groups.groups.push(0..1);
-    union(groups, false, Some(tile), us, unioned, status);
-    let p0 = out.features[f].start as usize;
-    let r0 = out
-        .polygons
-        .get(p0)
-        .map_or(out.rings.len(), |p| p.start as usize);
-    let x0 = out.rings.get(r0).map_or(out.xy.len(), |r| r.start as usize);
-    out.features.truncate(f);
-    out.polygons.truncate(p0);
-    out.rings.truncate(r0);
-    out.xy.truncate(x0);
-    copy_feature(unioned, 0, out);
-    status[0] != Status::Failed
 }
 
 fn bounds(rings: &Rings, f: usize) -> Option<GridRect> {

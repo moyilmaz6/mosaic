@@ -6,9 +6,9 @@ use kiln_core::{
 };
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    CellScratch, Chains, ClipScratch, ClusterScratch, RingGroups, Rings, SmoothScratch, Status,
-    TileGrid, TileSquare, TriScratch, UnionScratch, ValidScratch, clip_close, clusters, cut_cells,
-    feature_valid, reduce_ring, smooth, snap, triangulate, union, winding_step,
+    CellScratch, Chains, ClipScratch, ClusterScratch, RingGroups, Rings, ShapeError, SmoothScratch,
+    Status, TileGrid, TileSquare, UnionScratch, ValidScratch, clip_close, clusters, feature_valid,
+    reduce_ring, shape_triangles, smooth, snap, union, winding_step,
 };
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 use tessera::ShapeLayer;
@@ -98,9 +98,7 @@ pub(crate) struct UnitScratch {
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
     cells: CellScratch,
-    pieces: Rings,
-    tri: TriScratch,
-    triangles: Vec<u32>,
+    triangles: Vec<GridXY>,
     corners: HashMap<u64, u32>,
     // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
     pub(crate) points: Vec<GridXY>,
@@ -517,8 +515,6 @@ fn triangles(
         order,
         cols,
         cells,
-        pieces,
-        tri,
         triangles,
         corners,
         ..
@@ -540,53 +536,27 @@ fn triangles(
             });
         };
         let class = class as u32;
-        let (src, features) = if across == 1 {
-            (&*out, f as usize..f as usize + 1)
-        } else {
-            pieces.clear();
-            let Some(repaired) = cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces)
-            else {
-                return Err(at.union_failed());
-            };
-            counts[Counter::CellsRepaired] += u64::from(repaired);
-            (&*pieces, 0..pieces.features.len())
-        };
-        for g in features {
-            for p in src.features[g].clone() {
-                let rings = &src.polygons[p as usize];
-                let rings = &src.rings[rings.start as usize..rings.end as usize];
-                triangles.clear();
-                triangulate(&src.xy, rings, tri, triangles);
-                let area = rings.iter().enumerate().fold(0, |sum, (k, r)| {
-                    let a = shoelace(&src.xy[r.start as usize..r.end as usize]).abs();
-                    if k == 0 { sum + a } else { sum - a }
-                });
-                let covered = triangles
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|t| shoelace(&t.map(|k| src.xy[k as usize])))
-                    .sum::<i64>();
-                if covered != area {
-                    return Err(BakeError::Triangles {
-                        tile,
-                        layer: layer.name.clone(),
-                        covered,
-                        area,
-                    });
-                }
-                for &k in triangles.iter() {
-                    let q = src.xy[k as usize];
-                    let [x, y] = [q.x, q.y].map(|v| u16::try_from(v).unwrap_or(u16::MAX));
-                    let key = u64::from(x) | u64::from(y) << 16 | u64::from(class) << 32;
-                    let id = *corners.entry(key).or_insert_with(|| {
-                        shapes.corners.push([x, y]);
-                        shapes.classes.push(class);
-                        shapes.corners.len() as u32 - 1
-                    });
-                    shapes.indices.push(id);
-                }
-            }
+        triangles.clear();
+        let repaired = shape_triangles(out, f as usize, across, EXTENT as i32, cells, triangles)
+            .map_err(|e| match e {
+                ShapeError::Union => at.union_failed(),
+                ShapeError::Area { covered, area } => BakeError::Triangles {
+                    tile,
+                    layer: layer.name.clone(),
+                    covered,
+                    area,
+                },
+            })?;
+        counts[Counter::CellsRepaired] += u64::from(repaired);
+        for q in triangles.iter() {
+            let [x, y] = [q.x, q.y].map(|v| u16::try_from(v).unwrap_or(u16::MAX));
+            let key = u64::from(x) | u64::from(y) << 16 | u64::from(class) << 32;
+            let id = *corners.entry(key).or_insert_with(|| {
+                shapes.corners.push([x, y]);
+                shapes.classes.push(class);
+                shapes.corners.len() as u32 - 1
+            });
+            shapes.indices.push(id);
         }
     }
     Ok(shapes)
@@ -947,12 +917,6 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) ->
     out.polygons.push(ring..ring + 1);
     out.features.push(polygon..polygon + 1);
     Common::Ring
-}
-
-fn shoelace(ring: &[GridXY]) -> i64 {
-    let mut s = Shoelace::default();
-    ring.iter().for_each(|&q| s.add(q));
-    s.area()
 }
 
 // Twice a ring's signed area, summed as its vertices come; exact while coordinates stay under 2^29
@@ -1549,7 +1513,7 @@ fn vertices(out: &Rings, order: &[u32]) -> u64 {
 #[cfg(test)]
 mod tests {
     use kiln_core::Pos;
-    use kiln_geom::winding_at;
+    use kiln_geom::{TriScratch, triangulate, winding_at};
     use tessera::{Kind, LayerInfo, Manifest, Side, Tile, check_seam};
 
     use super::*;
@@ -1611,11 +1575,14 @@ mod tests {
         for p in out.features.first().cloned().unwrap_or_default() {
             let rings = out.polygons[p as usize].clone();
             triangles.clear();
-            triangulate(
-                &out.xy,
-                &out.rings[rings.start as usize..rings.end as usize],
-                &mut TriScratch::default(),
-                &mut triangles,
+            assert!(
+                triangulate(
+                    &out.xy,
+                    &out.rings[rings.start as usize..rings.end as usize],
+                    &mut TriScratch::default(),
+                    &mut triangles,
+                ),
+                "{node:?}: {rings:?}"
             );
             for &k in &triangles {
                 let q = out.xy[k as usize];

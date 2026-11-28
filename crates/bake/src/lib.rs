@@ -77,8 +77,8 @@ pub enum BakeError {
     Triangles {
         tile: Node,
         layer: String,
-        covered: i64,
-        area: i64,
+        covered: i128,
+        area: i128,
     },
     #[error("tile {}, layer {layer}: a union of its shapes failed", address(.tile))]
     Union { tile: Node, layer: String },
