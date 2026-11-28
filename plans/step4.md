@@ -34,9 +34,15 @@ On 28 November 2026:
    `examples/transliteration.toml` stay as they are. No profile on this branch uses them and this step's label
    layers do not either, so names come from Overture only. Using them for labels is a change in Kiln and a
    re-bake; Tessera, Mosaic and the SDKs would not change.
+6. Pins and names: a pin is an overlay and always draws on top. MOY: "Oh so pin is overlay right? So why not
+   that?" Not asked of MOY, chosen by the main session: a map name that a pin, a bubble or a venue name would
+   partly cover is not drawn, so no word is cut ("Placement").
+7. Added by MOY, not in the first draft: venue names under their pins. MOY: "we should have the name of the place
+   under the pin when we zoom close in", then "yes add venue names under pins". The design is "Venue names" below.
+   Its details are the main session's, and the zoom they show from is the look's `size` entry.
 
-To resume: items 6 and 7 below are still open, asked in that order. Nothing of step 4 is built, and neither the
-place points nor the fonts are downloaded yet.
+To resume: only the sign-off of item 7 below is open, and it comes after the build, with pictures. Nothing of
+step 4 is built, and neither the place points nor the fonts are downloaded yet.
 
 ## Waiting on MOY
 
@@ -147,7 +153,8 @@ Asked one at a time, in this order: each one blocks more work than the next.
 7. **Sign-off at the end, with the pictures**, as in steps 1 to 3:
    - The label layer's field widths ("Label layout"), then written into `plans/tessera.md`.
    - The style entries for labels and fonts ("Style entries"), then written into `plans/look.md`.
-   - `languages` in the SDK ("Proposed calls"), then written into `plans/sdk.md`.
+   - `languages` and a pin's `title` in the SDK ("Proposed calls"), then written into `plans/sdk.md`.
+   - The style entries for venue names (`[pins.title]`), then written into `plans/look.md`.
 
    Four points need a close read:
    - A label also records its local name's language, so a Chinese name in China draws with Chinese letterforms
@@ -176,10 +183,11 @@ Asked one at a time, in this order: each one blocks more work than the next.
   - fading in and out;
   - kept in place as tiles swap;
   - never over a pin or bubble (item 6);
+  - venue names under their pins, from the zoom the look sets;
   - with an optional icon, and road numbers on stretched shields.
 - Fonts come from the look, then from the device: on iPhone through CoreText's own choice of font, on Android
   through its system font list. The web uses look fonts only.
-- The three SDKs gain `languages`. Each SDK fetches the look's fonts and icons and the device's fonts itself, when
+- The three SDKs gain `languages`, and a pin gains `title`. Each SDK fetches the look's fonts and icons and the device's fonts itself, when
   the core asks.
 - `mosaic shot` takes `--languages` and `--device-fonts`. The viewer takes `&languages=`. Both phone demos take
   `-languages` / `languages` and `-look` / `look`.
@@ -562,6 +570,7 @@ Piece A3's, in `crates/mosaic/src/labels/`, `style.rs`, `gpu.rs` and `map.rs`.
   - It must not be beyond the horizon, and must lie in the view grown by an eighth on each side.
   - One id shows once, from the deepest tile that holds it.
 - **Pins first** (item 6). Every pin and bubble the frame draws enters the collision grid before any label.
+  Venue names follow ("Venue names"), then the map's labels.
 - **Collision.** A grid of 64-pixel cells holds the boxes placed so far.
   - A point label's box is its text box, grown by `padding`.
   - A path label's boxes are one square per glyph, grown by `padding`.
@@ -585,6 +594,24 @@ Piece A3's, in `crates/mosaic/src/labels/`, `style.rs`, `gpu.rs` and `map.rs`.
   - Label state (opacity, chosen side, last box) is kept by layer and id, not by tile, so a parent and child tile
     swap without a flicker.
   - A label whose id leaves every held tile fades out.
+
+### Venue names
+
+A pin may carry its venue's name, its `title`. The look's `[pins.title]` styles it; without that table no venue
+name is drawn.
+
+- **Which.** A pin has a venue name to place when all of these hold: it has a title that is not empty, it is drawn
+  on its own at its place (not inside a bubble, and not sliding), and the style's `size` at the camera's zoom is
+  above 0.
+- **Where.** Centred under the pin's picture, its top `padding` points below the picture's bottom edge. It wraps
+  as a point label does and is always upright.
+- **Order.** After every pin and bubble has entered the collision grid, venue names are taken by importance
+  (higher first), then id. A venue name whose box, grown by `padding`, touches a box already placed does not
+  show. The map's labels are placed after them, so a map name gives way to a venue name.
+- **Text.** It is shaped with no language, through the same faces, fonts and asks as every label, and drawn in
+  the same glyph buffer.
+- **Fades and state.** As for labels: 0.25 s in and out, state kept by pin id, `busy()` true while any fades.
+- **Taps.** A tap on a shown venue name is a tap on its pin.
 
 ### Icons and shields
 
@@ -678,6 +705,16 @@ repeat = 400.0
 icon = { name = "shield_motorway" }
 ```
 
+```toml
+[pins.title]                         # optional as a whole: without it no venue name is drawn
+font = "bold"
+size = [[14.9, 0.0], [15.0, 12.0]]   # 0 at a zoom: not shown there, so this is the zoom venue names show from
+colour = "venue"
+outline = { width = 1.5, colour = "halo" }   # optional
+padding = 3.0                        # points kept clear around the name, and between it and its picture
+```
+
+- `[pins.title]` takes `font`, `size`, `colour` and `padding`, all required, and an optional `outline`.
 - Every class of a label layer is a table or `"hidden"`. `font`, `size`, `colour`, `text`, `priority`, `padding`
   and `repeat` are required. `outline` and `icon` are optional.
 - `font` names a face. A face names scripts by ISO 15924 code. An unknown code or an empty chain is refused, naming
@@ -704,6 +741,7 @@ impl Map {
     pub fn set_icon(&mut self, name: &str, image: Option<Image>);      // Image as for pins; drawn centred
     pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>);
 }
+// Pin gains `pub title: Option<String>`, the venue's name, after `picture`.
 pub fn faces(bytes: &[u8]) -> Vec<FaceInfo>;             // for `mosaic shot`'s device fonts
 pub fn covers(bytes: &[u8], index: u32, text: &str) -> bool;
 // Report gains Text(String).
@@ -720,10 +758,12 @@ pub fn covers(bytes: &[u8], index: u32, text: &str) -> bool;
     one;
   - the numbers are the ask's id, its weight, 1 or 0 for italic, and 0.
 - `columns.rs` turns the tag columns into a list with `split`.
+- `pins_from_columns` gains `titles: &[u8], title_ends: &[u32]` after `picture_ends`. An empty title means the pin
+  has none, as with pictures.
 
 ### The SDK, language-neutral
 
-One new call, the same in the three languages:
+One new call and one new field, the same in the three languages:
 
 | Call | Meaning |
 | --- | --- |
@@ -732,6 +772,9 @@ One new call, the same in the three languages:
 | | Swift | Kotlin | TypeScript |
 | --- | --- | --- | --- |
 | `languages` | `var languages: [String]` | `var languages: List<String>` | `languages: string[]` |
+| `Pin.title` | `var title: String?` | `val title: String? = null` | `title?: string` |
+
+- `Pin.title` is the venue's name, optional with no value by default. It sits after `picture`.
 
 - Each SDK replays `languages` with the rest of the state when the GPU becomes ready. It keeps no fonts or icons:
   the core asks again.
@@ -758,6 +801,8 @@ void mosaic_set_device_font(MosaicView *view, uint32_t id, const uint8_t *bytes,
                             const float *axis_values, void *keep, MosaicRelease release); // bytes NULL: none
 ```
 
+- `mosaic_set_pins` gains `const uint8_t *titles, const uint32_t *title_ends` after `picture_ends`, with the same
+  readable-bytes line as the other columns.
 - For kind 8: `lon` is the ask's id, `lat` its weight, and `camera.lon` 1 for italic. `detail` is empty for the
   other kinds.
 - `release(keep)` is called once when the core drops the bytes. Swift passes a retained `NSData` mapped with
@@ -766,6 +811,7 @@ void mosaic_set_device_font(MosaicView *view, uint32_t id, const uint8_t *bytes,
 JNI, behind `internal object Native`:
 
 - `setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)`.
+- `setPins` gains `titles: ByteArray, titleEnds: IntArray` after `pictureEnds`.
 - `setFont(view: Long, name: ByteArray, data: ByteBuffer?)`.
 - `setIcon(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray?)`.
 - `setDeviceFont(view: Long, id: Int, data: ByteBuffer?, index: Int, axisTags: IntArray, axisValues: FloatArray)`.
@@ -777,6 +823,7 @@ wasm, on `MapViewCore`:
 
 - `setLanguages(tags: Uint8Array, ends: Uint32Array)`, `setFont(name, bytes?)`, `setIcon(name, width, height,
   pixels?)`, `setDeviceFont(id)` (always none).
+- `setPins` gains `titles: Uint8Array, titleEnds: Uint32Array` after `pictureEnds`.
 - `nextEvent()` gains `detail`.
 
 ## Pieces
@@ -821,6 +868,8 @@ Order:
 
 - Style entries and their checks. Decoding label layers. Language matching.
 - Point placement, collision with pins, density, fades and staying put.
+- Venue names: `Pin::title`, `[pins.title]`, their placement and taps. `mosaic shot` reads a `title` per venue
+  from `venues.json`, and `tools/venues/make.swift` writes one.
 - `Map`'s new calls. The sprite `tint`. The draw order.
 - `mosaic shot`: `--languages`, `--device-fonts`, and answering asks from the look folder and the device fonts
   folder.
@@ -833,22 +882,23 @@ Order:
 ### A4. Web (`crates/mosaic_sdk`, `crates/mosaic_web`, `sdk/typescript`, `tools/viewer`)
 
 - The shared layer's calls and events. The wasm calls.
-- The TypeScript `languages`, and answers to events 6 to 8.
-- The viewer's `&languages=`. Reports show in its notes.
+- `pins_from_columns` with titles. The wasm `setPins`.
+- The TypeScript `languages` and `Pin.title`, and answers to events 6 to 8.
+- The viewer's `&languages=`, and a title on each of its venues. Reports show in its notes.
 
 ### A5. iOS (`crates/mosaic_ios`, `sdk/swift`, `tools/demo/ios`)
 
 - **First:** the device font pass. In the simulator, CoreText's pick for an Arabic, a Thai and a Japanese sample
   is read through its file URL, and the outcome is printed. If iOS refuses, iOS behaves like the web
   (`plans/look.md`), and the piece reports it.
-- The C calls and the header. Swift's `languages` and answers.
-- The demo's `-languages` and `-look`.
+- The C calls and the header. Swift's `languages`, `Pin.title` and answers.
+- The demo's `-languages` and `-look`, and a title on each of its venues.
 
 ### A6. Android (`crates/mosaic_android`, `sdk/kotlin`, `tools/demo/android`)
 
 - **First:** the same device font pass on the emulator, through `SystemFonts` and `Font.getBuffer()`.
-- The JNI calls. Kotlin's `languages` and answers.
-- The demo's extras. `noCompress` for font files.
+- The JNI calls. Kotlin's `languages`, `Pin.title` and answers.
+- The demo's extras, and a title on each of its venues. `noCompress` for font files.
 
 ### A7. Look content (`tools/look`)
 
@@ -886,7 +936,9 @@ as in `plans/step3.md`.
    - the world at zoom 4.5 over Europe and over Asia, with `ja` and with `ar`;
    - Rome at zooms 11, 13 and 16, with no languages, `ja`, `ar` and `hi`;
    - the Tiber at zoom 14 in `ar` and in `ja`, at bearings 0, 45 and 160: curved, joined, never upside down;
-   - Rome at zoom 13 with the default venues and `--pins-from 4`: no name under a pin;
+   - Rome at zoom 13 with the default venues and `--pins-from 4`: no map name under a pin, and no venue name;
+   - Rome at zoom 16 with the default venues: venue names under their pins, none touching another pin or name,
+     and map names giving way to them;
    - Rome at zoom 13 at light 0, at scale 1 and at scale 3;
    - the Rome and world views again with an empty `fonts/` and `--device-fonts /System/Library/Fonts`: every script
      still drawn, now from the Mac's fonts.
