@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kiln_core::{Counts, DatasetId};
+use kiln_core::{Counts, DatasetId, GeomKind};
 use kiln_expr::{Frame, Saved};
 use kiln_profile::Layer;
 use kiln_store::{Column, Store, Value};
@@ -11,7 +11,8 @@ use crate::BakeError;
 use crate::attrs::Columns;
 use crate::bind::BoundProfile;
 use crate::line::{fill_rows, row_key, split_key};
-use crate::rule::{LayerOut, LayerViews, Rule};
+use crate::row::StoreRow;
+use crate::rule::{LayerOut, LayerViews, NONE, Rule};
 
 const MODES: [&str; 2] = ["accepted_by", "disputed_by"];
 
@@ -23,7 +24,8 @@ struct Found {
     pairs: BTreeSet<(usize, usize)>,
 }
 
-// Before the first tile: every range's view code, the view classes, and one table per country named in any perspective.
+// Before the first tile: every range's view code (every place's, in a label layer), the view classes, and one
+// table per country named in any perspective.
 pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views, BakeError> {
     let mut found: Vec<Found> = Vec::new();
     for li in 0..rules.layers.len() {
@@ -39,6 +41,7 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
             if usize::from(rule.layer) != li {
                 continue;
             }
+            let line = rule.kind == GeomKind::Line;
             for src in &mut rule.sources {
                 let ds = src.ds;
                 let Some(d) = store.dataset(ds) else {
@@ -47,13 +50,19 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
                 for (k, shard) in src.shards.iter_mut().enumerate() {
                     let view = shard.view;
                     let [disputed, mode, countries] = Layer::VIEW_READS.map(|path| {
-                        d.attribute(path)
-                            .map_or(Column::Null, |a| view.tuple_column(a))
+                        d.attribute(path).map_or(Column::Null, |a| match line {
+                            true => view.tuple_column(a),
+                            false => view.column(a),
+                        })
                     });
+                    let rows = match line {
+                        true => view.tuple_count(),
+                        false => view.features().len(),
+                    };
                     let shard_codes = match codes.get(&(ds, k)) {
                         Some(c) => Arc::clone(c),
                         None => {
-                            let c: Arc<[u16]> = (0..view.tuple_count() as u32)
+                            let c: Arc<[u16]> = (0..rows as u32)
                                 .map(|t| code(&name, t, disputed, mode, countries, &mut combos))
                                 .collect::<Result<_, _>>()?;
                             codes.insert((ds, k), Arc::clone(&c));
@@ -63,7 +72,10 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
                     shard.views = shard_codes;
                 }
             }
-            bases_seen(rule, bases, &rules.layers[li], &mut pairs);
+            match line {
+                true => bases_seen(rule, bases, &rules.layers[li], &mut pairs),
+                false => places_seen(rule, bases, &rules.layers[li], &mut pairs),
+            }
         }
         found.push(Found {
             layer: li,
@@ -239,6 +251,79 @@ fn bases_seen(
     }
 }
 
+// As `bases_seen`, for a label layer's places: one row per feature.
+fn places_seen(
+    rule: &Rule<'_>,
+    bases: usize,
+    layer: &LayerOut,
+    pairs: &mut BTreeSet<(usize, usize)>,
+) {
+    let (mut frame, saved, mut counts) = (Frame::new(), Saved::new(), Counts::default());
+    let mut rows: Vec<(u32, u8, u16, u32)> = Vec::new();
+    for (si, src) in rule.sources.iter().enumerate() {
+        for (k, shard) in src.shards.iter().enumerate() {
+            for row in 0..shard.view.features().len() as u32 {
+                if shard.views.get(row as usize).is_none_or(|&c| c < 2) {
+                    continue;
+                }
+                if let Some((prog, _)) = rule.select(shard, row, &mut frame, None, &mut counts) {
+                    rows.push((prog, si as u8, k as u16, row));
+                }
+            }
+        }
+    }
+    let mut cols = Columns::default();
+    cols.fill(rule, &mut frame, &saved, &mut counts, rows.len(), |i| {
+        let (prog, src, shard, row) = rows[i];
+        let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
+        let f = shard.view.feature(row);
+        let store = StoreRow {
+            columns: &shard.columns,
+            row,
+            fact: f.fact,
+            tiebreak: f.tiebreak,
+        };
+        (prog, NONE, store)
+    });
+    for (i, &(_, src, shard, row)) in (0u32..).zip(&rows) {
+        let Some(base) = cols.text(0, i).and_then(|v| {
+            layer.classes[..bases]
+                .iter()
+                .position(|c| c.as_bytes() == v)
+        }) else {
+            continue;
+        };
+        let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
+        pairs.insert((base, usize::from(shard.views[row as usize]) - 2));
+    }
+}
+
+// How many places of the label layers with views carry a perspective, per layer.
+pub(crate) fn places_with_perspectives(rules: &BoundProfile<'_>) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    for (li, layer) in rules.layers.iter().enumerate() {
+        if !layer.labels || layer.views.is_none() {
+            continue;
+        }
+        let mut seen: BTreeSet<(DatasetId, usize)> = BTreeSet::new();
+        let mut count = 0u64;
+        for rule in rules.zooms.iter().flatten() {
+            if usize::from(rule.layer) != li {
+                continue;
+            }
+            for src in &rule.sources {
+                for (k, shard) in src.shards.iter().enumerate() {
+                    if seen.insert((src.ds, k)) {
+                        count += shard.views.iter().filter(|&&c| c >= 2).count() as u64;
+                    }
+                }
+            }
+        }
+        out.push((layer.name.clone(), count));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use kiln_core::GeomKind;
@@ -251,6 +336,7 @@ mod tests {
         LayerOut {
             name: "borders".to_owned(),
             kind: GeomKind::Line,
+            labels: false,
             min_zoom: 0,
             max_zoom: 6,
             classes: (0..bases)

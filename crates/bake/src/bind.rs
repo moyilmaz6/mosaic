@@ -12,8 +12,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, Gate, LabelCells, LayerOut, LayerViews, NONE, OutType, Outputs, Rule,
-    ShardRule, Smooth, Source, margin,
+    Anchors, ClassProgram, Cut, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE, OutType,
+    Outputs, Rule, ShardRule, Smooth, Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -22,6 +22,8 @@ type ClassKey<'s> = [Option<&'s [u8]>; 2];
 // A profile bound to one store: names resolved, class codes mapped, programs specialized per zoom.
 pub struct BoundProfile<'s> {
     pub(crate) layers: Vec<LayerOut>,
+    // The profile's language tags: a label's name columns and its local language index them.
+    pub(crate) languages: Vec<String>,
     // zooms[z]: the rules of zoom z in layer order.
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
     // Per layer, what `explain` prints; empty unless bound for it.
@@ -144,6 +146,16 @@ fn bind_with<'s>(
         if explain {
             notes.push(LayerNote {
                 kind: layer.kind,
+                labels: layer
+                    .labels
+                    .as_ref()
+                    .map(|l| match (layer.kind, l.spacing_px) {
+                        (GeomKind::Line, Some(px)) if l.path => {
+                            format!("paths along lines, every {px} px")
+                        }
+                        (GeomKind::Line, Some(px)) => format!("points along lines, every {px} px"),
+                        _ => "one per point".to_owned(),
+                    }),
                 datasets: layer
                     .from
                     .iter()
@@ -158,6 +170,7 @@ fn bind_with<'s>(
         layers.push(LayerOut {
             name: layer.name.clone(),
             kind: layer.kind,
+            labels: layer.labels.is_some(),
             min_zoom: layer.min_zoom,
             max_zoom: top,
             classes: layer.classes.clone(),
@@ -167,6 +180,7 @@ fn bind_with<'s>(
     }
     Ok(BoundProfile {
         layers,
+        languages: profile.languages.clone(),
         zooms,
         notes,
     })
@@ -193,7 +207,8 @@ struct Bound {
     views: Vec<Program>,
     view_of: Vec<usize>,
     outputs: Outputs,
-    sort: Option<OutType>,
+    rank: Option<OutType>,
+    label: Option<LabelRule>,
     // Per store path of the schema: the path when an expression reads it.
     paths: Vec<Option<String>>,
 }
@@ -231,7 +246,7 @@ impl<'a, 's> Shape<'a, 's> {
             return Ok(shape);
         }
         let schema = LayerSchema::new(layer.kind, &shape.datasets);
-        let (program, outputs, sort) = compile(profile, layer, &schema, registry).map_err(expr)?;
+        let (program, outputs, rank) = compile(profile, layer, &schema, registry).map_err(expr)?;
         let mut views = vec![program];
         let mut lacking: Vec<Vec<usize>> = vec![Vec::new()];
         let mut view_of = Vec::with_capacity(shape.datasets.len());
@@ -250,17 +265,7 @@ impl<'a, 's> Shape<'a, 's> {
             view_of.push(v);
         }
         let program = &views[0];
-        if layer.kind == GeomKind::Line
-            && let Some(&(i, _)) = outputs.columns.get(outputs.attrs)
-            && program.level(i) > ROW_LEVEL
-        {
-            return Err(shape.profile_err(
-                "sort in a line layer may read the class and the stroke, not range fields"
-                    .to_owned(),
-            ));
-        }
-        if layer.kind != GeomKind::Point
-            && let Some(&(i, ty)) = outputs.columns.first()
+        if let Some(&(i, ty)) = outputs.columns.first()
             && ty != OutType::Str
         {
             return Err(shape.profile_err(format!(
@@ -268,17 +273,39 @@ impl<'a, 's> Shape<'a, 's> {
                 program.output_type(i)
             )));
         }
+        let label = layer
+            .labels
+            .map(|_| {
+                let at = |key: &str| layer.attributes.iter().position(|(n, _)| n == key);
+                let code = at(Layer::CODE);
+                if let Some(&(i, ty)) = code.map(|c| &outputs.columns[c])
+                    && !matches!(ty, OutType::Str | OutType::I64)
+                {
+                    return Err(shape.profile_err(format!(
+                        "code must be text or an int, not {}",
+                        program.output_type(i)
+                    )));
+                }
+                Ok(LabelRule {
+                    name: at(Layer::NAME).expect("a label layer has a name"),
+                    languages: profile.languages.len(),
+                    language: at(Layer::LANGUAGE),
+                    code,
+                    anchors: None,
+                })
+            })
+            .transpose()?;
         shape.columns = layer
             .attributes
             .iter()
             .map(|(name, _)| (name.as_str(), false))
-            .chain(layer.sort.iter().map(|_| ("sort", true)))
+            .chain(layer.rank.iter().map(|_| ("rank", true)))
             .zip(&outputs.columns)
-            .map(|((name, sort), &(i, _))| ColumnNote {
+            .map(|((name, rank), &(i, _))| ColumnNote {
                 name: name.to_owned(),
                 ty: program.output_type(i),
                 level: program.level(i),
-                sort,
+                rank,
             })
             .collect();
         let reads = |name: &String| {
@@ -298,7 +325,8 @@ impl<'a, 's> Shape<'a, 's> {
             views,
             view_of,
             outputs,
-            sort,
+            rank,
+            label,
         });
         Ok(shape)
     }
@@ -365,12 +393,16 @@ impl<'a, 's> Shape<'a, 's> {
 
     fn cut(&self, z: u8, tolerance: f64, min_size: f64) -> Cut {
         let limits = self.limits;
+        if self.layer.kind == GeomKind::Point {
+            // A point's part and vertex are kept from zoom 0, whatever the tolerance.
+            let t = KeepZoom::threshold(z, 1.0);
+            return Cut {
+                part_t: t,
+                vertex_t: t,
+            };
+        }
         Cut {
-            part_t: if self.layer.kind == GeomKind::Point {
-                KeepZoom::threshold(z, 1.0)
-            } else {
-                KeepZoom::threshold(z, min_size / limits.size_floor_px)
-            },
+            part_t: KeepZoom::threshold(z, min_size / limits.size_floor_px),
             vertex_t: KeepZoom::threshold(z, tolerance / limits.finest_tolerance_px)
                 .max(KeepZoom::ANCHOR),
         }
@@ -501,6 +533,7 @@ impl<'a, 's> Shape<'a, 's> {
                     class_program,
                     columns,
                     views: Arc::default(),
+                    alongs: Arc::default(),
                 });
             }
             if shards
@@ -560,16 +593,32 @@ impl<'a, 's> Shape<'a, 's> {
             radius: px * steps_per_px,
             tol: tolerance * steps_per_px,
         });
+        let spacing = layer
+            .labels
+            .and_then(|l| l.spacing_px.map(|px| (px, l.path)));
         let (buffer, margin) = if line {
             let tolerance = programs
                 .iter()
                 .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
                 .max()
                 .unwrap_or(0);
-            (((1i64 << 19) >> z).max(1), tolerance)
+            let buffer = match spacing {
+                // A path runs `spacing_px` past its anchor, which lies in the tile.
+                Some((px, _)) => (world_per_px(z) * f64::from(px)).ceil() as i64,
+                None => ((1i64 << 19) >> z).max(1),
+            };
+            (buffer, tolerance)
         } else {
             (0, 0)
         };
+        let label = b.label.map(|l| LabelRule {
+            anchors: spacing.map(|(px, path)| Anchors {
+                every: anchor_every(px, z),
+                reach: f64::from(px) * steps_per_px,
+                path,
+            }),
+            ..l
+        });
         let stroke_rows = line && reads_stroke_per_range(&programs, &b.outputs);
         let rule = Rule {
             layer: self.index,
@@ -580,13 +629,13 @@ impl<'a, 's> Shape<'a, 's> {
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             check_union: true,
             smooth,
-            ids: layer.feature_ids,
             sources,
             programs,
             outputs: b.outputs.clone(),
-            sort: b.sort,
+            rank: b.rank,
             stroke_rows,
             grid,
+            label,
         };
         Ok((Some(rule), note))
     }
@@ -667,7 +716,7 @@ fn out_type(ty: Type) -> OutType {
     }
 }
 
-// The layer's one program: `where`, the feature zooms, the attributes, then the sort key.
+// The layer's one program: `where`, the feature zooms, the attributes, then the rank.
 fn compile(
     profile: &Profile,
     layer: &Layer,
@@ -688,8 +737,8 @@ fn compile(
         })
         .collect();
     let attrs = columns.len();
-    columns.extend(layer.sort.iter().map(|_| typed("sort")));
-    let sort = layer.sort.as_ref().map(|_| columns[attrs].1);
+    columns.extend(layer.rank.iter().map(|_| typed("rank")));
+    let rank = layer.rank.as_ref().map(|_| columns[attrs].1);
     let outputs = Outputs {
         filter: program.output("where"),
         min_zoom: program.output("feature_min_zoom"),
@@ -697,7 +746,7 @@ fn compile(
         columns,
         attrs,
     };
-    Ok((program, outputs, sort))
+    Ok((program, outputs, rank))
 }
 
 const TOLERANCE: usize = 0;
@@ -770,6 +819,16 @@ impl Knobs {
                 }
             }
         }
+    }
+}
+
+// Along units between the anchors of zoom `z`: `px` at the equator, halving at each zoom so that every
+// anchor of a zoom is one of the next zoom's.
+fn anchor_every(px: u32, z: u8) -> u64 {
+    let px = u64::from(px);
+    match 20u8.checked_sub(z) {
+        Some(up) => px << up,
+        None => (px >> (z - 20)).max(1),
     }
 }
 

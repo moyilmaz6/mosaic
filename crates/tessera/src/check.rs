@@ -117,7 +117,8 @@ fn check_labels(
         ));
     }
     for (column, texts) in layer.texts.iter().enumerate() {
-        check_texts(column, texts, &layer.texts[0], count)?;
+        let language = (1..=languages).contains(&column);
+        check_texts(column, language, texts, &layer.texts[0], count)?;
     }
     Ok(())
 }
@@ -125,6 +126,7 @@ fn check_labels(
 // Column 0 is the local names; it is checked first, so reading it for the others is safe.
 fn check_texts(
     column: usize,
+    language: bool,
     texts: &Texts,
     local: &Texts,
     count: usize,
@@ -161,7 +163,7 @@ fn check_texts(
         if text.chars().any(char::is_control) {
             return fault(LabelFault::Control { column });
         }
-        if column > 0
+        if language
             && local
                 .at
                 .binary_search(&index)

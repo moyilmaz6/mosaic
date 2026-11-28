@@ -1,77 +1,74 @@
 use crate::profile::Layer;
 use crate::source::Attribute;
 
+// Tessera's limit: a candidate's language is a byte, 255 meaning unknown.
+const MAX_LANGUAGES: usize = 255;
+
+// A tag in Overture's form: a language of 2 or 3 lowercase letters, then an optional script of 4 letters
+// (`Hans`) and an optional region of 2 capitals or 3 digits (`BR`, `419`).
 pub(crate) fn check(languages: &[String]) -> Result<(), String> {
-    for (i, lang) in languages.iter().enumerate() {
-        if !(2..=3).contains(&lang.len()) || !lang.bytes().all(|b| b.is_ascii_lowercase()) {
+    if languages.len() > MAX_LANGUAGES {
+        return Err(format!(
+            "languages lists {}; a tileset carries at most {}",
+            languages.len(),
+            MAX_LANGUAGES
+        ));
+    }
+    for (i, tag) in languages.iter().enumerate() {
+        if !is_tag(tag) {
             return Err(format!(
-                "languages: {lang:?} is not a language code of 2 or 3 lowercase letters"
+                "languages: {tag:?} is not a tag: a language of 2 or 3 lowercase letters, then an optional script as in zh-Hans and an optional region as in pt-BR"
             ));
         }
-        if languages[..i].contains(lang) {
-            return Err(format!("languages: {lang:?} is listed twice"));
+        if languages[..i].contains(tag) {
+            return Err(format!("languages: {tag:?} is listed twice"));
         }
-    }
-    if !languages.is_empty() && !languages.iter().any(|l| l == "en") {
-        return Err(
-            "languages must list en: name:en is the column every other language falls back to"
-                .to_owned(),
-        );
     }
     Ok(())
 }
 
-pub(crate) fn expand(
-    layer: &mut Layer,
-    languages: &[String],
-    shared: &[(String, String)],
-    translit: bool,
-) -> Result<(), String> {
-    if languages.is_empty() {
-        return Ok(());
+fn is_tag(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let language = parts.next().unwrap_or("");
+    if !(2..=3).contains(&language.len()) || !language.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
     }
-    let Some(at) = layer.attributes.iter().position(|(n, _)| n == "name") else {
-        return Ok(());
+    let script = |p: &str| {
+        let b = p.as_bytes();
+        b.len() == 4 && b[0].is_ascii_uppercase() && b[1..].iter().all(u8::is_ascii_lowercase)
     };
-    let is_let = |name: &str| layer.lets.iter().chain(shared).any(|(n, _)| n == name);
-    let local = layer.attributes[at].1.expr.trim().to_owned();
-    if !is_let(&local) {
-        return Err(r#"languages: attribute name must read a let, as in name = "name"; move its expression into [layer.let]"#.to_owned());
-    }
-    let en = format!("{local}_en");
-    if is_let(&en) {
-        return Err(format!("languages generates let {en}; rename yours"));
-    }
-    let columns: Vec<String> = languages
-        .iter()
-        .map(|l| format!("name:{l}"))
-        .chain(["name_script".to_owned()])
-        .collect();
-    if let Some((taken, _)) = layer.attributes.iter().find(|(n, _)| columns.contains(n)) {
-        return Err(format!(
-            "languages generates attribute {taken}; remove yours"
-        ));
-    }
-    let common = |lang: &str| format!("squash_spaces(names.common['{lang}'])");
-    let fallback = if translit {
-        format!(" ?? transliterate({local}, country)")
-    } else {
-        String::new()
+    let region = |p: &str| {
+        let b = p.as_bytes();
+        (b.len() == 2 && b.iter().all(u8::is_ascii_uppercase))
+            || (b.len() == 3 && b.iter().all(u8::is_ascii_digit))
     };
-    let english = format!(
-        "has({local}) ? {}{fallback} ?? {local} : null",
-        common("en")
-    );
-    let generated = languages
+    let rest: Vec<&str> = parts.collect();
+    match rest[..] {
+        [] => true,
+        [a] => script(a) || region(a),
+        [a, b] => script(a) && region(b),
+        _ => false,
+    }
+}
+
+// A label layer's name in each language, after its local name: Overture's name for the tag, else for the tag
+// less its last part.
+pub(crate) fn expand(layer: &mut Layer, languages: &[String]) {
+    if layer.labels.is_none() {
+        return;
+    }
+    let at = layer
+        .attributes
         .iter()
-        .map(|l| match l.as_str() {
-            "en" => format!("nullif({en}, {local})"),
-            l => format!("has({local}) ? nullif({}, {en}) : null", common(l)),
-        })
-        .chain([format!("script({local})")])
-        .zip(columns)
-        .map(|(expr, name)| (name, Attribute { expr, ty: None }));
+        .position(|(n, _)| n == Layer::NAME)
+        .expect("a label layer has a name");
+    let common = |tag: &str| format!("squash_spaces(names.common['{tag}'])");
+    let generated = languages.iter().map(|tag| {
+        let expr = match tag.rsplit_once('-') {
+            Some((parent, _)) => format!("{} ?? {}", common(tag), common(parent)),
+            None => common(tag),
+        };
+        (format!("name:{tag}"), Attribute { expr, ty: None })
+    });
     layer.attributes.splice(at + 1..at + 1, generated);
-    layer.lets.insert(0, (en, english));
-    Ok(())
 }

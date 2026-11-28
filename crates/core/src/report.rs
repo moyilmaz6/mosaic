@@ -19,6 +19,7 @@ struct State {
     counters: BTreeMap<String, u64>,
     disk: BTreeMap<String, u64>,
     layers: Vec<LayerReport>,
+    labels: Vec<LabelReport>,
     drops: Vec<DropReport>,
     zooms: Vec<ZoomReport>,
     phases: Vec<PhaseReport>,
@@ -40,6 +41,7 @@ impl Run {
             counters: BTreeMap::new(),
             disk: BTreeMap::new(),
             layers: Vec::new(),
+            labels: Vec::new(),
             drops: Vec::new(),
             zooms: Vec::new(),
             phases: Vec::new(),
@@ -91,6 +93,10 @@ impl Run {
         lock(&self.state).layers.extend(layers);
     }
 
+    pub fn add_labels(&self, labels: Vec<LabelReport>) {
+        lock(&self.state).labels.extend(labels);
+    }
+
     pub fn add_drops(&self, drops: Vec<DropReport>) {
         lock(&self.state).drops.extend(drops);
     }
@@ -117,6 +123,7 @@ impl Run {
             counters: state.counters.clone(),
             disk: state.disk.clone(),
             layers: state.layers.clone(),
+            labels: state.labels.clone(),
             drops: state.drops.clone(),
             zooms: state.zooms.clone(),
             phases: state.phases.clone(),
@@ -172,6 +179,8 @@ pub struct RunReport {
     pub counters: BTreeMap<String, u64>,
     pub disk: BTreeMap<String, u64>,
     pub layers: Vec<LayerReport>,
+    #[serde(default)]
+    pub labels: Vec<LabelReport>,
     #[serde(default)]
     pub drops: Vec<DropReport>,
     #[serde(default)]
@@ -255,6 +264,21 @@ pub struct LayerReport {
     pub bytes_total: u64,
     pub bytes_max: u64,
     pub bytes_p99: u64,
+}
+
+// Bake only: one row per (label layer, zoom), summed over its tiles: candidates, those that are paths and
+// their points, names and their bytes per language tag, codes, and the layer's unpacked bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelReport {
+    pub layer: String,
+    pub zoom: u8,
+    pub candidates: u64,
+    pub paths: u64,
+    pub path_points: u64,
+    pub names: BTreeMap<String, u64>,
+    pub name_bytes: BTreeMap<String, u64>,
+    pub codes: u64,
+    pub bytes: u64,
 }
 
 // Bake only: per layer, summed over zooms and units, what each profile stage dropped: class runs

@@ -1,10 +1,14 @@
-# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, and two
-# line layers, transport and borders. Tolerance 0.1 px (0.0625 at z15), min size 1 px (0.25 at z15,
-# Kiln's store floor).
+# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, two
+# line layers, transport and borders, and seven label layers in 19 languages. Tolerance 0.1 px (0.0625 at z15),
+# min size 1 px (0.25 at z15, Kiln's store floor).
 
 name = "Map Lab Overture"
 attribution = "© Overture Maps Foundation"
 max_zoom = 15
+languages = [
+  "en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "hi", "it", "ja", "ko", "pl", "pt", "ru", "es",
+  "th", "tr", "uk",
+]
 
 [metadata]
 "gm:tilesetSchema" = "3"
@@ -93,6 +97,72 @@ footway = "footway_tunnel"
 rail = "rail_tunnel"
 light_rail = "light_rail_tunnel"
 subway = "subway_tunnel"
+
+# The language of a local name, where it changes the letterforms; everywhere else it is unknown.
+[tables.local_language]
+CN = "zh-Hans"
+SG = "zh-Hans"
+TW = "zh-Hant"
+HK = "zh-Hant"
+MO = "zh-Hant"
+JP = "ja"
+KR = "ko"
+KP = "ko"
+
+[tables.place_class]
+country = "country"
+region = "region"
+megacity = "city"
+city = "city"
+town = "town"
+village = "village"
+hamlet = "village"
+macrohood = "district"
+neighborhood = "neighbourhood"
+microhood = "neighbourhood"
+
+[tables.place_min_zoom]
+country = 0
+region = 4
+capital = 4
+city = 4
+town = 7
+village = 10
+district = 10
+neighbourhood = 13
+
+# Label rank by class, smaller first.
+[tables.class_rank]
+motorway = 0
+trunk = 1
+primary = 2
+secondary = 3
+tertiary = 4
+residential = 5
+living_street = 6
+pedestrian = 7
+service = 8
+steps = 9
+footway = 10
+rail = 11
+light_rail = 12
+subway = 13
+ferry = 14
+river = 0
+canal = 1
+stream = 2
+sea = 0
+bay = 1
+
+[tables.shield_class]
+motorway = "motorway_shield"
+trunk = "trunk_shield"
+primary = "primary_shield"
+
+[tables.shield_min_zoom]
+motorway = 8
+trunk = 8
+primary = 10
 
 [tables.landuse_class]
 park = "park"
@@ -206,3 +276,152 @@ classes = ["maritime", "region", "country"]
 
   [layer.let]
   kind = "class == 'maritime' ? 'maritime' : subtype"
+
+# Country, region, town and neighbourhood names, each country's view of disputed places; the more prominent,
+# then the more populous, first.
+[[layer]]
+name = "places"
+from = "division.point"
+min_zoom = 0
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+views = true
+where = "has(kind)"
+feature_min_zoom = "place_min_zoom[kind]"
+class = "kind"
+classes = ["country", "region", "capital", "city", "town", "village", "district", "neighbourhood"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "(100 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "subtype == 'locality' && 'country' in capital_of_divisions.subtype ? 'capital' : place_class[subtype == 'locality' ? class : subtype]"
+
+# Seas and bays from their points, lakes and reservoirs from their label points; larger first, and other points
+# after every area.
+[[layer]]
+name = "water_names"
+from = ["water.point", "water.polygon.label"]
+min_zoom = 7
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind)"
+class = "kind"
+classes = ["sea", "bay", "lake", "reservoir", "water"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000) ?? 1000 * class_rank[kind] ?? 48000"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "subtype == 'ocean' || class in ['ocean', 'sea'] ? 'sea' : class in ['bay', 'strait'] ? 'bay' : subtype == 'lake' ? 'lake' : subtype == 'reservoir' ? 'reservoir' : subtype in ['pond', 'water'] ? 'water' : null"
+
+[[layer]]
+name = "waterway_names"
+from = "water.line"
+min_zoom = 10
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "subtype in ['river', 'canal', 'stream']"
+class = "subtype"
+classes = ["river", "canal", "stream"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "class_rank[subtype] ?? 2"
+spacing_px = 256
+label_grid = { size_px = 64, limit = 8 }
+
+# Larger first.
+[[layer]]
+name = "park_names"
+from = "land_use.polygon.label"
+min_zoom = 10
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "kind in ['park', 'cemetery', 'golf', 'protected']"
+class = "kind"
+classes = ["park", "cemetery", "golf", "protected"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2 ?? 1.0, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
+
+# Peaks and volcanoes with their height as the code, and islands; higher first.
+[[layer]]
+name = "peak_names"
+from = ["land.point", "land.polygon.label"]
+min_zoom = 11
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind)"
+class = "kind"
+classes = ["peak", "volcano", "island"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+code = "kind == 'island' ? null : elevation"
+rank = "clamp(9000 - (elevation ?? 0), 0, 18000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "class in ['peak', 'volcano'] ? class : class in ['island', 'islet'] ? 'island' : null"
+
+# Street names along their roads, from where each class of road shows.
+[[layer]]
+name = "road_names"
+from = "segment.line"
+min_zoom = 12
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "has(kind)"
+feature_min_zoom = "transport_min_zoom[kind]"
+class = "kind"
+classes = [
+  "motorway", "trunk", "primary", "secondary", "tertiary", "residential", "living_street", "pedestrian",
+  "service", "steps", "footway", "rail", "light_rail", "subway", "ferry",
+]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "class_rank[kind]"
+spacing_px = 256
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "subtype == 'road' ? road_class[class] : subtype == 'rail' ? rail_class[class] : subtype == 'water' ? 'ferry' : null"
+
+# Route numbers of motorways, trunk and primary roads, as points along the road; the road's name, else its number,
+# is the local name.
+[[layer]]
+name = "shields"
+from = "segment.line"
+min_zoom = 8
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "subtype == 'road' && has(shield_class[class]) && has(first(routes.ref))"
+feature_min_zoom = "shield_min_zoom[class]"
+class = "shield_class[class]"
+classes = ["motorway_shield", "trunk_shield", "primary_shield"]
+local_name = "squash_spaces(names.primary) ?? first(routes.ref)"
+language = "local_language[country]"
+code = "first(routes.ref)"
+rank = "class_rank[class]"
+spacing_px = 256
+path = false
+label_grid = { size_px = 64, limit = 8 }

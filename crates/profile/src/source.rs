@@ -16,7 +16,7 @@ pub struct ProfileSource {
     pub name: String,
     pub attribution: String,
     pub max_zoom: u8,
-    // Each adds `name:<lang>` beside every layer's `name`; `en` must be listed.
+    // Overture's tags (`en`, `zh-Hans`, `pt-BR`); each adds `name:<tag>` to every label layer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub languages: Vec<String>,
     // Passed into the archive's metadata JSON as is, beside the Tessera manifest.
@@ -86,12 +86,30 @@ pub struct LayerSource {
     pub feature_min_zoom: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature_max_zoom: Option<String>,
-    // Ascending, nulls last: `-rank` sorts a number descending.
+    // A label layer: candidates from point datasets, or from line datasets as paths.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub labels: bool,
+    // Label layers: an Int that fits u32, smaller first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sort: Option<String>,
+    pub rank: Option<String>,
+    // Label layers: the local name; a row without one is no candidate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_name: Option<String>,
+    // Label layers: the local name's language, a tag of `languages`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    // Label layers: a short code, Str or Int.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    // Label layers from lines: anchors this many px apart at each zoom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing_px: Option<u32>,
+    // Label layers from lines: false gives a point candidate at each anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_grid: Option<LabelGrid>,
-    // Shape and line layers: the expression naming each feature's class, and the classes in manifest order.
+    // The expression naming each feature's class, and the classes in manifest order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -99,7 +117,7 @@ pub struct LayerSource {
     // Line layers: which line is on top, an Int expression; absent is 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
-    // Line layers from `division_boundary.line`: classes and tables per country's view of disputed borders.
+    // Line layers from `division_boundary.line` and label layers from `division.point`: classes and tables per country's view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub views: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,7 +200,7 @@ impl<'de> Deserialize<'de> for Attribute {
     }
 }
 
-// Point layers: at most `limit` points per cell of `size_px`, in layer order; no grid where either is null.
+// Label layers: at most `limit` candidates per cell of `size_px`, in rank order; no grid where either is null.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LabelGrid {

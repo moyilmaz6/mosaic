@@ -3,8 +3,10 @@ mod bind;
 mod chain;
 mod clock;
 mod explain;
+mod labels;
 mod line;
 mod order;
+mod paths;
 mod plan;
 mod points;
 mod row;
@@ -20,7 +22,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use kiln_core::report::{DropReport, LayerReport, PhaseReport, Run, ZoomReport};
+use kiln_core::report::{DropReport, LabelReport, LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{Bbox, Budget, Counter, Counts, GeomKind, Node, Resources, ZoomRange, project};
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
@@ -33,7 +35,7 @@ pub use bind::{BindError, BoundProfile, bind, explain};
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, plan, run_order, store_extent, zoom_range};
 use crate::seams::Seams;
-use crate::task::{Drops, SizeStats, TaskResult, run_task};
+use crate::task::{Drops, LabelStats, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +101,29 @@ pub enum BakeError {
         layer: String,
         level: i64,
     },
+    #[error("tile {}, layer {layer}: {}", address(.tile), match .rank {
+        Some(r) => format!("rank {r} does not fit 0..=4294967295"),
+        None => "a candidate has no rank".to_owned(),
+    })]
+    Rank {
+        tile: Node,
+        layer: String,
+        rank: Option<i64>,
+    },
+    #[error("tile {}, layer {layer}: language {tag:?} is not in the profile's languages", address(.tile))]
+    Language {
+        tile: Node,
+        layer: String,
+        tag: String,
+    },
+    #[error("layer {layer}, zoom {zoom}: candidate {id} is in tiles {} and {}", address(.a), address(.b))]
+    LabelTwice {
+        layer: String,
+        zoom: u8,
+        id: u64,
+        a: Node,
+        b: Node,
+    },
     #[error("layer {layer}: {count} classes with its view classes; a layer holds at most 256")]
     Classes { layer: String, count: usize },
     #[error(
@@ -131,6 +156,13 @@ pub fn bake(
         let _stage = run.stage("bake.views");
         views::find(&mut rules, &store)?
     };
+    for (layer, count) in views::places_with_perspectives(&rules) {
+        run.add_note(format!("layer {layer}: {count} places carry a perspective"));
+    }
+    {
+        let _stage = run.stage("bake.alongs");
+        paths::find(&mut rules);
+    }
     let bound = bake_bound(opts, &store);
     let mut manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
     manifest.views = views;
@@ -191,9 +223,13 @@ pub fn bake(
         timed,
         sizes,
         drops,
+        labels,
+        mut sightings,
     } = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
+    once_per_zoom(&rules, &mut sightings)?;
     run.add_counts(&counts);
     run.add_layers(layer_reports(&rules, sizes));
+    run.add_labels(label_reports(&rules, labels));
     run.add_drops(drop_reports(&rules, &drops));
     run.add_zooms(zoom_reports(&zoom_counts));
     run.add_phases(phase_reports(&rules, &timed));
@@ -242,6 +278,7 @@ fn manifest(
         .map(|l| LayerInfo {
             name: l.name.clone(),
             kind: match l.kind {
+                _ if l.labels => Kind::Labels,
                 GeomKind::Line => Kind::Lines,
                 _ => Kind::Shapes,
             },
@@ -251,7 +288,9 @@ fn manifest(
             disputed: l.disputed.clone(),
         })
         .collect();
-    Manifest::new(stamp, layers)
+    let mut manifest = Manifest::new(stamp, layers);
+    manifest.languages = rules.languages.clone();
+    manifest
 }
 
 // Every task's measurements, summed as tasks finish; sums only, so the order they finish in is invisible.
@@ -262,6 +301,9 @@ struct Totals {
     timed: BTreeMap<(u8, u16), Timed>,
     sizes: BTreeMap<(u16, u8), SizeStats>,
     drops: Vec<Drops>,
+    labels: BTreeMap<(u16, u8), LabelStats>,
+    // (layer, zoom, candidate id, tile Hilbert index).
+    sightings: Vec<(u16, u8, u64, u64)>,
 }
 
 impl Totals {
@@ -277,7 +319,61 @@ impl Totals {
         for (layer, stats) in (0u16..).zip(&r.sizes).filter(|(_, s)| s.units > 0) {
             self.sizes.entry((layer, r.zoom)).or_default().merge(stats);
         }
+        for (layer, stats) in (0u16..).zip(&r.labels).filter(|(_, s)| s.candidates > 0) {
+            self.labels.entry((layer, r.zoom)).or_default().merge(stats);
+        }
+        self.sightings.extend(
+            r.sightings
+                .iter()
+                .map(|&(layer, id, tile)| (layer, r.zoom, id, tile)),
+        );
     }
+}
+
+// Each label candidate is written into one tile of its zoom.
+fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]) -> Result<()> {
+    sightings.sort_unstable();
+    let key = |s: &(u16, u8, u64, u64)| (s.0, s.1, s.2);
+    match sightings.windows(2).find(|w| key(&w[0]) == key(&w[1])) {
+        None => Ok(()),
+        Some(w) => {
+            let (layer, zoom, id, a) = w[0];
+            let tile = |h: u64| Node::from_hilbert(zoom, h);
+            Err(BakeError::LabelTwice {
+                layer: rules.layers[usize::from(layer)].name.clone(),
+                zoom,
+                id,
+                a: tile(a),
+                b: tile(w[1].3),
+            })
+        }
+    }
+}
+
+// Label layer contents per (layer, zoom), names keyed by language tag.
+fn label_reports(
+    rules: &BoundProfile<'_>,
+    labels: BTreeMap<(u16, u8), LabelStats>,
+) -> Vec<LabelReport> {
+    let by_tag = |counts: &[u64]| {
+        (rules.languages.iter().cloned())
+            .zip(counts.iter().copied())
+            .collect()
+    };
+    labels
+        .into_iter()
+        .map(|((layer, zoom), s)| LabelReport {
+            layer: rules.layers[usize::from(layer)].name.clone(),
+            zoom,
+            candidates: s.candidates,
+            paths: s.paths,
+            path_points: s.path_points,
+            names: by_tag(&s.names),
+            name_bytes: by_tag(&s.name_bytes),
+            codes: s.codes,
+            bytes: s.bytes,
+        })
+        .collect()
 }
 
 fn archive_meta(

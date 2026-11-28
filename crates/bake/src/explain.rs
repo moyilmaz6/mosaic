@@ -18,7 +18,7 @@ const TRACKS: [&str; 10] = [
     "where",
     "feature_min_zoom",
     "feature_max_zoom",
-    "sort",
+    "rank",
 ];
 
 const CLASSES_SHOWN: usize = 16;
@@ -26,6 +26,8 @@ const CLASSES_SHOWN: usize = 16;
 // What a layer's bind decided, kept for `explain`.
 pub(crate) struct LayerNote {
     pub kind: GeomKind,
+    // For a label layer, where its candidates stand.
+    pub labels: Option<String>,
     // The layer's datasets, and whether the store holds each.
     pub datasets: Vec<(DatasetId, bool)>,
     pub min_zoom: u8,
@@ -40,7 +42,7 @@ pub(crate) struct ColumnNote {
     pub name: String,
     pub ty: Type,
     pub level: Level,
-    pub sort: bool,
+    pub rank: bool,
 }
 
 // Per track, its text at one zoom; None where the layer has no such setting.
@@ -153,6 +155,9 @@ impl Display for Explain<'_, '_> {
                 layer.min_zoom,
                 layer.max_zoom
             )?;
+            if let Some(labels) = &note.labels {
+                writeln!(f, "  labels: {labels}")?;
+            }
             if note.zooms.is_empty() {
                 writeln!(f, "  no data in the store")?;
                 continue;
@@ -183,8 +188,8 @@ impl Display for Explain<'_, '_> {
             }
             writeln!(f, "  columns")?;
             for c in &note.columns {
-                let name = if c.sort {
-                    "sort".to_owned()
+                let name = if c.rank {
+                    "rank".to_owned()
                 } else {
                     c.name.clone()
                 };

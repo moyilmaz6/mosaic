@@ -153,10 +153,18 @@ fn origin<'l>(
         "where" => layer.filter.as_deref()?,
         "feature_min_zoom" => layer.feature_min_zoom.as_deref()?,
         "feature_max_zoom" => layer.feature_max_zoom.as_deref()?,
-        "sort" => layer.sort.as_deref()?,
+        "rank" => layer.rank.as_deref()?,
         _ => {
             if let Some(name) = key.strip_prefix("attributes.") {
                 let (_, a) = layer.attributes.iter().find(|(n, _)| n == name)?;
+                if layer.labels.is_some() {
+                    let key = if name == Layer::NAME {
+                        "local_name"
+                    } else {
+                        name
+                    };
+                    return Some((key.to_owned(), &a.expr));
+                }
                 &a.expr
             } else {
                 let i = Layer::KNOBS.iter().position(|k| *k == key)?;

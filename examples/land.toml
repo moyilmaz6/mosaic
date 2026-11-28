@@ -3,6 +3,43 @@
 name = "World land"
 attribution = "© Overture Maps Foundation"
 max_zoom = 6
+languages = [
+  "en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "hi", "it", "ja", "ko", "pl", "pt", "ru", "es",
+  "th", "tr", "uk",
+]
+
+# The language of a local name, where it changes the letterforms; everywhere else it is unknown.
+[tables.local_language]
+CN = "zh-Hans"
+SG = "zh-Hans"
+TW = "zh-Hant"
+HK = "zh-Hant"
+MO = "zh-Hant"
+JP = "ja"
+KR = "ko"
+KP = "ko"
+
+[tables.place_class]
+country = "country"
+region = "region"
+megacity = "city"
+city = "city"
+town = "town"
+village = "village"
+hamlet = "village"
+macrohood = "district"
+neighborhood = "neighbourhood"
+microhood = "neighbourhood"
+
+[tables.place_min_zoom]
+country = 0
+region = 4
+capital = 4
+city = 4
+town = 7
+village = 10
+district = 10
+neighbourhood = 13
 
 [[layer]]
 name = "earth"
@@ -32,3 +69,26 @@ classes = ["maritime", "region", "country"]
 
   [layer.let]
   kind = "class == 'maritime' ? 'maritime' : subtype"
+
+# Country, region and town names, each country's view of disputed places; the more prominent, then the more
+# populous, first.
+[[layer]]
+name = "places"
+from = "division.point"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+views = true
+where = "has(kind)"
+feature_min_zoom = "place_min_zoom[kind]"
+class = "kind"
+classes = ["country", "region", "capital", "city", "town", "village", "district", "neighbourhood"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "(100 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "subtype == 'locality' && 'country' in capital_of_divisions.subtype ? 'capital' : place_class[subtype == 'locality' ? class : subtype]"

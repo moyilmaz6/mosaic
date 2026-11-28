@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, TaskOut};
-use tessera::{Layer, Manifest, Tile, encode};
+use tessera::{LabelLayer, Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
@@ -13,7 +13,7 @@ use crate::rule::Rule;
 use crate::seams::{Block, Edges, Seams, edges};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
-use crate::{BakeError, line, points};
+use crate::{BakeError, line, paths, points};
 
 const WORLD: i64 = 1 << 32;
 
@@ -26,6 +26,56 @@ pub(crate) struct TaskResult {
     // Per layer.
     pub timed: Vec<Timed>,
     pub drops: Vec<Drops>,
+    // Per layer.
+    pub labels: Vec<LabelStats>,
+    // Every label candidate written, as (layer, id, the tile's Hilbert index).
+    pub sightings: Vec<(u16, u64, u64)>,
+}
+
+// What one label layer holds, summed over tiles.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LabelStats {
+    pub candidates: u64,
+    pub paths: u64,
+    pub path_points: u64,
+    // Per manifest language: names, and their bytes.
+    pub names: Vec<u64>,
+    pub name_bytes: Vec<u64>,
+    pub codes: u64,
+    pub bytes: u64,
+}
+
+impl LabelStats {
+    fn add(&mut self, l: &LabelLayer, layer: &Layer) {
+        let languages = l.texts.len() - 2;
+        self.names.resize(languages, 0);
+        self.name_bytes.resize(languages, 0);
+        self.candidates += l.candidates.len() as u64;
+        self.paths += l.candidates.iter().filter(|c| c.path > 0).count() as u64;
+        self.path_points += l.path.len() as u64;
+        for (i, t) in l.texts[1..=languages].iter().enumerate() {
+            self.names[i] += t.at.len() as u64;
+            self.name_bytes[i] += t.bytes.len() as u64;
+        }
+        self.codes += l.texts[languages + 1].at.len() as u64;
+        self.bytes += packed_len(layer) as u64;
+    }
+
+    pub fn merge(&mut self, o: &LabelStats) {
+        self.names.resize(o.names.len().max(self.names.len()), 0);
+        self.name_bytes.resize(self.names.len(), 0);
+        self.candidates += o.candidates;
+        self.paths += o.paths;
+        self.path_points += o.path_points;
+        for (a, b) in self.names.iter_mut().zip(&o.names) {
+            *a += b;
+        }
+        for (a, b) in self.name_bytes.iter_mut().zip(&o.name_bytes) {
+            *a += b;
+        }
+        self.codes += o.codes;
+        self.bytes += o.bytes;
+    }
 }
 
 // What a layer's rules dropped, summed over units; read off the counters around each unit.
@@ -149,6 +199,8 @@ pub(crate) fn run_task(
         sizes: vec![SizeStats::default(); rules.layers.len()],
         timed: vec![Timed::default(); rules.layers.len()],
         drops: vec![Drops::default(); rules.layers.len()],
+        labels: vec![LabelStats::default(); rules.layers.len()],
+        sightings: Vec::new(),
     };
     res.counts[Counter::Tasks] = 1;
     res.counts[Counter::TaskPieces] = task.pieces;
@@ -284,10 +336,17 @@ impl Walk<'_, '_> {
             let c = &mut res.counts;
             let then = Drops::of(c);
             s.clock.begin(timed);
+            let languages = &self.rules.languages;
+            let anchored = rule.label.is_some_and(|l| l.anchors.is_some());
             let done = match rule.kind {
                 GeomKind::Polygon => unit(rule, layer, tile, self.window, s, c, shapes),
+                GeomKind::Line if anchored => {
+                    paths::unit(rule, layer, languages, tile, self.window, s, c, shapes)
+                }
                 GeomKind::Line => line::unit(rule, layer, tile, self.window, s, c, shapes),
-                GeomKind::Point => Ok(points::unit(rule, tile, self.window, s, c)),
+                GeomKind::Point => {
+                    points::unit(rule, layer, languages, tile, self.window, s, c, shapes)
+                }
             };
             let ns = s.clock.end();
             let done = done?;
@@ -316,6 +375,18 @@ impl Walk<'_, '_> {
                         .map(packed_len)
                         .sum::<usize>();
                     res.sizes[usize::from(rule.layer)].add(len as u64);
+                    for l in &shapes.layers[before..] {
+                        let Layer::Labels(labels) = l else { continue };
+                        res.labels[usize::from(rule.layer)].add(labels, l);
+                        // A run of tiles writes the same candidates into each; the first two show it.
+                        let first = tile.hilbert();
+                        let tiles = [first, first + 1];
+                        for c in &labels.candidates {
+                            for &t in &tiles[..run.min(2) as usize] {
+                                res.sightings.push((rule.layer, c.id, t));
+                            }
+                        }
+                    }
                 }
             }
         }

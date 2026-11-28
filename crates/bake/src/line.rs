@@ -14,6 +14,7 @@ use crate::row::StoreRow;
 use crate::rule::{EXTENT, LayerOut, NONE, Rule, ShardRule};
 use crate::unit::{
     Probe, TILE_GRID, Unit, UnitScratch, cell_offset, cells_across, grow, read_region, scan_blocks,
+    tile_frame,
 };
 use crate::window::{CELLS, CellBox, DatasetWindow, WinCell, Window};
 
@@ -148,6 +149,37 @@ pub(crate) fn unit(
     counts: &mut Counts,
     out: &mut Tile,
 ) -> Result<Unit, BakeError> {
+    if !gather(rule, tile, window, s, counts) {
+        return Ok(Unit::Empty);
+    }
+    s.clock.to(Phase::Attributes);
+    project(rule, s, counts);
+    drawn(rule, layer, tile, s)?;
+    s.clock.to(Phase::Lines);
+    let grid = TileGrid::new(tile, tile_frame(tile), EXTENT);
+    spans(rule, &grid, &mut s.line, counts);
+    let points = s.line.out.write(tile);
+    if points.is_empty() {
+        return Ok(Unit::Empty);
+    }
+    counts[Counter::FeaturesOut] += s.line.out.lines.len() as u64;
+    counts[Counter::VerticesOut] += points.len() as u64;
+    out.layers.push(Layer::Lines(LineLayer {
+        layer: rule.layer,
+        points,
+    }));
+    Ok(Unit::Data)
+}
+
+// The kept chains of the strokes whose pieces meet the tile grown by the rule's buffer, in frame grid
+// steps; false when there are none.
+pub(crate) fn gather(
+    rule: &Rule<'_>,
+    tile: Node,
+    window: &Window<'_>,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> bool {
     let r = tile.rect();
     let frame = Frame {
         x: r.min_x,
@@ -181,29 +213,34 @@ pub(crate) fn unit(
             s.clock.to(Phase::Find);
         }
     }
-    if s.line.metas.is_empty() {
-        return Ok(Unit::Empty);
-    }
-    s.clock.to(Phase::Attributes);
-    project(rule, s, counts);
-    drawn(rule, layer, tile, s)?;
-    s.clock.to(Phase::Lines);
-    let grid = TileGrid::new(tile, frame, EXTENT);
-    spans(rule, &grid, &mut s.line, counts);
-    let points = s.line.out.write(tile);
-    if points.is_empty() {
-        return Ok(Unit::Empty);
-    }
-    counts[Counter::FeaturesOut] += s.line.out.lines.len() as u64;
-    counts[Counter::VerticesOut] += points.len() as u64;
-    out.layers.push(Layer::Lines(LineLayer {
-        layer: rule.layer,
-        points,
-    }));
-    Ok(Unit::Data)
+    !s.line.metas.is_empty()
+}
+
+// One kept chain of `gather`: its stroke, the stroke's class program, and each kept vertex's position and along.
+pub(crate) struct Seen<'a> {
+    pub src: u8,
+    pub shard: u16,
+    pub row: u32,
+    pub prog: u32,
+    pub xy: &'a [GridXY],
+    pub along: &'a [u32],
 }
 
 impl LineScratch {
+    pub(crate) fn seen(&self) -> impl Iterator<Item = Seen<'_>> {
+        self.metas.iter().map(|m| {
+            let span = m.xy.start as usize..m.xy.end as usize;
+            Seen {
+                src: m.src,
+                shard: m.shard,
+                row: m.row,
+                prog: m.prog,
+                xy: &self.chains.xy[span.clone()],
+                along: &self.along[span],
+            }
+        })
+    }
+
     fn clear(&mut self) {
         self.hits.clear();
         self.chains.clear();

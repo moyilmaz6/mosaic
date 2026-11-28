@@ -4,7 +4,7 @@ use crate::attrs::Columns;
 use crate::rule::{OutType, Rule};
 use crate::unit::OutFeat;
 
-// Layer order: the sort key (nulls last), tiebreak, id, where the feature is stored, then the unit's own order.
+// Layer order: the rank (nulls last), tiebreak, id, where the feature is stored, then the unit's own order.
 pub(crate) fn layer_order(
     rule: &Rule<'_>,
     feats: &[OutFeat],
@@ -16,7 +16,7 @@ pub(crate) fn layer_order(
     let c = cols.sort_column();
     order.sort_unstable_by(|&a, &b| {
         let (fa, fb) = (&feats[a as usize], &feats[b as usize]);
-        rule.sort
+        rule.rank
             .map_or(Ordering::Equal, |ty| {
                 cmp_value(ty, cols.get(c, a), cols.get(c, b))
             })

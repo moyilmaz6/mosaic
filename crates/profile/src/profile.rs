@@ -12,6 +12,8 @@ use crate::source::{
 use crate::{ProfileError, example, names, typed};
 
 const MAX_ZOOM: u8 = 30;
+// A path runs at most this far past its tile, so its points fit Tessera's i16 grid.
+const MAX_SPACING_PX: u32 = 512;
 
 // The columns that key a native dataset's rows, subtype then class, where they are not its type's own;
 // a derived dataset reads its source's.
@@ -24,6 +26,8 @@ pub struct Profile {
     pub name: String,
     pub attribution: String,
     pub max_zoom: u8,
+    // The tags a label layer carries a name for, in manifest order.
+    pub languages: Vec<String>,
     pub metadata: toml::Table,
     pub tables: Vec<Table>,
     // Shared lets in source order; a layer compiles the ones it reads.
@@ -49,12 +53,15 @@ pub struct Layer {
     pub filter: Option<String>,
     pub feature_min_zoom: Option<String>,
     pub feature_max_zoom: Option<String>,
-    pub sort: Option<String>,
+    // Label layers: an Int, smaller first.
+    pub rank: Option<String>,
     pub label_grid: Option<LabelGrid>,
-    // Shape and line layers: the classes in manifest order, named by the attribute `class`; a line's level is the attribute `level`.
+    // The classes in manifest order, named by the attribute `class`; a line's level is the attribute `level`.
     pub classes: Vec<String>,
-    // Line layers from `division_boundary.line`: the bake adds view classes and tables.
+    // Line layers from `division_boundary.line` and label layers from `division.point`: the bake adds view classes and tables.
     pub views: bool,
+    // Label layers: attributes `class`, `name`, `name:<tag>` per language, then `language` and `code` when set.
+    pub labels: Option<Labels>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
     pub merge: Merge,
@@ -64,7 +71,18 @@ pub struct Layer {
     pub attributes: Vec<(String, Attribute)>,
 }
 
+// A label layer's candidates: points, or from line datasets one per anchor `spacing_px` apart, a path or a point.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Labels {
+    pub spacing_px: Option<u32>,
+    pub path: bool,
+}
+
 impl Layer {
+    pub const NAME: &'static str = "name";
+    pub const LANGUAGE: &'static str = "language";
+    pub const CODE: &'static str = "code";
+
     // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
     pub const KNOBS: [&'static str; 5] = [
         "tolerance_px",
@@ -74,7 +92,7 @@ impl Layer {
         "smooth",
     ];
 
-    // What a layer with views reads besides its expressions, per range of a border.
+    // What a layer with views reads besides its expressions, per range of a border or per place.
     pub const VIEW_READS: [&'static str; 3] =
         ["is_disputed", "perspectives.mode", "perspectives.countries"];
 
@@ -193,7 +211,7 @@ impl Profile {
                 let examples = l.examples.clone();
                 layer(l, &shared)
                     .and_then(|mut layer| {
-                        names::expand(&mut layer, &languages, &shared, translit.is_some())?;
+                        names::expand(&mut layer, &languages);
                         let compiled = typed::compile(
                             &tables,
                             &shared,
@@ -212,6 +230,7 @@ impl Profile {
             name: source.name,
             attribution: source.attribution,
             max_zoom: source.max_zoom,
+            languages,
             metadata: source.metadata,
             tables,
             lets: shared,
@@ -221,8 +240,8 @@ impl Profile {
     }
 
     // The layer's expressions as one unit: `where`, the feature zooms, the attributes, then the
-    // sort key, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`,
-    // `attributes.<name>` and `sort`.
+    // rank, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>`
+    // and `rank`.
     pub fn unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         layer_unit(&self.tables, &self.lets, translit, layer)
@@ -296,16 +315,19 @@ pub(crate) fn layer_unit(
         }
     }
     for (name, a) in &layer.attributes {
-        let level = layer.kind == GeomKind::Line && name == "level";
+        let level = layer.labels.is_none() && layer.kind == GeomKind::Line && name == "level";
+        let text = layer.labels.is_some()
+            && (name == Layer::NAME || name == Layer::LANGUAGE || name.starts_with("name:"));
         let name = format!("attributes.{name}");
         match a.ty {
             Some(ColumnType::F32) => unit.output(name, Type::Float, &a.expr),
             None if level => unit.output(name, Type::Int, &a.expr),
+            None if text => unit.output(name, Type::Str, &a.expr),
             None => unit.output_any(name, &a.expr),
         };
     }
-    if let Some(sort) = &layer.sort {
-        unit.output_any("sort", sort);
+    if let Some(rank) = &layer.rank {
+        unit.output("rank", Type::Int, rank);
     }
     unit
 }
@@ -452,12 +474,19 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
-    let what = match kind {
-        GeomKind::Polygon => "a shape layer",
-        GeomKind::Line => "a line layer",
-        GeomKind::Point => {
-            return Err("point layers are refused: Tessera has no kind for them yet".to_owned());
+    let what = match (kind, l.labels) {
+        (GeomKind::Polygon, false) => "a shape layer",
+        (GeomKind::Line, false) => "a line layer",
+        (GeomKind::Point, false) => {
+            return Err(
+                "a point dataset needs labels = true: Tessera draws points only as labels"
+                    .to_owned(),
+            );
         }
+        (GeomKind::Polygon, true) => {
+            return Err("a label layer reads point datasets (native points and <type>.polygon.label) or line datasets".to_owned());
+        }
+        (_, true) => "a label layer",
     };
     let line = kind == GeomKind::Line;
     let class = l
@@ -487,26 +516,48 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         ));
     }
     if l.feature_ids {
-        return Err(format!("feature_ids: {what} carries no ids"));
+        return Err(format!("feature_ids: {what} carries no ids of its own"));
     }
     if l.buffer_px.is_some() {
         return Err(format!("buffer_px: {what} is cut exactly at the tile edge"));
     }
-    if l.label_grid.is_some() {
-        return Err("label_grid is only for point layers".to_owned());
-    }
-    if line && l.merge.union() {
+    if kind != GeomKind::Polygon && l.merge.union() {
         return Err("merge is only for shape layers".to_owned());
     }
-    if line && l.smooth.is_some() {
+    if kind != GeomKind::Polygon && l.smooth.is_some() {
         return Err("smooth is only for shape layers".to_owned());
     }
-    if !line && l.level.is_some() {
+    if (!line || l.labels) && l.level.is_some() {
         return Err("level is only for line layers".to_owned());
     }
-    let views = DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line);
-    if l.views && (!line || l.from.iter().any(|&d| d != views)) {
-        return Err(format!("views = true is only for line layers from {views}"));
+    let label_keys = [
+        ("rank", l.rank.is_some()),
+        ("local_name", l.local_name.is_some()),
+        ("language", l.language.is_some()),
+        ("code", l.code.is_some()),
+        ("label_grid", l.label_grid.is_some()),
+        ("spacing_px", l.spacing_px.is_some()),
+        ("path", l.path.is_some()),
+    ];
+    if !l.labels
+        && let Some((key, _)) = label_keys.iter().find(|(_, set)| *set)
+    {
+        return Err(format!("{key} is only for label layers (labels = true)"));
+    }
+    if l.labels && !line && (l.spacing_px.is_some() || l.path.is_some()) {
+        return Err("spacing_px and path are only for label layers from line datasets".to_owned());
+    }
+    let views = if l.labels {
+        DatasetId::new(OvertureType::Division, GeomKind::Point)
+    } else {
+        DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line)
+    };
+    if l.views && ((!line && !l.labels) || l.from.iter().any(|&d| d != views)) {
+        return Err(format!(
+            "views = true is only for line layers from {} and label layers from {}",
+            DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line),
+            DatasetId::new(OvertureType::Division, GeomKind::Point)
+        ));
     }
     let mut attributes = vec![(
         "class".to_owned(),
@@ -515,7 +566,42 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
             ty: None,
         },
     )];
-    if line {
+    let labels = if l.labels {
+        let name = l
+            .local_name
+            .ok_or("a label layer needs local_name, the expression of its local name")?;
+        if l.rank.is_none() {
+            return Err("a label layer needs rank, an Int expression, smaller first".to_owned());
+        }
+        let spacing_px = match (line, l.spacing_px) {
+            (true, None) => {
+                return Err(
+                    "a label layer from line datasets needs spacing_px, the px between its anchors"
+                        .to_owned(),
+                );
+            }
+            (true, Some(px)) if !(1..=MAX_SPACING_PX).contains(&px) => {
+                return Err(format!(
+                    "spacing_px = {px} must be from 1 to {MAX_SPACING_PX}"
+                ));
+            }
+            (_, px) => px,
+        };
+        let expr = |expr: String| Attribute { expr, ty: None };
+        attributes.push((Layer::NAME.to_owned(), expr(name)));
+        attributes.extend(
+            [(Layer::LANGUAGE, l.language), (Layer::CODE, l.code)]
+                .into_iter()
+                .filter_map(|(key, e)| Some((key.to_owned(), expr(e?)))),
+        );
+        Some(Labels {
+            spacing_px,
+            path: line && l.path.unwrap_or(true),
+        })
+    } else {
+        None
+    };
+    if line && labels.is_none() {
         attributes.push((
             "level".to_owned(),
             Attribute {
@@ -533,10 +619,11 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         filter: l.filter,
         feature_min_zoom: l.feature_min_zoom,
         feature_max_zoom: l.feature_max_zoom,
-        sort: l.sort,
+        rank: l.rank,
         label_grid: l.label_grid,
         classes: l.classes,
         views: l.views,
+        labels,
         tolerance_px: l.tolerance_px,
         min_size_px: l.min_size_px,
         merge: l.merge,

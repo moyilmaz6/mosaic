@@ -1,25 +1,30 @@
-use kiln_core::{Counter, Counts, Frame, GRID_SHIFT, GridRect, GridXY, Node};
+use kiln_core::{Counter, Counts, GRID_SHIFT, GridRect, GridXY, Node};
 use kiln_geom::TileGrid;
 use kiln_store::BLOCK;
+use tessera::Tile;
 
+use crate::BakeError;
+use crate::attrs::{feature_id, part_gers};
 use crate::clock::Phase;
-use crate::order::layer_order;
-use crate::rule::{EXTENT, LabelCells, Rule};
-use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks};
+use crate::labels::{Offer, emit, on_tile};
+use crate::rule::{EXTENT, LayerOut, Rule};
+use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks, tile_frame};
 use crate::window::{CellBox, WinCell, Window};
 
+// A label layer's point candidates: each point of the tile, half-open, is one, its id the feature id of its GERS id.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn unit(
     rule: &Rule<'_>,
+    layer: &LayerOut,
+    languages: &[String],
     tile: Node,
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
-) -> Unit {
+    out: &mut Tile,
+) -> Result<Unit, BakeError> {
     let r = tile.rect();
-    let frame = Frame {
-        x: r.min_x,
-        y: r.min_y,
-    };
+    let frame = tile_frame(tile);
     let side = 1i64 << (32 - GRID_SHIFT - u32::from(tile.z));
     // One step wider than the tile, so that the box probe passes every point on the tile's edges.
     let probe_square = GridRect {
@@ -47,31 +52,33 @@ pub(crate) fn unit(
     counts[Counter::PointsTested] += tested;
     counts[Counter::PointsMatched] += s.feats.len() as u64;
     if s.feats.is_empty() {
-        return Unit::Empty;
+        return Ok(Unit::Empty);
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
-    s.feature_ids(rule, counts);
-    s.clock.to(Phase::Order);
-    layer_order(rule, &s.feats, &s.cols, &mut s.order);
-    if let Some(g) = rule.grid {
-        s.clock.to(Phase::Points);
-        let dropped = thin(g, tile.z, &s.points, &mut s.order, &mut s.cell_count);
-        counts[Counter::PointsDroppedGrid] += dropped;
-    }
-    if s.order.is_empty() {
-        return Unit::Empty;
-    }
+    s.clock.to(Phase::Points);
     let grid = TileGrid::new(tile, frame, EXTENT);
-    for &f in &s.order {
-        let p = &mut s.points[f as usize];
-        *p = grid.point(*p);
+    let UnitScratch {
+        feats,
+        points,
+        cols,
+        label,
+        ..
+    } = s;
+    label.offers.clear();
+    label.path.clear();
+    for (i, (f, &at)) in (0u32..).zip(feats.iter().zip(points.iter())) {
+        let shard = &rule.sources[usize::from(f.src)].shards[usize::from(f.shard)];
+        label.offers.push(Offer {
+            row: i,
+            id: feature_id(part_gers(f.id, f.part)),
+            at,
+            on_tile: on_tile(grid.point(at)),
+            path: 0..0,
+            view: shard.views.get(f.row as usize).copied().unwrap_or(0),
+        });
     }
-    let n = s.order.len() as u64;
-    counts[Counter::PointsOut] += n;
-    counts[Counter::FeaturesOut] += n;
-    counts[Counter::VerticesOut] += n;
-    Unit::Data
+    emit(rule, layer, languages, tile, cols, label, counts, out)
 }
 
 // The points of one window cell inside the tile (`side` grid steps from the frame origin) that the
@@ -152,32 +159,4 @@ fn scan_cell(
         s.clock.to(Phase::Find);
     }
     tested
-}
-
-// Keeps the first `limit` points of each label cell in `order`; a cell is the tile's quadtree node
-// `level` levels down, read from tile grid steps by a shift. `count` is zero before and after.
-fn thin(
-    g: LabelCells,
-    z: u8,
-    points: &[GridXY],
-    order: &mut Vec<u32>,
-    count: &mut Vec<u32>,
-) -> u64 {
-    let side = 32 - GRID_SHIFT - u32::from(z);
-    let shift = side.saturating_sub(g.level);
-    let level = side - shift;
-    let cell = |p: GridXY| ((p.y as usize >> shift) << level) | (p.x as usize >> shift);
-    if count.len() < 1 << (2 * level) {
-        count.resize(1 << (2 * level), 0);
-    }
-    let before = order.len();
-    order.retain(|&f| {
-        let c = &mut count[cell(points[f as usize])];
-        *c += 1;
-        *c <= g.limit
-    });
-    for &p in points {
-        count[cell(p)] = 0;
-    }
-    (before - order.len()) as u64
 }

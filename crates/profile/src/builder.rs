@@ -103,7 +103,13 @@ impl LayerSource {
             filter: None,
             feature_min_zoom: None,
             feature_max_zoom: None,
-            sort: None,
+            labels: false,
+            rank: None,
+            local_name: None,
+            language: None,
+            code: None,
+            spacing_px: None,
+            path: None,
             label_grid: None,
             class: None,
             classes: Vec::new(),
@@ -142,8 +148,30 @@ impl LayerSource {
         self
     }
 
-    pub fn sort(mut self, expr: impl Into<String>) -> Self {
-        self.sort = Some(expr.into());
+    // A label layer: its local name and its rank, an Int smaller first.
+    pub fn labels(mut self, local_name: impl Into<String>, rank: impl Into<String>) -> Self {
+        self.labels = true;
+        self.local_name = Some(local_name.into());
+        self.rank = Some(rank.into());
+        self
+    }
+
+    // Label layers: the local name's language, a tag of the profile's `languages`.
+    pub fn language(mut self, expr: impl Into<String>) -> Self {
+        self.language = Some(expr.into());
+        self
+    }
+
+    // Label layers: a short code, Str or Int.
+    pub fn code(mut self, expr: impl Into<String>) -> Self {
+        self.code = Some(expr.into());
+        self
+    }
+
+    // Label layers from lines: anchors `px` apart, as paths or, with `path` false, as points.
+    pub fn spacing_px(mut self, px: u32, path: bool) -> Self {
+        self.spacing_px = Some(px);
+        self.path = Some(path);
         self
     }
 
@@ -159,7 +187,7 @@ impl LayerSource {
         self
     }
 
-    // Shape and line layers: the class expression and the classes it may name, in manifest order.
+    // The class expression and the classes it may name, in manifest order.
     pub fn class<S: Into<String>>(
         mut self,
         expr: impl Into<String>,
@@ -176,7 +204,7 @@ impl LayerSource {
         self
     }
 
-    // Line layers from `division_boundary.line`: border views.
+    // Line layers from `division_boundary.line` and label layers from `division.point`: views.
     pub fn views(mut self) -> Self {
         self.views = true;
         self

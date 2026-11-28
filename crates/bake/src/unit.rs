@@ -14,11 +14,13 @@ use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 use tessera::ShapeLayer;
 
 use crate::BakeError;
-use crate::attrs::{Columns, feature_id, part_gers};
+use crate::attrs::Columns;
 use crate::chain::{PartScratch, PieceRef, tile_part};
 use crate::clock::{Clock, Phase};
+use crate::labels::LabelScratch;
 use crate::line::LineScratch;
 use crate::order::layer_order;
+use crate::paths::PathScratch;
 use crate::row::StoreRow;
 use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
 use crate::seams::OnEdge;
@@ -100,13 +102,11 @@ pub(crate) struct UnitScratch {
     cells: CellScratch,
     triangles: Vec<GridXY>,
     corners: HashMap<u64, u32>,
-    // Point units: one position per feature in `feats`, and a count per label cell (zero between units).
+    // Point units: one position per feature in `feats`, in frame grid steps.
     pub(crate) points: Vec<GridXY>,
-    pub(crate) cell_count: Vec<u32>,
     pub(crate) line: LineScratch,
-    // One tile feature id per feature in `feats`, when the layer shows ids.
-    pub(crate) ids: Vec<u64>,
-    pairs: Vec<(u64, u128)>,
+    pub(crate) label: LabelScratch,
+    pub(crate) paths: PathScratch,
     pub(crate) clock: Clock,
     pub(crate) frame: ExprFrame,
     // The lets the gates of this unit's features computed.
@@ -118,25 +118,6 @@ pub(crate) struct UnitScratch {
 }
 
 impl UnitScratch {
-    // `ids` filled from `feats` when the rule shows feature ids.
-    // The distinct GERS ids that share a feature id are counted.
-    pub(crate) fn feature_ids(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
-        if rule.ids {
-            self.ids.clear();
-            self.pairs.clear();
-            for f in &self.feats {
-                let gers = part_gers(f.id, f.part);
-                let id = feature_id(gers);
-                self.ids.push(id);
-                self.pairs.push((id, gers));
-            }
-            self.pairs.sort_unstable();
-            self.pairs.dedup();
-            let collisions = self.pairs.windows(2).filter(|w| w[0].0 == w[1].0).count();
-            counts[Counter::IdCollisions] += collisions as u64;
-        }
-    }
-
     // The attribute and sort columns of `feats`, each evaluated over its feature row.
     pub(crate) fn fill(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
         let feats = &self.feats;
@@ -239,6 +220,15 @@ pub(crate) fn read_region(rule: &Rule<'_>, rect: WorldRect) -> WorldRect {
         min_y: r.min_y.max(0),
         max_y: r.max_y.min(WORLD),
         ..r
+    }
+}
+
+// A unit's frame: the tile's north-west corner.
+pub(crate) fn tile_frame(tile: Node) -> Frame {
+    let r = tile.rect();
+    Frame {
+        x: r.min_x,
+        y: r.min_y,
     }
 }
 

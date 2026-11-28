@@ -23,6 +23,7 @@ pub(crate) enum OutType {
 pub(crate) struct LayerOut {
     pub name: String,
     pub kind: GeomKind,
+    pub labels: bool,
     pub min_zoom: u8,
     pub max_zoom: u8,
     // The profile's classes, then in a layer with views each base's disputed class and the view classes.
@@ -62,17 +63,37 @@ pub(crate) struct Rule<'s> {
     pub check_union: bool,
     // Polygon layers only; applied before the clip.
     pub smooth: Option<Smooth>,
-    // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.
-    pub ids: bool,
     pub sources: Vec<Source<'s>>,
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // The sort key's type, when the layer sorts.
-    pub sort: Option<OutType>,
+    // The rank's type, on label layers.
+    pub rank: Option<OutType>,
     // Line layers whose per-range outputs read length_m or mercator_scale at this zoom: their rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
+    pub label: Option<LabelRule>,
+}
+
+// What a label layer's columns hold, as indexes of `Outputs::columns`: the class is column 0, the rank
+// the column after the attributes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LabelRule {
+    pub name: usize,
+    // The names in each manifest language follow `name`.
+    pub languages: usize,
+    pub language: Option<usize>,
+    pub code: Option<usize>,
+    pub anchors: Option<Anchors>,
+}
+
+// Line sources: an anchor at every multiple of `every` along units and at each run's middle, its path
+// `reach` frame grid steps each way, or none.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Anchors {
+    pub every: u64,
+    pub reach: f64,
+    pub path: bool,
 }
 
 // Corner rounding in frame grid steps: the radius, and how far a curve may stray from its segments.
@@ -88,7 +109,7 @@ pub(crate) struct Outputs {
     pub filter: Option<usize>,
     pub min_zoom: Option<usize>,
     pub max_zoom: Option<usize>,
-    // The attribute columns in field order, then the sort key's.
+    // The attribute columns in field order, then the rank's.
     pub columns: Vec<(usize, OutType)>,
     pub attrs: usize,
 }
@@ -151,8 +172,10 @@ pub(crate) struct ShardRule<'s> {
     pub class_program: Vec<u32>,
     // Per store path of the layer: the shard's column, by feature row; in a line layer by tuple row.
     pub columns: Vec<Column<'s>>,
-    // A line layer with views: each tuple's view code (`LayerViews`); empty otherwise.
+    // A layer with views: each tuple's view code (`LayerViews`), or each feature's in a label layer; empty otherwise.
     pub views: Arc<[u16]>,
+    // A label layer from lines: the along of each stroke's range starts and end.
+    pub alongs: Arc<crate::paths::Alongs>,
 }
 
 pub(crate) const NONE: u32 = u32::MAX;
