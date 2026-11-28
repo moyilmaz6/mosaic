@@ -231,12 +231,17 @@ impl Fonts {
             slots[usize::from(slot)].as_ref().is_some_and(|l| l.has(c))
         };
         let (weight, italic) = (spec.weight, spec.italic);
-        let chain = spec
-            .scripts
-            .iter()
-            .find(|(s, _)| *s == script)
-            .map_or(&[][..], |(_, chain)| &chain[..]);
-        for name in chain {
+        let chain = |script: [u8; 4]| {
+            spec.scripts
+                .iter()
+                .find(|(s, _)| *s == script)
+                .map_or(&[][..], |(_, chain)| &chain[..])
+        };
+        let latin = match script == *b"Latn" {
+            true => &[][..],
+            false => chain(*b"Latn"),
+        };
+        for name in chain(script).iter().chain(latin) {
             let base = match files.get(name) {
                 None => {
                     files.insert(name.clone(), File::Asked);
