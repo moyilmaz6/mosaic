@@ -91,11 +91,17 @@ pub struct LayerSource {
     pub sort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label_grid: Option<LabelGrid>,
-    // Shape layers: the expression naming each feature's class, and the classes in manifest order.
+    // Shape and line layers: the expression naming each feature's class, and the classes in manifest order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classes: Vec<String>,
+    // Line layers: which line is on top, an Int expression; absent is 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    // Line layers from `division_boundary.line`: classes and tables per country's view of disputed borders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub views: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffer_px: Option<ZoomValue>,
     pub tolerance_px: ZoomValue,

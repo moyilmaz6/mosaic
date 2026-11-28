@@ -56,18 +56,21 @@ impl RingGroups {
     }
 }
 
-// Line features: features -> lines -> xy, same coordinate rule as `Rings`.
+// Lines in tile units: each line's points with their along, and whether its first and last points are
+// cuts at the tile edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lines {
     pub xy: Vec<GridXY>,
+    pub along: Vec<u32>,
     pub lines: Vec<Range<u32>>,
-    pub features: Vec<Range<u32>>,
+    pub cuts: Vec<[bool; 2]>,
 }
 
 impl Lines {
     pub fn clear(&mut self) {
         self.xy.clear();
+        self.along.clear();
         self.lines.clear();
-        self.features.clear();
+        self.cuts.clear();
     }
 }

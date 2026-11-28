@@ -2,8 +2,8 @@ use std::ops::Range;
 
 use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 
+use crate::Rings;
 use crate::valid::flat;
-use crate::{Lines, Rings};
 
 // Frame grid steps -> the tile extent grid by `TileGrid::shape_point`; features from `first` on, dropping what collapses.
 pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
@@ -62,39 +62,7 @@ pub fn reduce_ring(xy: &mut Vec<GridXY>, start: usize) -> bool {
     false
 }
 
-// Lines to the tile extent grid; drops repeated points and the lines that collapse to one point.
-pub fn snap_lines(lines: &mut Lines, grid: &TileGrid) {
-    grid.apply(&mut lines.xy);
-    let Lines {
-        xy,
-        lines,
-        features,
-    } = lines;
-    let (mut n_xy, mut n_lines) = (0, 0);
-    for f in features.iter_mut() {
-        let first_line = n_lines;
-        for l in f.clone() {
-            let start = n_xy;
-            for i in to_usize(lines[l as usize].clone()) {
-                if n_xy == start || xy[n_xy - 1] != xy[i] {
-                    xy[n_xy] = xy[i];
-                    n_xy += 1;
-                }
-            }
-            if n_xy - start >= 2 {
-                lines[n_lines] = start as u32..n_xy as u32;
-                n_lines += 1;
-            } else {
-                n_xy = start;
-            }
-        }
-        *f = first_line as u32..n_lines as u32;
-    }
-    xy.truncate(n_xy);
-    lines.truncate(n_lines);
-}
-
-// The same coordinate mapping for points and for lines as they are; removes nothing.
+// The same coordinate mapping for points as they are; removes nothing.
 pub fn snap_xy(xy: &mut [GridXY], grid: &TileGrid) {
     grid.apply(xy);
 }

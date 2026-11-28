@@ -2,11 +2,13 @@ use kiln_core::{GridXY, KeepZoom, Pos};
 use kiln_geom::{Chain, Chains, TileSquare};
 
 // One stored piece in a unit's frame: its vertices, of which the first `left` and the last `right`
-// are staircase vertices outside its cell; its first inside vertex is part vertex `offset`.
+// are staircase vertices outside its cell; its first inside vertex is part vertex `offset`. `along`
+// is parallel to `xy` for a line, empty for a ring.
 #[derive(Clone, Copy)]
 pub(crate) struct PieceRef<'s> {
     pub xy: &'s [Pos],
     pub keep: &'s [KeepZoom],
+    pub along: &'s [u32],
     pub left: usize,
     pub right: usize,
     pub offset: u32,
@@ -83,7 +85,7 @@ pub(crate) fn join_part<'s>(
     t: KeepZoom,
     links: &mut Vec<bool>,
     out: &mut Chains,
-    mut vertex: impl FnMut(u32, KeepZoom),
+    mut vertex: impl FnMut(u32, KeepZoom, u32),
 ) {
     // links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex
     // between them: the last kept segment out of one is the first kept segment into the other.
@@ -132,12 +134,12 @@ fn emit<'s>(
     closed: bool,
     t: KeepZoom,
     out: &mut Chains,
-    mut vertex: impl FnMut(u32, KeepZoom),
+    mut vertex: impl FnMut(u32, KeepZoom, u32),
 ) {
     let x0 = out.xy.len() as u32;
     let mut push = |p: &PieceRef<'_>, k: usize, ix: u32| {
         out.xy.push(p.at(k));
-        vertex(ix, p.keep[k]);
+        vertex(ix, p.keep[k], p.along.get(k).copied().unwrap_or(0));
     };
     let mut first = true;
     let mut last = None;

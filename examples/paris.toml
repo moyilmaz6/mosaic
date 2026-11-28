@@ -2,8 +2,9 @@
 # Ingest is skipped while the store matches the engine build, source, bbox and settings.
 
 [ingest]
-source = "latest"                       # "latest", a release base URL, or a local hive directory
+source = "https://stac.overturemaps.org/2026-11-18.0"  # "latest", a release base URL, or a local hive directory
 bbox = "2.22,48.80,2.48,48.91"          # minlon,minlat,maxlon,maxlat; the whole source when omitted
+cache = true
 # settings = "ingest.toml"              # the embedded default when omitted
 verify = false
 

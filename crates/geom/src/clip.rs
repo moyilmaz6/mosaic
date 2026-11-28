@@ -156,39 +156,162 @@ impl TileSquare {
     }
 }
 
-// Clips one line to the half-open `rect` (a stretch along a max edge is outside), with the same crossing
-// rule. Appends its pieces as lines of one feature.
-pub fn clip_lines(xy: &[GridXY], rect: GridRect, out: &mut Lines) {
-    let sq = Square::new(rect);
-    let first_line = out.lines.len() as u32;
-    let mut open = None;
-    for w in xy.windows(2) {
+// Clips a line (no two consecutive points equal, `along` per point) to the half-open `rect`: a stretch
+// along a max edge is outside. Crossings are `TileSquare`'s, along at one interpolated in whole numbers
+// from the segment's ends in canonical order. `trim` starts the line part way along its first segment
+// and ends it part way along its last, as (num, den) of the segment from its first point: real ends,
+// as is a crossing of that segment rounded onto the trim point. `goes_on` says the line continues
+// before its first and after its last point. Appends each piece with whether its ends are cuts.
+pub fn clip_line(
+    xy: &[GridXY],
+    along: &[u32],
+    trim: [Option<(i64, i64)>; 2],
+    rect: GridRect,
+    goes_on: [bool; 2],
+    out: &mut Lines,
+) {
+    let mut sq = Square::new(rect);
+    sq.keep = Some(Bounds::of(rect));
+    let Some(last) = xy.len().checked_sub(2) else {
+        return;
+    };
+    let ends_at = [
+        trim[0].map(|t| point_at(xy[0], xy[1], t)),
+        trim[1].map(|t| point_at(xy[last], xy[last + 1], t)),
+    ];
+    let close = |out: &mut Lines, start: (usize, bool), cut: bool, i: usize| {
+        let cut = cut && (i != last || out.xy.last() != ends_at[1].as_ref());
+        end_line(out, start, cut);
+    };
+    let mut open: Option<(usize, bool)> = None;
+    for (i, w) in xy.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
-        let Some(c) = sq.line(a, b) else {
-            end_line(out, open.take());
+        let ends = [along[i], along[i + 1]];
+        let Some((c, t_in, t_out)) = sq.line(a, b) else {
+            if let Some(start) = open.take() {
+                close(out, start, true, i);
+            }
             continue;
         };
-        if open.is_none() {
-            open = Some(out.xy.len());
-            out.xy.push(sq.start(a, b, c));
+        let from = trim[0].filter(|&t| i == 0 && !less(t, t_in));
+        let to = trim[1].filter(|&t| i == last && !less(t_out, t));
+        if !less(from.unwrap_or(t_in), to.unwrap_or(t_out)) {
+            if let Some(start) = open.take() {
+                close(out, start, false, i);
+            }
+            continue;
         }
-        push_new(&mut out.xy, sq.end(a, b, c));
-        if c.leave.is_some() {
-            end_line(out, open.take());
+        if open.is_none() {
+            let (p, at, cut) = match (from, c.enter) {
+                (Some(t), _) => (point_at(a, b, t), along_at(a, b, t, ends), false),
+                (None, Some(side)) => (sq.crossing(a, b, side), sq.along(a, b, side, ends), true),
+                (None, None) => (a, ends[0], i > 0 || goes_on[0]),
+            };
+            let first = i == 0 || (i == 1 && c.enter.is_none());
+            open = Some((out.xy.len(), cut && (!first || Some(p) != ends_at[0])));
+            out.xy.push(p);
+            out.along.push(at);
+        }
+        let (p, at, cut) = match (to, c.leave) {
+            (Some(t), _) => (point_at(a, b, t), along_at(a, b, t, ends), Some(false)),
+            (None, Some(side)) => (
+                sq.crossing(a, b, side),
+                sq.along(a, b, side, ends),
+                Some(true),
+            ),
+            (None, None) => (b, ends[1], None),
+        };
+        if out.xy.last() != Some(&p) {
+            out.xy.push(p);
+            out.along.push(at);
+        }
+        if let Some(cut) = cut
+            && let Some(start) = open.take()
+        {
+            close(out, start, cut, i);
         }
     }
-    end_line(out, open);
-    out.features.push(first_line..out.lines.len() as u32);
+    if let Some(start) = open {
+        end_line(out, start, goes_on[1]);
+    }
 }
 
-fn end_line(out: &mut Lines, open: Option<usize>) {
-    if let Some(start) = open {
-        if out.xy.len() - start >= 2 {
-            out.lines.push(start as u32..out.xy.len() as u32);
-        } else {
-            out.xy.truncate(start);
-        }
+// The point at parameter `t` of a-b, from its ends in canonical order.
+fn point_at(a: GridXY, b: GridXY, (n, d): Ratio) -> GridXY {
+    let (p, q, n) = if a <= b { (a, b, n) } else { (b, a, d - n) };
+    let [dx, dy] = vector(p, q);
+    GridXY {
+        x: p.x + round_div(dx, n, d) as i32,
+        y: p.y + round_div(dy, n, d) as i32,
     }
+}
+
+// The along at parameter `t` of a-b, `along` its ends', from its ends in canonical order.
+fn along_at(a: GridXY, b: GridXY, (n, d): Ratio, along: [u32; 2]) -> u32 {
+    let (n, [ap, aq]) = if a <= b {
+        (n, along)
+    } else {
+        (d - n, [along[1], along[0]])
+    };
+    let (ap, aq) = (i64::from(ap), i64::from(aq));
+    (ap + round_div(aq - ap, n, d)) as u32
+}
+
+fn end_line(out: &mut Lines, (start, first_cut): (usize, bool), last_cut: bool) {
+    if out.xy.len() - start >= 2 {
+        out.lines.push(start as u32..out.xy.len() as u32);
+        out.cuts.push([first_cut, last_cut]);
+    } else {
+        out.xy.truncate(start);
+        out.along.truncate(start);
+    }
+}
+
+// The points of `xy` (inside 0..=extent) with a point added wherever a segment crosses a line of the
+// grid of `across` cells, in order; no two consecutive points equal.
+pub fn split_cells(xy: &[GridXY], across: u32, extent: i32, out: &mut Vec<GridXY>) {
+    out.clear();
+    out.extend(xy.first());
+    let step = extent / across as i32;
+    for w in xy.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let [dx, dy] = vector(a, b);
+        let mut xs = grid_crossings(a.x, b.x, step, across).peekable();
+        let mut ys = grid_crossings(a.y, b.y, step, across).peekable();
+        loop {
+            let t = match (xs.peek(), ys.peek()) {
+                (None, None) => break,
+                (Some(_), None) => xs.next(),
+                (None, Some(_)) => ys.next(),
+                (Some(&x), Some(&y)) if less(y, x) => ys.next(),
+                _ => xs.next(),
+            };
+            let Some((m, d)) = t else {
+                break;
+            };
+            let p = GridXY {
+                x: a.x + round_div(dx, m, d) as i32,
+                y: a.y + round_div(dy, m, d) as i32,
+            };
+            push_new(out, p);
+        }
+        push_new(out, b);
+    }
+}
+
+// Where a segment from coordinate `from` to `to` crosses the grid lines strictly between them, as
+// (num, den) of its parameter, den > 0, in order along it.
+fn grid_crossings(from: i32, to: i32, step: i32, across: u32) -> impl Iterator<Item = (i64, i64)> {
+    let (lo, hi) = (from.min(to), from.max(to));
+    let first = (lo.div_euclid(step) + 1).max(1);
+    let last = (hi - 1).div_euclid(step).min(across as i32 - 1);
+    let n = (last - first + 1).max(0);
+    let d = i64::from(to) - i64::from(from);
+    (0..n).map(move |i| {
+        let k = if d > 0 { first + i } else { last - i };
+        let m = i64::from(k * step) - i64::from(from);
+        if d > 0 { (m, d) } else { (-m, -d) }
+    })
 }
 
 fn push_new(xy: &mut Vec<GridXY>, p: GridXY) {
@@ -328,10 +451,10 @@ impl Square {
 
     // A line segment counts where it runs through the half-open square: along a min edge it is in,
     // along a max edge out.
-    fn line(&self, a: GridXY, b: GridXY) -> Option<Chord> {
+    fn line(&self, a: GridXY, b: GridXY) -> Option<(Chord, Ratio, Ratio)> {
         let along_max =
             (a.x == b.x && i64::from(a.x) == self.x1) || (a.y == b.y && i64::from(a.y) == self.y1);
-        self.chord(a, b).filter(|_| !along_max)
+        self.span(a, b).filter(|_| !along_max)
     }
 
     // How far past the rounded crossing the exact one lies, clockwise along the boundary: (num, den), den > 0.
@@ -426,6 +549,18 @@ impl Square {
         } else {
             GridXY { x: fixed, y: free }
         }
+    }
+
+    // The along at the crossing with `side`, `along` being a-b's ends: the same for a segment and its twin.
+    fn along(&self, a: GridXY, b: GridXY, side: Side, along: [u32; 2]) -> u32 {
+        let (p, q, [ap, aq]) = if a <= b {
+            (a, b, along)
+        } else {
+            (b, a, [along[1], along[0]])
+        };
+        let c = self.cut(p, q, side);
+        let (ap, aq) = (i64::from(ap), i64::from(aq));
+        (ap + round_div(aq - ap, c.m, c.d)) as u32
     }
 
     fn perimeter(&self) -> i64 {

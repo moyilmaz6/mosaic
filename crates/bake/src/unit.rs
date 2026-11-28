@@ -25,7 +25,7 @@ use crate::seams::OnEdge;
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
-const TILE_GRID: GridRect = GridRect {
+pub(crate) const TILE_GRID: GridRect = GridRect {
     min_x: 0,
     min_y: 0,
     max_x: EXTENT as i32,
@@ -377,7 +377,8 @@ impl Probe {
         let p = &cell.pieces[k];
         PieceRef {
             xy: &cell.xy[v.clone()],
-            keep: &cell.keep[v],
+            keep: &cell.keep[v.clone()],
+            along: cell.along.get(v).unwrap_or(&[]),
             left: usize::from(p.left),
             right: usize::from(p.right),
             offset: p.offset,
@@ -489,7 +490,7 @@ pub(crate) fn unit(
     counts[Counter::FeaturesOut] += s.order.len() as u64;
     counts[Counter::VerticesOut] += vertices(&s.out, &s.order);
     counts[Counter::TrianglesOut] += (out.indices.len() / 3) as u64;
-    shapes.layers.push(out);
+    shapes.layers.push(tessera::Layer::Shapes(out));
     Ok(if fill { Unit::Fill } else { Unit::Data })
 }
 
@@ -498,7 +499,7 @@ fn class_of(layer: &LayerOut, cols: &Columns, f: u32) -> Option<usize> {
     layer.classes.iter().position(|c| c.as_bytes() == value)
 }
 
-fn cells_across(z: u8) -> u32 {
+pub(crate) fn cells_across(z: u8) -> u32 {
     if z >= 12 { 1 } else { 64 >> (z / 2) }
 }
 
@@ -1533,6 +1534,7 @@ mod tests {
             let piece = PieceRef {
                 xy,
                 keep,
+                along: &[],
                 left: 0,
                 right: 0,
                 offset: 0,
@@ -1596,7 +1598,7 @@ mod tests {
             }
         }
         Tile {
-            layers: vec![layer],
+            layers: vec![tessera::Layer::Shapes(layer)],
         }
     }
 
@@ -1621,6 +1623,7 @@ mod tests {
                 min_zoom: 0,
                 max_zoom: 15,
                 classes: vec!["land".to_owned()],
+                disputed: Default::default(),
             }],
         );
         let t = KeepZoom(50);

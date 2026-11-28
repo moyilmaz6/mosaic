@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, ZoomRange, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
@@ -11,8 +12,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, OutType, Outputs, Rule, ShardRule, Smooth,
-    Source, margin,
+    ClassProgram, Cut, Gate, LabelCells, LayerOut, LayerViews, NONE, OutType, Outputs, Rule,
+    ShardRule, Smooth, Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -156,9 +157,12 @@ fn bind_with<'s>(
         }
         layers.push(LayerOut {
             name: layer.name.clone(),
+            kind: layer.kind,
             min_zoom: layer.min_zoom,
             max_zoom: top,
             classes: layer.classes.clone(),
+            disputed: BTreeMap::new(),
+            views: layer.views.then(LayerViews::default),
         });
     }
     Ok(BoundProfile {
@@ -255,7 +259,7 @@ impl<'a, 's> Shape<'a, 's> {
                     .to_owned(),
             ));
         }
-        if layer.kind == GeomKind::Polygon
+        if layer.kind != GeomKind::Point
             && let Some(&(i, ty)) = outputs.columns.first()
             && ty != OutType::Str
         {
@@ -313,12 +317,6 @@ impl<'a, 's> Shape<'a, 's> {
             needed,
             reason,
         }
-    }
-
-    fn knob(&self, k: usize, z: u8, frame: &mut Frame) -> Result<f64, BindError> {
-        self.knobs
-            .at(k, z, [None; 2], frame)
-            .ok_or_else(|| self.profile_err(format!("{} is null at zoom {z}", Layer::KNOBS[k])))
     }
 
     // The tolerance and the minimum size in px at zoom `z` for a class key, within the limits and caps.
@@ -397,18 +395,6 @@ impl<'a, 's> Shape<'a, 's> {
         } else {
             None
         };
-        let buffer_px = if line {
-            self.knob(BUFFER, z, frame)?
-        } else {
-            0.0
-        };
-        // Keep the read within one tile.
-        if buffer_px > 128.0 {
-            return Err(self.profile_err(format!(
-                "{} = {buffer_px} at zoom {z} must be at most 128",
-                Layer::KNOBS[BUFFER]
-            )));
-        }
         let grid_values = self
             .knobs
             .at(GRID_SIZE, z, [None; 2], frame)
@@ -416,18 +402,6 @@ impl<'a, 's> Shape<'a, 's> {
         let grid = grid_values
             .map(|(size, limit)| {
                 label_cells(size, limit).map_err(|m| self.profile_err(format!("{m} at zoom {z}")))
-            })
-            .transpose()?;
-
-        let min_length = self
-            .knobs
-            .at(MIN_LENGTH, z, [None; 2], frame)
-            .map(|px| {
-                (px.is_finite() && px >= 0.0).then_some(px).ok_or_else(|| {
-                    self.profile_err(format!(
-                        "merge.min_length_px = {px} at zoom {z} must be a length of 0 px or more"
-                    ))
-                })
             })
             .transpose()?;
         let smooth_px = self
@@ -526,6 +500,7 @@ impl<'a, 's> Shape<'a, 's> {
                     view: *view,
                     class_program,
                     columns,
+                    views: Arc::default(),
                 });
             }
             if shards
@@ -564,18 +539,11 @@ impl<'a, 's> Shape<'a, 's> {
             ZoomNote::new(&ZoomParts {
                 tolerance: range(|g| g.0),
                 min_size: range(|g| g.1),
-                buffer: line.then_some(buffer_px),
                 grid: grid_values,
-                merge: if layer.merge.union() {
-                    Some("union of equal attributes".to_owned())
-                } else {
-                    min_length.map(|px| match px {
-                        0.0 => "lines joined end to end".to_owned(),
-                        px => format!(
-                            "lines joined end to end; spurs and lone pieces under {px} px dropped"
-                        ),
-                    })
-                },
+                merge: layer
+                    .merge
+                    .union()
+                    .then(|| "union of equal attributes".to_owned()),
                 smooth: smooth_px.map(|px| (px, tolerance)),
                 classes: &classes,
                 at_zoom: union_at_zoom,
@@ -592,16 +560,14 @@ impl<'a, 's> Shape<'a, 's> {
             radius: px * steps_per_px,
             tol: tolerance * steps_per_px,
         });
+        // A line unit reads one tile unit past the tile: what it snaps onto the tile's edge.
         let (buffer, margin) = if line {
             let tolerance = programs
                 .iter()
                 .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
                 .max()
                 .unwrap_or(0);
-            (
-                (buffer_px * world_per_px(z)).ceil() as i64,
-                tolerance + smooth.map_or(0, |s| (s.radius.ceil() as i64 + 1) << GRID_SHIFT),
-            )
+            (((1i64 << 19) >> z).max(1), tolerance)
         } else {
             (0, 0)
         };
@@ -612,11 +578,9 @@ impl<'a, 's> Shape<'a, 's> {
             kind: layer.kind,
             buffer,
             margin,
-            tolerance_px: tolerance,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             check_union: true,
             smooth,
-            min_length: min_length.filter(|_| line),
             ids: layer.feature_ids,
             sources,
             programs,
@@ -737,13 +701,11 @@ fn compile(
     Ok((program, outputs, sort))
 }
 
-const BUFFER: usize = 0;
-const TOLERANCE: usize = 1;
-const MIN_SIZE: usize = 2;
-const GRID_SIZE: usize = 3;
-const GRID_LIMIT: usize = 4;
-const MIN_LENGTH: usize = 5;
-const SMOOTH: usize = 6;
+const TOLERANCE: usize = 0;
+const MIN_SIZE: usize = 1;
+const GRID_SIZE: usize = 2;
+const GRID_LIMIT: usize = 3;
+const SMOOTH: usize = 4;
 
 // A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
 // tolerance and the minimum size of another that may also read the class key.

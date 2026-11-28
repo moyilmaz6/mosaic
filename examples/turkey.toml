@@ -1,7 +1,8 @@
 # One country: `kiln run examples/turkey.toml`. Its store is named after this file, under ~/.kiln/stores (KILN_HOME moves ~/.kiln); other relative paths resolve against this file's directory.
 
 [ingest]
-source = "latest"
+source = "https://stac.overturemaps.org/2026-11-18.0"
+cache = true
 bbox = "25.60,35.80,44.90,42.20"
 
 [bake]

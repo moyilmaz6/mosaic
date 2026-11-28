@@ -1,8 +1,12 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_core::{Counter, Counts, Node, WorldRect};
-use tessera::{GRID, Manifest, SeamError, ShapeLayer, Side, Tile, check_seam};
+use tessera::{
+    END_CUT, GRID, Layer, LineLayer, LinePoint, Manifest, SeamError, ShapeLayer, Side, Tile,
+    check_corner, check_seam,
+};
 
 use crate::BakeError;
 use crate::plan::overlaps;
@@ -34,6 +38,23 @@ impl Block {
         Node { z: self.z, x, y }
     }
 
+    // The corners on the block's border, x wrapped, each once.
+    fn corners(&self) -> Vec<(u32, u32)> {
+        let (x, y, s) = (self.x, self.y, self.side);
+        let across = 1u32 << self.z;
+        let mut out: Vec<(u32, u32)> = (y..=y + s)
+            .flat_map(|cy| {
+                let step = if cy == y || cy == y + s { 1 } else { s };
+                (x..=x + s)
+                    .step_by(step as usize)
+                    .map(move |cx| (cx % across, cy))
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     fn edge(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         let (x, y, s) = (self.x, self.y, self.side);
         let rows = if s == 1 { vec![y] } else { vec![y, y + s - 1] };
@@ -53,6 +74,16 @@ pub(crate) struct Seams<'m> {
     bound: Option<WorldRect>,
     extent: Option<WorldRect>,
     open: Mutex<HashMap<(u8, u32, u32), Open>>,
+    // Tile corners by zoom and corner position, waiting for their tiles.
+    corners: Mutex<HashMap<(u8, u32, u32), Corner>>,
+    checked: AtomicU64,
+}
+
+// The tiles at one corner as they arrive: north-west, north-east, south-west, south-east; a tile
+// beyond the world's north or south edge is empty and never arrives.
+struct Corner {
+    tiles: [Option<Arc<Edges>>; 4],
+    left: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +135,8 @@ impl<'m> Seams<'m> {
             bound,
             extent,
             open: Mutex::new(HashMap::new()),
+            corners: Mutex::new(HashMap::new()),
+            checked: AtomicU64::new(0),
         }
     }
 
@@ -112,6 +145,16 @@ impl<'m> Seams<'m> {
         blocks: Vec<(Block, Arc<Edges>)>,
         counts: &mut Counts,
     ) -> Result<(), BakeError> {
+        let ready = self.corners_of(&blocks);
+        let empty = Tile::default();
+        for (corner, tiles) in ready {
+            self.checked.fetch_add(1, Ordering::Relaxed);
+            let tiles = tiles
+                .each_ref()
+                .map(|t| t.as_ref().map_or(&empty, |e| &e.tile));
+            check_corner(self.manifest, tiles)
+                .map_err(|source| BakeError::Corner { corner, source })?;
+        }
         let mut pairs = Vec::new();
         {
             let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
@@ -195,17 +238,72 @@ impl<'m> Seams<'m> {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<(), BakeError> {
+    // The number of corners checked.
+    pub fn finish(self) -> Result<u64, BakeError> {
         let open = self
             .open
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        match open.keys().min() {
-            Some(&(z, x, y)) => Err(BakeError::Unchecked {
+        if let Some(&(z, x, y)) = open.keys().min() {
+            return Err(BakeError::Unchecked {
                 tile: Node { z, x, y },
-            }),
-            None => Ok(()),
+            });
         }
+        let corners = self
+            .corners
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let missing = corners.iter().flat_map(|(&(z, cx, cy), c)| {
+            corner_tiles(z, cx, cy)
+                .into_iter()
+                .zip(&c.tiles)
+                .filter_map(|(t, e)| t.filter(|_| e.is_none()))
+        });
+        match missing.min_by_key(|t| (t.z, t.x, t.y)) {
+            Some(tile) => Err(BakeError::Unchecked { tile }),
+            None => Ok(self.checked.into_inner()),
+        }
+    }
+
+    // The corners on the blocks' borders whose tiles have now all arrived; a corner inside one
+    // block joins four equal tiles of a run with no data, and one any of whose tiles is outside the
+    // bake or whose point is outside the store's extent is not checked.
+    fn corners_of(&self, blocks: &[(Block, Arc<Edges>)]) -> Vec<(Node, [Option<Arc<Edges>>; 4])> {
+        let mut ready = Vec::new();
+        let mut corners = self.corners.lock().unwrap_or_else(PoisonError::into_inner);
+        for (block, edges) in blocks {
+            for (cx, cy) in block.corners() {
+                let tiles = corner_tiles(block.z, cx, cy);
+                if tiles.iter().flatten().any(|&t| !self.baked(t)) || !self.within(block.z, cx, cy)
+                {
+                    continue;
+                }
+                let key = (block.z, cx, cy);
+                let c = corners.entry(key).or_insert_with(|| Corner {
+                    tiles: Default::default(),
+                    left: tiles.iter().flatten().count() as u8,
+                });
+                for (slot, t) in c.tiles.iter_mut().zip(tiles) {
+                    if slot.is_none() && t.is_some_and(|t| block.holds(t.x, t.y)) {
+                        *slot = Some(Arc::clone(edges));
+                        c.left -= 1;
+                    }
+                }
+                if c.left == 0
+                    && let Some(c) = corners.remove(&key)
+                {
+                    ready.push((block.tile(cx, cy), c.tiles));
+                }
+            }
+        }
+        ready
+    }
+
+    fn within(&self, z: u8, cx: u32, cy: u32) -> bool {
+        let shift = 32 - u32::from(z);
+        let (x, y) = (i64::from(cx) << shift, i64::from(cy) << shift);
+        self.extent
+            .is_none_or(|e| e.min_x < x && x < e.max_x && e.min_y < y && y < e.max_y)
     }
 
     fn baked(&self, tile: Node) -> bool {
@@ -404,6 +502,22 @@ fn strip(
     let others = || excused.iter().filter(|e| e.faces != me);
     let mut out = Tile::default();
     for layer in &tile.layers {
+        let layer = match layer {
+            Layer::Lines(l) => {
+                let points = l
+                    .points
+                    .iter()
+                    .filter(|p| p.at[across] == fixed && (lo..=hi).contains(&p.at[along]))
+                    .copied()
+                    .collect();
+                out.layers.push(Layer::Lines(LineLayer {
+                    layer: l.layer,
+                    points,
+                }));
+                continue;
+            }
+            Layer::Shapes(l) => l,
+        };
         let mut kept = ShapeLayer {
             layer: layer.layer,
             ..ShapeLayer::default()
@@ -442,23 +556,39 @@ fn strip(
                 }
             }
         }
-        out.layers.push(kept);
+        out.layers.push(Layer::Shapes(kept));
     }
     for e in others() {
-        let k = match out.layers.iter().position(|l| l.layer == e.layer) {
-            Some(k) => k,
-            None => {
-                out.layers.push(ShapeLayer {
+        let slot = out
+            .layers
+            .iter()
+            .position(|l| l.index() == e.layer)
+            .unwrap_or_else(|| {
+                out.layers.push(Layer::Shapes(ShapeLayer {
                     layer: e.layer,
                     ..ShapeLayer::default()
-                });
+                }));
                 out.layers.len() - 1
-            }
-        };
-        push(&mut out.layers[k], e.lo, e.hi, e.class, e.class);
+            });
+        if let Layer::Shapes(l) = &mut out.layers[slot] {
+            push(l, e.lo, e.hi, e.class, e.class);
+        }
     }
-    out.layers.retain(|l| !l.indices.is_empty());
+    out.layers.retain(|l| match l {
+        Layer::Shapes(l) => !l.indices.is_empty(),
+        Layer::Lines(l) => !l.points.is_empty(),
+    });
     out
+}
+
+// The tiles meeting at corner (cx, cy) of zoom z: north-west, north-east, south-west, south-east;
+// None beyond the world's north or south edge.
+fn corner_tiles(z: u8, cx: u32, cy: u32) -> [Option<Node>; 4] {
+    let across = 1u32 << z;
+    let (w, e) = ((cx + across - 1) % across, cx % across);
+    let tile = |x: u32, y: Option<u32>| y.filter(|&y| y < across).map(|y| Node { z, x, y });
+    let (n, s) = (cy.checked_sub(1), Some(cy));
+    [tile(w, n), tile(e, n), tile(w, s), tile(e, s)]
 }
 
 fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
@@ -470,6 +600,8 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
+// What the seam and corner checks read of a tile: the triangles touching its border, and the cut points
+// of its lines, all on the border.
 pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     let on_side = |p: [u16; 2], q: [u16; 2]| {
         (p[0] == q[0] && (p[0] == 0 || p[0] == GRID))
@@ -478,6 +610,24 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     let mut out = Tile::default();
     let mut new = Vec::new();
     for layer in &tile.layers {
+        let layer = match layer {
+            Layer::Lines(l) => {
+                let points: Vec<LinePoint> = l
+                    .points
+                    .iter()
+                    .filter(|p| p.end & END_CUT != 0)
+                    .copied()
+                    .collect();
+                if !points.is_empty() {
+                    out.layers.push(Layer::Lines(LineLayer {
+                        layer: l.layer,
+                        points,
+                    }));
+                }
+                continue;
+            }
+            Layer::Shapes(l) => l,
+        };
         let mut kept = ShapeLayer {
             layer: layer.layer,
             ..ShapeLayer::default()
@@ -500,7 +650,7 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
             }
         }
         if !kept.indices.is_empty() {
-            out.layers.push(kept);
+            out.layers.push(Layer::Shapes(kept));
         }
     }
     Edges {
@@ -526,7 +676,9 @@ mod tests {
 
     fn edges(layers: Vec<ShapeLayer>, on: &[(u8, bool)]) -> Edges {
         Edges {
-            tile: Tile { layers },
+            tile: Tile {
+                layers: layers.into_iter().map(Layer::Shapes).collect(),
+            },
             on: on
                 .iter()
                 .map(|&(side, inward)| OnEdge {
@@ -552,6 +704,7 @@ mod tests {
                 min_zoom: 0,
                 max_zoom: 15,
                 classes: vec!["land".to_owned()],
+                disputed: Default::default(),
             }],
         );
         let (east, west) = (2, 1);

@@ -2,7 +2,8 @@
 # Put KILN_HOME and work_dir on fast local disk (NVMe); memory_mb bounds the engine's own buffers.
 
 [ingest]
-source = "latest"
+source = "https://stac.overturemaps.org/2026-11-18.0"
+cache = true
 
 [bake]
 out = "../work/planet.pmtiles"

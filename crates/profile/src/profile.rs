@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DatasetId, GeomKind};
+use kiln_core::{DatasetId, GeomKind, OvertureType};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 
 use crate::source::{
@@ -51,10 +51,11 @@ pub struct Layer {
     pub feature_max_zoom: Option<String>,
     pub sort: Option<String>,
     pub label_grid: Option<LabelGrid>,
-    // Shape layers: the class list in manifest order; the class expression is the attribute `class`.
+    // Shape and line layers: the class list in manifest order; the class expression is the attribute
+    // `class`, and a line layer's level expression the attribute `level`.
     pub classes: Vec<String>,
-    // None on shape and point layers, which take no buffer.
-    pub buffer_px: Option<ZoomValue>,
+    // Line layers from `division_boundary.line`: the bake adds view classes and tables.
+    pub views: bool,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
     pub merge: Merge,
@@ -66,28 +67,28 @@ pub struct Layer {
 
 impl Layer {
     // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
-    pub const KNOBS: [&'static str; 7] = [
-        "buffer_px",
+    pub const KNOBS: [&'static str; 5] = [
         "tolerance_px",
         "min_size_px",
         "label_grid.size_px",
         "label_grid.limit",
-        "merge.min_length_px",
         "smooth",
     ];
 
-    // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
-    pub const CLASS_KNOBS: [usize; 2] = [1, 2];
+    // What a layer with views reads besides its expressions, per range of a border.
+    pub const VIEW_READS: [&'static str; 3] =
+        ["is_disputed", "perspectives.mode", "perspectives.countries"];
 
-    pub fn knobs(&self) -> [Option<&ZoomValue>; 7] {
+    // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
+    pub const CLASS_KNOBS: [usize; 2] = [0, 1];
+
+    pub fn knobs(&self) -> [Option<&ZoomValue>; 5] {
         let grid = self.label_grid.as_ref();
         [
-            self.buffer_px.as_ref(),
             Some(&self.tolerance_px),
             Some(&self.min_size_px),
             grid.map(|g| &g.size_px),
             grid.map(|g| &g.limit),
-            self.merge.lines().map(|m| &m.min_length_px),
             self.smooth.as_ref(),
         ]
     }
@@ -259,6 +260,9 @@ impl Profile {
             for c in compiled {
                 let names = reads.entry(c.dataset).or_default();
                 names.extend(c.reads.into_iter().map(str::to_owned));
+                if layer.views {
+                    names.extend(Layer::VIEW_READS.map(str::to_owned));
+                }
             }
         }
         Ok(reads)
@@ -293,9 +297,11 @@ pub(crate) fn layer_unit(
         }
     }
     for (name, a) in &layer.attributes {
+        let level = layer.kind == GeomKind::Line && name == "level";
         let name = format!("attributes.{name}");
         match a.ty {
             Some(ColumnType::F32) => unit.output(name, Type::Float, &a.expr),
+            None if level => unit.output(name, Type::Int, &a.expr),
             None => unit.output_any(name, &a.expr),
         };
     }
@@ -447,24 +453,23 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.from.iter().any(|d| d.geom() != kind) {
         return Err("the datasets in from must share one geometry kind".to_owned());
     }
-    if kind != GeomKind::Polygon {
-        return Err(format!(
-            "{} layers are refused: Tessera has no kind for them yet",
-            match kind {
-                GeomKind::Line => "line",
-                _ => "point",
-            }
-        ));
-    }
+    let what = match kind {
+        GeomKind::Polygon => "a shape layer",
+        GeomKind::Line => "a line layer",
+        GeomKind::Point => {
+            return Err("point layers are refused: Tessera has no kind for them yet".to_owned());
+        }
+    };
+    let line = kind == GeomKind::Line;
     let class = l
         .class
-        .ok_or("a shape layer needs class, the expression naming its class")?;
+        .ok_or_else(|| format!("{what} needs class, the expression naming its class"))?;
     if l.classes.is_empty() {
-        return Err("a shape layer needs classes, the list of its classes".to_owned());
+        return Err(format!("{what} needs classes, the list of its classes"));
     }
     if l.classes.len() > usize::from(u8::MAX) + 1 {
         return Err(format!(
-            "classes lists {} classes; a shape layer holds at most 256",
+            "classes lists {} classes; {what} holds at most 256",
             l.classes.len()
         ));
     }
@@ -479,20 +484,52 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     }
     if let Some((name, _)) = l.attributes.first() {
         return Err(format!(
-            "attribute {name:?} is refused: a shape layer has class and classes, and nothing else"
+            "attribute {name:?} is refused: {what} has class and classes, and nothing else"
         ));
     }
     if l.feature_ids {
-        return Err("feature_ids: a shape layer carries no ids".to_owned());
+        return Err(format!("feature_ids: {what} carries no ids"));
     }
     if l.buffer_px.is_some() {
-        return Err("buffer_px: a shape layer is cut exactly at the tile edge".to_owned());
+        return Err(format!("buffer_px: {what} is cut exactly at the tile edge"));
     }
     if let Merge::Lines(_) = l.merge {
-        return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
+        return Err(
+            "merge = { min_length_px = ... } is refused: it joins lines inside one tile, which breaks seams"
+                .to_owned(),
+        );
     }
     if l.label_grid.is_some() {
         return Err("label_grid is only for point layers".to_owned());
+    }
+    if line && l.merge.union() {
+        return Err("merge is only for shape layers".to_owned());
+    }
+    if line && l.smooth.is_some() {
+        return Err("smooth is only for shape layers".to_owned());
+    }
+    if !line && l.level.is_some() {
+        return Err("level is only for line layers".to_owned());
+    }
+    let views = DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line);
+    if l.views && (!line || l.from.iter().any(|&d| d != views)) {
+        return Err(format!("views = true is only for line layers from {views}"));
+    }
+    let mut attributes = vec![(
+        "class".to_owned(),
+        Attribute {
+            expr: class,
+            ty: None,
+        },
+    )];
+    if line {
+        attributes.push((
+            "level".to_owned(),
+            Attribute {
+                expr: l.level.unwrap_or_else(|| "0".to_owned()),
+                ty: None,
+            },
+        ));
     }
     Ok(Layer {
         name: l.name,
@@ -506,19 +543,13 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         sort: l.sort,
         label_grid: l.label_grid,
         classes: l.classes,
-        buffer_px: None,
+        views: l.views,
         tolerance_px: l.tolerance_px,
         min_size_px: l.min_size_px,
         merge: l.merge,
         smooth: l.smooth,
         feature_ids: false,
         lets: l.lets,
-        attributes: vec![(
-            "class".to_owned(),
-            Attribute {
-                expr: class,
-                ty: None,
-            },
-        )],
+        attributes,
     })
 }

@@ -3,7 +3,6 @@ mod bind;
 mod chain;
 mod clock;
 mod explain;
-mod join;
 mod line;
 mod order;
 mod plan;
@@ -13,6 +12,7 @@ mod rule;
 mod seams;
 mod task;
 mod unit;
+mod views;
 mod window;
 
 use std::collections::BTreeMap;
@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::{DropReport, LayerReport, PhaseReport, Run, ZoomReport};
-use kiln_core::{Bbox, Budget, Counter, Counts, Node, Resources, ZoomRange, project};
+use kiln_core::{Bbox, Budget, Counter, Counts, GeomKind, Node, Resources, ZoomRange, project};
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
 use kiln_profile::Profile;
@@ -91,6 +91,20 @@ pub enum BakeError {
     },
     #[error("tile {}: a neighbour the bake covers was never baked, so their seam is unchecked", address(.tile))]
     Unchecked { tile: Node },
+    #[error("the tiles meeting at the north-west corner of {} do not meet exactly: {source}", address(.corner))]
+    Corner { corner: Node, source: SeamError },
+    #[error("tile {}, layer {layer}: level {level} is outside -32768..=32767", address(.tile))]
+    Level {
+        tile: Node,
+        layer: String,
+        level: i64,
+    },
+    #[error("layer {layer}: {count} classes with its view classes; a layer holds at most 256")]
+    Classes { layer: String, count: usize },
+    #[error(
+        "layer {layer}: a border's perspective mode {mode:?} is neither accepted_by nor disputed_by"
+    )]
+    Mode { layer: String, mode: String },
 }
 
 fn address(t: &Node) -> String {
@@ -113,8 +127,13 @@ pub fn bake(
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     rules.within(zooms);
+    let views = {
+        let _stage = run.stage("bake.views");
+        views::find(&mut rules, &store)?
+    };
     let bound = bake_bound(opts, &store);
-    let manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
+    let mut manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
+    manifest.views = views;
     let seams = opts
         .check_seams
         .then(|| Seams::new(&manifest, bound, store_extent(&store)));
@@ -163,7 +182,8 @@ pub fn bake(
         )?;
     }
     if let Some(seams) = seams {
-        seams.finish()?;
+        let corners = seams.finish()?;
+        run.add_note(format!("{corners} tile corners checked"));
     }
     let Totals {
         counts,
@@ -221,10 +241,14 @@ fn manifest(
         .iter()
         .map(|l| LayerInfo {
             name: l.name.clone(),
-            kind: Kind::Shapes,
+            kind: match l.kind {
+                GeomKind::Line => Kind::Lines,
+                _ => Kind::Shapes,
+            },
             min_zoom: l.min_zoom,
             max_zoom: l.max_zoom,
             classes: l.classes.clone(),
+            disputed: l.disputed.clone(),
         })
         .collect();
     Manifest::new(stamp, layers)

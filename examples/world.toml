@@ -1,9 +1,9 @@
-# The whole world, land only, to zoom 6: `kiln run examples/world.toml`. Its store is ~/.kiln/stores/world-land.
+# The whole world to zoom 6, land and borders: `kiln run examples/world.toml`. Its store is ~/.kiln/stores/world-land.
 
 store = "world-land"
 
 [ingest]
-source = "latest"
+source = "https://stac.overturemaps.org/2026-11-18.0"
 cache = true
 
 [bake]

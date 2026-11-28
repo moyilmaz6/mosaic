@@ -1,9 +1,9 @@
-use kiln_core::{DatasetId, GeomKind};
+use kiln_core::DatasetId;
 use kiln_expr::Registry;
 
 use crate::source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
-    Scalar, TransliterationSource, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
+    TransliterationSource, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -93,13 +93,11 @@ impl Builder {
 }
 
 impl LayerSource {
-    // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px, and a 4 px buffer for a line layer.
+    // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px.
     pub fn new(name: impl Into<String>, from: impl IntoIterator<Item = DatasetId>) -> Self {
-        let from: Vec<DatasetId> = from.into_iter().collect();
-        let line = from.first().is_some_and(|d| d.geom() == GeomKind::Line);
         LayerSource {
             name: name.into(),
-            from,
+            from: from.into_iter().collect(),
             min_zoom: 0,
             max_zoom: 15,
             filter: None,
@@ -109,7 +107,9 @@ impl LayerSource {
             label_grid: None,
             class: None,
             classes: Vec::new(),
-            buffer_px: line.then_some(ZoomValue::Number(4.0)),
+            level: None,
+            views: false,
+            buffer_px: None,
             tolerance_px: ZoomValue::Number(0.1),
             min_size_px: ZoomValue::Number(1.0),
             merge: Merge::default(),
@@ -159,7 +159,7 @@ impl LayerSource {
         self
     }
 
-    // Shape layers: the class expression and the classes it may name, in manifest order.
+    // Shape and line layers: the class expression and the classes it may name, in manifest order.
     pub fn class<S: Into<String>>(
         mut self,
         expr: impl Into<String>,
@@ -170,8 +170,15 @@ impl LayerSource {
         self
     }
 
-    pub fn buffer_px(mut self, buffer: impl Into<ZoomValue>) -> Self {
-        self.buffer_px = Some(buffer.into());
+    // Line layers: the Int expression of each line's level.
+    pub fn level(mut self, expr: impl Into<String>) -> Self {
+        self.level = Some(expr.into());
+        self
+    }
+
+    // Line layers from `division_boundary.line`: border views.
+    pub fn views(mut self) -> Self {
+        self.views = true;
         self
     }
 
@@ -188,14 +195,6 @@ impl LayerSource {
     // Polygon layers: unions the features of equal attributes.
     pub fn merge(mut self) -> Self {
         self.merge = Merge::Union(true);
-        self
-    }
-
-    // Line layers: joins lines end to end, then drops joined lines shorter than `min_length_px`.
-    pub fn merge_lines(mut self, min_length_px: impl Into<ZoomValue>) -> Self {
-        self.merge = Merge::Lines(LineMerge {
-            min_length_px: min_length_px.into(),
-        });
         self
     }
 

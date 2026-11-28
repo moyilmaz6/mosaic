@@ -1,5 +1,6 @@
-# Green Menu basemap profile: the four shape layers of Tessera step 1, each feature's class from its
-# Overture subtype. Tolerance 0.1 px (0.0625 at z15), min size 1 px (0.25 at z15, Kiln's store floor).
+# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, and two
+# line layers, transport and borders. Tolerance 0.1 px (0.0625 at z15), min size 1 px (0.25 at z15,
+# Kiln's store floor).
 
 name = "Map Lab Overture"
 attribution = "© Overture Maps Foundation"
@@ -20,6 +21,78 @@ pond = "pond"
 spring = "water"
 water = "water"
 wastewater = "water"
+
+[tables.road_class]
+motorway = "motorway"
+trunk = "trunk"
+primary = "primary"
+secondary = "secondary"
+tertiary = "tertiary"
+residential = "residential"
+unclassified = "residential"
+living_street = "living_street"
+pedestrian = "pedestrian"
+service = "service"
+steps = "steps"
+footway = "footway"
+
+[tables.rail_class]
+standard_gauge = "rail"
+narrow_gauge = "rail"
+light_rail = "light_rail"
+tram = "light_rail"
+monorail = "light_rail"
+funicular = "light_rail"
+subway = "subway"
+
+[tables.transport_min_zoom]
+motorway = 6
+trunk = 6
+primary = 9
+secondary = 12
+tertiary = 12
+residential = 14
+living_street = 14
+pedestrian = 14
+service = 15
+steps = 15
+footway = 15
+rail = 8
+ferry = 8
+light_rail = 12
+subway = 12
+
+[tables.bridge_class]
+motorway = "motorway_bridge"
+trunk = "trunk_bridge"
+primary = "primary_bridge"
+secondary = "secondary_bridge"
+tertiary = "tertiary_bridge"
+residential = "residential_bridge"
+living_street = "living_street_bridge"
+pedestrian = "pedestrian_bridge"
+service = "service_bridge"
+steps = "steps_bridge"
+footway = "footway_bridge"
+rail = "rail_bridge"
+light_rail = "light_rail_bridge"
+subway = "subway_bridge"
+
+[tables.tunnel_class]
+motorway = "motorway_tunnel"
+trunk = "trunk_tunnel"
+primary = "primary_tunnel"
+secondary = "secondary_tunnel"
+tertiary = "tertiary_tunnel"
+residential = "residential_tunnel"
+living_street = "living_street_tunnel"
+pedestrian = "pedestrian_tunnel"
+service = "service_tunnel"
+steps = "steps_tunnel"
+footway = "footway_tunnel"
+rail = "rail_tunnel"
+light_rail = "light_rail_tunnel"
+subway = "subway_tunnel"
 
 [tables.landuse_class]
 park = "park"
@@ -81,3 +154,55 @@ classes = ["park", "cemetery", "recreation", "golf", "pedestrian", "protected"]
 
   [layer.let]
   kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
+
+# Roads, rail and ferries. Inside one level a class draws over the classes before it: tunnels, ferries,
+# then the plain classes and the bridges, each from minor to major.
+[[layer]]
+name = "transport"
+from = "segment.line"
+min_zoom = 6
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "has(kind)"
+feature_min_zoom = "transport_min_zoom[kind]"
+class = "bridge ? bridge_class[kind] ?? kind : tunnel ? tunnel_class[kind] ?? kind : kind"
+level = "level_rules ?? 0"
+classes = [
+  "footway_tunnel", "steps_tunnel", "service_tunnel", "pedestrian_tunnel", "living_street_tunnel",
+  "residential_tunnel", "tertiary_tunnel", "secondary_tunnel", "primary_tunnel", "trunk_tunnel",
+  "motorway_tunnel", "subway_tunnel", "light_rail_tunnel", "rail_tunnel",
+  "ferry",
+  "footway", "steps", "service", "pedestrian", "living_street", "residential", "tertiary",
+  "secondary", "primary", "trunk", "motorway", "subway", "light_rail", "rail",
+  "footway_bridge", "steps_bridge", "service_bridge", "pedestrian_bridge", "living_street_bridge",
+  "residential_bridge", "tertiary_bridge", "secondary_bridge", "primary_bridge", "trunk_bridge",
+  "motorway_bridge", "subway_bridge", "light_rail_bridge", "rail_bridge",
+]
+
+  [layer.let]
+  kind = "subtype == 'road' ? road_class[class] : subtype == 'rail' ? rail_class[class] : subtype == 'water' ? 'ferry' : null"
+  bridge = "'is_bridge' in road_flags || 'is_bridge' in rail_flags"
+  tunnel = "'is_tunnel' in road_flags || 'is_tunnel' in rail_flags"
+
+  [[layer.example]]
+  zoom = 15
+  feature = { subtype = "road", class = "cycleway" }
+  drop = true
+
+# Country and region borders and maritime boundaries, with each country's view of disputed borders.
+[[layer]]
+name = "borders"
+from = "division_boundary.line"
+min_zoom = 0
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+views = true
+where = "class == 'maritime' || subtype in ['country', 'region']"
+feature_min_zoom = "kind == 'region' ? 4 : 0"
+class = "kind"
+classes = ["maritime", "region", "country"]
+
+  [layer.let]
+  kind = "class == 'maritime' ? 'maritime' : subtype"

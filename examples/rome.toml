@@ -1,10 +1,10 @@
-# Rome to zoom 15, from Italy's store: `kiln run examples/rome.toml`.
+# Rome to zoom 15, from the region's store: `kiln run examples/rome.toml`.
 
-store = "italy"
+store = "rome-region"
 
 [ingest]
-source = "latest"
-bbox = "6.6,35.4,18.6,47.1"
+source = "https://stac.overturemaps.org/2026-11-18.0"
+bbox = "11.8,41.4,13.4,42.4"
 cache = true
 
 [bake]

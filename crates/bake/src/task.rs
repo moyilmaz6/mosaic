@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, TaskOut};
-use tessera::{Manifest, ShapeLayer, Tile, encode};
+use tessera::{Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
@@ -185,8 +185,11 @@ pub(crate) fn run_task(
     Ok(res)
 }
 
-fn packed_len(l: &ShapeLayer) -> usize {
-    10 + 8 * l.corners.len() + 4 * l.indices.len()
+fn packed_len(l: &Layer) -> usize {
+    match l {
+        Layer::Shapes(l) => 10 + 8 * l.corners.len() + 4 * l.indices.len(),
+        Layer::Lines(l) => 6 + size_of::<tessera::LinePoint>() * l.points.len(),
+    }
 }
 
 fn reach_of(node: Node, reach: i64) -> WorldRect {
@@ -275,7 +278,7 @@ impl Walk<'_, '_> {
             s.clock.begin(timed);
             let done = match rule.kind {
                 GeomKind::Polygon => unit(rule, layer, tile, self.window, s, c, shapes),
-                GeomKind::Line => Ok(line::unit(rule, tile, self.window, s, c)),
+                GeomKind::Line => line::unit(rule, layer, tile, self.window, s, c, shapes),
                 GeomKind::Point => Ok(points::unit(rule, tile, self.window, s, c)),
             };
             let ns = s.clock.end();

@@ -1,4 +1,4 @@
-# Land only, for the whole world at low zoom: country outlines unioned into land.
+# The whole world at low zoom: country outlines unioned into land, and every country and region border.
 
 name = "World land"
 attribution = "© Overture Maps Foundation"
@@ -15,3 +15,20 @@ merge = true
 where = "subtype == 'country' && is_land"
 class = "'land'"
 classes = ["land"]
+
+# Country and region borders and maritime boundaries, with each country's view of disputed borders.
+[[layer]]
+name = "borders"
+from = "division_boundary.line"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+views = true
+where = "class == 'maritime' || subtype in ['country', 'region']"
+feature_min_zoom = "kind == 'region' ? 4 : 0"
+class = "kind"
+classes = ["maritime", "region", "country"]
+
+  [layer.let]
+  kind = "class == 'maritime' ? 'maritime' : subtype"

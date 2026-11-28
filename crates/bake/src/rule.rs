@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
 use kiln_store::{Column, ShardView};
@@ -19,9 +22,33 @@ pub(crate) enum OutType {
 // What a layer shows at every zoom.
 pub(crate) struct LayerOut {
     pub name: String,
+    pub kind: GeomKind,
     pub min_zoom: u8,
     pub max_zoom: u8,
+    // The profile's classes, then in a layer with views each base's disputed class and the view classes.
     pub classes: Vec<String>,
+    // A line layer with views: each view class mapped to its class with no view.
+    pub disputed: BTreeMap<String, String>,
+    pub views: Option<LayerViews>,
+}
+
+// A line layer's border classes: a range's class is its base class, the profile's, turned by the
+// range's view code (`ShardRule::views`): 0 plain, 1 disputed, 2 + i the layer's view combo i.
+#[derive(Default)]
+pub(crate) struct LayerViews {
+    pub bases: usize,
+    // By view code, then base class: the class shown, or None where no range has the pair.
+    pub classes: Vec<Option<u8>>,
+}
+
+impl LayerViews {
+    #[inline]
+    pub fn class(&self, base: usize, code: u16) -> Option<u8> {
+        self.classes
+            .get(usize::from(code) * self.bases + base)
+            .copied()
+            .flatten()
+    }
 }
 
 // The effective rule of one (layer, zoom), limits applied.
@@ -32,16 +59,12 @@ pub(crate) struct Rule<'s> {
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,
-    // The largest simplification tolerance in px of any class: lines are joined within it.
-    pub tolerance_px: f64,
     // Polygon features with equal output attributes are unioned.
     pub merge: bool,
     // Every union result is checked with `feature_valid`, and dropped when it fails.
     pub check_union: bool,
     // Polygon layers only; applied before the clip.
     pub smooth: Option<Smooth>,
-    // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
-    pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.
     pub ids: bool,
     pub sources: Vec<Source<'s>>,
@@ -131,6 +154,8 @@ pub(crate) struct ShardRule<'s> {
     pub class_program: Vec<u32>,
     // Per store path of the layer: the shard's column, by feature row; in a line layer by tuple row.
     pub columns: Vec<Column<'s>>,
+    // A line layer with views: each tuple's view code (`LayerViews`); empty otherwise.
+    pub views: Arc<[u16]>,
 }
 
 pub(crate) const NONE: u32 = u32::MAX;

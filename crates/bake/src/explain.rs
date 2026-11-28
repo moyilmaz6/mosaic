@@ -8,10 +8,9 @@ use crate::bind::BoundProfile;
 use crate::rule::{NONE, Outputs};
 
 // The per-zoom rows `explain` prints, in this order.
-const TRACKS: [&str; 11] = [
+const TRACKS: [&str; 10] = [
     "tolerance_px",
     "min_size_px",
-    "buffer_px",
     "label_grid",
     "merge",
     "smooth",
@@ -50,7 +49,6 @@ pub(crate) struct ZoomNote([Option<String>; TRACKS.len()]);
 pub(crate) struct ZoomParts<'a> {
     pub tolerance: String,
     pub min_size: String,
-    pub buffer: Option<f64>,
     pub grid: Option<(f64, f64)>,
     pub merge: Option<String>,
     // The corner radius and the tolerance its curves keep, in px.
@@ -69,16 +67,15 @@ impl ZoomNote {
         let mut note: [Option<String>; TRACKS.len()] = Default::default();
         note[0] = Some(p.tolerance.clone());
         note[1] = Some(p.min_size.clone());
-        note[2] = p.buffer.map(|b| b.to_string());
-        note[3] = p
+        note[2] = p
             .grid
             .map(|(size, limit)| format!("{size} px cells, {limit} points each"));
-        note[4] = p.merge.clone();
-        note[5] = p
+        note[3] = p.merge.clone();
+        note[4] = p
             .smooth
             .map(|(radius, tol)| format!("corners rounded to {radius} px, within {tol} px"));
-        note[6] = Some(classes_text(p.classes));
-        note[7] = p.outputs.filter.map(|_| {
+        note[5] = Some(classes_text(p.classes));
+        note[6] = p.outputs.filter.map(|_| {
             if p.residual.is_empty() {
                 "true".to_owned()
             } else {
@@ -89,9 +86,9 @@ impl ZoomNote {
                     .join(" && ")
             }
         });
-        note[8] = expr(p.outputs.min_zoom);
-        note[9] = expr(p.outputs.max_zoom);
-        note[10] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i));
+        note[7] = expr(p.outputs.min_zoom);
+        note[8] = expr(p.outputs.max_zoom);
+        note[9] = expr(p.outputs.columns.get(p.outputs.attrs).map(|&(i, _)| i));
         ZoomNote(note)
     }
 }

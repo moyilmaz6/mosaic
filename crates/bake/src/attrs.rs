@@ -52,9 +52,6 @@ pub(crate) struct Columns {
     dict_at: Vec<Range<u32>>,
     dict: Vec<Range<u32>>,
     sort: Vec<u32>,
-    // The rows `expand` reads from.
-    spare_present: Vec<u64>,
-    spare_values: Vec<u64>,
 }
 
 impl Columns {
@@ -122,29 +119,6 @@ impl Columns {
         }
     }
 
-    // Line units: the range tuple rows become one row per output feature, `rows[i]` being feature i's.
-    pub fn expand(&mut self, rows: &[u32]) {
-        let (old_n, old_words) = (self.n, self.words);
-        std::mem::swap(&mut self.present, &mut self.spare_present);
-        std::mem::swap(&mut self.values, &mut self.spare_values);
-        let n = rows.len();
-        self.n = n;
-        self.words = n.div_ceil(64);
-        self.present.clear();
-        self.present.resize(self.width * self.words, 0);
-        self.values.clear();
-        self.values.resize(self.width * n, 0);
-        for ci in 0..self.width {
-            for (fi, &r) in rows.iter().enumerate() {
-                let r = r as usize;
-                if self.spare_present[ci * old_words + r / 64] >> (r % 64) & 1 != 0 {
-                    let word = self.spare_values[ci * old_n + r];
-                    self.set(ci, fi, word);
-                }
-            }
-        }
-    }
-
     #[inline]
     fn intern(&mut self, column: usize, s: &[u8]) -> u64 {
         let strings = &mut self.strings[column];
@@ -184,30 +158,9 @@ impl Columns {
         self.shown[f as usize]
     }
 
-    // Two features' rows are equal in every attribute.
-    #[inline]
-    pub fn same_row(&self, a: u32, b: u32) -> bool {
-        (0..self.count).all(|i| self.get(i, a) == self.get(i, b))
-    }
-
-    // Two filled rows continue one line span: both hidden, or both shown with equal attributes.
-    #[inline]
-    pub fn same_span(&self, a: u32, b: u32) -> bool {
-        let shown = self.shown(a);
-        shown == self.shown(b) && (!shown || self.same_row(a, b))
-    }
-
     // Two features' rows of value words, attribute by attribute, a null first.
     pub fn cmp_rows(&self, a: u32, b: u32) -> Ordering {
         (0..self.count)
-            .map(|i| self.get(i, a).cmp(&self.get(i, b)))
-            .find(|o| o.is_ne())
-            .unwrap_or(Ordering::Equal)
-    }
-
-    // Two rows of value words in every column, the sort key included, a null first.
-    pub fn cmp_all(&self, a: u32, b: u32) -> Ordering {
-        (0..self.width)
             .map(|i| self.get(i, a).cmp(&self.get(i, b)))
             .find(|o| o.is_ne())
             .unwrap_or(Ordering::Equal)

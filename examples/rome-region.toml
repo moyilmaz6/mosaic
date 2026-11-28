@@ -1,0 +1,10 @@
+# Rome's region to zoom 15: `kiln run examples/rome-region.toml`. Its store is ~/.kiln/stores/rome-region, shared with rome.toml.
+
+[ingest]
+source = "https://stac.overturemaps.org/2026-11-18.0"
+bbox = "11.8,41.4,13.4,42.4"
+cache = true
+
+[bake]
+out = "../tools/viewer/tiles/rome-region.pmtiles"
+profile = "green-menu.toml"
