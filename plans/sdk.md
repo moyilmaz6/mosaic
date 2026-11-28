@@ -77,7 +77,7 @@ The map is `MapView`, a view the app places on screen.
 
 | Value | Holds |
 | --- | --- |
-| `Camera` | `lon`, `lat`, `zoom`, `bearing` |
+| `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
 | `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance` |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9 |
@@ -86,7 +86,11 @@ The map is `MapView`, a view the app places on screen.
 - Tapping a bubble flies the camera to where it splits. The app hears only that the camera moved.
 - One finger pans, two fingers pan, pinch and turn, a quick drag keeps the map gliding, and a double tap zooms in
   by one.
+- Two fingers dragged up or down together tilt. On the web a drag with the right button, or with a modifier key held, turns and tilts.
+  Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), with `tilt`.
+- The most tilt grows with zoom: none up to zoom 4, 40 degrees at zoom 10, 60 from zoom 16. A camera set beyond
+  it is clamped, and the app hears the clamped camera. The curve is the main session's choice, shown to MOY.
 - A size the app or the style gives is in points, the same on every screen.
 - The SDKs are built for iOS 18 and Android 10 and newer.
-- The SDK fetches the look's fonts and icons and reads the device's fonts itself, when the map asks. The app
+- The SDK fetches the look's fonts, icons and models and reads the device's fonts itself, when the map asks. The app
   hears nothing of it, except a report when one cannot be read.

@@ -24,6 +24,15 @@ On 28 November 2026:
    where the data has trees. No landmark is made in this step. A landmark later needs only its model file in the
    look folder and a short list saying which building it replaces. MOY: "Yes, that's good enough to me. And later
    on, we can always I can bring custom 3D assets. Don't worry about that."
+5. The sign-off, after the build, the checks, the review, the follow-up and the pictures. Asked "May I write
+   step 5 as built into the three north-star files and mark the step done?", MOY: "Yes, you can". Told to MOY
+   as the main session's choices and not objected to: the tilt limit curve, the 9 m height for a building with
+   none, and the shift-drag on the web. The layouts are in `plans/tessera.md` "Volumes" and "Models" under
+   "Field widths", the style entries in `plans/look.md` "Volumes, models and light", and `tilt` in `plans/sdk.md`.
+
+Step 5 is done. `plans/step5-followup.md` holds what the checks showed, what was built differently from this
+plan, and the review's fixes and tests. Open, and none of it blocks step 6: nothing is checked on a real phone
+(item 1), and the two-finger tilt has not been tried on a touch screen.
 
 ## Facts the design rests on
 

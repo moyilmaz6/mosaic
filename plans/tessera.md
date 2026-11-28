@@ -307,3 +307,41 @@ nothing of it goes to the GPU as it is.
   line's place in the store and its anchor's distance along: it holds between bakes of one store and changes when
   the store is ingested again.
 - Checks: every tile; and on every bake, a candidate id is in one tile only per layer and zoom.
+
+### Volumes
+
+Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), proven on WebGPU, WebGL2, the iOS
+simulator and the Android emulators. The format version is 4. Both arrays go to the GPU as they are.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16`, corner count `u32`, triangle count `u32` |
+| Corner | 12 bytes: x `u16`, y `u16`, base `u16`, top `u16`, class `u16`, wall `u16` |
+| Triangles | Three `u32` per triangle, indices into the corners |
+
+- Corners come volume by volume, ring by ring, outer ring first: the ring's corners in order, then its first
+  corner again. Positions are on the tile grid, 0 to 8192 inclusive.
+- `base` and `top` are where the volume starts and ends above the ground, in steps of 10 cm. They are the same at
+  every corner of one volume, and `base < top`.
+- `wall` is 1 when the edge from this corner to the next is a real outline edge, which the GPU raises into a
+  wall, else 0. An edge a tile cut made is 0. A wall lying exactly on a tile edge is kept, in the one tile that
+  holds its building.
+- Each ring runs with the volume's inside on the right of each edge, y down, so a wall's outward face is known
+  from its corner order. Every wall is a directed edge of a roof triangle.
+- The roof's triangles are wound as shapes are, none flat, and a triangle's corners belong to one volume.
+- Each array is stored as wrapping differences per field from the previous one.
+- Checks: every tile; on every shared edge both tiles' roofs cover the same stretches, per class, base and top.
+
+### Models
+
+Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"). The rows go to the GPU as they are.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16`, row count `u32` |
+| Row | 8 bytes: x `u16`, y `u16`, turn `u16`, model `u8`, size `u8` |
+
+- The anchor is in the tile, `0 <= x, y < 8192`, and a row belongs to the one tile that holds it.
+- `turn` is clockwise from north in 1/65,536 of a turn. `size` is the model's scale in 1/64 steps, 64 as made.
+- `model` is an index into the layer's class list, which is the list of model names: at most 256 a layer.
+- Rows are ordered by model, then y, then x. Each field is stored as a wrapping difference from the previous row's.

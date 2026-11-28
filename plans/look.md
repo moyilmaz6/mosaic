@@ -82,7 +82,9 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
 - Then two colour sets, `[colours.day]` and `[colours.night]`, with the same names in both. A colour is
   `"#rrggbb"` and is written only there. Everywhere else a colour is a name from the sets.
 - Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles,
-  and exactly one of `[layer.fill]`, `[layer.line]` and `[layer.label]`.
+  and exactly one of `[layer.fill]`, `[layer.line]`, `[layer.label]`, `[layer.volume]` and `[layer.model]`.
+- Every volume and model layer comes after every fill and line layer; a style that orders them otherwise is
+  refused. Label layers may sit anywhere.
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
@@ -145,3 +147,22 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
   a zoom means not shown there, so its stops set the zoom venue names show from.
 - A venue name sits centred under its pin's picture, for a pin drawn on its own and not inside a bubble. The more
   important pin's name wins, and a tap on the name is a tap on its pin.
+
+### Volumes, models and light
+
+Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), on the web, the iOS simulator and the
+Android emulators.
+
+- `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
+- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint }`. `file` is a file in the look's
+  `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own.
+- `[light]`, required: `azimuth`, the direction the light comes from in degrees clockwise from north; `elevation`,
+  10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a face out of the light darkens. The light is
+  fixed to the map's north.
+- A roof in the light shows its colour exactly. A face turned away, or in another's shadow, darkens by `shadow`,
+  and so does the ground in shadow. Buildings and models cast shadows on the ground and on each other.
+- A model file is binary glTF 2.0 with one node and one mesh: positions, normals, indices and each part's base
+  colour. Textures, skins and animation are not read; a file with them is reported by name and not drawn.
+- A model file is fetched when a model first comes into view. A missing file is reported by name.
+- Pins and names are drawn over buildings and models, never hidden by them.
+- `tools/look/tree.swift` makes the example look's one model, a tree.
