@@ -65,11 +65,15 @@ export class MapView {
   onReport: ((message: string) => void) | null = null;
 
   readonly #canvas: HTMLCanvasElement;
+  readonly #touchAction: string;
+  readonly #backendOption: string;
   readonly #stop = new AbortController();
   readonly #resizes: ResizeObserver;
   readonly #down = new Set<number>();
   #core: MapViewCore | null = null;
   #backend = "";
+  #starting = false;
+  #failedSize: [number, number, number] | null = null;
   #destroyed = false;
   #frame = 0;
   #resized = true;
@@ -79,6 +83,7 @@ export class MapView {
   #tiles: string | null = null;
   #tilesUrl: URL | null = null;
   #tilesGeneration = 0;
+  #tilesReported = false;
   #look: string | null = null;
   #lookGeneration = 0;
   #style: string | null = null;
@@ -89,14 +94,18 @@ export class MapView {
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
   #bubble: Bubble | null = null;
+  #pinsFromZoom = 0;
 
   constructor(canvas: HTMLCanvasElement, options: MapViewOptions = {}) {
     this.#canvas = canvas;
+    this.#touchAction = canvas.style.touchAction;
+    this.#backendOption = options.backend ?? "auto";
     canvas.style.touchAction = "none";
     this.#listen();
+    this.#watchScale();
     this.#resizes = new ResizeObserver(() => this.#sized());
     this.#resizes.observe(canvas);
-    void this.#start(options.backend ?? "auto");
+    void this.#start();
   }
 
   // What the device gave: "webgpu" or "webgl2"; empty until the GPU is ready.
@@ -111,6 +120,7 @@ export class MapView {
   set tiles(url: string | null) {
     this.#tiles = url;
     this.#tilesGeneration += 1;
+    this.#tilesReported = false;
     this.#tilesUrl = url === null ? null : this.#url(url, "tiles");
     this.#core?.resetTiles();
     this.#request();
@@ -196,6 +206,16 @@ export class MapView {
     this.#sendBubble();
   }
 
+  get pinsFromZoom(): number {
+    return this.#pinsFromZoom;
+  }
+
+  set pinsFromZoom(zoom: number) {
+    this.#pinsFromZoom = zoom;
+    this.#core?.setPinsFromZoom(zoom);
+    this.#request();
+  }
+
   // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
   setPicture(name: string, image: ImageBitmap): void {
     const core = this.#core;
@@ -220,20 +240,26 @@ export class MapView {
     this.#lookGeneration += 1;
     this.#core?.free();
     this.#core = null;
+    this.#canvas.style.touchAction = this.#touchAction;
   }
 
-  async #start(backend: string): Promise<void> {
-    const [width, height] = this.#measure();
-    this.#canvas.width = width;
-    this.#canvas.height = height;
+  async #start(): Promise<void> {
+    const size = this.#measure();
+    this.#canvas.width = size[0];
+    this.#canvas.height = size[1];
+    this.#starting = true;
     let core: MapViewCore;
     try {
       await (loaded ??= init());
-      core = await MapViewCore.create(this.#canvas, backend);
+      core = await MapViewCore.create(this.#canvas, this.#backendOption);
     } catch (e) {
+      this.#starting = false;
+      this.#failedSize = size;
       if (!this.#destroyed) this.#report(`map: ${message(e)}`);
       return;
     }
+    this.#starting = false;
+    this.#failedSize = null;
     if (this.#destroyed) {
       core.free();
       return;
@@ -245,6 +271,7 @@ export class MapView {
     core.setLight(this.#light);
     const camera = this.#camera;
     if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing);
+    core.setPinsFromZoom(this.#pinsFromZoom);
     this.#sendImages();
     this.#sendBubble();
     this.#sendPins();
@@ -312,7 +339,6 @@ export class MapView {
     return { names, nameEnds, sizes, anchors, pixels };
   }
 
-  // RGBA8, sRGB, straight alpha, top row first.
   #pixelsOf(image: ImageBitmap): Uint8Array | null {
     const { width, height } = image;
     if (width === 0 || height === 0) return null;
@@ -361,7 +387,10 @@ export class MapView {
         if (res.status !== 206) bytes = bytes.subarray(offset, offset + len);
       } catch (e) {
         if (generation !== this.#tilesGeneration) return;
-        this.#report(`tiles ${url.href} bytes ${offset}+${len}: ${message(e)}`);
+        if (!this.#tilesReported) {
+          this.#tilesReported = true;
+          this.#report(`tiles ${url.href} bytes ${offset}+${len}: ${message(e)}`);
+        }
         setTimeout(() => {
           if (generation !== this.#tilesGeneration) return;
           this.#core?.fail(offset, len);
@@ -392,23 +421,14 @@ export class MapView {
         core.resize(...size);
       }
     }
-    const again = core.frame(time / 1000);
+    if (core.frame(time / 1000)) this.#request();
     const ranges = core.requests();
     const url = this.#tilesUrl;
     for (let i = 0; url !== null && i + 1 < ranges.length; i += 2) {
       void this.#fetchRange(url, ranges[i] ?? 0, ranges[i + 1] ?? 0, this.#tilesGeneration);
     }
-    this.#drain();
-    if (again) this.#request();
-  }
-
-  #drain(): void {
     for (let e = this.#core?.nextEvent(); e !== undefined; e = this.#core?.nextEvent()) {
-      try {
-        this.#dispatch(e);
-      } catch (error) {
-        console.error(error);
-      }
+      this.#dispatch(e);
     }
   }
 
@@ -449,6 +469,21 @@ export class MapView {
   #sized(): void {
     this.#resized = true;
     this.#request();
+    const failed = this.#failedSize;
+    if (this.#core !== null || this.#starting || this.#destroyed || failed === null) return;
+    if (this.#measure().some((v, i) => v !== failed[i])) void this.#start();
+  }
+
+  #watchScale(): void {
+    const scale = matchMedia(`(resolution: ${devicePixelRatio || 1}dppx)`);
+    scale.addEventListener(
+      "change",
+      () => {
+        this.#sized();
+        this.#watchScale();
+      },
+      { once: true, signal: this.#stop.signal },
+    );
   }
 
   #measure(): [number, number, number] {
@@ -519,7 +554,12 @@ export class MapView {
         const core = this.#core;
         if (core === null) return;
         e.preventDefault();
-        const unit = e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : LINE_POINTS;
+        const unit =
+          e.deltaMode === WheelEvent.DOM_DELTA_PIXEL
+            ? 1
+            : e.deltaMode === WheelEvent.DOM_DELTA_LINE
+              ? LINE_POINTS
+              : canvas.getBoundingClientRect().height;
         core.wheel(...this.#at(e), e.deltaY * unit, e.ctrlKey);
         this.#request();
       },
@@ -558,7 +598,6 @@ export class MapView {
   }
 }
 
-// One UTF-8 byte array and the end offset of each string in it.
 function strings(list: readonly string[]): [Uint8Array, Uint32Array] {
   const bytes = new Uint8Array(list.reduce((n, s) => n + s.length * 3, 0));
   const ends = new Uint32Array(list.length);

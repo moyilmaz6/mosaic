@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 
-use mosaic_sdk::{Bubble, Camera, Event, Image, MapView, Pin, Range};
+use mosaic_sdk::{Camera, Event, MapView, Range};
 
 pub struct MosaicView {
     map: MapView,
@@ -46,12 +46,6 @@ pub struct MosaicEvent {
     lat: f64,
     camera: MosaicCamera,
 }
-
-const PIN_TAP: u32 = 1;
-const MAP_TAP: u32 = 2;
-const CAMERA: u32 = 3;
-const REPORT: u32 = 4;
-const PICTURE_WANTED: u32 = 5;
 
 // NULL when there is no GPU for the layer, with the reason written NUL-terminated and cut to `reason_cap`.
 #[unsafe(no_mangle)]
@@ -257,35 +251,17 @@ pub unsafe extern "C" fn mosaic_set_images(
             slice(anchors, pairs),
         )
     };
-    let (sizes, anchors) = (sizes.as_chunks::<2>().0, anchors.as_chunks::<2>().0);
-    let Some(total) = sizes
-        .iter()
-        .try_fold(0usize, |sum, &[w, h]| sum.checked_add(bytes_of(w, h)?))
-    else {
-        return view.refuse("images: their sizes overflow");
+    let total = match mosaic_sdk::pixels_len(sizes) {
+        Ok(total) => total,
+        Err(why) => return view.refuse(why),
     };
+    let names_len = mosaic_sdk::text_len(name_ends);
     // SAFETY: the caller hands the names up to their last end, and every image's pixels one after another.
-    let (names, pixels) = unsafe { (slice(names, last(name_ends)), slice(pixels, total)) };
-    let Some(names) = strings(names, name_ends) else {
-        return view.refuse("images: their name ends are out of order");
-    };
-    let mut start = 0;
-    let images = names
-        .into_iter()
-        .zip(sizes.iter().zip(anchors))
-        .map(|(name, (&[width, height], &anchor))| {
-            let end = start + bytes_of(width, height).unwrap_or(0);
-            let image = Image {
-                width,
-                height,
-                pixels: pixels.get(start..end).unwrap_or_default().to_vec(),
-                anchor,
-            };
-            start = end;
-            (name, image)
-        })
-        .collect();
-    view.map.set_images(images);
+    let (names, pixels) = unsafe { (slice(names, names_len), slice(pixels, total)) };
+    match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
+        Ok(images) => view.map.set_images(images),
+        Err(why) => view.refuse(why),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -317,44 +293,38 @@ pub unsafe extern "C" fn mosaic_set_pins(
             slice(importance, count),
         )
     };
+    let len = mosaic_sdk::text_len;
     // SAFETY: the caller hands each string column up to its last end.
     let (ids, images, pictures) = unsafe {
         (
-            slice(ids, last(id_ends)),
-            slice(images, last(image_ends)),
-            slice(pictures, last(picture_ends)),
+            slice(ids, len(id_ends)),
+            slice(images, len(image_ends)),
+            slice(pictures, len(picture_ends)),
         )
     };
-    let (Some(ids), Some(images), Some(pictures)) = (
-        strings(ids, id_ends),
-        strings(images, image_ends),
-        strings(pictures, picture_ends),
-    ) else {
-        return view.refuse("pins: their string ends are out of order");
-    };
-    let pins = ids
-        .into_iter()
-        .zip(images.into_iter().zip(pictures))
-        .zip(lon.iter().zip(lat).zip(importance))
-        .map(
-            |((id, (image, picture)), ((&lon, &lat), &importance))| Pin {
-                id,
-                lon,
-                lat,
-                image,
-                picture: Some(picture).filter(|p| !p.is_empty()),
-                importance,
-            },
-        )
-        .collect();
-    view.map.set_pins(pins);
+    let pins = mosaic_sdk::pins_from_columns(
+        count,
+        ids,
+        id_ends,
+        lon,
+        lat,
+        images,
+        image_ends,
+        pictures,
+        picture_ends,
+        importance,
+    );
+    match pins {
+        Ok(pins) => view.map.set_pins(pins),
+        Err(why) => view.refuse(why),
+    }
 }
 
-// An empty image means no bubble; otherwise `digits` holds ten names, for 0 to 9.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_bubble(
     view: *mut MosaicView,
     image: MosaicText,
+    count: usize,
     digits: *const u8,
     digit_ends: *const u32,
 ) {
@@ -362,20 +332,27 @@ pub unsafe extern "C" fn mosaic_set_bubble(
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    // SAFETY: the caller hands `image.len` readable bytes.
-    let image = unsafe { string(image) };
-    if image.is_empty() {
-        return view.map.set_bubble(None);
+    // SAFETY: the caller hands `image.len` readable bytes, `count` ends, and the digits' names up to the last end.
+    let (image, digits, digit_ends) = unsafe {
+        let ends = slice(digit_ends, count);
+        (
+            string(image),
+            slice(digits, mosaic_sdk::text_len(ends)),
+            ends,
+        )
+    };
+    match mosaic_sdk::bubble_from_columns(image, digits, digit_ends) {
+        Ok(bubble) => view.map.set_bubble(bubble),
+        Err(why) => view.refuse(why),
     }
-    // SAFETY: the caller hands ten ends, and the digits' names up to the last of them.
-    let (digits, digit_ends) = unsafe {
-        let digit_ends = slice(digit_ends, 10);
-        (slice(digits, last(digit_ends)), digit_ends)
-    };
-    let Some(Ok(digits)) = strings(digits, digit_ends).map(<[String; 10]>::try_from) else {
-        return view.refuse("bubble: it needs ten digit names, in order");
-    };
-    view.map.set_bubble(Some(Bubble { image, digits }));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_pins_from_zoom(view: *mut MosaicView, zoom: f64) {
+    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_pins_from_zoom(zoom);
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -392,8 +369,9 @@ pub unsafe extern "C" fn mosaic_set_picture(
     };
     // SAFETY: the caller hands `name.len` readable bytes.
     let name = unsafe { string(name) };
-    let Some(len) = bytes_of(width, height) else {
-        return view.refuse("picture: its size overflows");
+    let len = match mosaic_sdk::pixels_len(&[width, height]) {
+        Ok(len) => len,
+        Err(why) => return view.refuse(why),
     };
     // SAFETY: the caller hands `width * height * 4` readable bytes.
     let pixels = unsafe { slice(pixels, len) };
@@ -463,14 +441,7 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
     let Some(event) = view.events.pop_front() else {
         return false;
     };
-    let none = MosaicCamera::default();
-    let (kind, text, [lon, lat], camera) = match event {
-        Event::PinTap(id) => (PIN_TAP, id, [0.0; 2], none),
-        Event::MapTap { lon, lat } => (MAP_TAP, String::new(), [lon, lat], none),
-        Event::Camera(camera) => (CAMERA, String::new(), [0.0; 2], camera.into()),
-        Event::Report(message) => (REPORT, message, [0.0; 2], none),
-        Event::PictureWanted(name) => (PICTURE_WANTED, name, [0.0; 2], none),
-    };
+    let (kind, text, [lon, lat, zoom, bearing]) = event.into_parts();
     view.text = text;
     *out = MosaicEvent {
         kind,
@@ -480,7 +451,12 @@ pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut Mosa
         },
         lon,
         lat,
-        camera,
+        camera: MosaicCamera {
+            lon,
+            lat,
+            zoom,
+            bearing,
+        },
     };
     true
 }
@@ -496,8 +472,8 @@ pub unsafe extern "C" fn mosaic_backend(view: *const MosaicView) -> MosaicText {
 }
 
 impl MosaicView {
-    fn refuse(&mut self, why: &str) {
-        self.events.push_back(Event::Report(why.to_owned()));
+    fn refuse(&mut self, why: String) {
+        self.events.push_back(Event::Report(why));
     }
 }
 
@@ -544,26 +520,4 @@ unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
 unsafe fn string(text: MosaicText) -> String {
     // SAFETY: as the function's contract says.
     String::from_utf8_lossy(unsafe { slice(text.ptr, text.len) }).into_owned()
-}
-
-fn last(ends: &[u32]) -> usize {
-    ends.last().map_or(0, |&end| end as usize)
-}
-
-// Splits one byte array at its end offsets; `None` when an end goes backwards or past the bytes.
-fn strings(bytes: &[u8], ends: &[u32]) -> Option<Vec<String>> {
-    let mut start = 0;
-    ends.iter()
-        .map(|&end| {
-            let part = bytes.get(start..end as usize)?;
-            start = end as usize;
-            Some(String::from_utf8_lossy(part).into_owned())
-        })
-        .collect()
-}
-
-fn bytes_of(width: u32, height: u32) -> Option<usize> {
-    (width as usize)
-        .checked_mul(height as usize)?
-        .checked_mul(4)
 }

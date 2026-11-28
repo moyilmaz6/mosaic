@@ -5,9 +5,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use crate::camera::points_per_radian;
 use crate::vec::Vec3;
 
-// Every pin draws on its own at this level, the zoom above the last grouped one.
 pub(crate) const TOP: u8 = 21;
-// A shown zoom changes once the camera is this far past it.
 pub(crate) const HYSTERESIS: f64 = 0.6;
 const CELL_SHIFT: u32 = 26;
 
@@ -60,16 +58,13 @@ impl Default for Groups {
     }
 }
 
-// Item sizes in device pixels, turned into points by `scale`.
 #[derive(Default)]
 pub(crate) struct Sizes {
-    // Each pin's: the larger side of its kind picture, 0 without one.
     pub pins: Vec<u32>,
     pub bubble: Option<BubbleSize>,
     pub scale: f64,
 }
 
-// The bubble picture's size and the widths of the digits 0 to 9.
 #[derive(Clone, Copy)]
 pub(crate) struct BubbleSize {
     pub width: u32,
@@ -87,7 +82,6 @@ impl BubbleSize {
         width.max(self.height)
     }
 
-    // At least the size of the bubble of any count up to `count`.
     fn bound(&self, count: u32) -> u32 {
         let widest = self.digits.iter().copied().max().unwrap_or(0);
         (self.width + count.ilog10() * widest).max(self.height)
@@ -104,7 +98,6 @@ impl Sizes {
 }
 
 impl Groups {
-    // `rank` is each pin's place in importance order, high first, ties by id.
     pub(crate) fn build(places: &[Vec3], cells: &[u32], rank: &[u32], sizes: &Sizes) -> Groups {
         let mut ranked: Vec<u32> = (0..places.len() as u32).collect();
         ranked.sort_unstable_by_key(|&p| rank[p as usize]);
@@ -118,6 +111,9 @@ impl Groups {
             at: [0; TOP as usize + 1],
         };
         let mut by_rank = groups.push(pins.collect(), cells, rank);
+        if sizes.bubble.is_none() {
+            return groups;
+        }
         for z in (0..TOP).rev() {
             let above = &groups.levels.last().expect("pushed above").groups;
             let per_pixel =
@@ -165,7 +161,6 @@ impl Groups {
         self.level(zoom).groups[index as usize]
     }
 
-    // The groups at `zoom` whose places lie in the zoom-6 cell, as indices.
     pub(crate) fn in_cell(&self, zoom: u8, cell: u32) -> std::ops::Range<u32> {
         let level = self.level(zoom);
         let Ok(i) = level.cells.binary_search_by_key(&cell, |&(c, _)| c) else {
@@ -178,7 +173,6 @@ impl Groups {
         level.cells[i].1..end
     }
 
-    // The index at zoom `to` of the group holding group `index` of zoom `from`, `to` at most `from`.
     pub(crate) fn ancestor(&self, from: u8, index: u32, to: u8) -> u32 {
         let (mut l, last) = (
             usize::from(self.at[usize::from(from.min(TOP))]),
@@ -197,7 +191,6 @@ pub(crate) fn cell(world: [u32; 2]) -> u32 {
     (world[1] >> (CELL_SHIFT - 1)) * 64 + (world[0] >> CELL_SHIFT)
 }
 
-// Two items crowd when their places are less than `per_pixel` radians apart for each pixel of their summed sizes.
 fn group(
     items: &[Group],
     by_rank: &[u32],
@@ -283,4 +276,114 @@ fn group(
         });
     }
     (groups.len() < items.len()).then_some((groups, parent))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::globe::{point, world_x, world_y};
+
+    struct Venue {
+        id: String,
+        lon: f64,
+        lat: f64,
+        importance: f32,
+    }
+
+    fn venues() -> Vec<Venue> {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let centres = [(12.5, 41.9), (179.9, -16.5), (-0.1, 51.5), (30.0, 84.0)];
+        (0..3000)
+            .map(|i| {
+                let (lon, lat) = centres[i % centres.len()];
+                let spread = [0.02, 0.5, 8.0][i % 3];
+                Venue {
+                    id: format!("v{i:05}"),
+                    lon: lon + (next() - 0.5) * spread,
+                    lat: (lat + (next() - 0.5) * spread).clamp(-89.0, 89.0),
+                    importance: (next() * 4.0).floor() as f32,
+                }
+            })
+            .collect()
+    }
+
+    fn build(venues: &[&Venue]) -> Groups {
+        let places: Vec<Vec3> = venues
+            .iter()
+            .map(|v| point(v.lon.to_radians(), v.lat.to_radians()))
+            .collect();
+        let cells: Vec<u32> = venues
+            .iter()
+            .map(|v| cell([world_x(v.lon), world_y(v.lat)]))
+            .collect();
+        let mut order: Vec<usize> = (0..venues.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (a, b) = (venues[a], venues[b]);
+            b.importance
+                .total_cmp(&a.importance)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut rank = vec![0; venues.len()];
+        for (r, &i) in order.iter().enumerate() {
+            rank[i] = r as u32;
+        }
+        let sizes = Sizes {
+            pins: vec![40; venues.len()],
+            bubble: Some(BubbleSize {
+                width: 30,
+                height: 30,
+                digits: [9; 10],
+            }),
+            scale: 2.0,
+        };
+        Groups::build(&places, &cells, &rank, &sizes)
+    }
+
+    fn membership(groups: &Groups, venues: &[&Venue]) -> Vec<Vec<(String, String, u32, u8)>> {
+        let base = &groups.levels[0].groups;
+        (0..=TOP)
+            .map(|z| {
+                let mut out: Vec<_> = (0..base.len() as u32)
+                    .map(|i| {
+                        let g = groups.get(z, groups.ancestor(TOP, i, z));
+                        let pin = &venues[base[i as usize].pin as usize].id;
+                        (
+                            pin.clone(),
+                            venues[g.pin as usize].id.clone(),
+                            g.count,
+                            g.split,
+                        )
+                    })
+                    .collect();
+                out.sort();
+                out
+            })
+            .collect()
+    }
+
+    // The plan makes both strict contracts: the same pins give the same bubbles in any listing order, and every venue is in exactly one pin or bubble at every zoom.
+    #[test]
+    fn groups_ignore_listing_order_and_hold_every_pin_once() {
+        let all = venues();
+        let listed: Vec<&Venue> = all.iter().collect();
+        let mut shuffled = listed.clone();
+        shuffled.reverse();
+        shuffled.rotate_left(1234);
+        let (a, b) = (build(&listed), build(&shuffled));
+        assert_eq!(membership(&a, &listed), membership(&b, &shuffled));
+        for groups in [&a, &b] {
+            for z in 0..=TOP {
+                let level = groups.level(z);
+                let counts: u32 = level.groups.iter().map(|g| g.count).sum();
+                assert_eq!(counts as usize, all.len(), "zoom {z}");
+            }
+        }
+        assert!(a.level(0).groups.len() < all.len() / 10);
+    }
 }

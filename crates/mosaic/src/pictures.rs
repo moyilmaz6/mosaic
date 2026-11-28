@@ -33,7 +33,6 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
-    // Keeps the entry of every name still named and adds the new ones as not asked.
     pub(crate) fn name(&mut self, named: &HashSet<&str>) {
         let gone: Vec<String> = self
             .entries
@@ -65,7 +64,6 @@ impl Pictures {
         self.asked.retain(|n| named.contains(n.as_str()));
     }
 
-    // Forgets every held picture and every refusal; slots become `slot` pixels each.
     pub(crate) fn reset(&mut self, slot: [u32; 2]) {
         for entry in self.entries.values_mut() {
             if matches!(entry.state, State::Held { .. } | State::Refused) {
@@ -85,7 +83,6 @@ impl Pictures {
         self.slots as usize
     }
 
-    // The wanted set of this frame, distinct names in order, at most `budget`; asks each not asked yet.
     pub(crate) fn want<'a>(&mut self, frame: u64, names: impl Iterator<Item = &'a str>) {
         self.frame = frame;
         for name in names {
@@ -104,7 +101,6 @@ impl Pictures {
         std::mem::take(&mut self.asked)
     }
 
-    // The slot rectangle and size of a held picture, marked as drawn in `frame`.
     pub(crate) fn held(&mut self, name: &str, frame: u64) -> Option<([u16; 4], [u32; 2])> {
         let entry = self.entries.get_mut(name)?;
         let State::Held { slot, size } = entry.state else {
@@ -114,7 +110,6 @@ impl Pictures {
         Some((self.rect(slot, size), size))
     }
 
-    // `kind` is the size of the kind picture of the most important drawn pin naming it.
     pub(crate) fn take(
         &mut self,
         name: &str,

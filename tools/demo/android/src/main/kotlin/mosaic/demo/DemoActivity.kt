@@ -31,7 +31,7 @@ import org.json.JSONObject
 private const val WORLD = "file:///android_asset/world.pmtiles"
 private const val ROME = "file:///android_asset/rome.pmtiles"
 private const val LOOK = "file:///android_asset/look/"
-private val WORLD_CAMERA = Camera(12.5, 30.0, 1.5, 0.0)
+private val WORLD_CAMERA = Camera(12.5, 42.0, 1.5, 0.0)
 private val ROME_CAMERA = Camera(12.4964, 41.9028, 13.0, 0.0)
 private const val SLOW_MS = 2000L
 
@@ -44,6 +44,7 @@ class DemoActivity : Activity() {
     private var rome = false
     private var scale = 1
     private var logged = false
+    private var last = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,13 +57,17 @@ class DemoActivity : Activity() {
             setPadding(24, 12, 24, 12)
             maxLines = 1
         }
+        map.pinsFromZoom = 4.0
         map.onPinTap = { show("pin $it") }
         map.onMapTap = { lon, lat -> show(String.format(Locale.ROOT, "map %.5f, %.5f", lon, lat)) }
         map.onCameraMove = { c ->
-            show(String.format(Locale.ROOT, "camera %.5f, %.5f, z %.2f, %.1f°", c.lon, c.lat, c.zoom, c.bearing))
+            log(String.format(Locale.ROOT, "camera %.5f,%.5f,%.2f,%.1f", c.lon, c.lat, c.zoom, c.bearing))
         }
-        map.onReport = { Log.i("mosaic", "report $it"); show("report $it") }
-        map.onPictureWanted = ::answer
+        map.onReport = { show("report $it") }
+        map.onPictureWanted = {
+            log("picture wanted $it")
+            answer(it)
+        }
 
         map.look = LOOK
         map.tiles = intent.getStringExtra("tiles") ?: WORLD
@@ -115,11 +120,18 @@ class DemoActivity : Activity() {
     }
 
     private fun show(text: String) {
-        if (!logged && map.backend.isNotEmpty()) {
+        last = text
+        log(text)
+    }
+
+    private fun log(text: String) {
+        val backend = map.backend
+        if (!logged && backend.isNotEmpty()) {
             logged = true
-            Log.i("mosaic", "backend ${map.backend}")
+            Log.i("mosaic", "backend $backend")
         }
-        line.text = if (map.backend.isEmpty()) text else "${map.backend} · $text"
+        line.text = if (last.isEmpty()) backend else "$backend · $last"
+        Log.i("mosaic", text)
     }
 
     private fun loadVenues() {
@@ -127,7 +139,7 @@ class DemoActivity : Activity() {
             try {
                 readVenues()
             } catch (e: Exception) {
-                main.post { show("venues: ${e.message ?: e}") }
+                main.post { show("report venues: ${e.message ?: e}") }
             }
         }
     }

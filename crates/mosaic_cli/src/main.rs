@@ -51,6 +51,9 @@ struct Shot {
     /// Device pixels per point.
     #[arg(long, default_value_t = 1.0, value_parser = parse_scale)]
     scale: f32,
+    /// The camera zoom from which pins and bubbles show.
+    #[arg(long = "pins-from", default_value_t = 0.0)]
+    pins_from: f64,
     #[arg(short = 'o')]
     out: PathBuf,
 }
@@ -120,6 +123,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         map.set_bubble(venues.bubble);
         map.set_pins(venues.pins)?;
     }
+    map.set_pins_from_zoom(shot.pins_from);
     map.set_camera(Camera {
         lon: at.lon,
         lat: at.lat,

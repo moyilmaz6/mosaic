@@ -6,6 +6,7 @@ use crate::globe::{point, world_x, world_y};
 use crate::gpu::{Gpu, Sprite};
 use crate::groups::{BubbleSize, Group, Groups, HYSTERESIS, Sizes, TOP, cell};
 use crate::pictures::{Pictures, Taken};
+use crate::smoothstep;
 use crate::vec::Vec3;
 
 const ATLAS_SIDES: [u32; 3] = [512, 1024, 2048];
@@ -14,6 +15,7 @@ const SLIDE: f64 = 0.25;
 const TAP: f64 = 44.0;
 const MARGIN: f64 = 0.25;
 const CELL_ZOOM: u8 = 6;
+const CELLS: u32 = 1 << CELL_ZOOM;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin {
@@ -80,6 +82,8 @@ pub enum PinError {
     },
     #[error("the bubble names image {0:?}, which is not in the images; no bubble is drawn")]
     NoBubble(String),
+    #[error("the zoom pins show from is {0}, which is not finite")]
+    FromZoom(f64),
     #[error(
         "picture {name:?} is {} by {}, but its kind's picture is {} by {}",
         size[0], size[1], kind[0], kind[1]
@@ -137,9 +141,14 @@ pub(crate) struct Pins {
     best: HashMap<String, u32>,
     bubble: Option<Bubble>,
     art: Option<Art>,
+    missing_art: Option<String>,
     groups: Groups,
+    stale: bool,
     shown: Option<u8>,
     slide: Option<Slide>,
+    from: f64,
+    showing: Option<bool>,
+    fade: Option<f64>,
     pictures: Pictures,
     hits: Vec<Hit>,
     frame: u64,
@@ -160,9 +169,14 @@ impl Pins {
             best: HashMap::new(),
             bubble: None,
             art: None,
+            missing_art: None,
             groups: Groups::default(),
+            stale: false,
             shown: None,
             slide: None,
+            from: 0.0,
+            showing: None,
+            fade: None,
             pictures: Pictures::default(),
             hits: Vec::new(),
             frame: 0,
@@ -219,7 +233,7 @@ impl Pins {
         self.named();
         self.forget();
         self.resolve_art();
-        self.regroup();
+        self.stale = true;
         Ok(())
     }
 
@@ -254,21 +268,28 @@ impl Pins {
             .collect();
         self.pins = pins;
         self.named();
-        self.regroup();
+        self.stale = true;
         Ok(())
     }
 
     pub(crate) fn set_bubble(&mut self, bubble: Option<Bubble>) {
         self.bubble = bubble;
         self.resolve_art();
-        self.regroup();
+        self.stale = true;
     }
 
     pub(crate) fn set_scale(&mut self, scale: f64) {
         if scale != self.scale {
             self.scale = scale;
             self.forget();
-            self.regroup();
+            self.stale = true;
+        }
+    }
+
+    pub(crate) fn set_from(&mut self, zoom: f64) {
+        match zoom.is_finite() {
+            true => self.from = zoom,
+            false => self.reports.push(PinError::FromZoom(zoom)),
         }
     }
 
@@ -295,7 +316,7 @@ impl Pins {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.slide.is_some()
+        self.slide.is_some() || self.fade.is_some()
     }
 
     pub(crate) fn reports(&mut self) -> Vec<PinError> {
@@ -320,8 +341,10 @@ impl Pins {
         })
     }
 
-    // The sprites of this frame, most important last; asks for the own pictures the view wants.
     pub(crate) fn frame(&mut self, view: &View, now: f64) -> Vec<Sprite> {
+        if self.stale {
+            self.rebuild();
+        }
         self.frame += 1;
         self.hits.clear();
         let zoom = view.camera().zoom;
@@ -343,24 +366,64 @@ impl Pins {
         if let Some(slide) = self.slide {
             let t = (now - slide.start) / SLIDE;
             if t < 1.0 {
-                let t = t.max(0.0);
-                eased = t * t * (3.0 - 2.0 * t);
+                eased = smoothstep(t);
             } else {
                 self.slide = None;
             }
         }
-        if self.pins.is_empty() {
+        let on = zoom >= self.from;
+        let level = self.level(on, now);
+        if self.pins.is_empty() || level <= 0.0 {
             return Vec::new();
         }
-        let cells: Vec<u32> = view
-            .grown(MARGIN)
+        let grown = view.grown(MARGIN);
+        let mut cells: Vec<u32> = grown
             .cover(CELL_ZOOM)
             .iter()
-            .map(|t| t.y * 64 + t.x)
+            .map(|t| t.y * CELLS + t.x)
             .collect();
-        self.ask(view, shown, &cells);
+        let [w, h] = grown.size();
+        for (lat, row) in [(90.0, 0), (-90.0, CELLS - 1)] {
+            if grown
+                .project(0.0, lat)
+                .is_some_and(|[x, y]| (0.0..=w).contains(&x) && (0.0..=h).contains(&y))
+            {
+                cells.extend((0..CELLS).map(|x| row * CELLS + x));
+            }
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        if on {
+            self.ask(view, shown, &cells);
+        }
         let items = self.items(view, shown, &cells, eased);
-        self.sprites(view, items)
+        let sprites = self.sprites(view, items, level as f32);
+        if !on {
+            self.hits.clear();
+        }
+        sprites
+    }
+
+    fn level(&mut self, on: bool, now: f64) -> f64 {
+        match self.showing {
+            Some(was) if was != on => {
+                let done = self
+                    .fade
+                    .map_or(1.0, |start| ((now - start) / SLIDE).clamp(0.0, 1.0));
+                self.fade = Some(now - (1.0 - done) * SLIDE);
+            }
+            _ => {}
+        }
+        self.showing = Some(on);
+        let Some(start) = self.fade else {
+            return if on { 1.0 } else { 0.0 };
+        };
+        let t = (now - start) / SLIDE;
+        if t >= 1.0 {
+            self.fade = None;
+        }
+        let k = smoothstep(t);
+        if on { k } else { 1.0 - k }
     }
 
     fn ask(&mut self, view: &View, shown: u8, cells: &[u32]) {
@@ -459,7 +522,7 @@ impl Pins {
         items
     }
 
-    fn sprites(&mut self, view: &View, items: Vec<Item>) -> Vec<Sprite> {
+    fn sprites(&mut self, view: &View, items: Vec<Item>, level: f32) -> Vec<Sprite> {
         let [w, h] = view.size();
         let tap = TAP * view.scale();
         let mut sprites = Vec::with_capacity(items.len());
@@ -483,7 +546,7 @@ impl Pins {
                     Some((rect, _)) => (rect, 1),
                     None => (kind.rect, 0),
                 };
-                sprites.push(sprite(at, kind.size, rect, item.opacity, texture));
+                sprites.push(sprite(at, kind.size, rect, item.opacity * level, texture));
                 (at, kind.size, Tap::Pin(g.pin))
             } else {
                 let Some(art) = &self.art else { continue };
@@ -504,7 +567,7 @@ impl Pins {
                 let [bx, by, bw, bh] = b.rect;
                 let mid = bw / 2;
                 let right = bw - mid - 1;
-                let o = item.opacity;
+                let o = item.opacity * level;
                 if mid > 0 {
                     sprites.push(sprite(
                         at,
@@ -583,14 +646,6 @@ impl Pins {
             .filter_map(|p| p.picture.as_deref())
             .collect();
         self.pictures.name(&named);
-        let missing = self.kind_of.iter().filter(|k| k.is_none()).count();
-        if let Some(p) = self.kind_of.iter().position(Option::is_none) {
-            self.reports.push(PinError::NoImage {
-                id: self.pins[p].id.clone(),
-                image: self.pins[p].image.clone(),
-                count: missing,
-            });
-        }
         self.hits.clear();
     }
 
@@ -604,6 +659,7 @@ impl Pins {
 
     fn resolve_art(&mut self) {
         self.art = None;
+        self.missing_art = None;
         let Some(bubble) = &self.bubble else {
             return;
         };
@@ -620,11 +676,23 @@ impl Pins {
         });
         match art {
             Ok(art) => self.art = Some(art),
-            Err(name) => self.reports.push(PinError::NoBubble(name)),
+            Err(name) => self.missing_art = Some(name),
         }
     }
 
-    fn regroup(&mut self) {
+    fn rebuild(&mut self) {
+        self.stale = false;
+        let missing = self.kind_of.iter().filter(|k| k.is_none()).count();
+        if let Some(p) = self.kind_of.iter().position(Option::is_none) {
+            self.reports.push(PinError::NoImage {
+                id: self.pins[p].id.clone(),
+                image: self.pins[p].image.clone(),
+                count: missing,
+            });
+        }
+        if let Some(name) = &self.missing_art {
+            self.reports.push(PinError::NoBubble(name.clone()));
+        }
         let size = |k: u16| self.kinds[usize::from(k)].size;
         let sizes = Sizes {
             pins: self

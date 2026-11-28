@@ -51,6 +51,7 @@ class MapView(context: Context) : SurfaceView(context) {
     private var posted = false
     private var source: Source? = null
     private var tilesGeneration = 0
+    private var tilesReported = false
     private var lookGeneration = 0
     private var style: String? = null
     private var stored: Camera? = null
@@ -58,8 +59,10 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var tiles: String? = null
         set(url) {
+            if (offMain("tiles")) return
             field = url
             tilesGeneration += 1
+            tilesReported = false
             openTiles()
             if (handle != 0L) Native.resetTiles(handle)
             request()
@@ -67,6 +70,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var look: String? = null
         set(url) {
+            if (offMain("look")) return
             field = url
             lookGeneration += 1
             if (url != null) loadLook(url, lookGeneration)
@@ -74,6 +78,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var borderView: String? = null
         set(country) {
+            if (offMain("borderView")) return
             field = country
             if (handle != 0L) Native.setBorderView(handle, (country ?: "").encodeToByteArray())
             request()
@@ -81,6 +86,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var light: Double = 1.0
         set(value) {
+            if (offMain("light")) return
             field = value
             if (handle != 0L) Native.setLight(handle, value.toFloat())
             request()
@@ -88,11 +94,12 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var camera: Camera
         get() {
-            if (handle == 0L) return stored ?: Camera(0.0, 0.0, 0.0, 0.0)
+            if (handle == 0L || offMain("camera")) return stored ?: Camera(0.0, 0.0, 0.0, 0.0)
             val c = Native.camera(handle)
             return Camera(c[0], c[1], c[2], c[3])
         }
         set(camera) {
+            if (offMain("camera")) return
             stored = camera
             if (handle != 0L) Native.setCamera(handle, camera.lon, camera.lat, camera.zoom, camera.bearing)
             request()
@@ -100,6 +107,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var images: Map<String, PinImage> = emptyMap()
         set(images) {
+            if (offMain("images")) return
             field = images
             columnsOf(images)?.let {
                 imageColumns = it
@@ -109,14 +117,24 @@ class MapView(context: Context) : SurfaceView(context) {
 
     var pins: List<Pin> = emptyList()
         set(pins) {
+            if (offMain("pins")) return
             field = pins
             sendPins()
         }
 
     var bubble: Bubble? = null
         set(bubble) {
+            if (offMain("bubble")) return
             field = bubble
             sendBubble()
+        }
+
+    var pinsFromZoom: Double = 0.0
+        set(zoom) {
+            if (offMain("pinsFromZoom")) return
+            field = zoom
+            if (handle != 0L) Native.setPinsFromZoom(handle, zoom)
+            request()
         }
 
     init {
@@ -143,6 +161,7 @@ class MapView(context: Context) : SurfaceView(context) {
     }
 
     fun flyTo(camera: Camera) {
+        if (offMain("flyTo")) return
         if (handle == 0L) {
             stored = camera
         } else {
@@ -153,7 +172,7 @@ class MapView(context: Context) : SurfaceView(context) {
 
     // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
     fun setPicture(name: String, bitmap: Bitmap) {
-        if (handle == 0L) return
+        if (offMain("setPicture") || handle == 0L) return
         val pixels = pixelsOf(bitmap) ?: return report("picture $name: the image cannot be read")
         Native.setPicture(handle, name.encodeToByteArray(), bitmap.width, bitmap.height, pixels)
         request()
@@ -221,6 +240,7 @@ class MapView(context: Context) : SurfaceView(context) {
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing) }
+        Native.setPinsFromZoom(view, pinsFromZoom)
         sendImages()
         sendBubble()
         sendPins()
@@ -277,7 +297,10 @@ class MapView(context: Context) : SurfaceView(context) {
 
     private fun failed(offset: Long, len: Long, generation: Int, e: Exception) {
         if (generation != tilesGeneration) return
-        report("tiles $tiles bytes $offset+$len: ${e.message ?: e}")
+        if (!tilesReported) {
+            tilesReported = true
+            report("tiles $tiles bytes $offset+$len: ${e.message ?: e}")
+        }
         main.postDelayed({
             if (generation == tilesGeneration && handle != 0L) {
                 Native.fail(handle, offset, len)
@@ -296,13 +319,12 @@ class MapView(context: Context) : SurfaceView(context) {
         posted = false
         val view = handle
         if (view == 0L) return
-        val again = Native.frame(view, now)
+        if (Native.frame(view, now)) request()
         val ranges = Native.requests(view)
         source?.let { source ->
             for (i in 0 until ranges.size / 2) fetch(source, ranges[2 * i], ranges[2 * i + 1], tilesGeneration)
         }
         drain()
-        if (again) request()
     }
 
     private fun drain() {
@@ -368,6 +390,12 @@ class MapView(context: Context) : SurfaceView(context) {
     private fun report(text: String) {
         val handler = onReport
         if (handler == null) Log.w("mosaic", text) else handler(text)
+    }
+
+    private fun offMain(call: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        main.post { report("$call: called off the main thread, so it did nothing") }
+        return true
     }
 
     private class ImageColumns(

@@ -63,6 +63,8 @@ internal object Native {
 
     @JvmStatic external fun setBubble(view: Long, image: ByteArray, digits: ByteArray, digitEnds: IntArray)
 
+    @JvmStatic external fun setPinsFromZoom(view: Long, zoom: Double)
+
     @JvmStatic external fun setPicture(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray)
 
     @JvmStatic external fun press(view: Long, pointer: Int, x: Double, y: Double, now: Double)

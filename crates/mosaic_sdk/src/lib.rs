@@ -1,10 +1,14 @@
 // One map on one surface, shared by every platform's binding: the frame, gestures, the animated move and the events.
 
+mod columns;
 mod input;
 mod motion;
 
+pub use columns::{
+    bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
+};
 pub use mosaic::{Bubble, Camera, Image, Pin, Range};
-use mosaic::{Map, Picked, Report};
+use mosaic::{Map, Picked, Report, points};
 
 use crate::input::{Input, Lift};
 use crate::motion::{Fling, Fly, Motion, Zoom};
@@ -16,6 +20,19 @@ pub enum Event {
     Camera(Camera),
     Report(String),
     PictureWanted(String),
+}
+
+impl Event {
+    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted), its text, and lon, lat, zoom and bearing.
+    pub fn into_parts(self) -> (u32, String, [f64; 4]) {
+        match self {
+            Event::PinTap(id) => (1, id, [0.0; 4]),
+            Event::MapTap { lon, lat } => (2, String::new(), [lon, lat, 0.0, 0.0]),
+            Event::Camera(c) => (3, String::new(), [c.lon, c.lat, c.zoom, c.bearing]),
+            Event::Report(text) => (4, text, [0.0; 4]),
+            Event::PictureWanted(name) => (5, name, [0.0; 4]),
+        }
+    }
 }
 
 pub struct MapView {
@@ -36,6 +53,7 @@ pub struct MapView {
     events: Vec<Event>,
     shown: Option<Camera>,
     dirty: bool,
+    lost: bool,
 }
 
 impl MapView {
@@ -86,11 +104,11 @@ impl MapView {
         let most = device.limits().max_texture_dimension_2d;
         let (fitted, fit) = fitted(size, most);
         [config.width, config.height] = fitted;
-        surface.configure(&device, &config);
-        let scale = points(scale) * fit;
+        let scale = f64::from(points(scale)) * fit;
         let mut map = Map::new(&device, &queue, view_format);
         map.resize(fitted[0], fitted[1]);
         map.set_scale(scale as f32);
+        surface.configure(&device, &config);
         let backend = backend_name(adapter.get_info().backend);
         Ok(MapView {
             instance,
@@ -110,6 +128,7 @@ impl MapView {
             events: Vec::new(),
             shown: None,
             dirty: true,
+            lost: false,
         })
     }
 
@@ -135,6 +154,7 @@ impl MapView {
             surface.configure(&self.device, &self.config);
             self.dirty = true;
         }
+        self.lost = false;
     }
 
     // In device pixels, and device pixels per point.
@@ -143,7 +163,7 @@ impl MapView {
             [width, height],
             self.device.limits().max_texture_dimension_2d,
         );
-        let scale = points(scale) * fit;
+        let scale = f64::from(points(scale)) * fit;
         self.fit = fit;
         if scale != self.scale {
             self.scale = scale;
@@ -160,22 +180,21 @@ impl MapView {
         }
     }
 
-    // Steps the moves and draws, when anything changed; true while the map wants another display frame.
+    // Steps the moves and draws when anything changed, then gathers the events; true while the map wants another display frame, and once after every draw.
     pub fn frame(&mut self, now: f64) -> bool {
-        if self.surface.is_none() {
-            return false;
+        let mut drawn = false;
+        if self.surface.is_some() {
+            let stepped = self.motion.as_mut().map(|m| m.step(&mut self.map, now));
+            if stepped == Some(false) {
+                self.motion = None;
+            }
+            if self.dirty || stepped.is_some() || self.map.busy() {
+                self.dirty = false;
+                let fresh = self.map.requests();
+                self.wanted.extend(fresh);
+                drawn = self.draw(now);
+            }
         }
-        let stepped = self.motion.as_mut().map(|m| m.step(&mut self.map, now));
-        if stepped == Some(false) {
-            self.motion = None;
-        }
-        if !(self.dirty || stepped.is_some() || self.map.busy()) {
-            return false;
-        }
-        self.dirty = false;
-        let fresh = self.map.requests();
-        self.wanted.extend(fresh);
-        let drawn = self.draw(now);
         let reports = self.map.reports();
         self.events
             .extend(reports.iter().map(|r| Event::Report(r.to_string())));
@@ -186,7 +205,7 @@ impl MapView {
         if drawn && self.shown.replace(camera) != Some(camera) {
             self.events.push(Event::Camera(camera));
         }
-        self.dirty || self.motion.is_some() || self.map.busy()
+        self.surface.is_some() && (drawn || self.dirty || self.motion.is_some() || self.map.busy())
     }
 
     // The ranges wanted since the last call, each once.
@@ -271,6 +290,12 @@ impl MapView {
 
     pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
         self.map.set_bubble(bubble);
+        self.dirty = true;
+    }
+
+    // Pins and bubbles show from this camera zoom; one that is not finite is reported and ignored.
+    pub fn set_pins_from_zoom(&mut self, zoom: f64) {
+        self.map.set_pins_from_zoom(zoom);
         self.dirty = true;
     }
 
@@ -384,7 +409,19 @@ impl MapView {
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            wgpu::CurrentSurfaceTexture::Lost if self.lost => {
+                self.surface = None;
+                self.lost = false;
+                self.events.push(Event::Report("surface: lost".to_owned()));
+                return false;
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                surface.configure(&self.device, &self.config);
+                self.lost = true;
+                self.dirty = true;
+                return false;
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
                 surface.configure(&self.device, &self.config);
                 self.dirty = true;
                 return false;
@@ -401,6 +438,7 @@ impl MapView {
         });
         self.map.render(&view, now);
         self.queue.present(frame);
+        self.lost = false;
         true
     }
 
@@ -447,13 +485,6 @@ fn fitted(size: [u32; 2], most: u32) -> ([u32; 2], f64) {
         .min(f64::from(most) / size[1])
         .min(1.0);
     (size.map(|v| ((v * fit).round() as u32).clamp(1, most)), fit)
-}
-
-fn points(scale: f32) -> f64 {
-    match scale.is_finite() && scale > 0.0 {
-        true => f64::from(scale),
-        false => 1.0,
-    }
 }
 
 fn backend_name(backend: wgpu::Backend) -> &'static str {

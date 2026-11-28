@@ -284,7 +284,7 @@ pub(crate) fn points_per_radian(zoom: f64) -> f64 {
 }
 
 // Device pixels per point: a positive finite scale, else 1.
-pub(crate) fn points(scale: f32) -> f32 {
+pub fn points(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
         scale
     } else {

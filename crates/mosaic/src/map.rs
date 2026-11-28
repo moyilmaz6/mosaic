@@ -164,6 +164,11 @@ impl Map {
         self.pins.set_bubble(bubble);
     }
 
+    // Pins and bubbles show from this camera zoom, fading in and out as it is crossed; one that is not finite is reported and ignored.
+    pub fn set_pins_from_zoom(&mut self, zoom: f64) {
+        self.pins.set_from(zoom);
+    }
+
     // One own picture: `Ok` when held or quietly dropped, `Err` when refused for its size.
     pub fn set_picture(
         &mut self,

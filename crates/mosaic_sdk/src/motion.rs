@@ -1,10 +1,11 @@
 use std::f64::consts::{LN_2, SQRT_2, TAU};
 
-use mosaic::{Camera, Map};
+use mosaic::{Camera, Map, smoothstep};
 
 const TILE: f64 = 512.0;
 const RHO: f64 = SQRT_2;
 const FLY_SPEED: f64 = 1.2;
+const FLY_MOST: f64 = 4.0;
 const ZOOM_TIME: f64 = 0.25;
 const FRICTION: f64 = 0.998;
 const FLING_START: f64 = 100.0;
@@ -86,14 +87,14 @@ impl Fly {
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let start = *self.start.get_or_insert(now);
         let t = match self.length > 0.0 {
-            true => (now - start).max(0.0) * FLY_SPEED / self.length,
+            true => (now - start).max(0.0) / (self.length / FLY_SPEED).min(FLY_MOST),
             false => 1.0,
         };
         if t >= 1.0 {
             map.set_camera(self.to);
             return false;
         }
-        let k = ease(t);
+        let k = smoothstep(t);
         let s = k * self.length;
         let (zoom, angle) = match self.path {
             Path::Curve { w0, r0 } => {
@@ -169,17 +170,13 @@ impl Zoom {
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let t = ((now - self.start) / ZOOM_TIME).clamp(0.0, 1.0);
         map.set_camera(self.from);
-        map.set_camera(map.view().zoom_about(self.at, ease(t)));
+        map.set_camera(map.view().zoom_about(self.at, smoothstep(t)));
         t < 1.0
     }
 }
 
 fn decay() -> f64 {
     -1000.0 * FRICTION.ln()
-}
-
-fn ease(t: f64) -> f64 {
-    t * t * (3.0 - 2.0 * t)
 }
 
 fn unit(lon: f64, lat: f64) -> [f64; 3] {

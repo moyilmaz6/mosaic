@@ -264,7 +264,7 @@ These are fixed here so pieces can be built side by side. "Proposed calls" gives
 | `sdk/kotlin/src/main/AndroidManifest.xml`, `sdk/kotlin/src/main/kotlin/mosaic/` | The Kotlin sources, package `mosaic`; `internal object Native` holds the JNI declarations |
 | `sdk/kotlin/build/outputs/aar/mosaic-release.aar` | The AAR, from `gradle -p sdk/kotlin assembleRelease` |
 | `sdk/typescript/`, package `mosaic` | TypeScript sources; `sdk/typescript/build.sh` writes `sdk/typescript/dist/` (`mosaic.js`, `mosaic.d.ts`, the wasm files) |
-| `tools/demo/ios/MosaicDemo.xcodeproj` | Bundle id `mosaic.demo`, deployment target 18.0; launch arguments `-tiles <url>`, `-camera lon,lat,zoom,bearing`, `-backend <name>`; built with `-derivedDataPath tools/demo/ios/out` |
+| `tools/demo/ios/MosaicDemo.xcodeproj` | Bundle id `mosaic.demo`, deployment target 18.0; launch arguments `-tiles <url>`, `-camera lon,lat,zoom,bearing`; built with `-derivedDataPath tools/demo/ios/out` |
 | `tools/demo/android/settings.gradle.kts` | Gradle build `demo` (`rootProject.name = "demo"`); `includeBuild("../../../sdk/kotlin")`; the two repositories |
 | `tools/demo/android/build.gradle.kts` | `com.android.application`, `namespace` and `applicationId` `mosaic.demo`; depends on `"mosaic:mosaic"`; task `demoAssets` |
 | `tools/demo/android/build/outputs/apk/release/demo-release.apk` | The APK, from `gradle -p tools/demo/android assembleRelease`; intent extras `tiles`, `camera`, `backend` |
@@ -278,7 +278,7 @@ These are fixed here so pieces can be built side by side. "Proposed calls" gives
 | Time | Seconds as `f64` on the host's monotonic clock: `CADisplayLink.timestamp`, `Choreographer` frame time, `requestAnimationFrame`'s time |
 | Screen positions in calls | Device pixels of the surface, from its top left |
 | Versions | iOS 18.0; Android `minSdk = 29`, `compileSdk = 36`, `targetSdk = 36`; `ndkVersion = "28.2.13676358"`; Android Gradle Plugin `9.5.3`; Kotlin Gradle Plugin `2.4.21` |
-| `.gitignore` | Gains `/sdk/swift/MosaicCore.xcframework/`, `/sdk/kotlin/build/`, `/sdk/kotlin/.gradle/`, `/sdk/kotlin/.kotlin/`, `/sdk/typescript/dist/`, `/tools/demo/android/build/`, `/tools/demo/android/.gradle/`, `/tools/demo/android/.kotlin/`, `/tools/demo/ios/out/`, `/tools/venues/out/`; `/tools/viewer/pkg/` goes |
+| `.gitignore` | Gains `/sdk/swift/MosaicCore.xcframework/`, `/sdk/kotlin/build/`, `/sdk/kotlin/.gradle/`, `/sdk/kotlin/.kotlin/`, `/sdk/typescript/dist/`, `/tools/demo/android/build/`, `/tools/demo/android/.gradle/`, `/tools/demo/android/.kotlin/`, `/tools/demo/ios/out/`, `/tools/venues/out/`, `/sdk/swift/.build/`; `/tools/viewer/pkg/` goes |
 
 ## Points and pixels
 

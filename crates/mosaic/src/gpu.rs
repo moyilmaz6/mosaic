@@ -36,7 +36,6 @@ pub(crate) struct DrawUniform {
     pub cap: [f32; 4],
 }
 
-// One picture on screen: its top left and size in device pixels, its rectangle in its texture, 0 the kind atlas or 1 the own pictures.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct Sprite {
@@ -411,7 +410,6 @@ impl Gpu {
         }
     }
 
-    // A new kind atlas `side` pixels square, holding each picture at its rectangle.
     pub(crate) fn set_atlas(&mut self, side: u32, pictures: &[([u16; 4], &[u8])]) {
         let s = &mut self.sprites;
         s.atlas = picture_texture(&self.device, s.format, side);
@@ -421,7 +419,6 @@ impl Gpu {
         self.regroup_sprites();
     }
 
-    // Writes one own picture at its rectangle, making the own texture first if it is still the stand-in.
     pub(crate) fn write_own(&mut self, rect: [u16; 4], pixels: &[u8]) {
         if self.sprites.own.width() != OWN_SIDE {
             self.sprites.own = picture_texture(&self.device, self.sprites.format, OWN_SIDE);

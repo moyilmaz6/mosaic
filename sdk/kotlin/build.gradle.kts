@@ -9,7 +9,7 @@ group = "mosaic"
 
 android {
     namespace = "mosaic"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
     defaultConfig {
         minSdk = 29
@@ -17,7 +17,6 @@ android {
     }
 }
 
-// Builds the Rust library with cargo, which decides what to rebuild, and lays it out for jniLibs.
 abstract class CargoBuild : DefaultTask() {
     @get:Internal
     abstract val root: DirectoryProperty

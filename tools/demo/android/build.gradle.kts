@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "mosaic.demo"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
     defaultConfig {
         applicationId = "mosaic.demo"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = "1"
         ndk { abiFilters += "arm64-v8a" }
@@ -29,7 +29,6 @@ dependencies {
     implementation("mosaic:mosaic")
 }
 
-// Copies the archives, the sample venues and the look into the app's assets.
 abstract class DemoAssets : DefaultTask() {
     @get:Internal
     abstract val root: DirectoryProperty

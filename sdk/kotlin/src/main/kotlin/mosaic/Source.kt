@@ -18,7 +18,6 @@ private const val ASSET = "file:///android_asset/"
 private const val CONNECT_MS = 15_000
 private const val READ_MS = 30_000
 
-// Byte ranges of one archive; read on background threads, so every implementation is safe to call from several at once.
 internal interface Source : Closeable {
     fun read(offset: Long, len: Long): ByteArray
 }

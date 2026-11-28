@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 use std::ptr::{NonNull, null_mut};
 
 use jni_sys::{
-    JNIEnv, jarray, jboolean, jbyteArray, jclass, jdouble, jdoubleArray, jfloat, jfloatArray, jint,
-    jintArray, jlong, jlongArray, jobject, jsize, jstring,
+    JNIEnv, JNINativeInterface_, jarray, jboolean, jbyteArray, jclass, jdouble, jdoubleArray,
+    jfloat, jfloatArray, jint, jintArray, jlong, jlongArray, jobject, jsize, jstring,
 };
-use mosaic_sdk::{Bubble, Camera, Event, Image, MapView, Pin, Range};
+use mosaic_sdk::{Camera, Event, MapView, Range};
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const BACKENDS: &[(&str, wgpu::Backends)] = &[
@@ -23,8 +23,8 @@ struct View {
 }
 
 impl View {
-    fn report(&mut self, text: impl Into<String>) {
-        self.events.push_back(Event::Report(text.into()));
+    fn report(&mut self, text: String) {
+        self.events.push_back(Event::Report(text));
     }
 }
 
@@ -43,8 +43,8 @@ impl Window {
         if surface.is_null() {
             return None;
         }
-        // SAFETY: env and surface are live for this call; ndk-sys names the same JNIEnv through an older jni-sys.
-        let window = unsafe { ndk_sys::ANativeWindow_fromSurface(env.0.cast(), surface.cast()) };
+        // SAFETY: env and surface are live for this call.
+        let window = unsafe { ndk_sys::ANativeWindow_fromSurface(env.0, surface) };
         NonNull::new(window).map(Window)
     }
 
@@ -70,23 +70,27 @@ impl Drop for Window {
 #[derive(Clone, Copy)]
 struct Env(*mut JNIEnv);
 
-type Region<J> = unsafe extern "system" fn(*mut JNIEnv, jarray, jsize, jsize, *mut J);
+type Region<J> = Option<unsafe extern "system" fn(*mut JNIEnv, jarray, jsize, jsize, *mut J)>;
 
 impl Env {
+    fn api(self) -> &'static JNINativeInterface_ {
+        // SAFETY: env is this call's JNIEnv, whose function table the JVM keeps for its whole life.
+        unsafe { &**self.0 }
+    }
+
     fn len(self, array: jarray) -> usize {
-        if array.is_null() {
+        let Some(get) = self.api().GetArrayLength.filter(|_| !array.is_null()) else {
             return 0;
-        }
-        // SAFETY: env is this call's JNIEnv and array a live array reference it handed over.
-        let len = unsafe { ((**self.0).v1_6.GetArrayLength)(self.0, array) };
-        usize::try_from(len).unwrap_or(0)
+        };
+        // SAFETY: array is a live array reference this call handed over.
+        usize::try_from(unsafe { get(self.0, array) }).unwrap_or(0)
     }
 
     fn region<T: Copy + Default, J>(self, array: jarray, get: Region<J>) -> Vec<T> {
         const { assert!(size_of::<T>() == size_of::<J>()) };
         let len = self.len(array);
         let mut out = vec![T::default(); len];
-        if let Ok(count) = jsize::try_from(len)
+        if let (Some(get), Ok(count)) = (get, jsize::try_from(len))
             && count > 0
         {
             // SAFETY: out holds exactly the array's length of elements of the same size as J.
@@ -96,23 +100,19 @@ impl Env {
     }
 
     fn bytes(self, array: jbyteArray) -> Vec<u8> {
-        // SAFETY: env is this call's JNIEnv.
-        self.region(array, unsafe { (**self.0).v1_6.GetByteArrayRegion })
+        self.region(array, self.api().GetByteArrayRegion)
     }
 
     fn ints(self, array: jintArray) -> Vec<u32> {
-        // SAFETY: env is this call's JNIEnv.
-        self.region(array, unsafe { (**self.0).v1_6.GetIntArrayRegion })
+        self.region(array, self.api().GetIntArrayRegion)
     }
 
     fn floats(self, array: jfloatArray) -> Vec<f32> {
-        // SAFETY: env is this call's JNIEnv.
-        self.region(array, unsafe { (**self.0).v1_6.GetFloatArrayRegion })
+        self.region(array, self.api().GetFloatArrayRegion)
     }
 
     fn doubles(self, array: jdoubleArray) -> Vec<f64> {
-        // SAFETY: env is this call's JNIEnv.
-        self.region(array, unsafe { (**self.0).v1_6.GetDoubleArrayRegion })
+        self.region(array, self.api().GetDoubleArrayRegion)
     }
 
     fn text(self, array: jbyteArray) -> String {
@@ -120,79 +120,82 @@ impl Env {
     }
 
     fn string(self, string: jstring) -> String {
+        let api = self.api();
+        let (Some(chars), Some(utf), Some(get)) = (
+            api.GetStringLength,
+            api.GetStringUTFLength,
+            api.GetStringUTFRegion,
+        ) else {
+            return String::new();
+        };
         if string.is_null() {
             return String::new();
         }
-        // SAFETY: env is this call's JNIEnv and string a live String reference.
-        let (chars, len) = unsafe {
-            (
-                ((**self.0).v1_6.GetStringLength)(self.0, string),
-                ((**self.0).v1_6.GetStringUTFLength)(self.0, string),
-            )
-        };
+        // SAFETY: string is a live String reference this call handed over.
+        let (chars, len) = unsafe { (chars(self.0, string), utf(self.0, string)) };
         let mut out = vec![0u8; usize::try_from(len).unwrap_or(0) + 1];
         // SAFETY: out has room for the string's modified UTF-8 and a closing zero.
-        unsafe {
-            ((**self.0).v1_6.GetStringUTFRegion)(self.0, string, 0, chars, out.as_mut_ptr().cast())
-        };
+        unsafe { get(self.0, string, 0, chars, out.as_mut_ptr().cast()) };
         out.truncate(out.len() - 1);
         String::from_utf8_lossy(&out).into_owned()
     }
 
     fn put_bytes(self, array: jbyteArray, bytes: &[u8]) {
         let len = bytes.len().min(self.len(array));
-        if let Ok(count) = jsize::try_from(len)
+        if let (Some(set), Ok(count)) = (self.api().SetByteArrayRegion, jsize::try_from(len))
             && count > 0
         {
             // SAFETY: count fits both the array and bytes.
-            unsafe {
-                ((**self.0).v1_6.SetByteArrayRegion)(self.0, array, 0, count, bytes.as_ptr().cast())
-            };
+            unsafe { set(self.0, array, 0, count, bytes.as_ptr().cast()) };
         }
     }
 
     fn put_doubles(self, array: jdoubleArray, values: &[f64]) {
         let len = values.len().min(self.len(array));
-        if let Ok(count) = jsize::try_from(len)
+        if let (Some(set), Ok(count)) = (self.api().SetDoubleArrayRegion, jsize::try_from(len))
             && count > 0
         {
             // SAFETY: count fits both the array and values.
-            unsafe {
-                ((**self.0).v1_6.SetDoubleArrayRegion)(self.0, array, 0, count, values.as_ptr())
-            };
+            unsafe { set(self.0, array, 0, count, values.as_ptr()) };
         }
     }
 
     fn new_bytes(self, bytes: &[u8]) -> jbyteArray {
-        let Ok(count) = jsize::try_from(bytes.len()) else {
+        let (Some(new), Ok(count)) = (self.api().NewByteArray, jsize::try_from(bytes.len())) else {
             return null_mut();
         };
-        // SAFETY: env is this call's JNIEnv; a null array means the JVM is out of memory and has thrown.
-        let array = unsafe { ((**self.0).v1_6.NewByteArray)(self.0, count) };
+        // SAFETY: a null array means the JVM is out of memory and has thrown.
+        let array = unsafe { new(self.0, count) };
         self.put_bytes(array, bytes);
         array
     }
 
     fn new_longs(self, values: &[i64]) -> jlongArray {
-        let Ok(count) = jsize::try_from(values.len()) else {
+        let api = self.api();
+        let (Some(new), Some(set), Ok(count)) = (
+            api.NewLongArray,
+            api.SetLongArrayRegion,
+            jsize::try_from(values.len()),
+        ) else {
             return null_mut();
         };
-        // SAFETY: env is this call's JNIEnv; the region is written only into an array of count elements.
+        // SAFETY: the region is written only into a live array of count elements.
         unsafe {
-            let array = ((**self.0).v1_6.NewLongArray)(self.0, count);
+            let array = new(self.0, count);
             if !array.is_null() && count > 0 {
-                ((**self.0).v1_6.SetLongArrayRegion)(self.0, array, 0, count, values.as_ptr());
+                set(self.0, array, 0, count, values.as_ptr());
             }
             array
         }
     }
 
     fn new_doubles(self, values: &[f64]) -> jdoubleArray {
-        let Ok(count) = jsize::try_from(values.len()) else {
+        let (Some(new), Ok(count)) = (self.api().NewDoubleArray, jsize::try_from(values.len()))
+        else {
             return null_mut();
         };
-        // SAFETY: env is this call's JNIEnv; a null array means the JVM is out of memory and has thrown.
-        let array = unsafe { ((**self.0).v1_6.NewDoubleArray)(self.0, count) };
+        // SAFETY: a null array means the JVM is out of memory and has thrown.
+        let array = unsafe { new(self.0, count) };
         self.put_doubles(array, values);
         array
     }
@@ -314,7 +317,7 @@ extern "system" fn Java_mosaic_Native_frame(
     handle: jlong,
     now: jdouble,
 ) -> jboolean {
-    view(handle).is_some_and(|view| view.map.frame(now))
+    u8::from(view(handle).is_some_and(|view| view.map.frame(now)))
 }
 
 // Offset and length pairs.
@@ -471,15 +474,17 @@ extern "system" fn Java_mosaic_Native_setImages(
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
-    let names = split(&env.bytes(names), &env.ints(name_ends));
-    let images = names.and_then(|names| {
-        let sizes = env.ints(sizes);
-        let anchors = env.floats(anchors);
-        images(count, names, &sizes, &anchors, &env.bytes(pixels))
-    });
+    let images = mosaic_sdk::images_from_columns(
+        usize::try_from(count).unwrap_or(usize::MAX),
+        &env.bytes(names),
+        &env.ints(name_ends),
+        &env.ints(sizes),
+        &env.floats(anchors),
+        &env.bytes(pixels),
+    );
     match images {
-        Some(images) => view.map.set_images(images),
-        None => view.report("images: the columns do not match"),
+        Ok(images) => view.map.set_images(images),
+        Err(why) => view.report(why),
     }
 }
 
@@ -503,18 +508,21 @@ extern "system" fn Java_mosaic_Native_setPins(
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
-    let pins = pins(
-        count,
-        split(&env.bytes(ids), &env.ints(id_ends)),
-        env.doubles(lon),
-        env.doubles(lat),
-        split(&env.bytes(images), &env.ints(image_ends)),
-        split(&env.bytes(pictures), &env.ints(picture_ends)),
-        env.floats(importance),
+    let pins = mosaic_sdk::pins_from_columns(
+        usize::try_from(count).unwrap_or(usize::MAX),
+        &env.bytes(ids),
+        &env.ints(id_ends),
+        &env.doubles(lon),
+        &env.doubles(lat),
+        &env.bytes(images),
+        &env.ints(image_ends),
+        &env.bytes(pictures),
+        &env.ints(picture_ends),
+        &env.floats(importance),
     );
     match pins {
-        Some(pins) => view.map.set_pins(pins),
-        None => view.report("pins: the columns do not match"),
+        Ok(pins) => view.map.set_pins(pins),
+        Err(why) => view.report(why),
     }
 }
 
@@ -530,15 +538,25 @@ extern "system" fn Java_mosaic_Native_setBubble(
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
-    let image = env.text(image);
-    if image.is_empty() {
-        return view.map.set_bubble(None);
+    match mosaic_sdk::bubble_from_columns(
+        env.text(image),
+        &env.bytes(digits),
+        &env.ints(digit_ends),
+    ) {
+        Ok(bubble) => view.map.set_bubble(bubble),
+        Err(why) => view.report(why),
     }
-    let digits = split(&env.bytes(digits), &env.ints(digit_ends))
-        .and_then(|d| <[String; 10]>::try_from(d).ok());
-    match digits {
-        Some(digits) => view.map.set_bubble(Some(Bubble { image, digits })),
-        None => view.report("bubble: it needs ten digit names"),
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setPinsFromZoom(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    zoom: jdouble,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_pins_from_zoom(zoom);
     }
 }
 
@@ -617,7 +635,7 @@ extern "system" fn Java_mosaic_Native_cancel(
     }
 }
 
-// Null when there is no event; else the kind (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted) and the UTF-8 text, with lon, lat, zoom and bearing written to `numbers`.
+// Null when there is no event; else the kind (as `Event::into_parts` numbers it) and the UTF-8 text, with lon, lat, zoom and bearing written to `numbers`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_nextEvent(
     env: *mut JNIEnv,
@@ -635,17 +653,11 @@ extern "system" fn Java_mosaic_Native_nextEvent(
     let Some(event) = view.events.pop_front() else {
         return null_mut();
     };
-    let (kind, text, values) = match event {
-        Event::PinTap(id) => (1, id, [0.0; 4]),
-        Event::MapTap { lon, lat } => (2, String::new(), [lon, lat, 0.0, 0.0]),
-        Event::Camera(c) => (3, String::new(), [c.lon, c.lat, c.zoom, c.bearing]),
-        Event::Report(text) => (4, text, [0.0; 4]),
-        Event::PictureWanted(name) => (5, name, [0.0; 4]),
-    };
+    let (kind, text, values) = event.into_parts();
     let env = Env(env);
     env.put_doubles(numbers, &values);
     let mut bytes = Vec::with_capacity(1 + text.len());
-    bytes.push(kind);
+    bytes.push(u8::try_from(kind).unwrap_or(0));
     bytes.extend_from_slice(text.as_bytes());
     env.new_bytes(&bytes)
 }
@@ -666,97 +678,4 @@ fn range(offset: jlong, len: jlong) -> Range {
         offset: u64::try_from(offset).unwrap_or(0),
         len: u64::try_from(len).unwrap_or(0),
     }
-}
-
-fn images(
-    count: jint,
-    names: Vec<String>,
-    sizes: &[u32],
-    anchors: &[f32],
-    pixels: &[u8],
-) -> Option<Vec<(String, Image)>> {
-    let n = names.len();
-    if usize::try_from(count).ok() != Some(n) || sizes.len() != n * 2 || anchors.len() != n * 2 {
-        return None;
-    }
-    let mut start = 0usize;
-    let images = names
-        .into_iter()
-        .zip(
-            sizes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .zip(anchors.as_chunks::<2>().0),
-        )
-        .map(|(name, (&[width, height], &[x, y]))| {
-            let len = (width as usize)
-                .checked_mul(height as usize)?
-                .checked_mul(4)?;
-            let end = start.checked_add(len)?;
-            let image = Image {
-                width,
-                height,
-                pixels: pixels.get(start..end)?.to_vec(),
-                anchor: [x, y],
-            };
-            start = end;
-            Some((name, image))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (start == pixels.len()).then_some(images)
-}
-
-fn pins(
-    count: jint,
-    ids: Option<Vec<String>>,
-    lon: Vec<f64>,
-    lat: Vec<f64>,
-    images: Option<Vec<String>>,
-    pictures: Option<Vec<String>>,
-    importance: Vec<f32>,
-) -> Option<Vec<Pin>> {
-    let (ids, images, pictures) = (ids?, images?, pictures?);
-    let n = usize::try_from(count).ok()?;
-    let lens = [
-        ids.len(),
-        lon.len(),
-        lat.len(),
-        images.len(),
-        pictures.len(),
-        importance.len(),
-    ];
-    if lens.iter().any(|&len| len != n) {
-        return None;
-    }
-    let pins = ids
-        .into_iter()
-        .zip(images)
-        .zip(pictures)
-        .zip(lon.into_iter().zip(lat))
-        .zip(importance)
-        .map(|((((id, image), picture), (lon, lat)), importance)| Pin {
-            id,
-            lon,
-            lat,
-            image,
-            picture: Some(picture).filter(|p| !p.is_empty()),
-            importance,
-        })
-        .collect();
-    Some(pins)
-}
-
-fn split(bytes: &[u8], ends: &[u32]) -> Option<Vec<String>> {
-    let mut start = 0usize;
-    let strings = ends
-        .iter()
-        .map(|&end| {
-            let end = end as usize;
-            let text = String::from_utf8_lossy(bytes.get(start..end)?).into_owned();
-            start = end;
-            Some(text)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (start == bytes.len()).then_some(strings)
 }

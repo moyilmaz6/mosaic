@@ -1,10 +1,12 @@
 import MosaicCore
 import UIKit
+import os
 
 public final class MapView: UIView {
     public var tiles: URL? {
         didSet {
             archive += 1
+            tilesReported = false
             if let core { mosaic_reset_tiles(core) }
             wake()
         }
@@ -32,7 +34,11 @@ public final class MapView: UIView {
     }
 
     public var images: [String: PinImage] = [:] {
-        didSet { applyImages() }
+        didSet {
+            guard let columns = ImageColumns(images, refused: report) else { return }
+            imageColumns = columns
+            applyImages()
+        }
     }
 
     public var pins: [Pin] = [] {
@@ -41,6 +47,10 @@ public final class MapView: UIView {
 
     public var bubble: Bubble? {
         didSet { applyBubble() }
+    }
+
+    public var pinsFromZoom: Double = 0 {
+        didSet { applyPinsFromZoom() }
     }
 
     public var onPinTap: ((String) -> Void)?
@@ -58,8 +68,10 @@ public final class MapView: UIView {
     private var held = Camera(lon: 0, lat: 0, zoom: 0, bearing: 0)
     private var style: String?
     private var archive = 0
+    private var tilesReported = false
     private var looks = 0
-    private var failed = false
+    private var failedSize: (UInt32, UInt32)?
+    private var imageColumns = ImageColumns()
     private var asleep = false
     private var pointers: [ObjectIdentifier: UInt32] = [:]
     private var lastPointer: UInt32 = 0
@@ -106,14 +118,14 @@ public final class MapView: UIView {
         if let core {
             mosaic_resize(core, width, height, Float(scale))
             wake()
-        } else if !failed {
+        } else if failedSize.map({ $0 != (width, height) }) ?? true {
             start(width, height, Float(scale))
         }
     }
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        wake()
+        if window == nil { link?.isPaused = true } else { wake() }
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -183,14 +195,16 @@ public final class MapView: UIView {
         var reason = [UInt8](repeating: 0, count: 512)
         let layer = Unmanaged.passUnretained(self.layer).toOpaque()
         guard let made = mosaic_create(layer, width, height, scale, &reason, reason.count) else {
-            failed = true
-            return report("gpu: " + String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self))
+            failedSize = (width, height)
+            return report("map: " + String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self))
         }
+        failedSize = nil
         core = made
         if let style { withText(style) { mosaic_set_style(made, $0) } }
         applyBorderView()
         applyLight()
         mosaic_set_camera(made, held.core)
+        applyPinsFromZoom()
         applyImages()
         applyPins()
         applyBubble()
@@ -204,7 +218,7 @@ public final class MapView: UIView {
 
     fileprivate func tick(_ link: CADisplayLink) {
         guard let core else { return }
-        link.isPaused = !mosaic_frame(core, link.timestamp)
+        link.isPaused = !mosaic_frame(core, link.timestamp) || window == nil
         fetchWanted(core)
         handEvents()
     }
@@ -228,7 +242,7 @@ public final class MapView: UIView {
             case MOSAIC_CAMERA:
                 held = Camera(event.camera)
                 onCameraMove?(held)
-            case MOSAIC_REPORT: onReport?(text)
+            case MOSAIC_REPORT: report(text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
             default: break
             }
@@ -237,12 +251,12 @@ public final class MapView: UIView {
 
     private func fetch(_ range: MosaicRange, from url: URL) {
         let archive = self.archive
-        let done: @Sendable (Data?) -> Void = { [weak self] bytes in
+        let done: @Sendable (Result<Data, Failure>) -> Void = { [weak self] got in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.arrived(range, bytes, archive) }
+                MainActor.assumeIsolated { self?.arrived(range, got, url, archive) }
             }
         }
-        guard range.len > 0 else { return done(Data()) }
+        guard range.len > 0 else { return done(.success(Data())) }
         if url.isFileURL {
             DispatchQueue.global(qos: .userInitiated).async {
                 done(Self.read(range, from: url))
@@ -252,28 +266,38 @@ public final class MapView: UIView {
         var request = URLRequest(url: url)
         request.setValue("bytes=\(range.offset)-\(range.offset + range.len - 1)", forHTTPHeaderField: "Range")
         URLSession.shared.dataTask(with: request) { data, response, error in
-            guard let data, error == nil, let response = response as? HTTPURLResponse else { return done(nil) }
+            guard let data, error == nil, let response = response as? HTTPURLResponse else {
+                return done(.failure(Failure(error?.localizedDescription ?? "no response")))
+            }
             switch response.statusCode {
-            case 206: done(data)
+            case 206: done(.success(data))
             case 200:
                 let start = Int(clamping: range.offset)
                 let end = Int(clamping: range.offset + range.len)
-                done(data.count > start ? data.subdata(in: start..<min(end, data.count)) : Data())
-            default: done(nil)
+                done(.success(data.count > start ? data.subdata(in: start..<min(end, data.count)) : Data()))
+            default: done(.failure(Failure("status \(response.statusCode)")))
             }
         }.resume()
     }
 
-    private nonisolated static func read(_ range: MosaicRange, from url: URL) -> Data? {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? file.close() }
-        guard (try? file.seek(toOffset: range.offset)) != nil else { return nil }
-        return (try? file.read(upToCount: Int(clamping: range.len))) ?? Data()
+    private nonisolated static func read(_ range: MosaicRange, from url: URL) -> Result<Data, Failure> {
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            try file.seek(toOffset: range.offset)
+            return .success(try file.read(upToCount: Int(clamping: range.len)) ?? Data())
+        } catch {
+            return .failure(Failure(error.localizedDescription))
+        }
     }
 
-    private func arrived(_ range: MosaicRange, _ bytes: Data?, _ archive: Int) {
+    private func arrived(_ range: MosaicRange, _ got: Result<Data, Failure>, _ url: URL, _ archive: Int) {
         guard archive == self.archive, let core else { return }
-        guard let bytes else {
+        guard case .success(let bytes) = got else {
+            if case .failure(let failure) = got, !tilesReported {
+                tilesReported = true
+                report("tiles \(url.absoluteString) bytes \(range.offset)+\(range.len): \(failure.why)")
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, archive == self.archive, let core = self.core else { return }
@@ -343,21 +367,8 @@ public final class MapView: UIView {
 
     private func applyImages() {
         guard let core else { return }
-        var names = Strings()
-        var sizes: [UInt32] = []
-        var anchors: [Float] = []
-        var pixels: [UInt8] = []
-        for (name, image) in images.sorted(by: { $0.key < $1.key }) {
-            guard let (width, height, straight) = straightPixels(image.image) else {
-                report("images: \(name) has no pixels")
-                continue
-            }
-            names.append(name)
-            sizes += [width, height]
-            anchors += [Float(image.anchorX), Float(image.anchorY)]
-            pixels += straight
-        }
-        mosaic_set_images(core, names.ends.count, names.bytes, names.ends, sizes, anchors, pixels)
+        let c = imageColumns
+        mosaic_set_images(core, c.names.ends.count, c.names.bytes, c.names.ends, c.sizes, c.anchors, c.pixels)
         wake()
     }
 
@@ -379,21 +390,21 @@ public final class MapView: UIView {
 
     private func applyBubble() {
         guard let core else { return }
-        guard let bubble else {
-            withText("") { mosaic_set_bubble(core, $0, nil, nil) }
-            return wake()
-        }
-        guard bubble.digits.count == 10 else {
-            return report("bubble: it needs ten digit names, it has \(bubble.digits.count)")
-        }
         var digits = Strings()
-        bubble.digits.forEach { digits.append($0) }
-        withText(bubble.image) { mosaic_set_bubble(core, $0, digits.bytes, digits.ends) }
+        bubble?.digits.forEach { digits.append($0) }
+        withText(bubble?.image ?? "") { mosaic_set_bubble(core, $0, digits.ends.count, digits.bytes, digits.ends) }
+        wake()
+    }
+
+    private func applyPinsFromZoom() {
+        guard let core else { return }
+        mosaic_set_pins_from_zoom(core, pinsFromZoom)
         wake()
     }
 
     private func report(_ message: String) {
-        onReport?(message)
+        guard let onReport else { return os_log("mosaic: %{public}@", type: .error, message) }
+        onReport(message)
     }
 
     private func position(_ touch: UITouch) -> (x: Double, y: Double) {
@@ -425,6 +436,36 @@ private struct Strings {
     }
 }
 
+private struct ImageColumns {
+    var names = Strings()
+    var sizes: [UInt32] = []
+    var anchors: [Float] = []
+    var pixels: [UInt8] = []
+
+    init() {}
+
+    init?(_ images: [String: PinImage], refused: (String) -> Void) {
+        for (name, image) in images.sorted(by: { $0.key < $1.key }) {
+            guard let (width, height, straight) = straightPixels(image.image) else {
+                refused("images: \(name) cannot be read")
+                return nil
+            }
+            names.append(name)
+            sizes += [width, height]
+            anchors += [Float(image.anchorX), Float(image.anchorY)]
+            pixels += straight
+        }
+    }
+}
+
+private struct Failure: Error {
+    let why: String
+
+    init(_ why: String) {
+        self.why = why
+    }
+}
+
 private func withText(_ text: String, _ body: (MosaicText) -> Void) {
     var text = text
     text.withUTF8 { body(MosaicText(ptr: $0.baseAddress, len: $0.count)) }
@@ -435,7 +476,6 @@ private func string(_ text: MosaicText) -> String {
     return String(decoding: UnsafeBufferPointer(start: ptr, count: text.len), as: UTF8.self)
 }
 
-// RGBA8, sRGB, straight alpha, top row first: drawn premultiplied by Core Graphics, then divided back.
 private func straightPixels(_ image: UIImage) -> (UInt32, UInt32, [UInt8])? {
     guard let cg = image.cgImage else { return nil }
     let (width, height) = (cg.width, cg.height)

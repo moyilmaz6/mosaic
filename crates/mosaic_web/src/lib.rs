@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Bubble, Camera, Event, Image, MapView, Pin, Range};
+use mosaic_sdk::{Camera, Event, MapView, Range};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -136,9 +136,10 @@ impl MapViewCore {
         anchors: &[f32],
         pixels: &[u8],
     ) {
-        match images(names, name_ends, sizes, anchors, pixels) {
-            Some(images) => self.view.set_images(images),
-            None => self.report("images: the columns do not match"),
+        let count = name_ends.len();
+        match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
+            Ok(images) => self.view.set_images(images),
+            Err(why) => self.report(why),
         }
     }
 
@@ -157,58 +158,36 @@ impl MapViewCore {
         picture_ends: &[u32],
         importance: &[f32],
     ) {
-        let count = id_ends.len();
-        let columns = (
-            split(ids, id_ends),
-            split(images, image_ends),
-            split(pictures, picture_ends),
+        let pins = mosaic_sdk::pins_from_columns(
+            id_ends.len(),
+            ids,
+            id_ends,
+            lon,
+            lat,
+            images,
+            image_ends,
+            pictures,
+            picture_ends,
+            importance,
         );
-        let (Some(ids), Some(images), Some(pictures)) = columns else {
-            return self.report("pins: the columns do not match");
-        };
-        if [
-            lon.len(),
-            lat.len(),
-            images.len(),
-            pictures.len(),
-            importance.len(),
-        ]
-        .iter()
-        .any(|&n| n != count)
-        {
-            return self.report("pins: the columns do not match");
+        match pins {
+            Ok(pins) => self.view.set_pins(pins),
+            Err(why) => self.report(why),
         }
-        let pins = ids
-            .into_iter()
-            .zip(images)
-            .zip(pictures)
-            .enumerate()
-            .map(|(i, ((id, image), picture))| Pin {
-                id,
-                lon: lon[i],
-                lat: lat[i],
-                image,
-                picture: Some(picture).filter(|p| !p.is_empty()),
-                importance: importance[i],
-            })
-            .collect();
-        self.view.set_pins(pins);
     }
 
     // An empty `image` means no bubble; `digits` holds ten names, for 0 to 9.
     #[wasm_bindgen(js_name = setBubble)]
-    pub fn set_bubble(&mut self, image: &str, digits: &[u8], digit_ends: &[u32]) {
-        if image.is_empty() {
-            return self.view.set_bubble(None);
+    pub fn set_bubble(&mut self, image: String, digits: &[u8], digit_ends: &[u32]) {
+        match mosaic_sdk::bubble_from_columns(image, digits, digit_ends) {
+            Ok(bubble) => self.view.set_bubble(bubble),
+            Err(why) => self.report(why),
         }
-        let digits = split(digits, digit_ends).and_then(|d| <[String; 10]>::try_from(d).ok());
-        match digits {
-            Some(digits) => self.view.set_bubble(Some(Bubble {
-                image: image.to_owned(),
-                digits,
-            })),
-            None => self.report("bubble: it needs ten digit names"),
-        }
+    }
+
+    #[wasm_bindgen(js_name = setPinsFromZoom)]
+    pub fn set_pins_from_zoom(&mut self, zoom: f64) {
+        self.view.set_pins_from_zoom(zoom);
     }
 
     #[wasm_bindgen(js_name = setPicture)]
@@ -266,72 +245,13 @@ impl MapViewCore {
 }
 
 impl MapViewCore {
-    fn report(&mut self, text: &str) {
-        self.events.push_back(Event::Report(text.into()));
+    fn report(&mut self, text: String) {
+        self.events.push_back(Event::Report(text));
     }
-}
-
-fn images(
-    names: &[u8],
-    name_ends: &[u32],
-    sizes: &[u32],
-    anchors: &[f32],
-    pixels: &[u8],
-) -> Option<Vec<(String, Image)>> {
-    let names = split(names, name_ends)?;
-    if sizes.len() != names.len() * 2 || anchors.len() != names.len() * 2 {
-        return None;
-    }
-    let mut start = 0usize;
-    let images = names
-        .into_iter()
-        .zip(
-            sizes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .zip(anchors.as_chunks::<2>().0),
-        )
-        .map(|(name, (&[width, height], &[x, y]))| {
-            let len = (width as usize)
-                .checked_mul(height as usize)?
-                .checked_mul(4)?;
-            let end = start.checked_add(len)?;
-            let image = Image {
-                width,
-                height,
-                pixels: pixels.get(start..end)?.to_vec(),
-                anchor: [x, y],
-            };
-            start = end;
-            Some((name, image))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (start == pixels.len()).then_some(images)
-}
-
-fn split(bytes: &[u8], ends: &[u32]) -> Option<Vec<String>> {
-    let mut start = 0usize;
-    let strings = ends
-        .iter()
-        .map(|&end| {
-            let end = end as usize;
-            let text = String::from_utf8_lossy(bytes.get(start..end)?).into_owned();
-            start = end;
-            Some(text)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    (start == bytes.len()).then_some(strings)
 }
 
 fn event(event: Event) -> JsValue {
-    let (kind, text, [lon, lat, zoom, bearing]) = match event {
-        Event::PinTap(id) => (1, id, [0.0; 4]),
-        Event::MapTap { lon, lat } => (2, String::new(), [lon, lat, 0.0, 0.0]),
-        Event::Camera(c) => (3, String::new(), [c.lon, c.lat, c.zoom, c.bearing]),
-        Event::Report(text) => (4, text, [0.0; 4]),
-        Event::PictureWanted(name) => (5, name, [0.0; 4]),
-    };
+    let (kind, text, [lon, lat, zoom, bearing]) = event.into_parts();
     let out = js_sys::Object::new();
     let fields: [(&str, JsValue); 6] = [
         ("kind", kind.into()),

@@ -12,7 +12,7 @@ mod source;
 mod style;
 mod vec;
 
-pub use camera::{Camera, MAX_ZOOM, View};
+pub use camera::{Camera, MAX_ZOOM, View, points};
 pub use globe::{MAX_LAT, TileKey};
 pub use map::Map;
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
@@ -33,6 +33,11 @@ pub enum Report {
     Gpu(String),
     #[error("pins: {0}")]
     Pins(PinError),
+}
+
+pub fn smoothstep(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 // The device every host asks for: WebGL2's limits and no optional features, except the largest 2D texture, which is the adapter's.

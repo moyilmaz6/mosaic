@@ -1,4 +1,4 @@
-// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>, and #<lon>,<lat>,<zoom>,<bearing>.
+// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>, and #<lon>,<lat>,<zoom>,<bearing>.
 import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
@@ -13,6 +13,7 @@ const look = folder(query.get("look") ?? "../../examples/look/");
 const venues = folder(query.get("venues") ?? "../venues/out/");
 const backend = query.get("backend") === "webgl2" ? "webgl2" : "auto";
 const light = Number.parseFloat(query.get("light") ?? "");
+const pinsFrom = Number.parseFloat(query.get("pins") ?? "4");
 const scale = Math.min(3, Math.max(1, Math.round(devicePixelRatio || 1)));
 const SLOW_MS = 2000;
 
@@ -100,6 +101,7 @@ fromHash();
 addEventListener("hashchange", fromHash);
 view.borderView = query.get("view");
 if (Number.isFinite(light)) view.light = light;
+view.pinsFromZoom = pinsFrom;
 view.look = look;
 view.tiles = tiles;
 show();

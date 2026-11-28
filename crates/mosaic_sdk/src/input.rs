@@ -19,6 +19,7 @@ pub(crate) struct Input {
     press: Option<Press>,
     map_tap: Option<(f64, [f64; 2])>,
     trail: Vec<(f64, [f64; 2])>,
+    pinched: bool,
 }
 
 struct Press {
@@ -34,7 +35,6 @@ pub(crate) enum Lift {
 }
 
 impl Input {
-    // `stops`: the press stopped a move, so it is no tap and forgets the tap before it.
     pub(crate) fn press(
         &mut self,
         pointer: u32,
@@ -45,12 +45,14 @@ impl Input {
     ) {
         if self.down.is_empty() {
             self.turning = turning;
+            self.pinched = false;
         }
         if stops {
             self.map_tap = None;
         }
         self.down.retain(|&(i, _)| i != pointer);
         self.down.push((pointer, at));
+        self.pinched |= self.down.len() > 1;
         self.press = (self.down.len() == 1 && !self.turning && !stops).then_some(Press {
             pointer,
             at,
@@ -137,7 +139,7 @@ impl Input {
         else {
             return Lift::Rest;
         };
-        if !panning || t1 <= t0 {
+        if !panning || self.pinched || t1 <= t0 {
             return Lift::Rest;
         }
         Lift::Fling([(p1[0] - p0[0]) / (t1 - t0), (p1[1] - p0[1]) / (t1 - t0)])

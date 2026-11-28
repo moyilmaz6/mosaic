@@ -9,10 +9,12 @@ final class DemoController: UIViewController {
     private let resources = Bundle.main.bundleURL
     private let places = [
         Place(archive: "world.pmtiles", camera: Camera(lon: 12.5, lat: 42, zoom: 1.5, bearing: 0)),
-        Place(archive: "rome.pmtiles", camera: Camera(lon: 12.4823, lat: 41.8955, zoom: 13, bearing: 0)),
+        Place(archive: "rome.pmtiles", camera: Camera(lon: 12.4964, lat: 41.9028, zoom: 13, bearing: 0)),
     ]
     private var pictureScale = 1
     private var venuesLoaded = false
+    private var last = ""
+    private var logged = false
 
     override func loadView() {
         view = map
@@ -46,15 +48,19 @@ final class DemoController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        map.pinsFromZoom = 4
         map.onPinTap = { [weak self] id in self?.show("pin \(id)") }
         map.onMapTap = { [weak self] lon, lat in self?.show(String(format: "map %.5f, %.5f", lon, lat)) }
         map.onCameraMove = { [weak self] camera in
-            self?.show(
+            self?.log(
                 String(
                     format: "camera %.5f,%.5f,%.2f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing))
         }
         map.onReport = { [weak self] message in self?.show("report \(message)") }
-        map.onPictureWanted = { [weak self] name in self?.answer(name) }
+        map.onPictureWanted = { [weak self] name in
+            self?.log("picture wanted \(name)")
+            self?.answer(name)
+        }
 
         let tiles = argument("-tiles").flatMap { URL(string: $0, relativeTo: resources) }
         let chosen = tiles.map { url in places.firstIndex { $0.archive == url.lastPathComponent } ?? 0 } ?? 0
@@ -70,12 +76,6 @@ final class DemoController: UIViewController {
         venuesLoaded = true
         pictureScale = min(3, max(1, Int(traitCollection.displayScale.rounded())))
         loadVenues()
-    }
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        let asked = argument("-backend")
-        show("backend \(map.backend)" + (asked.map { " (asked \($0))" } ?? ""))
     }
 
     @objc private func placeChanged() {
@@ -139,7 +139,17 @@ final class DemoController: UIViewController {
     }
 
     private func show(_ text: String) {
-        line.text = " " + text
+        last = text
+        log(text)
+    }
+
+    private func log(_ text: String) {
+        let backend = map.backend
+        if !logged, !backend.isEmpty {
+            logged = true
+            print("mosaic.demo: backend \(backend)")
+        }
+        line.text = " " + (last.isEmpty ? backend : "\(backend) · \(last)")
         print("mosaic.demo: \(text)")
     }
 }
