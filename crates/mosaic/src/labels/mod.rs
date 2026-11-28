@@ -187,6 +187,7 @@ impl<'a> Scene<'a> {
         let camera = self.view.camera();
         camera.zoom.to_bits().hash(&mut h);
         camera.bearing.to_bits().hash(&mut h);
+        camera.tilt.to_bits().hash(&mut h);
         for s in &self.sources {
             s.look.layer.hash(&mut h);
             for (key, _) in &s.tiles {
@@ -583,7 +584,6 @@ impl Labels {
         self.placed_at = Some(scene.view.camera());
         let mut later = false;
         let view = scene.view;
-        let disc = view.disc();
         let zoom = view.camera().zoom as f32;
         let scale = view.scale();
         let [w, h] = view.size();
@@ -627,7 +627,7 @@ impl Labels {
                 let top = d.rect[3] + pad;
                 let text_box = [cx - bw / 2.0, top, cx + bw / 2.0, top + bh];
                 let r = grow(text_box, pad);
-                if !on_disc(disc, text_box) || grid.hits(r, d.pin) {
+                if !view.on_globe(text_box) || grid.hits(r, d.pin) {
                     continue;
                 }
                 grid.insert(r, NO_OWNER);
@@ -760,8 +760,8 @@ impl Labels {
                 side,
             };
             let placing = match o.tile.layer.candidates[o.i].path {
-                0 => self.point_label(text, queue, scene.pins, disc, &mut grid, &o, &fit),
-                _ => self.path_label(text, queue, view, disc, &mut grid, &o, &fit),
+                0 => self.point_label(text, queue, scene.pins, view, &mut grid, &o, &fit),
+                _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
             };
             let form = match placing {
                 Placing::Placed(form) => form,
@@ -815,13 +815,11 @@ impl Labels {
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn path_label(
         &mut self,
         text: &mut Text,
         queue: &wgpu::Queue,
         view: &View,
-        disc: ([f64; 2], f64),
         grid: &mut Grid,
         o: &Offer,
         fit: &Fit,
@@ -848,7 +846,7 @@ impl Labels {
                 [x - half, y - half, x + half, y + half]
             })
             .collect();
-        if !squares.iter().all(|r| on_disc(disc, *r)) {
+        if !squares.iter().all(|r| view.on_globe(*r)) {
             return Placing::Skipped;
         }
         let boxes: Vec<Rect> = squares.into_iter().map(|r| grow(r, fit.pad)).collect();
@@ -874,7 +872,7 @@ impl Labels {
         text: &mut Text,
         queue: &wgpu::Queue,
         pins: &Pins,
-        disc: ([f64; 2], f64),
+        view: &View,
         grid: &mut Grid,
         o: &Offer,
         fit: &Fit,
@@ -912,7 +910,7 @@ impl Labels {
             let (t, i) = point_boxes(o.at, fit.px, block.size(fit.px), icon, side);
             let drawn: Vec<Rect> = [t, i].into_iter().flatten().collect();
             let boxes: Vec<Rect> = drawn.iter().map(|r| grow(*r, fit.pad)).collect();
-            let free = drawn.iter().all(|r| on_disc(disc, *r))
+            let free = drawn.iter().all(|r| view.on_globe(*r))
                 && !boxes.iter().any(|r| grid.hits(*r, NO_OWNER));
             free.then_some((side, boxes))
         });
@@ -1126,12 +1124,6 @@ impl Labels {
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
         ready
     }
-}
-
-fn on_disc((centre, radius): ([f64; 2], f64), r: Rect) -> bool {
-    [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]
-        .iter()
-        .all(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]) <= radius)
 }
 
 fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {

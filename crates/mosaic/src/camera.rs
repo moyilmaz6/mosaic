@@ -1,32 +1,57 @@
 use std::f64::consts::{PI, TAU};
 
 use crate::globe::{
-    MAX_LAT, MAX_TILE_ZOOM, TileKey, lon_lat, mercator_of, point, tile_point, world_x, world_y,
+    EARTH_RADIUS_M, MAX_LAT, MAX_TILE_ZOOM, TileKey, lon_lat, mercator_of, point, tile_point,
+    world_x, world_y,
 };
 use crate::gpu::Globals;
 use crate::vec::Vec3;
 
 pub const MAX_ZOOM: f64 = 22.0;
+pub const MAX_TILT: f64 = 60.0;
+pub(crate) const RAISED_M: f64 = 1000.0;
 const TILE_POINTS: f64 = 512.0;
 const FOV_Y: f64 = 0.6435;
+const NEAR: f64 = 1.0 / 64.0;
+const MAX_COVER: usize = 128;
+const LOD_SLACK: f64 = 1.0;
+const COVER_TRIES: u8 = 4;
+const SEEN_FROM: u8 = 3;
+const SAMPLES: u32 = 4;
 
-// Degrees; `bearing` is the compass direction at the top of the screen. It looks straight down.
+// Degrees; `bearing` is the compass direction at the top of the screen, `tilt` the eye's angle from straight down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub lon: f64,
     pub lat: f64,
     pub zoom: f64,
     pub bearing: f64,
+    pub tilt: f64,
 }
 
 impl Camera {
     pub fn normalised(self) -> Camera {
+        let zoom = self.zoom.clamp(0.0, MAX_ZOOM);
         Camera {
             lon: (self.lon + 180.0).rem_euclid(360.0) - 180.0,
             lat: self.lat.clamp(-MAX_LAT, MAX_LAT),
-            zoom: self.zoom.clamp(0.0, MAX_ZOOM),
+            zoom,
             bearing: self.bearing.rem_euclid(360.0),
+            tilt: self.tilt.clamp(0.0, max_tilt(zoom)),
         }
+    }
+}
+
+// The most tilt at a zoom, in degrees: none on the globe, `MAX_TILT` at street zoom.
+pub fn max_tilt(zoom: f64) -> f64 {
+    if zoom >= 16.0 {
+        MAX_TILT
+    } else if zoom >= 10.0 {
+        40.0 + (zoom - 10.0) * (MAX_TILT - 40.0) / 6.0
+    } else if zoom > 4.0 {
+        (zoom - 4.0) * 40.0 / 6.0
+    } else {
+        0.0
     }
 }
 
@@ -37,11 +62,18 @@ pub struct View {
     width: f64,
     height: f64,
     scale: f64,
-    centre: Vec3,
+    target: Vec3,
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    east: Vec3,
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    north: Vec3,
     right: Vec3,
-    up: Vec3,
+    ahead: Vec3,
+    cos_tilt: f64,
+    sin_tilt: f64,
     focal: f64,
-    altitude: f64,
+    orbit: f64,
+    near: f64,
 }
 
 impl View {
@@ -60,17 +92,24 @@ impl View {
         let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
         let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
         let (sb, cb) = camera.bearing.to_radians().sin_cos();
+        let (sin_tilt, cos_tilt) = camera.tilt.to_radians().sin_cos();
         let focal = height / 2.0 / (FOV_Y / 2.0).tan();
+        let orbit = focal / (scale * points_per_radian(camera.zoom));
         View {
             camera,
             width,
             height,
             scale,
-            centre: point(lon, lat),
+            target: point(lon, lat),
+            east,
+            north,
             right: east * cb - north * sb,
-            up: east * sb + north * cb,
+            ahead: east * sb + north * cb,
+            cos_tilt,
+            sin_tilt,
             focal,
-            altitude: focal / (scale * points_per_radian(camera.zoom)),
+            orbit,
+            near: orbit * NEAR,
         }
     }
 
@@ -100,17 +139,7 @@ impl View {
     }
 
     pub fn unproject(&self, at: [f64; 2]) -> Option<(f64, f64)> {
-        let d = (self.right * (at[0] - self.width / 2.0) + self.up * (self.height / 2.0 - at[1])
-            - self.centre * self.focal)
-            .normalised();
-        let eye = self.centre * (1.0 + self.altitude);
-        let b = eye.dot(d);
-        let c = self.altitude * (2.0 + self.altitude);
-        let disc = b * b - c;
-        if b >= 0.0 || disc < 0.0 {
-            return None;
-        }
-        Some(lon_lat(eye + d * (c / (-b + disc.sqrt()))))
+        self.hit(self.ray(at)).map(lon_lat)
     }
 
     // The camera after a drag from `from` to `to`: the place grabbed stays under the pointer.
@@ -143,6 +172,15 @@ impl View {
             Some(place) => self.anchor(moved, place, at),
             None => moved.normalised(),
         }
+    }
+
+    // The camera tilted by `by` degrees, clamped to what its zoom allows; the centre stays put.
+    pub fn tilt_by(&self, by: f64) -> Camera {
+        Camera {
+            tilt: self.camera.tilt + by,
+            ..self.camera
+        }
+        .normalised()
     }
 
     fn anchor(&self, camera: Camera, place: (f64, f64), at: [f64; 2]) -> Camera {
@@ -188,73 +226,206 @@ impl View {
         c
     }
 
-    pub(crate) fn project_point(&self, p: Vec3) -> Option<[f64; 2]> {
-        if p.dot(self.centre) < 1.0 / (1.0 + self.altitude) {
+    fn eye(&self) -> Vec3 {
+        self.target * (1.0 + self.orbit * self.cos_tilt) - self.ahead * (self.orbit * self.sin_tilt)
+    }
+
+    fn forward(&self) -> Vec3 {
+        self.ahead * self.sin_tilt - self.target * self.cos_tilt
+    }
+
+    fn up(&self) -> Vec3 {
+        self.ahead * self.cos_tilt + self.target * self.sin_tilt
+    }
+
+    fn ray(&self, at: [f64; 2]) -> Vec3 {
+        (self.right * (at[0] - self.width / 2.0)
+            + self.up() * (self.height / 2.0 - at[1])
+            + self.forward() * self.focal)
+            .normalised()
+    }
+
+    fn hit(&self, d: Vec3) -> Option<Vec3> {
+        let eye = self.eye();
+        let b = eye.dot(d);
+        let c = self.orbit * (2.0 * self.cos_tilt + self.orbit);
+        let disc = b * b - c;
+        if b >= 0.0 || disc < 0.0 {
             return None;
         }
-        let rel = p - self.centre;
-        let depth = self.altitude - rel.dot(self.centre);
+        Some(eye + d * (c / (-b + disc.sqrt())))
+    }
+
+    pub(crate) fn project_point(&self, p: Vec3) -> Option<[f64; 2]> {
+        let (s, c, d) = (self.sin_tilt, self.cos_tilt, self.orbit);
+        let k = 1.0 + d * c;
+        if p.dot(self.target) - p.dot(self.ahead) * (d * s / k) < 1.0 / k {
+            return None;
+        }
+        let rel = p - self.target;
+        let (a, z) = (rel.dot(self.ahead), rel.dot(self.target));
+        let depth = d + a * s - z * c;
+        if depth < self.near {
+            return None;
+        }
+        let up = a * c + z * s;
         Some([
             self.width / 2.0 + self.focal * rel.dot(self.right) / depth,
-            self.height / 2.0 - self.focal * rel.dot(self.up) / depth,
+            self.height / 2.0 - self.focal * up / depth,
         ])
     }
 
-    // The globe's outline on screen: its centre and radius in device pixels.
-    pub(crate) fn disc(&self) -> ([f64; 2], f64) {
-        let radius = self.focal / (self.altitude * (2.0 + self.altitude)).sqrt();
-        ([self.width / 2.0, self.height / 2.0], radius)
+    // All four corners of a screen box land on the globe.
+    pub(crate) fn on_globe(&self, r: [f64; 4]) -> bool {
+        [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]
+            .into_iter()
+            .all(|at| self.hit(self.ray(at)).is_some())
     }
 
-    pub(crate) fn tile_zoom(&self) -> u8 {
-        let z = self.camera.zoom + self.camera.lat.to_radians().cos().log2();
-        z.floor().clamp(0.0, f64::from(MAX_TILE_ZOOM)) as u8
+    // The tiles of the view, of mixed zooms: far ground takes coarser tiles, and the cover is coarsened while it is over `MAX_COVER`.
+    pub(crate) fn cover(&self) -> Vec<TileKey> {
+        let zc = self.camera.zoom + self.camera.lat.to_radians().cos().log2();
+        let (eye, orbit) = (self.eye(), self.orbit);
+        let tile_zoom = |z: f64| z.floor().clamp(0.0, f64::from(MAX_TILE_ZOOM)) as u8;
+        let mut slack = LOD_SLACK;
+        let mut tries = 1;
+        loop {
+            let out = self.walk(|t, mid, radius| {
+                if t.z < SEEN_FROM {
+                    return tile_zoom(zc);
+                }
+                let nearest = ((mid - eye).length() - chord(radius)).max(orbit);
+                tile_zoom(zc - ((nearest / orbit).log2() - slack).max(0.0))
+            });
+            if out.len() <= MAX_COVER || tries == COVER_TRIES {
+                return out;
+            }
+            slack += 1.0;
+            tries += 1;
+        }
     }
 
-    pub(crate) fn cover(&self, z: u8) -> Vec<TileKey> {
+    // The visible tiles of one zoom.
+    pub(crate) fn cover_at(&self, z: u8) -> Vec<TileKey> {
+        self.walk(|_, _, _| z)
+    }
+
+    fn walk(&self, zoom: impl Fn(TileKey, Vec3, f64) -> u8) -> Vec<TileKey> {
         let mut out = Vec::new();
         let mut stack = vec![TileKey { z: 0, x: 0, y: 0 }];
         while let Some(t) = stack.pop() {
-            if t.z >= 3 && !self.sees_tile(t) {
+            let (mid, radius) = bounds(t);
+            if t.z >= SEEN_FROM && !self.sees(t, mid, radius) {
                 continue;
             }
-            if t.z == z {
+            if t.z >= zoom(t, mid, radius) {
                 out.push(t);
             } else {
                 stack.extend(t.children());
             }
         }
-        out.sort_unstable_by_key(|t| (t.y, t.x));
+        out.sort_unstable_by_key(|t| (t.z, t.y, t.x));
         out
     }
 
-    fn sees_tile(&self, t: TileKey) -> bool {
-        let (x, y) = (f64::from(t.x), f64::from(t.y));
-        let mid = tile_point(t.z, x + 0.5, y + 0.5);
-        let mut radius = 0.0f64;
-        for i in 0..3 {
-            for j in 0..3 {
-                let p = tile_point(t.z, x + f64::from(i) * 0.5, y + f64::from(j) * 0.5);
-                radius = radius.max(2.0 * ((p - mid).length() / 2.0).asin());
-            }
-        }
-        self.sees(mid, radius * 1.1)
-    }
-
-    fn sees(&self, p: Vec3, radius: f64) -> bool {
-        let horizon = (1.0 / (1.0 + self.altitude)).acos();
-        if p.dot(self.centre).clamp(-1.0, 1.0).acos() > horizon + radius {
+    fn sees(&self, t: TileKey, p: Vec3, radius: f64) -> bool {
+        let (s, c, d) = (self.sin_tilt, self.cos_tilt, self.orbit);
+        let k = 1.0 + d * c;
+        let length = k.hypot(d * s);
+        let horizon = (1.0 / length).acos();
+        let toward = p.dot(self.target) * (k / length) - p.dot(self.ahead) * (d * s / length);
+        if toward.clamp(-1.0, 1.0).acos() > horizon + radius {
             return false;
         }
-        let chord = 2.0 * (radius.min(PI) / 2.0).sin();
-        let rel = p - self.centre * (1.0 + self.altitude);
-        let (f, x, y) = (-rel.dot(self.centre), rel.dot(self.right), rel.dot(self.up));
+        let chord = chord(radius);
+        let (forward, up) = (self.forward(), self.up());
+        let rel = p - self.eye();
+        let (f, x, y) = (rel.dot(forward), rel.dot(self.right), rel.dot(up));
         let (tx, ty) = (
             self.width / 2.0 / self.focal,
             self.height / 2.0 / self.focal,
         );
         let (kx, ky) = (chord * tx.hypot(1.0), chord * ty.hypot(1.0));
-        tx * f - x >= -kx && tx * f + x >= -kx && ty * f - y >= -ky && ty * f + y >= -ky
+        let raised = RAISED_M / EARTH_RADIUS_M;
+        let lift = |inward: Vec3, at: Vec3| (inward.dot(at) * raised).max(0.0);
+        let planes = [
+            forward * tx - self.right,
+            forward * tx + self.right,
+            forward * ty - up,
+            forward * ty + up,
+        ];
+        let near_sphere = tx * f - x + lift(planes[0], p) >= -kx
+            && tx * f + x + lift(planes[1], p) >= -kx
+            && ty * f - y + lift(planes[2], p) >= -ky
+            && ty * f + y + lift(planes[3], p) >= -ky;
+        if !near_sphere {
+            return false;
+        }
+        let (eye, n) = (self.eye(), f64::from(SAMPLES));
+        let (x0, y0) = (f64::from(t.x), f64::from(t.y));
+        let grid: Vec<Vec3> = (0..=SAMPLES)
+            .flat_map(|j| {
+                (0..=SAMPLES)
+                    .map(move |i| tile_point(t.z, x0 + f64::from(i) / n, y0 + f64::from(j) / n))
+            })
+            .collect();
+        let row = SAMPLES as usize + 1;
+        let mut spare = 0.0f64;
+        for j in 0..row - 1 {
+            for i in 0..row - 1 {
+                let at = |a: usize, b: usize| grid[(j + b) * row + i + a];
+                let across = (at(0, 0) - at(1, 1))
+                    .length()
+                    .max((at(1, 0) - at(0, 1)).length());
+                spare = spare.max(across / 2.0 * 1.1);
+            }
+        }
+        planes.iter().all(|&inward| {
+            let norm = inward.length();
+            grid.iter()
+                .map(|&q| inward.dot(q - eye) + lift(inward, q))
+                .fold(f64::NEG_INFINITY, f64::max)
+                >= -spare * norm
+        })
+    }
+
+    // Eye to the tile's middle, in Earth radii.
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    pub(crate) fn distance(&self, key: TileKey) -> f64 {
+        (bounds(key).0 - self.eye()).length()
+    }
+
+    // Eye to the view's centre, in Earth radii.
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    pub(crate) fn eye_distance(&self) -> f64 {
+        self.orbit
+    }
+
+    // The screen's corners on the ground, clockwise from the top left, in the centre's east, north, up frame; a corner past the globe or `reach` is taken `reach` from the centre along the ground direction it looks.
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    pub(crate) fn footprint(&self, reach: f64) -> [[f64; 3]; 4] {
+        let (w, h) = (self.width, self.height);
+        [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|at| {
+            let d = self.ray(at);
+            match self.hit(d).filter(|p| (*p - self.target).length() <= reach) {
+                Some(p) => [
+                    p.dot(self.east),
+                    p.dot(self.north),
+                    p.dot(self.target) - 1.0,
+                ],
+                None => {
+                    let (mut e, mut n) = (d.dot(self.east), d.dot(self.north));
+                    let length = e.hypot(n);
+                    if length > 1e-12 {
+                        (e, n) = (e / length, n / length);
+                    } else {
+                        (e, n) = (self.ahead.dot(self.east), self.ahead.dot(self.north));
+                    }
+                    let (s, c) = (2.0 * (reach / 2.0).clamp(0.0, 1.0).asin()).sin_cos();
+                    [e * s, n * s, c - 1.0]
+                }
+            }
+        })
     }
 
     pub(crate) fn globals(&self) -> Globals {
@@ -267,7 +438,7 @@ impl View {
                 m as f32,
                 m.tanh() as f32,
                 (1.0 / m.cosh()) as f32,
-                self.altitude as f32,
+                self.orbit as f32,
             ],
             screen: [
                 cb as f32,
@@ -281,8 +452,35 @@ impl View {
                 ((19.0 - self.camera.zoom).exp2() / self.scale) as f32,
                 0.0,
             ],
+            tilt: [
+                self.cos_tilt as f32,
+                self.sin_tilt as f32,
+                self.near as f32,
+                (1.0 / EARTH_RADIUS_M) as f32,
+            ],
+            sun: [0.0, 0.0, 1.0, 0.0],
+            shadow_x: [0.0; 4],
+            shadow_y: [0.0; 4],
+            shadow_z: [0.0; 4],
         }
     }
+}
+
+fn bounds(t: TileKey) -> (Vec3, f64) {
+    let (x, y) = (f64::from(t.x), f64::from(t.y));
+    let mid = tile_point(t.z, x + 0.5, y + 0.5);
+    let mut radius = 0.0f64;
+    for i in 0..3 {
+        for j in 0..3 {
+            let p = tile_point(t.z, x + f64::from(i) * 0.5, y + f64::from(j) * 0.5);
+            radius = radius.max(2.0 * ((p - mid).length() / 2.0).asin());
+        }
+    }
+    (mid, radius * 1.1)
+}
+
+fn chord(angle: f64) -> f64 {
+    2.0 * (angle.min(PI) / 2.0).sin()
 }
 
 pub(crate) fn points_per_radian(zoom: f64) -> f64 {

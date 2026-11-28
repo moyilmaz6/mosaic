@@ -113,6 +113,7 @@ impl MapViewCore {
             lat,
             zoom,
             bearing,
+            tilt: 0.0,
         });
     }
 
@@ -123,6 +124,7 @@ impl MapViewCore {
             lat,
             zoom,
             bearing,
+            tilt: 0.0,
         });
     }
 

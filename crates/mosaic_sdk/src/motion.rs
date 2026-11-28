@@ -113,6 +113,7 @@ impl Fly {
             lat: p[2].clamp(-1.0, 1.0).asin().to_degrees(),
             zoom: self.from.zoom + zoom,
             bearing: self.from.bearing + self.turn * k,
+            tilt: 0.0,
         });
         true
     }

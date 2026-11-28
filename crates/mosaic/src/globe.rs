@@ -4,6 +4,7 @@ use crate::vec::Vec3;
 
 pub const MAX_LAT: f64 = 85.051_128_779_806_59;
 pub(crate) const MAX_TILE_ZOOM: u8 = 18;
+pub(crate) const EARTH_RADIUS_M: f64 = 6_378_137.0;
 
 const X_STEPS: f64 = 4_294_967_296.0;
 const Y_STEPS: f64 = 2_147_483_648.0;

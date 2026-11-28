@@ -28,6 +28,11 @@ pub(crate) struct Globals {
     pub frame: [f32; 4],
     pub screen: [f32; 4],
     pub pixels: [f32; 4],
+    pub tilt: [f32; 4],
+    pub sun: [f32; 4],
+    pub shadow_x: [f32; 4],
+    pub shadow_y: [f32; 4],
+    pub shadow_z: [f32; 4],
 }
 
 #[repr(C)]

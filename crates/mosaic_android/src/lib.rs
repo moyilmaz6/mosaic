@@ -524,6 +524,7 @@ extern "system" fn Java_mosaic_Native_setCamera(
             lat,
             zoom,
             bearing,
+            tilt: 0.0,
         });
     }
 }
@@ -544,6 +545,7 @@ extern "system" fn Java_mosaic_Native_flyTo(
             lat,
             zoom,
             bearing,
+            tilt: 0.0,
         });
     }
 }

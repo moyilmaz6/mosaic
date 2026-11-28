@@ -100,6 +100,7 @@ impl Map {
                 lat: 0.0,
                 zoom: 0.0,
                 bearing: 0.0,
+                tilt: 0.0,
             },
             size: [1, 1],
             scale: 1.0,
@@ -554,26 +555,23 @@ impl Map {
     }
 
     fn plan(&self, view: &View) -> Plan {
-        let zoom = view.tile_zoom();
-        let bare = view.cover(zoom);
+        let bare = view.cover();
         let (Some(manifest), Some(head)) = (&self.manifest, self.source.header()) else {
             return Plan {
                 bare,
                 layers: Vec::new(),
             };
         };
-        let zoom = zoom.min(head.max_zoom);
         let layers = manifest
             .layers
             .iter()
             .map(|info| {
-                if zoom < info.min_zoom {
-                    return Vec::new();
-                }
-                let z = zoom.min(info.max_zoom);
                 let mut seen = HashSet::new();
                 bare.iter()
-                    .map(|t| t.ancestor(z))
+                    .filter_map(|t| {
+                        let z = t.z.min(head.max_zoom);
+                        (z >= info.min_zoom).then(|| t.ancestor(z.min(info.max_zoom)))
+                    })
                     .filter(|t| seen.insert(*t))
                     .collect()
             })

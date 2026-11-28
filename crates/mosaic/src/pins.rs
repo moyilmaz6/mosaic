@@ -440,7 +440,7 @@ impl Pins {
         }
         let grown = view.grown(MARGIN);
         let mut cells: Vec<u32> = grown
-            .cover(CELL_ZOOM)
+            .cover_at(CELL_ZOOM)
             .iter()
             .map(|t| t.y * CELLS + t.x)
             .collect();

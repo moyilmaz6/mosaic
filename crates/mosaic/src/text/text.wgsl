@@ -3,6 +3,11 @@ struct Globals {
     frame: vec4<f32>,
     screen: vec4<f32>,
     pixels: vec4<f32>,
+    tilt: vec4<f32>,
+    sun: vec4<f32>,
+    shadow_x: vec4<f32>,
+    shadow_y: vec4<f32>,
+    shadow_z: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;

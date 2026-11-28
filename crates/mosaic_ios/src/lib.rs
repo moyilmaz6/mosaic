@@ -680,6 +680,7 @@ impl From<MosaicCamera> for Camera {
             lat: c.lat,
             zoom: c.zoom,
             bearing: c.bearing,
+            tilt: 0.0,
         }
     }
 }

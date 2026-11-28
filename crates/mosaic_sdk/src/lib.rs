@@ -436,6 +436,7 @@ impl MapView {
                     lat,
                     zoom,
                     bearing,
+                    tilt: 0.0,
                 });
             }
             None if self.input.map_tap(at, pressed, now, self.scale) => {
@@ -499,6 +500,7 @@ impl MapView {
             lat,
             zoom,
             bearing,
+            ..
         } = camera;
         let finite = [lon, lat, zoom, bearing].iter().all(|v| v.is_finite());
         if !finite {

@@ -3,6 +3,11 @@ struct Globals {
     frame: vec4<f32>,
     screen: vec4<f32>,
     pixels: vec4<f32>,
+    tilt: vec4<f32>,
+    sun: vec4<f32>,
+    shadow_x: vec4<f32>,
+    shadow_y: vec4<f32>,
+    shadow_z: vec4<f32>,
 }
 
 struct Draw {
@@ -107,9 +112,12 @@ fn ground(at: vec2<u32>) -> vec3<f32> {
 
 fn clip(p: vec3<f32>) -> vec4<f32> {
     let s = globals.screen;
+    let t = globals.tilt;
     let x = p.x * s.x - p.y * s.y;
-    let y = p.x * s.y + p.y * s.x;
-    return vec4<f32>(x * s.z, y * s.w, 0.0, globals.frame.w - p.z);
+    let a = p.x * s.y + p.y * s.x;
+    let up = a * t.x + p.z * t.y;
+    let depth = globals.frame.w + a * t.y - p.z * t.x;
+    return vec4<f32>(x * s.z, up * s.w, t.z, depth);
 }
 
 fn place(p: vec3<f32>, paint: u32) -> Out {
@@ -153,12 +161,26 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     }
     let pa = ground(v.a_at);
     let pb = ground(v.b_at);
-    let horizon = -globals.frame.w / (1.0 + globals.frame.w);
-    if pa.z < horizon || pb.z < horizon {
+    let g = globals.screen;
+    let dc = globals.frame.w * globals.tilt.x;
+    let lean = globals.frame.w * globals.tilt.y / (dc + 1.0);
+    let horizon = -dc / (dc + 1.0);
+    let qa = pa.x * g.y + pa.y * g.x;
+    let qb = pb.x * g.y + pb.y * g.x;
+    if pa.z - qa * lean < horizon || pb.z - qb * lean < horizon {
         return out;
     }
-    let ca = clip(pa);
-    let cb = clip(pb);
+    var ca = clip(pa);
+    var cb = clip(pb);
+    let near = globals.tilt.z;
+    if ca.w < near && cb.w < near {
+        return out;
+    }
+    if ca.w < near {
+        ca = mix(ca, cb, min((near * 1.01 - ca.w) / (cb.w - ca.w), 1.0));
+    } else if cb.w < near {
+        cb = mix(cb, ca, min((near * 1.01 - cb.w) / (ca.w - cb.w), 1.0));
+    }
     let px = globals.pixels.xy;
     let sa = ca.xy / ca.w * px;
     let sb = cb.xy / cb.w * px;
@@ -184,7 +206,7 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     }
     let base = select(ca, cb, at_b);
     let s = select(sa, sb, at_b) + (dir * along + vec2<f32>(-dir.y, dir.x) * across) * half;
-    out.position = vec4<f32>(s / px * base.w, 0.0, base.w);
+    out.position = vec4<f32>(s / px * base.w, base.z, base.w);
     if dashed && p.shape.y < 1.0 {
         let hi = f32(v.a_along >> 16u);
         let lo = f32(v.a_along & 0xffffu);

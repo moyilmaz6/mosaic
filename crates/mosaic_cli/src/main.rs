@@ -39,6 +39,9 @@ struct Shot {
     /// The compass direction at the top of the image, in degrees.
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     bearing: f64,
+    /// The eye's angle from straight down, in degrees; clamped to what the zoom allows.
+    #[arg(long, default_value_t = 0.0)]
+    tilt: f64,
     /// <width>x<height> in pixels.
     #[arg(long, value_parser = parse_size)]
     size: Size,
@@ -138,6 +141,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         lat: at.lat,
         zoom: at.zoom,
         bearing: shot.bearing,
+        tilt: shot.tilt,
     });
     map.set_style(&style)?;
     map.set_border_view(shot.view.as_deref());
