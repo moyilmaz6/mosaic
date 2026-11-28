@@ -1,4 +1,4 @@
-use crate::{GRID, Manifest, SeamError, ShapeLayer, Tile};
+use crate::{END_CUT, GRID, Kind, Layer, LineLayer, Manifest, SeamError, ShapeLayer, Tile};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -9,6 +9,8 @@ pub enum Side {
 }
 
 type Run = (u32, u16, u16);
+// Place along the edge, class, level, along.
+type Cut = (u16, u8, i16, u32);
 
 // `a` and `b` are decoded tiles; `side` is the side of `a` that touches `b`.
 pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result<(), SeamError> {
@@ -18,29 +20,118 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
         Side::West => (0, GRID, false),
         Side::East => (GRID, 0, false),
     };
-    let mut indices: Vec<u16> = a.layers.iter().chain(&b.layers).map(|l| l.layer).collect();
-    indices.sort_unstable();
-    indices.dedup();
-    for index in indices {
+    for index in indices(&[a, b]) {
         let info = &manifest.layers[usize::from(index)];
         let name = || info.name.clone();
-        let runs_a = coverage(find(a, index), a_fixed, along_x)
-            .map_err(|at| SeamError::MixedClass { layer: name(), at })?;
-        let runs_b = coverage(find(b, index), b_fixed, along_x)
-            .map_err(|at| SeamError::MixedClass { layer: name(), at })?;
-        if let Some((class, at)) = first_difference(&runs_a, &runs_b) {
-            return Err(SeamError::Coverage {
-                layer: name(),
-                class: info.classes[class as usize].clone(),
-                at,
+        match info.kind {
+            Kind::Shapes => {
+                let runs_a = coverage(shapes(a, index), a_fixed, along_x)
+                    .map_err(|at| SeamError::MixedClass { layer: name(), at })?;
+                let runs_b = coverage(shapes(b, index), b_fixed, along_x)
+                    .map_err(|at| SeamError::MixedClass { layer: name(), at })?;
+                if let Some((class, at)) = first_difference(&runs_a, &runs_b) {
+                    return Err(SeamError::Coverage {
+                        layer: name(),
+                        class: info.classes[class as usize].clone(),
+                        at,
+                    });
+                }
+            }
+            Kind::Lines => {
+                let cuts_a = edge_cuts(lines(a, index), a_fixed, along_x);
+                let cuts_b = edge_cuts(lines(b, index), b_fixed, along_x);
+                if let Some((at, class, level, along)) = first_unmatched(&cuts_a, &cuts_b) {
+                    return Err(SeamError::Line {
+                        layer: name(),
+                        class: info.classes[usize::from(class)].clone(),
+                        level,
+                        at,
+                        along,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// `tiles` are decoded tiles meeting at one corner: north-west, north-east, south-west, south-east.
+pub fn check_corner(manifest: &Manifest, tiles: [&Tile; 4]) -> Result<(), SeamError> {
+    let corners = [[GRID, GRID], [0, GRID], [GRID, 0], [0, 0]];
+    for index in indices(&tiles) {
+        let info = &manifest.layers[usize::from(index)];
+        if info.kind != Kind::Lines {
+            continue;
+        }
+        let mut cuts: Vec<(u8, i16, u32)> = tiles
+            .iter()
+            .zip(corners)
+            .flat_map(|(tile, corner)| {
+                lines(tile, index)
+                    .into_iter()
+                    .flat_map(|l| &l.points)
+                    .filter(move |p| p.end & END_CUT != 0 && p.at == corner)
+                    .map(|p| (p.class, p.level, p.along))
+            })
+            .collect();
+        cuts.sort_unstable();
+        let mut pairs = cuts.chunks(2);
+        if let Some(&[(class, level, along), ..]) = pairs.find(|c| c.len() == 1 || c[0] != c[1]) {
+            return Err(SeamError::Corner {
+                layer: info.name.clone(),
+                class: info.classes[usize::from(class)].clone(),
+                level,
+                along,
             });
         }
     }
     Ok(())
 }
 
-fn find(tile: &Tile, index: u16) -> Option<&ShapeLayer> {
-    tile.layers.iter().find(|l| l.layer == index)
+fn indices(tiles: &[&Tile]) -> Vec<u16> {
+    let mut indices: Vec<u16> = tiles
+        .iter()
+        .flat_map(|t| &t.layers)
+        .map(Layer::index)
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
+fn shapes(tile: &Tile, index: u16) -> Option<&ShapeLayer> {
+    tile.layers.iter().find_map(|l| match l {
+        Layer::Shapes(l) if l.layer == index => Some(l),
+        _ => None,
+    })
+}
+
+fn lines(tile: &Tile, index: u16) -> Option<&LineLayer> {
+    tile.layers.iter().find_map(|l| match l {
+        Layer::Lines(l) if l.layer == index => Some(l),
+        _ => None,
+    })
+}
+
+fn edge_cuts(layer: Option<&LineLayer>, fixed: u16, along_x: bool) -> Vec<Cut> {
+    let (across, along) = if along_x { (1, 0) } else { (0, 1) };
+    let mut cuts: Vec<Cut> = layer
+        .into_iter()
+        .flat_map(|l| &l.points)
+        .filter(|p| {
+            p.end & END_CUT != 0 && p.at[across] == fixed && p.at[along] != 0 && p.at[along] != GRID
+        })
+        .map(|p| (p.at[along], p.class, p.level, p.along))
+        .collect();
+    cuts.sort_unstable();
+    cuts
+}
+
+fn first_unmatched(a: &[Cut], b: &[Cut]) -> Option<Cut> {
+    match a.iter().zip(b).find(|(x, y)| x != y) {
+        Some((x, y)) => Some(*x.min(y)),
+        None => a.get(b.len()).or(b.get(a.len())).copied(),
+    }
 }
 
 fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec<Run>, u16> {

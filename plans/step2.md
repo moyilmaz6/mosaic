@@ -181,10 +181,11 @@ Profile content, written by piece 2 (item 7):
 As in `plans/step1.md`: code is edited on the Mac, and the Mac runs only check, clippy, fmt, tests, the renderer and
 the viewer.
 
-- The main session copies the tree to `playbox:~/Projects/.worktrees/map-baker/step2`, builds there with
-  `cargo +1.100.0`, runs the ingests and bakes there, and copies archives to the Mac's `tools/viewer/tiles/`.
-- Piece 2's agent may run `examples/rome.toml` there to check its own work, one job at a time, once the main
-  session has ingested `rome-region`. No other agent connects to the server.
+- The tree is copied to `playbox:~/Projects/.worktrees/map-baker/step2` and built there with `cargo +1.100.0`.
+- Piece 2's agent copies it, runs the two ingests once pieces 1 and 2 compile, and bakes `examples/rome.toml` to
+  check its own work, one job at a time. No other piece's agent connects to the server.
+- The main session runs the final bakes once all code has stopped changing and copies the archives to the Mac's
+  `tools/viewer/tiles/`.
 
 ## Shared names
 
@@ -217,6 +218,22 @@ Fixed here so pieces can be built side by side.
 | Layer names | `transport`, `borders` |
 
 The SDK's names for view and light are fixed at step 3 (`plans/sdk.md`). These are the core's calls.
+
+## As built so far
+
+- Piece 0 is in: `crates/tessera` at version 2, with every name in "Shared names" as written there.
+  - `LayerInfo` gains `disputed: BTreeMap<String, String>`; `Manifest` gains
+    `views: BTreeMap<country, BTreeMap<layer name, BTreeMap<view class, Option<class name>>>>` (`tessera::Views`).
+    Both are always written. `Manifest::new(stamp, layers)` starts with no views; the bake sets `manifest.views`.
+    `to_json` refuses a bad manifest.
+  - A view's target, in `disputed` and in a country's table, is a plain class of the same layer. Every country in
+    `views` has a table for every layer with view classes, and each table's keys are that layer's `disputed` keys.
+  - `Layer::index()` and `Layer::kind()`; errors `Error::Kind`, `Error::Line { layer, point, fault: LineFault }`,
+    `SeamError::Line { layer, class, level, at, along }`, `SeamError::Corner { layer, class, level, along }`.
+  - `check_tile` for lines also holds every point of a line to its first point's class and level.
+  - `check_seam` for lines compares the cut points on the shared side, corners left out; real ends on the edge are
+    not compared. `check_corner` wants every (class, level, along) among the four tiles' cut points at the corner
+    an even number of times, so a line that touches the corner and turns back pairs with itself.
 
 ## Lines layout
 

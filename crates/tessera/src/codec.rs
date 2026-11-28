@@ -4,12 +4,15 @@ use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 
-use crate::{Error, Manifest, ShapeLayer, Tile, VERSION, check_tile};
+use crate::{
+    Error, Kind, Layer, LineLayer, LinePoint, Manifest, ShapeLayer, Tile, VERSION, check_tile,
+};
 
 pub const MARK: [u8; 4] = *b"TSRA";
 pub const HEADER_LEN: usize = 20;
-// Per layer: manifest index u16, corner count u32, triangle count u32.
-const LAYER_HEAD_LEN: usize = 10;
+// The shortest layer head: a line layer's manifest index u16 and point count u32.
+const LAYER_HEAD_LEN: usize = 6;
+const POINT_LEN: usize = 12;
 const DEFLATE_RATIO: u64 = 1032;
 
 // Checks the tile, then writes header and Deflate body into `out`, replacing what it held.
@@ -33,7 +36,31 @@ pub fn encode(manifest: &Manifest, tile: &Tile, out: &mut Vec<u8>) -> Result<(),
     Ok(())
 }
 
-fn write_layer(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
+fn write_layer(body: &mut Vec<u8>, layer: &Layer) -> Result<(), Error> {
+    match layer {
+        Layer::Shapes(l) => write_shapes(body, l),
+        Layer::Lines(l) => write_lines(body, l),
+    }
+}
+
+fn write_lines(body: &mut Vec<u8>, layer: &LineLayer) -> Result<(), Error> {
+    let points = u32::try_from(layer.points.len()).map_err(|_| Error::TooLarge)?;
+    body.extend_from_slice(&layer.layer.to_le_bytes());
+    body.extend_from_slice(&points.to_le_bytes());
+    let mut prev = LinePoint::default();
+    for p in &layer.points {
+        body.extend_from_slice(&p.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
+        body.extend_from_slice(&p.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
+        body.extend_from_slice(&p.along.wrapping_sub(prev.along).to_le_bytes());
+        body.push(p.class.wrapping_sub(prev.class));
+        body.push(p.end.wrapping_sub(prev.end));
+        body.extend_from_slice(&p.level.wrapping_sub(prev.level).to_le_bytes());
+        prev = *p;
+    }
+    Ok(())
+}
+
+fn write_shapes(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
     let corners = u32::try_from(layer.corners.len()).map_err(|_| Error::TooLarge)?;
     let triangles = u32::try_from(layer.indices.len() / 3).map_err(|_| Error::TooLarge)?;
     body.extend_from_slice(&layer.layer.to_le_bytes());
@@ -111,9 +138,23 @@ impl Decoder {
         if layer_count * LAYER_HEAD_LEN > cursor.0.len() {
             return Err(Error::Truncated);
         }
-        tile.layers.resize_with(layer_count, ShapeLayer::default);
-        for layer in &mut tile.layers {
-            read_layer(&mut cursor, layer)?;
+        tile.layers.truncate(layer_count);
+        for i in 0..layer_count {
+            let index = cursor.u16()?;
+            let kind = manifest
+                .layers
+                .get(usize::from(index))
+                .ok_or(Error::LayerIndex { index })?
+                .kind;
+            if i == tile.layers.len() {
+                tile.layers.push(empty(kind));
+            } else if tile.layers[i].kind() != kind {
+                tile.layers[i] = empty(kind);
+            }
+            match &mut tile.layers[i] {
+                Layer::Shapes(l) => read_shapes(&mut cursor, index, l)?,
+                Layer::Lines(l) => read_lines(&mut cursor, index, l)?,
+            }
         }
         if !cursor.0.is_empty() {
             return Err(Error::Trailing);
@@ -122,8 +163,43 @@ impl Decoder {
     }
 }
 
-fn read_layer(cursor: &mut Cursor, layer: &mut ShapeLayer) -> Result<(), Error> {
-    layer.layer = cursor.u16()?;
+fn empty(kind: Kind) -> Layer {
+    match kind {
+        Kind::Shapes => Layer::Shapes(ShapeLayer::default()),
+        Kind::Lines => Layer::Lines(LineLayer::default()),
+    }
+}
+
+fn read_lines(cursor: &mut Cursor, index: u16, layer: &mut LineLayer) -> Result<(), Error> {
+    layer.layer = index;
+    let points = cursor.u32()? as usize;
+    let mut prev = LinePoint::default();
+    layer.points.clear();
+    layer.points.extend(
+        cursor
+            .take(points, POINT_LEN)?
+            .as_chunks::<POINT_LEN>()
+            .0
+            .iter()
+            .map(|c| {
+                prev = LinePoint {
+                    at: [
+                        prev.at[0].wrapping_add(u16::from_le_bytes([c[0], c[1]])),
+                        prev.at[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
+                    ],
+                    along: prev.along.wrapping_add(u32_at(c, 4)),
+                    class: prev.class.wrapping_add(c[8]),
+                    end: prev.end.wrapping_add(c[9]),
+                    level: prev.level.wrapping_add(i16::from_le_bytes([c[10], c[11]])),
+                };
+                prev
+            }),
+    );
+    Ok(())
+}
+
+fn read_shapes(cursor: &mut Cursor, index: u16, layer: &mut ShapeLayer) -> Result<(), Error> {
+    layer.layer = index;
     let corners = cursor.u32()? as usize;
     let triangles = cursor.u32()? as usize;
 
@@ -191,31 +267,56 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GRID, Kind, LayerInfo};
+    use crate::{END_CUT, END_FIRST, END_LAST, GRID, LayerInfo};
 
     fn manifest() -> Manifest {
-        let layer = |name: &str, classes: &[&str]| LayerInfo {
+        let layer = |name: &str, kind: Kind, classes: &[&str]| LayerInfo {
             name: name.to_owned(),
-            kind: Kind::Shapes,
+            kind,
             min_zoom: 0,
             max_zoom: 15,
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
+            disputed: Default::default(),
         };
         Manifest::new(
             0x0102_0304_0506_0708,
             vec![
-                layer("earth", &["land"]),
-                layer("water", &["ocean", "lake"]),
+                layer("earth", Kind::Shapes, &["land"]),
+                layer("water", Kind::Shapes, &["ocean", "lake"]),
+                layer("transport", Kind::Lines, &["road", "rail"]),
             ],
         )
     }
 
-    fn square(layer: u16, class: u32) -> ShapeLayer {
-        ShapeLayer {
+    fn square(layer: u16, class: u32) -> Layer {
+        Layer::Shapes(ShapeLayer {
             layer,
             corners: vec![[0, 0], [GRID, 0], [GRID, GRID], [0, GRID]],
             classes: vec![class; 4],
             indices: vec![0, 1, 2, 0, 2, 3],
+        })
+    }
+
+    fn point(at: [u16; 2], along: u32, class: u8, end: u8, level: i16) -> LinePoint {
+        LinePoint {
+            at,
+            along,
+            class,
+            end,
+            level,
+        }
+    }
+
+    fn lines() -> LineLayer {
+        LineLayer {
+            layer: 2,
+            points: vec![
+                point([0, 100], 0, 1, END_FIRST | END_CUT, -1),
+                point([50, 120], 30, 1, 0, -1),
+                point([90, 90], 70, 1, END_LAST, -1),
+                point([GRID, 10], 1000, 0, END_FIRST | END_CUT, 2),
+                point([8000, 4], 1200, 0, END_LAST, 2),
+            ],
         }
     }
 
@@ -231,7 +332,7 @@ mod tests {
         out
     }
 
-    fn body(layers: &[ShapeLayer]) -> Vec<u8> {
+    fn body(layers: &[Layer]) -> Vec<u8> {
         let mut body = (layers.len() as u16).to_le_bytes().to_vec();
         for l in layers {
             write_layer(&mut body, l).expect("small");
@@ -239,7 +340,7 @@ mod tests {
         body
     }
 
-    fn tile(m: &Manifest, layers: &[ShapeLayer]) -> Vec<u8> {
+    fn tile(m: &Manifest, layers: &[Layer]) -> Vec<u8> {
         let b = body(layers);
         raw(&MARK, VERSION, m.stamp, b.len() as u32, &b)
     }
@@ -249,15 +350,7 @@ mod tests {
     fn tessera_tile_golden_bytes_and_round_trip() {
         let m = manifest();
         let t = Tile {
-            layers: vec![
-                square(0, 0),
-                ShapeLayer {
-                    layer: 1,
-                    corners: vec![[10, 20], [30, 20], [10, 40]],
-                    classes: vec![1, 0, 1],
-                    indices: vec![0, 1, 2],
-                },
-            ],
+            layers: vec![square(0, 0), Layer::Lines(lines())],
         };
         let mut bytes = Vec::new();
         encode(&m, &t, &mut bytes).unwrap();
@@ -269,15 +362,17 @@ mod tests {
             &[
                 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 2, 0, 0, 0, 1, 0, 0, 0,
             ],
-            &[1, 0, 3, 0, 0, 0, 1, 0, 0, 0],
-            &[10, 0, 20, 0, 20, 0, 0, 0, 236, 255, 20, 0],
-            &[1, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0],
-            &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+            &[2, 0, 5, 0, 0, 0],
+            &[0, 0, 100, 0, 0, 0, 0, 0, 1, 5, 255, 255],
+            &[50, 0, 20, 0, 30, 0, 0, 0, 0, 251, 0, 0],
+            &[40, 0, 226, 255, 40, 0, 0, 0, 0, 2, 0, 0],
+            &[166, 31, 176, 255, 162, 3, 0, 0, 255, 3, 3, 0],
+            &[64, 255, 250, 255, 200, 0, 0, 0, 0, 253, 0, 0],
         ]
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &1u32.to_le_bytes(),
+            &2u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]
@@ -291,13 +386,18 @@ mod tests {
         let mut back = Tile::default();
         Decoder::default().decode(&bytes, &m, &mut back).unwrap();
         assert_eq!(back, t);
+        let Layer::Lines(l) = &back.layers[1] else {
+            panic!("a line layer");
+        };
+        let gpu: &[u8] = bytemuck::cast_slice(&l.points);
+        assert_eq!(gpu[36..48], [0, 32, 10, 0, 232, 3, 0, 0, 0, 5, 2, 0]);
     }
 
     // A bad tile is skipped and reported, never a crash.
     #[test]
     fn decoder_refuses_every_malformed_tile_without_panicking() {
         let m = manifest();
-        let good = tile(&m, &[square(0, 0)]);
+        let good = tile(&m, &[square(0, 0), Layer::Lines(lines())]);
         let mut d = Decoder::default();
         let mut out = Tile::default();
         let mut refuse = |bytes: &[u8], what: &str| {
@@ -311,7 +411,7 @@ mod tests {
         refuse(&bad, "mark");
         let b = body(&[square(0, 0)]);
         let n = b.len() as u32;
-        refuse(&raw(&MARK, VERSION + 1, m.stamp, n, &b), "version");
+        refuse(&raw(&MARK, VERSION - 1, m.stamp, n, &b), "version");
         refuse(&raw(&MARK, VERSION, m.stamp ^ 1, n, &b), "stamp");
         refuse(&raw(&MARK, VERSION, m.stamp, n - 1, &b), "size short");
         refuse(&raw(&MARK, VERSION, m.stamp, n + 1, &b), "size long");
@@ -334,34 +434,91 @@ mod tests {
             &raw(&MARK, VERSION, m.stamp, n + 1, &trailing),
             "trailing bytes",
         );
-        let layers = |l: ShapeLayer| tile(&m, &[l]);
+        let lb = body(&[Layer::Lines(lines())]);
+        let ln = lb.len() as u32;
+        let mut huge = lb.clone();
+        huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        refuse(&raw(&MARK, VERSION, m.stamp, ln, &huge), "huge point count");
+        let mut short = lb.clone();
+        short[4..8].copy_from_slice(&6u32.to_le_bytes());
+        refuse(
+            &raw(&MARK, VERSION, m.stamp, ln, &short),
+            "point count long",
+        );
+        let mut trailing = lb.clone();
+        trailing.push(0);
+        refuse(
+            &raw(&MARK, VERSION, m.stamp, ln + 1, &trailing),
+            "trailing bytes after points",
+        );
+        let layers = |l: Layer| tile(&m, &[l]);
         refuse(
             &tile(&m, &[square(1, 0), square(0, 0)]),
             "layers out of order",
         );
         refuse(&tile(&m, &[square(0, 0), square(0, 0)]), "a layer twice");
-        refuse(&layers(square(2, 0)), "layer outside the manifest");
-        let mut l = square(0, 0);
-        l.indices[5] = 4;
-        refuse(&layers(l), "index out of range");
-        let mut l = square(0, 0);
-        l.indices[5] = u32::MAX;
-        refuse(&layers(l), "index wrapping past the corners");
-        let mut l = square(0, 0);
-        l.corners[2] = [GRID + 1, GRID];
-        refuse(&layers(l), "position off the grid");
-        let mut l = square(0, 0);
-        l.classes[1] = 1;
-        refuse(&layers(l), "class outside the list");
-        let mut l = square(0, 0);
-        l.classes.pop();
-        refuse(&layers(l), "counts disagree");
-        let mut l = square(0, 0);
-        l.indices[2] = 0;
-        refuse(&layers(l), "flat triangle");
-        let mut l = square(0, 0);
-        l.indices.swap(1, 2);
-        refuse(&layers(l), "wrongly wound triangle");
+        refuse(&layers(square(3, 0)), "layer outside the manifest");
+        refuse(&layers(square(2, 0)), "shapes under a line layer");
+        let mut l = lines();
+        l.layer = 1;
+        refuse(&layers(Layer::Lines(l)), "lines under a shape layer");
+        let shape = |edit: fn(&mut ShapeLayer)| {
+            let Layer::Shapes(mut l) = square(0, 0) else {
+                unreachable!()
+            };
+            edit(&mut l);
+            tile(&m, &[Layer::Shapes(l)])
+        };
+        refuse(&shape(|l| l.indices[5] = 4), "index out of range");
+        refuse(
+            &shape(|l| l.indices[5] = u32::MAX),
+            "index wrapping past the corners",
+        );
+        refuse(
+            &shape(|l| l.corners[2] = [GRID + 1, GRID]),
+            "position off the grid",
+        );
+        refuse(&shape(|l| l.classes[1] = 1), "class outside the list");
+        refuse(
+            &shape(|l| {
+                l.classes.pop();
+            }),
+            "counts disagree",
+        );
+        refuse(&shape(|l| l.indices[2] = 0), "flat triangle");
+        refuse(&shape(|l| l.indices.swap(1, 2)), "wrongly wound triangle");
+        let line = |edit: fn(&mut Vec<LinePoint>)| {
+            let mut l = lines();
+            edit(&mut l.points);
+            tile(&m, &[Layer::Lines(l)])
+        };
+        refuse(&line(|p| p[1].at = [GRID + 1, 0]), "point off the grid");
+        refuse(&line(|p| p[3].class = 2), "line class outside the list");
+        refuse(&line(|p| p[0].end = END_CUT), "a line with no first point");
+        refuse(&line(|p| p[1].end = END_FIRST), "a line opened twice");
+        refuse(&line(|p| p[4].end = 0), "a line never closed");
+        refuse(&line(|p| p[1].end = 8), "an unknown end bit");
+        refuse(&line(|p| p[1].end = END_CUT), "a cut on an inner point");
+        refuse(
+            &line(|p| {
+                p.truncate(4);
+                p[3].end |= END_LAST;
+            }),
+            "a line of one point",
+        );
+        refuse(&line(|p| p[2].end |= END_CUT), "a cut inside the tile");
+        refuse(&line(|p| p[1].at = p[0].at), "equal consecutive points");
+        refuse(&line(|p| p[2].along = 29), "along going back");
+        refuse(&line(|p| p[1].class = 0), "a class change inside a line");
+        refuse(&line(|p| p[2].level = 0), "a level change inside a line");
+        refuse(
+            &line(|p| p[3..].iter_mut().for_each(|q| q.level = -2)),
+            "lines out of level order",
+        );
+        refuse(
+            &line(|p| p[3..].iter_mut().for_each(|q| q.level = -1)),
+            "lines out of class order",
+        );
         assert!(d.decode(&good, &m, &mut out).is_ok());
     }
 }

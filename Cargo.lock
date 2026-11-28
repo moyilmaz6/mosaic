@@ -1604,6 +1604,7 @@ dependencies = [
 name = "tessera"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "flate2",
  "serde",
  "serde_json",
