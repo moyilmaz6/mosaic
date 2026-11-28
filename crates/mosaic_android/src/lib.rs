@@ -2,13 +2,15 @@
 #![allow(unsafe_code, non_snake_case)]
 
 use std::collections::VecDeque;
+use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 
 use jni_sys::{
-    JNIEnv, JNINativeInterface_, jarray, jboolean, jbyteArray, jclass, jdouble, jdoubleArray,
-    jfloat, jfloatArray, jint, jintArray, jlong, jlongArray, jobject, jsize, jstring,
+    JNI_EDETACHED, JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeInterface_, JavaVM, jarray, jboolean,
+    jbyteArray, jclass, jdouble, jdoubleArray, jfloat, jfloatArray, jint, jintArray, jlong,
+    jlongArray, jobject, jsize, jstring,
 };
-use mosaic_sdk::{Camera, Event, MapView, Range};
+use mosaic_sdk::{Camera, DeviceFont, Event, FontData, Image, MapView, Range};
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const BACKENDS: &[(&str, wgpu::Backends)] = &[
@@ -64,6 +66,62 @@ impl Drop for Window {
     fn drop(&mut self) {
         // SAFETY: the window was acquired once by ANativeWindow_fromSurface and is released once.
         unsafe { ndk_sys::ANativeWindow_release(self.0.as_ptr()) }
+    }
+}
+
+// The bytes of a direct ByteBuffer, kept alive by a global reference until the core drops them.
+struct Held {
+    vm: *mut JavaVM,
+    buffer: jobject,
+    bytes: *const u8,
+    len: usize,
+}
+
+// SAFETY: nothing writes the bytes while they are held, and a global reference and the JavaVM are valid on every thread.
+unsafe impl Send for Held {}
+unsafe impl Sync for Held {}
+
+impl AsRef<[u8]> for Held {
+    fn as_ref(&self) -> &[u8] {
+        // SAFETY: the global reference keeps the buffer, and so its len bytes, alive until this is dropped.
+        unsafe { std::slice::from_raw_parts(self.bytes, self.len) }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let buffer = self.buffer;
+        attached(self.vm, |env| {
+            if let Some(delete) = env.api().DeleteGlobalRef {
+                // SAFETY: buffer is the global reference made in Env::held, deleted once.
+                unsafe { delete(env.0, buffer) };
+            }
+        });
+    }
+}
+
+fn attached(vm: *mut JavaVM, f: impl FnOnce(Env)) {
+    // SAFETY: vm came from GetJavaVM, and the JavaVM lives as long as the process.
+    let api = unsafe { &**vm };
+    let mut env: *mut c_void = null_mut();
+    let Some(get) = api.GetEnv else { return };
+    // SAFETY: env is written only on success.
+    match unsafe { get(vm, &mut env, JNI_VERSION_1_6) } {
+        JNI_OK => f(Env(env.cast())),
+        JNI_EDETACHED => {
+            let (Some(attach), Some(detach)) = (api.AttachCurrentThread, api.DetachCurrentThread)
+            else {
+                return;
+            };
+            // SAFETY: the thread is attached for the call only and detached after it.
+            unsafe {
+                if attach(vm, &mut env, null_mut()) == JNI_OK {
+                    f(Env(env.cast()));
+                    detach(vm);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -138,6 +196,37 @@ impl Env {
         unsafe { get(self.0, string, 0, chars, out.as_mut_ptr().cast()) };
         out.truncate(out.len() - 1);
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn held(self, buffer: jobject) -> Option<Held> {
+        let api = self.api();
+        let (Some(address), Some(capacity), Some(global), Some(get_vm)) = (
+            api.GetDirectBufferAddress,
+            api.GetDirectBufferCapacity,
+            api.NewGlobalRef,
+            api.GetJavaVM,
+        ) else {
+            return None;
+        };
+        if buffer.is_null() {
+            return None;
+        }
+        // SAFETY: buffer is a live ByteBuffer reference this call handed over.
+        let (bytes, len) = unsafe { (address(self.0, buffer), capacity(self.0, buffer)) };
+        let len = usize::try_from(len).ok()?;
+        let mut vm: *mut JavaVM = null_mut();
+        // SAFETY: vm is written only on success.
+        if bytes.is_null() || unsafe { get_vm(self.0, &mut vm) } != JNI_OK || vm.is_null() {
+            return None;
+        }
+        // SAFETY: buffer is live for this call; the global reference outlives it.
+        let buffer = unsafe { global(self.0, buffer) };
+        (!buffer.is_null()).then(|| Held {
+            vm,
+            buffer,
+            bytes: bytes.cast_const().cast(),
+            len,
+        })
     }
 
     fn put_bytes(self, array: jbyteArray, bytes: &[u8]) {
@@ -488,7 +577,7 @@ extern "system" fn Java_mosaic_Native_setImages(
     }
 }
 
-// An empty entry in `pictures` means the pin has no own picture.
+// An empty entry in `pictures` or `titles` means the pin has none.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 extern "system" fn Java_mosaic_Native_setPins(
@@ -504,6 +593,8 @@ extern "system" fn Java_mosaic_Native_setPins(
     image_ends: jintArray,
     pictures: jbyteArray,
     picture_ends: jintArray,
+    titles: jbyteArray,
+    title_ends: jintArray,
     importance: jfloatArray,
 ) {
     let Some(view) = view(handle) else { return };
@@ -518,6 +609,8 @@ extern "system" fn Java_mosaic_Native_setPins(
         &env.ints(image_ends),
         &env.bytes(pictures),
         &env.ints(picture_ends),
+        &env.bytes(titles),
+        &env.ints(title_ends),
         &env.floats(importance),
     );
     match pins {
@@ -575,6 +668,89 @@ extern "system" fn Java_mosaic_Native_setPicture(
     let [width, height] = [width, height].map(|v| u32::try_from(v).unwrap_or(0));
     view.map
         .set_picture(&env.text(name), width, height, &env.bytes(pixels));
+}
+
+// Tags as UTF-8 with their end offsets, most preferred first.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setLanguages(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    tags: jbyteArray,
+    tag_ends: jintArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    match mosaic_sdk::split(&env.bytes(tags), &env.ints(tag_ends)) {
+        Ok(tags) => view.map.set_languages(&tags),
+        Err(why) => view.report(format!("languages: {why}")),
+    }
+}
+
+// `data` is a direct ByteBuffer, held until the core drops it; null or not direct: it could not be read.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setFont(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    name: jbyteArray,
+    data: jobject,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let data = env.held(data).map(FontData::new);
+    view.map.set_font(&env.text(name), data);
+}
+
+// Null pixels: the icon is missing.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setIcon(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    name: jbyteArray,
+    width: jint,
+    height: jint,
+    pixels: jbyteArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let image = (!pixels.is_null()).then(|| Image {
+        width: u32::try_from(width).unwrap_or(0),
+        height: u32::try_from(height).unwrap_or(0),
+        pixels: env.bytes(pixels),
+        anchor: [0.5, 0.5],
+    });
+    view.map.set_icon(&env.text(name), image);
+}
+
+// `data` as for setFont, with the face's index in a collection and its axis values, each tag four ASCII bytes, the first highest; null: none.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setDeviceFont(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    id: jint,
+    data: jobject,
+    index: jint,
+    axis_tags: jintArray,
+    axis_values: jfloatArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let Ok(id) = u32::try_from(id) else { return };
+    let env = Env(env);
+    let font = env.held(data).map(|held| DeviceFont {
+        data: FontData::new(held),
+        index: u32::try_from(index).unwrap_or(0),
+        name: String::new(),
+        axes: env
+            .ints(axis_tags)
+            .into_iter()
+            .map(u32::to_be_bytes)
+            .zip(env.floats(axis_values))
+            .collect(),
+    });
+    view.map.set_device_font(id, font);
 }
 
 // Positions in device pixels of the surface, time in seconds on the monotonic clock.
@@ -635,7 +811,7 @@ extern "system" fn Java_mosaic_Native_cancel(
     }
 }
 
-// Null when there is no event; else the kind (as `Event::into_parts` numbers it) and the UTF-8 text, with lon, lat, zoom and bearing written to `numbers`.
+// Null when there is no event; else the kind (as `Event::into_parts` numbers it), the UTF-8 text, a 0 byte and the UTF-8 detail, with the four numbers written to `numbers`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_nextEvent(
     env: *mut JNIEnv,
@@ -653,12 +829,14 @@ extern "system" fn Java_mosaic_Native_nextEvent(
     let Some(event) = view.events.pop_front() else {
         return null_mut();
     };
-    let (kind, text, values) = event.into_parts();
+    let (kind, text, detail, values) = event.into_parts();
     let env = Env(env);
     env.put_doubles(numbers, &values);
-    let mut bytes = Vec::with_capacity(1 + text.len());
+    let mut bytes = Vec::with_capacity(2 + text.len() + detail.len());
     bytes.push(u8::try_from(kind).unwrap_or(0));
     bytes.extend_from_slice(text.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(detail.as_bytes());
     env.new_bytes(&bytes)
 }
 

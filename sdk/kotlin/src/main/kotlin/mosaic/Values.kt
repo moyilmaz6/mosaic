@@ -10,6 +10,7 @@ data class Pin(
     val lat: Double,
     val image: String,
     val picture: String? = null,
+    val title: String? = null,
     val importance: Double,
 )
 

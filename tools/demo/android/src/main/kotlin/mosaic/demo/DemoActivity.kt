@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.LocaleList
 import android.os.Looper
 import android.util.Log
 import android.view.Gravity
@@ -37,7 +38,7 @@ private val WORLD_CAMERA = Camera(12.5, 42.0, 1.5, 0.0)
 private val ROME_CAMERA = Camera(12.4964, 41.9028, 13.0, 0.0)
 private const val SLOW_MS = 2000L
 
-// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing") and `backend` ("auto" or "gles").
+// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing"), `backend` ("auto" or "gles"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
 class DemoActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor()
@@ -71,9 +72,12 @@ class DemoActivity : Activity() {
             answer(it)
         }
 
-        map.look = LOOK
+        map.languages = (intent.getStringExtra("languages") ?: LocaleList.getDefault().toLanguageTags())
+            .split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val look = intent.getStringExtra("look") ?: LOOK
+        map.look = look
         val tiles = intent.getStringExtra("tiles") ?: WORLD
-        if (tiles.startsWith("http:")) askLocalNetwork()
+        if (tiles.startsWith("http:") || look.startsWith("http:")) askLocalNetwork()
         map.tiles = tiles
         map.camera = intent.getStringExtra("camera")?.let(::cameraOf) ?: WORLD_CAMERA
         loadVenues()
@@ -176,6 +180,7 @@ class DemoActivity : Activity() {
                 p.getDouble("lat"),
                 p.getString("image"),
                 p.optString("picture").ifEmpty { null },
+                p.optString("title").ifEmpty { null },
                 p.getDouble("importance"),
             )
         }

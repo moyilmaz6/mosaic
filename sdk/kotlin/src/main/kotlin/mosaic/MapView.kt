@@ -2,6 +2,8 @@ package mosaic
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -11,6 +13,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -19,6 +22,9 @@ private const val MAP_TAP = 2
 private const val CAMERA = 3
 private const val REPORT = 4
 private const val PICTURE_WANTED = 5
+private const val FONT_WANTED = 6
+private const val ICON_WANTED = 7
+private const val DEVICE_FONT_WANTED = 8
 private const val RETRY_MS = 1000L
 private const val REASON_BYTES = 1024
 
@@ -137,6 +143,14 @@ class MapView(context: Context) : SurfaceView(context) {
             request()
         }
 
+    // Language tags, most preferred first; empty shows every label's local name.
+    var languages: List<String> = emptyList()
+        set(tags) {
+            if (offMain("languages")) return
+            field = tags
+            sendLanguages()
+        }
+
     init {
         holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -241,6 +255,7 @@ class MapView(context: Context) : SurfaceView(context) {
         Native.setLight(view, light.toFloat())
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing) }
         Native.setPinsFromZoom(view, pinsFromZoom)
+        sendLanguages()
         sendImages()
         sendBubble()
         sendPins()
@@ -331,15 +346,89 @@ class MapView(context: Context) : SurfaceView(context) {
         while (handle != 0L) {
             val event = Native.nextEvent(handle, numbers) ?: return
             if (event.isEmpty()) return
-            val text = event.decodeToString(1, event.size)
+            val split = (1 until event.size).firstOrNull { event[it] == 0.toByte() } ?: event.size
+            val text = event.decodeToString(1, split)
+            val detail = if (split < event.size) event.decodeToString(split + 1, event.size) else ""
             when (event[0].toInt()) {
                 PIN_TAP -> onPinTap?.invoke(text)
                 MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
                 CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3]))
                 REPORT -> report(text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
+                FONT_WANTED -> answerFont(text)
+                ICON_WANTED -> answerIcon(text)
+                DEVICE_FONT_WANTED -> answerDeviceFont(numbers[0].toInt(), text, detail, numbers[1].toInt(), numbers[2] != 0.0)
             }
         }
+    }
+
+    private fun lookFolder(): String? = look?.let { if (it.endsWith("/")) it else "$it/" }
+
+    private fun answerFont(name: String) {
+        val view = handle
+        val url = lookFolder()?.let { it + "fonts/" + Uri.encode(name) }
+        val assets = context.assets
+        pool.execute {
+            val data = url?.let {
+                try {
+                    readBuffer(it, assets)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            main.post {
+                if (handle != view) return@post
+                Native.setFont(view, name.encodeToByteArray(), data)
+                request()
+            }
+        }
+    }
+
+    private fun answerIcon(name: String) {
+        val view = handle
+        val scale = resources.displayMetrics.density.roundToInt().coerceIn(1, 3)
+        val url = lookFolder()?.let { it + "icons/" + Uri.encode("$name@${scale}x.png") }
+        val assets = context.assets
+        pool.execute {
+            val bitmap = url?.let {
+                try {
+                    readBytes(it, assets).let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val pixels = bitmap?.let(::pixelsOf)
+            main.post {
+                if (handle != view) return@post
+                Native.setIcon(view, name.encodeToByteArray(), bitmap?.width ?: 0, bitmap?.height ?: 0, pixels)
+                request()
+            }
+        }
+    }
+
+    private fun answerDeviceFont(id: Int, sample: String, detail: String, weight: Int, italic: Boolean) {
+        val view = handle
+        val script = detail.substringBefore(' ')
+        val language = detail.substringAfter(' ', "").ifEmpty { null }
+        pool.execute {
+            val font = try {
+                systemFont(sample, script, language, weight, italic)
+            } catch (e: Exception) {
+                null
+            }
+            main.post {
+                if (handle != view) return@post
+                Native.setDeviceFont(view, id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
+                request()
+            }
+        }
+    }
+
+    private fun sendLanguages() {
+        if (handle == 0L) return
+        val (tags, tagEnds) = strings(languages)
+        Native.setLanguages(handle, tags, tagEnds)
+        request()
     }
 
     private fun sendImages() {
@@ -355,10 +444,11 @@ class MapView(context: Context) : SurfaceView(context) {
         val (ids, idEnds) = strings(pins.map { it.id })
         val (images, imageEnds) = strings(pins.map { it.image })
         val (pictures, pictureEnds) = strings(pins.map { it.picture ?: "" })
+        val (titles, titleEnds) = strings(pins.map { it.title ?: "" })
         val lon = DoubleArray(pins.size) { pins[it].lon }
         val lat = DoubleArray(pins.size) { pins[it].lat }
         val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
-        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, importance)
+        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance)
         request()
     }
 

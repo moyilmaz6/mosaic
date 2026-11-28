@@ -1,6 +1,7 @@
 package mosaic
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 internal object Native {
     init {
@@ -58,6 +59,8 @@ internal object Native {
         imageEnds: IntArray,
         pictures: ByteArray,
         pictureEnds: IntArray,
+        titles: ByteArray,
+        titleEnds: IntArray,
         importance: FloatArray,
     )
 
@@ -66,6 +69,14 @@ internal object Native {
     @JvmStatic external fun setPinsFromZoom(view: Long, zoom: Double)
 
     @JvmStatic external fun setPicture(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray)
+
+    @JvmStatic external fun setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)
+
+    @JvmStatic external fun setFont(view: Long, name: ByteArray, data: ByteBuffer?)
+
+    @JvmStatic external fun setIcon(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray?)
+
+    @JvmStatic external fun setDeviceFont(view: Long, id: Int, data: ByteBuffer?, index: Int, axisTags: IntArray, axisValues: FloatArray)
 
     @JvmStatic external fun press(view: Long, pointer: Int, x: Double, y: Double, now: Double)
 

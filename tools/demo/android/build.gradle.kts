@@ -21,7 +21,7 @@ android {
         }
     }
     androidResources {
-        noCompress += "pmtiles"
+        noCompress += listOf("pmtiles", "ttf", "otf", "ttc")
     }
 }
 
@@ -50,7 +50,7 @@ abstract class DemoAssets : DefaultTask() {
         val rome = root.file("tools/viewer/tiles/rome.pmtiles").asFile
         val venues = root.dir("tools/venues/out").asFile
         val look = root.dir("examples/look").asFile
-        val needed = listOf(world, rome, venues.resolve("venues.json"), venues.resolve("images"), venues.resolve("pictures"), look.resolve("style.toml"))
+        val needed = listOf(world, rome, venues.resolve("venues.json"), venues.resolve("images"), venues.resolve("pictures"), look.resolve("style.toml"), look.resolve("fonts"))
         needed.firstOrNull { !it.exists() }?.let { throw GradleException("demoAssets: ${it.path} is missing") }
         files.sync {
             into(output)
