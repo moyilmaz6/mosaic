@@ -4,7 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
+// A height step of a volume, in metres.
+pub const HEIGHT_STEP_M: f32 = 0.1;
+// The `size` of a model drawn as it is.
+pub const SIZE_ONE: u8 = 64;
 pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
 pub const MAX_CLASSES: usize = 256;
@@ -17,6 +21,8 @@ pub enum Kind {
     Shapes,
     Lines,
     Labels,
+    Volumes,
+    Models,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

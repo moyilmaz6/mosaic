@@ -3,6 +3,11 @@ globe = "ocean"
 north_cap = "ocean"
 south_cap = "land"
 
+[light]
+azimuth = 315.0
+elevation = 50.0
+shadow = 0.35
+
 [colours.day]
 space = "#0e1320"
 land = "#f3f0e8"
@@ -56,6 +61,11 @@ halo = "#f8f6f1"
 halo_water = "#e3eef5"
 shield_text = "#ffffff"
 venue = "#26262a"
+building_roof = "#e8e4dc"
+building_wall = "#dad4c8"
+religious_roof = "#e9dfcf"
+religious_wall = "#dccfba"
+tree = "#ffffff"
 
 [colours.night]
 space = "#04060b"
@@ -110,6 +120,11 @@ halo = "#1b1d22"
 halo_water = "#131e2b"
 shield_text = "#f2f2f2"
 venue = "#f1efea"
+building_roof = "#3b404c"
+building_wall = "#323642"
+religious_roof = "#433f45"
+religious_wall = "#39363c"
+tree = "#7d8494"
 
 [fonts.regular]
 weight = 400
@@ -530,6 +545,24 @@ width = [[0, 0.5], [8, 0.9], [14, 1.4]]
 colour = "maritime"
 dash = [[[0, 3.0], [14, 6.0]], [[0, 2.0], [14, 4.0]]]
 end = "butt"
+
+[[layer]]
+name = "buildings"
+
+[layer.volume.building]
+roof = "building_roof"
+wall = "building_wall"
+
+[layer.volume.religious]
+roof = "religious_roof"
+wall = "religious_wall"
+
+[[layer]]
+name = "trees"
+
+[layer.model.tree]
+file = "tree.glb"
+tint = "tree"
 
 [[layer]]
 name = "places"

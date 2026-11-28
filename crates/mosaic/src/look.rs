@@ -77,6 +77,7 @@ impl Look {
                     plain: b.classes,
                     entries: entries.clone(),
                 }),
+                Paint::Volume(_) | Paint::Model(_) => {}
                 paint => self.layers.push(LayerLook {
                     layer: b.layer,
                     style: b.style,
@@ -191,7 +192,7 @@ impl Look {
                     }
                     gpu.write(&l.table, &rows);
                 }
-                Paint::Label(_) => {}
+                Paint::Label(_) | Paint::Volume(_) | Paint::Model(_) => {}
             }
         }
         gpu.colour(s.space.colour(z, &colours))

@@ -10,6 +10,7 @@ bytemuck = { workspace = true, features = ["derive"] }
 harfrust.workspace = true
 kiln_pmtiles.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 skrifa.workspace = true
 tessera.workspace = true
 thiserror.workspace = true

@@ -5,8 +5,8 @@ use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
 
 use crate::{
-    Candidate, Error, Kind, LabelLayer, Layer, LineLayer, LinePoint, Manifest, ShapeLayer, Texts,
-    Tile, VERSION, check_tile,
+    Candidate, Error, Kind, LabelLayer, Layer, LineLayer, LinePoint, Manifest, ModelLayer,
+    ModelRow, ShapeLayer, Texts, Tile, VERSION, VolumeCorner, VolumeLayer, check_tile,
 };
 
 pub const MARK: [u8; 4] = *b"TSRA";
@@ -14,6 +14,8 @@ pub const HEADER_LEN: usize = 20;
 // The shortest layer head: a line layer's manifest index u16 and point count u32.
 const LAYER_HEAD_LEN: usize = 6;
 const POINT_LEN: usize = 12;
+const CORNER_LEN: usize = 12;
+const ROW_LEN: usize = 8;
 const CANDIDATE_LEN: usize = 20;
 const PATH_POINT_LEN: usize = 4;
 const DEFLATE_RATIO: u64 = 1032;
@@ -44,7 +46,49 @@ fn write_layer(body: &mut Vec<u8>, layer: &Layer) -> Result<(), Error> {
         Layer::Shapes(l) => write_shapes(body, l),
         Layer::Lines(l) => write_lines(body, l),
         Layer::Labels(l) => write_labels(body, l),
+        Layer::Volumes(l) => write_volumes(body, l),
+        Layer::Models(l) => write_models(body, l),
     }
+}
+
+fn write_volumes(body: &mut Vec<u8>, layer: &VolumeLayer) -> Result<(), Error> {
+    let corners = u32::try_from(layer.corners.len()).map_err(|_| Error::TooLarge)?;
+    let triangles = u32::try_from(layer.indices.len() / 3).map_err(|_| Error::TooLarge)?;
+    body.extend_from_slice(&layer.layer.to_le_bytes());
+    body.extend_from_slice(&corners.to_le_bytes());
+    body.extend_from_slice(&triangles.to_le_bytes());
+    let mut prev = VolumeCorner::default();
+    for c in &layer.corners {
+        body.extend_from_slice(&c.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
+        body.extend_from_slice(&c.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
+        body.extend_from_slice(&c.base.wrapping_sub(prev.base).to_le_bytes());
+        body.extend_from_slice(&c.top.wrapping_sub(prev.top).to_le_bytes());
+        body.extend_from_slice(&c.class.wrapping_sub(prev.class).to_le_bytes());
+        body.extend_from_slice(&c.wall.wrapping_sub(prev.wall).to_le_bytes());
+        prev = *c;
+    }
+    let mut prev = 0u32;
+    for &index in &layer.indices {
+        body.extend_from_slice(&index.wrapping_sub(prev).to_le_bytes());
+        prev = index;
+    }
+    Ok(())
+}
+
+fn write_models(body: &mut Vec<u8>, layer: &ModelLayer) -> Result<(), Error> {
+    let rows = u32::try_from(layer.rows.len()).map_err(|_| Error::TooLarge)?;
+    body.extend_from_slice(&layer.layer.to_le_bytes());
+    body.extend_from_slice(&rows.to_le_bytes());
+    let mut prev = ModelRow::default();
+    for r in &layer.rows {
+        body.extend_from_slice(&r.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
+        body.extend_from_slice(&r.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
+        body.extend_from_slice(&r.turn.wrapping_sub(prev.turn).to_le_bytes());
+        body.push(r.model.wrapping_sub(prev.model));
+        body.push(r.size.wrapping_sub(prev.size));
+        prev = *r;
+    }
+    Ok(())
 }
 
 fn write_labels(body: &mut Vec<u8>, layer: &LabelLayer) -> Result<(), Error> {
@@ -200,6 +244,8 @@ impl Decoder {
                 Layer::Shapes(l) => read_shapes(&mut cursor, index, l)?,
                 Layer::Lines(l) => read_lines(&mut cursor, index, l)?,
                 Layer::Labels(l) => read_labels(&mut cursor, index, manifest.languages.len(), l)?,
+                Layer::Volumes(l) => read_volumes(&mut cursor, index, l)?,
+                Layer::Models(l) => read_models(&mut cursor, index, l)?,
             }
         }
         if !cursor.0.is_empty() {
@@ -214,7 +260,79 @@ fn empty(kind: Kind) -> Layer {
         Kind::Shapes => Layer::Shapes(ShapeLayer::default()),
         Kind::Lines => Layer::Lines(LineLayer::default()),
         Kind::Labels => Layer::Labels(LabelLayer::default()),
+        Kind::Volumes => Layer::Volumes(VolumeLayer::default()),
+        Kind::Models => Layer::Models(ModelLayer::default()),
     }
+}
+
+fn read_volumes(cursor: &mut Cursor, index: u16, layer: &mut VolumeLayer) -> Result<(), Error> {
+    layer.layer = index;
+    let corners = cursor.u32()? as usize;
+    let triangles = cursor.u32()? as usize;
+    let mut prev = VolumeCorner::default();
+    layer.corners.clear();
+    layer.corners.extend(
+        cursor
+            .take(corners, CORNER_LEN)?
+            .as_chunks::<CORNER_LEN>()
+            .0
+            .iter()
+            .map(|c| {
+                let word = |i: usize| u16::from_le_bytes([c[2 * i], c[2 * i + 1]]);
+                prev = VolumeCorner {
+                    at: [
+                        prev.at[0].wrapping_add(word(0)),
+                        prev.at[1].wrapping_add(word(1)),
+                    ],
+                    base: prev.base.wrapping_add(word(2)),
+                    top: prev.top.wrapping_add(word(3)),
+                    class: prev.class.wrapping_add(word(4)),
+                    wall: prev.wall.wrapping_add(word(5)),
+                };
+                prev
+            }),
+    );
+    let mut prev = 0u32;
+    layer.indices.clear();
+    layer.indices.extend(
+        cursor
+            .take(triangles.checked_mul(3).ok_or(Error::Truncated)?, 4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                prev = prev.wrapping_add(u32::from_le_bytes(*c));
+                prev
+            }),
+    );
+    Ok(())
+}
+
+fn read_models(cursor: &mut Cursor, index: u16, layer: &mut ModelLayer) -> Result<(), Error> {
+    layer.layer = index;
+    let rows = cursor.u32()? as usize;
+    let mut prev = ModelRow::default();
+    layer.rows.clear();
+    layer.rows.extend(
+        cursor
+            .take(rows, ROW_LEN)?
+            .as_chunks::<ROW_LEN>()
+            .0
+            .iter()
+            .map(|c| {
+                prev = ModelRow {
+                    at: [
+                        prev.at[0].wrapping_add(u16::from_le_bytes([c[0], c[1]])),
+                        prev.at[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
+                    ],
+                    turn: prev.turn.wrapping_add(u16::from_le_bytes([c[4], c[5]])),
+                    model: prev.model.wrapping_add(c[6]),
+                    size: prev.size.wrapping_add(c[7]),
+                };
+                prev
+            }),
+    );
+    Ok(())
 }
 
 fn read_labels(
@@ -556,7 +674,7 @@ mod tests {
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &3u32.to_le_bytes(),
+            &4u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]

@@ -249,6 +249,10 @@ fn packed_len(l: &Layer) -> usize {
                     .map(|t| 2 + 6 * t.at.len() + t.bytes.len())
                     .sum::<usize>()
         }
+        Layer::Volumes(l) => {
+            10 + size_of::<tessera::VolumeCorner>() * l.corners.len() + 4 * l.indices.len()
+        }
+        Layer::Models(l) => 6 + size_of::<tessera::ModelRow>() * l.rows.len(),
     }
 }
 

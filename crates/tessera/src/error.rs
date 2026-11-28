@@ -110,6 +110,55 @@ pub enum Error {
         candidate: usize,
         fault: LabelFault,
     },
+    #[error("layer {layer}: corner {corner}: {fault}")]
+    Volume {
+        layer: String,
+        corner: usize,
+        fault: VolumeFault,
+    },
+    #[error("layer {layer}: row {row}: {fault}")]
+    Model {
+        layer: String,
+        row: usize,
+        fault: ModelFault,
+    },
+}
+
+// A triangle fault names the triangle's first corner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VolumeFault {
+    #[error("a triangle index is outside the corners")]
+    Index,
+    #[error("at ({x}, {y}), off the tile")]
+    OffTile { x: u16, y: u16 },
+    #[error("class {0}, outside the list")]
+    Class(u16),
+    #[error("base {base} is not below top {top}")]
+    Height { base: u16, top: u16 },
+    #[error("wall {0}, neither 0 nor 1")]
+    Wall(u16),
+    #[error("a wall on the last corner")]
+    Last,
+    #[error("a wall to a corner at the same place, or of another class, base or top")]
+    WallEdge,
+    #[error("a flat triangle, or one wound the other way")]
+    Flat,
+    #[error("a triangle whose corners differ in class, base or top")]
+    Mixed,
+    #[error("a wall that is not a directed edge of a roof triangle of its volume")]
+    Outward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ModelFault {
+    #[error("at ({x}, {y}), off the tile")]
+    OffTile { x: u16, y: u16 },
+    #[error("model {0}, outside the list")]
+    Model(u8),
+    #[error("size 0")]
+    Size,
+    #[error("not after the row before in model, y, x order")]
+    Order,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -210,5 +259,13 @@ pub enum SeamError {
         class: String,
         level: i16,
         along: u32,
+    },
+    #[error(
+        "layer {layer}: class {class} roofs cover the seam differently on the two tiles at {at}"
+    )]
+    Volume {
+        layer: String,
+        class: String,
+        at: u16,
     },
 }

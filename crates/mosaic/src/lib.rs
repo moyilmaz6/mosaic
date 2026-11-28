@@ -7,6 +7,7 @@ mod groups;
 mod labels;
 mod look;
 mod map;
+mod model;
 mod pictures;
 mod pins;
 mod source;

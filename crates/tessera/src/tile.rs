@@ -78,11 +78,51 @@ pub struct LabelLayer {
     pub texts: Vec<Texts>,
 }
 
+// One corner of a volume's roof or outline, laid out as the GPU's vertex buffer reads it.
+// `base` and `top` are in `HEIGHT_STEP_M`; `wall` is 1 when the edge to the next corner is a real outline edge.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct VolumeCorner {
+    pub at: [u16; 2],
+    pub base: u16,
+    pub top: u16,
+    pub class: u16,
+    pub wall: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeLayer {
+    // Index into the manifest's layer list.
+    pub layer: u16,
+    pub corners: Vec<VolumeCorner>,
+    pub indices: Vec<u32>,
+}
+
+// One placed model, laid out as the GPU's instance buffer reads it.
+// `turn` is clockwise from north in 1/65,536 of a turn; `size` is in 1/64 steps.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct ModelRow {
+    pub at: [u16; 2],
+    pub turn: u16,
+    pub model: u8,
+    pub size: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelLayer {
+    // Index into the manifest's layer list.
+    pub layer: u16,
+    pub rows: Vec<ModelRow>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layer {
     Shapes(ShapeLayer),
     Lines(LineLayer),
     Labels(LabelLayer),
+    Volumes(VolumeLayer),
+    Models(ModelLayer),
 }
 
 impl Layer {
@@ -91,6 +131,8 @@ impl Layer {
             Layer::Shapes(l) => l.layer,
             Layer::Lines(l) => l.layer,
             Layer::Labels(l) => l.layer,
+            Layer::Volumes(l) => l.layer,
+            Layer::Models(l) => l.layer,
         }
     }
 
@@ -99,6 +141,8 @@ impl Layer {
             Layer::Shapes(_) => Kind::Shapes,
             Layer::Lines(_) => Kind::Lines,
             Layer::Labels(_) => Kind::Labels,
+            Layer::Volumes(_) => Kind::Volumes,
+            Layer::Models(_) => Kind::Models,
         }
     }
 }

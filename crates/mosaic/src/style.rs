@@ -25,8 +25,18 @@ pub enum StyleError {
     Value { at: String, rule: &'static str },
     #[error("layer {0} is in the style twice")]
     Twice(String),
-    #[error("layer {0} needs exactly one of [layer.fill], [layer.line] and [layer.label]")]
+    #[error(
+        "layer {0} needs exactly one of [layer.fill], [layer.line], [layer.label], [layer.volume] and [layer.model]"
+    )]
     Paint(String),
+    #[error(
+        "layer {0} is a fill or line layer after a volume or model layer; raised layers draw last"
+    )]
+    Raised(String),
+    #[error("{at}: {name:?} is not a file name ending in .glb, in models/")]
+    ModelFile { at: String, name: String },
+    #[error("the style has no [light]")]
+    NoLight,
     #[error("face {face}: {code} is not an ISO 15924 script code")]
     Script { face: String, code: String },
     #[error("face {face}: script {code} has an empty chain")]
@@ -122,6 +132,32 @@ pub(crate) enum Paint {
     Fill(Vec<Stops<usize>>),
     Line(Vec<Line>),
     Label(Vec<Arc<LabelStyle>>),
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    Volume(Vec<VolumeLook>),
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    Model(Vec<ModelLook>),
+}
+
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by the raised-layer piece")]
+pub(crate) struct VolumeLook {
+    pub roof: Stops<usize>,
+    pub wall: Stops<usize>,
+}
+
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by the raised-layer piece")]
+pub(crate) struct ModelLook {
+    pub file: String,
+    pub tint: Stops<usize>,
+}
+
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by the raised-layer piece")]
+pub(crate) struct LightLook {
+    pub azimuth: Stops<f32>,
+    pub elevation: Stops<f32>,
+    pub shadow: Stops<f32>,
 }
 
 #[derive(Debug)]
@@ -143,6 +179,8 @@ pub(crate) struct Style {
     pub layers: Vec<StyleLayer>,
     pub faces: Vec<FaceSpec>,
     pub title: Option<Arc<Title>>,
+    #[expect(dead_code, reason = "read by the raised-layer piece")]
+    pub light: LightLook,
 }
 
 // A style layer bound to the tileset's layer of the same name.
@@ -164,6 +202,7 @@ struct File {
     #[serde(default)]
     fonts: BTreeMap<String, FaceFile>,
     pins: Option<PinsFile>,
+    light: Option<LightFile>,
     #[serde(default)]
     layer: Vec<LayerFile>,
 }
@@ -174,6 +213,28 @@ struct FaceFile {
     weight: u16,
     italic: bool,
     scripts: Vec<(String, Vec<String>)>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LightFile {
+    azimuth: Num,
+    elevation: Num,
+    shadow: Num,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VolumeFile {
+    roof: Named,
+    wall: Named,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelFile {
+    file: String,
+    tint: Named,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +288,8 @@ struct LayerFile {
     fill: Option<BTreeMap<String, Hideable<Named>>>,
     line: Option<BTreeMap<String, Hideable<LineFile>>>,
     label: Option<BTreeMap<String, Hideable<LabelFile>>>,
+    volume: Option<BTreeMap<String, Hideable<VolumeFile>>>,
+    model: Option<BTreeMap<String, Hideable<ModelFile>>>,
 }
 
 #[derive(Deserialize)]
@@ -329,20 +392,54 @@ impl Style {
                 return Err(StyleError::Twice(l.name));
             }
             let name = l.name;
-            let (classes, paint) = match (l.fill, l.line, l.label) {
-                (Some(fill), None, None) => {
+            let raised = layers
+                .iter()
+                .any(|s: &StyleLayer| matches!(s.paint, Paint::Volume(_) | Paint::Model(_)));
+            if raised && (l.fill.is_some() || l.line.is_some()) {
+                return Err(StyleError::Raised(name));
+            }
+            let (classes, paint) = match (l.fill, l.line, l.label, l.volume, l.model) {
+                (Some(fill), None, None, None, None) => {
                     let (classes, out) = entries(&name, fill, |at, c| names.stops(at, c))?;
                     (classes, Paint::Fill(out))
                 }
-                (None, Some(line), None) => {
+                (None, Some(line), None, None, None) => {
                     let (classes, out) = entries(&name, line, |at, f| Line::new(at, f, &names))?;
                     (classes, Paint::Line(out))
                 }
-                (None, None, Some(label)) => {
+                (None, None, Some(label), None, None) => {
                     let (classes, out) = entries(&name, label, |at, f| {
                         LabelStyle::new(at, f, &names, &faces).map(Arc::new)
                     })?;
                     (classes, Paint::Label(out))
+                }
+                (None, None, None, Some(volume), None) => {
+                    let (classes, out) = entries(&name, volume, |at, f| {
+                        Ok(VolumeLook {
+                            roof: names.stops(at, f.roof)?,
+                            wall: names.stops(at, f.wall)?,
+                        })
+                    })?;
+                    (classes, Paint::Volume(out))
+                }
+                (None, None, None, None, Some(model)) => {
+                    let (classes, out) = entries(&name, model, |at, f| {
+                        if !f
+                            .file
+                            .strip_suffix(".glb")
+                            .is_some_and(|stem| file_name(stem) && !stem.is_empty())
+                        {
+                            return Err(StyleError::ModelFile {
+                                at: at(),
+                                name: f.file,
+                            });
+                        }
+                        Ok(ModelLook {
+                            tint: names.stops(at, f.tint)?,
+                            file: f.file,
+                        })
+                    })?;
+                    (classes, Paint::Model(out))
                 }
                 _ => return Err(StyleError::Paint(name)),
             };
@@ -352,6 +449,7 @@ impl Style {
                 paint,
             });
         }
+        let light = LightLook::new(file.light.ok_or(StyleError::NoLight)?)?;
         let title = match file.pins.and_then(|p| p.title) {
             Some(t) => Some(Arc::new(Title::new(
                 &|| "[pins.title]".to_owned(),
@@ -372,6 +470,7 @@ impl Style {
             layers,
             faces,
             title,
+            light,
         })
     }
 
@@ -393,12 +492,16 @@ impl Style {
                 Paint::Fill(_) => Kind::Shapes,
                 Paint::Line(_) => Kind::Lines,
                 Paint::Label(_) => Kind::Labels,
+                Paint::Volume(_) => Kind::Volumes,
+                Paint::Model(_) => Kind::Models,
             };
             if gives != info.kind {
                 let word = |k| match k {
                     Kind::Shapes => ("shapes", "fill"),
                     Kind::Lines => ("lines", "line"),
                     Kind::Labels => ("labels", "label"),
+                    Kind::Volumes => ("volumes", "volume"),
+                    Kind::Models => ("models", "model"),
                 };
                 return Err(StyleError::Kind {
                     layer: info.name.clone(),
@@ -596,6 +699,42 @@ impl LabelStyle {
             padding: never_below_zero(at, file.padding, "padding is never below 0")?,
             repeat: never_below_zero(at, file.repeat, "repeat is never below 0")?,
             icon,
+        })
+    }
+}
+
+impl LightLook {
+    fn new(file: LightFile) -> Result<LightLook, StyleError> {
+        let range =
+            |name: &str, value: Num, ok: &dyn Fn(f32) -> bool, rule: &'static str| match value
+                .0
+                .any(|v| !ok(v))
+            {
+                true => Err(StyleError::Value {
+                    at: format!("[light] {name}"),
+                    rule,
+                }),
+                false => Ok(value.0),
+            };
+        Ok(LightLook {
+            azimuth: range(
+                "azimuth",
+                file.azimuth,
+                &|v| (0.0..360.0).contains(&v),
+                "an azimuth is from 0 to below 360 degrees",
+            )?,
+            elevation: range(
+                "elevation",
+                file.elevation,
+                &|v| (10.0..=90.0).contains(&v),
+                "an elevation is from 10 to 90 degrees",
+            )?,
+            shadow: range(
+                "shadow",
+                file.shadow,
+                &|v| (0.0..=1.0).contains(&v),
+                "a shadow is from 0 to 1",
+            )?,
         })
     }
 }
@@ -803,6 +942,26 @@ impl TryFrom<toml::Value> for LabelFile {
     }
 }
 
+impl TryFrom<toml::Value> for VolumeFile {
+    type Error = String;
+    fn try_from(value: toml::Value) -> Result<VolumeFile, String> {
+        match value {
+            toml::Value::Table(_) => value.try_into().map_err(|e: toml::de::Error| e.to_string()),
+            other => Err(format!("{other} is neither a volume table nor \"hidden\"")),
+        }
+    }
+}
+
+impl TryFrom<toml::Value> for ModelFile {
+    type Error = String;
+    fn try_from(value: toml::Value) -> Result<ModelFile, String> {
+        match value {
+            toml::Value::Table(_) => value.try_into().map_err(|e: toml::de::Error| e.to_string()),
+            other => Err(format!("{other} is neither a model table nor \"hidden\"")),
+        }
+    }
+}
+
 impl TryFrom<toml::Table> for FaceFile {
     type Error = String;
     fn try_from(table: toml::Table) -> Result<FaceFile, String> {
@@ -869,6 +1028,11 @@ mod tests {
 globe = "sea"
 north_cap = "sea"
 south_cap = "land"
+
+[light]
+azimuth = 315.0
+elevation = 50.0
+shadow = 0.35
 
 [colours.day]
 ink = "#000000"

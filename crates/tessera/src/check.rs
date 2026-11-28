@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use crate::{
     END_CUT, END_FIRST, END_LAST, Error, GRID, LabelFault, LabelLayer, Layer, LineFault, LineLayer,
-    MAX_CANDIDATES, Manifest, NO_LANGUAGE, ShapeLayer, Texts, Tile,
+    MAX_CANDIDATES, Manifest, ModelFault, ModelLayer, NO_LANGUAGE, ShapeLayer, Texts, Tile,
+    VolumeFault, VolumeLayer,
 };
 
 const LABEL_GRID: i16 = GRID as i16;
@@ -40,6 +41,115 @@ pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
                     fault,
                 },
             )?,
+            Layer::Volumes(l) => check_volumes(&info.name, &info.classes, l)?,
+            Layer::Models(l) => {
+                check_models(&info.classes, l).map_err(|(row, fault)| Error::Model {
+                    layer: info.name.clone(),
+                    row,
+                    fault,
+                })?
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_models(classes: &[String], layer: &ModelLayer) -> Result<(), (usize, ModelFault)> {
+    let mut prev = None;
+    for (row, r) in layer.rows.iter().enumerate() {
+        let [x, y] = r.at;
+        if x >= GRID || y >= GRID {
+            return Err((row, ModelFault::OffTile { x, y }));
+        }
+        if usize::from(r.model) >= classes.len() {
+            return Err((row, ModelFault::Model(r.model)));
+        }
+        if r.size == 0 {
+            return Err((row, ModelFault::Size));
+        }
+        let key = (r.model, y, x);
+        if prev.is_some_and(|p| key < p) {
+            return Err((row, ModelFault::Order));
+        }
+        prev = Some(key);
+    }
+    Ok(())
+}
+
+fn check_volumes(name: &str, classes: &[String], layer: &VolumeLayer) -> Result<(), Error> {
+    if !layer.indices.len().is_multiple_of(3) {
+        return Err(Error::Counts {
+            layer: name.to_owned(),
+        });
+    }
+    volume_faults(classes, layer).map_err(|(corner, fault)| Error::Volume {
+        layer: name.to_owned(),
+        corner,
+        fault,
+    })
+}
+
+fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, VolumeFault)> {
+    let corners = &layer.corners;
+    for (i, c) in corners.iter().enumerate() {
+        let [x, y] = c.at;
+        if x > GRID || y > GRID {
+            return Err((i, VolumeFault::OffTile { x, y }));
+        }
+        if usize::from(c.class) >= classes.len() {
+            return Err((i, VolumeFault::Class(c.class)));
+        }
+        if c.base >= c.top {
+            return Err((
+                i,
+                VolumeFault::Height {
+                    base: c.base,
+                    top: c.top,
+                },
+            ));
+        }
+        if c.wall > 1 {
+            return Err((i, VolumeFault::Wall(c.wall)));
+        }
+    }
+    // Directed roof edges by position, with their volume's class and heights.
+    let mut edges = HashSet::new();
+    for ids in layer.indices.as_chunks::<3>().0 {
+        let first = ids[0] as usize;
+        let mut at = [[0u16; 2]; 3];
+        let mut p = [[0i64; 2]; 3];
+        let mut c = [None; 3];
+        for (k, &index) in ids.iter().enumerate() {
+            let &v = corners
+                .get(index as usize)
+                .ok_or((first, VolumeFault::Index))?;
+            at[k] = v.at;
+            p[k] = [i64::from(v.at[0]), i64::from(v.at[1])];
+            c[k] = Some((v.class, v.base, v.top));
+        }
+        let area2 =
+            (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1]);
+        if area2 <= 0 {
+            return Err((first, VolumeFault::Flat));
+        }
+        if c[0] != c[1] || c[0] != c[2] {
+            return Err((first, VolumeFault::Mixed));
+        }
+        let (class, base, top) = c[0].expect("three corners");
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            edges.insert((at[i], at[j], class, base, top));
+        }
+    }
+    for (i, c) in corners.iter().enumerate() {
+        if c.wall == 0 {
+            continue;
+        }
+        let next = corners.get(i + 1).ok_or((i, VolumeFault::Last))?;
+        if next.at == c.at || next.class != c.class || next.base != c.base || next.top != c.top {
+            return Err((i, VolumeFault::WallEdge));
+        }
+        if !edges.contains(&(c.at, next.at, c.class, c.base, c.top)) {
+            return Err((i, VolumeFault::Outward));
         }
     }
     Ok(())

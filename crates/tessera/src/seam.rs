@@ -1,4 +1,6 @@
-use crate::{END_CUT, GRID, Kind, Layer, LineLayer, Manifest, SeamError, ShapeLayer, Tile};
+use crate::{
+    END_CUT, GRID, Kind, Layer, LineLayer, Manifest, SeamError, ShapeLayer, Tile, VolumeLayer,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -8,7 +10,7 @@ pub enum Side {
     West,
 }
 
-type Run = (u32, u16, u16);
+type Run = (u64, u16, u16);
 // Place along the edge, class, level, along.
 type Cut = (u16, u8, i16, u32);
 
@@ -37,7 +39,18 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
                     });
                 }
             }
-            Kind::Labels => {}
+            Kind::Labels | Kind::Models => {}
+            Kind::Volumes => {
+                let runs_a = roof_coverage(volumes(a, index), a_fixed, along_x);
+                let runs_b = roof_coverage(volumes(b, index), b_fixed, along_x);
+                if let Some((key, at)) = first_difference(&runs_a, &runs_b) {
+                    return Err(SeamError::Volume {
+                        layer: name(),
+                        class: info.classes[(key >> 32) as usize].clone(),
+                        at,
+                    });
+                }
+            }
             Kind::Lines => {
                 let cuts_a = edge_cuts(lines(a, index), a_fixed, along_x);
                 let cuts_b = edge_cuts(lines(b, index), b_fixed, along_x);
@@ -107,6 +120,13 @@ fn shapes(tile: &Tile, index: u16) -> Option<&ShapeLayer> {
     })
 }
 
+fn volumes(tile: &Tile, index: u16) -> Option<&VolumeLayer> {
+    tile.layers.iter().find_map(|l| match l {
+        Layer::Volumes(l) if l.layer == index => Some(l),
+        _ => None,
+    })
+}
+
 fn lines(tile: &Tile, index: u16) -> Option<&LineLayer> {
     tile.layers.iter().find_map(|l| match l {
         Layer::Lines(l) if l.layer == index => Some(l),
@@ -152,9 +172,40 @@ fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec
             if layer.classes[i] != layer.classes[j] {
                 return Err(lo);
             }
-            runs.push((layer.classes[i], lo, hi));
+            runs.push((u64::from(layer.classes[i]), lo, hi));
         }
     }
+    Ok(merge(runs))
+}
+
+// Roof edges on the seam, keyed by class, base and top, in the high bits down to the low.
+fn roof_coverage(layer: Option<&VolumeLayer>, fixed: u16, along_x: bool) -> Vec<Run> {
+    let Some(layer) = layer else {
+        return Vec::new();
+    };
+    let (across, along) = if along_x { (1, 0) } else { (0, 1) };
+    let mut runs = Vec::new();
+    for ids in layer.indices.as_chunks::<3>().0 {
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            let (p, q) = (
+                layer.corners[ids[i] as usize],
+                layer.corners[ids[j] as usize],
+            );
+            if p.at[across] != fixed || q.at[across] != fixed {
+                continue;
+            }
+            let key = u64::from(p.class) << 32 | u64::from(p.base) << 16 | u64::from(p.top);
+            runs.push((
+                key,
+                p.at[along].min(q.at[along]),
+                p.at[along].max(q.at[along]),
+            ));
+        }
+    }
+    merge(runs)
+}
+
+fn merge(mut runs: Vec<Run>) -> Vec<Run> {
     runs.sort_unstable();
     let mut merged: Vec<Run> = Vec::with_capacity(runs.len());
     for run in runs {
@@ -163,10 +214,10 @@ fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec
             _ => merged.push(run),
         }
     }
-    Ok(merged)
+    merged
 }
 
-fn first_difference(a: &[Run], b: &[Run]) -> Option<(u32, u16)> {
+fn first_difference(a: &[Run], b: &[Run]) -> Option<(u64, u16)> {
     let mut a = a.iter();
     let mut b = b.iter();
     loop {
