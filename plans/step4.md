@@ -458,6 +458,11 @@ A path is never cut, and each candidate belongs to one tile.
   nothing from the network. The store version stays 7.
 - No division point in either store carries a perspective, so `places` has no view classes in practice.
 - The check bake of Rome: 44,846 candidates, 12,469,222 bytes against 9.9 MB before, 1.96 s.
+- A path candidate's stroke id is `mix64(shard number << 32 | row)`, not its GERS id: pieces of one Overture line
+  cut at joins share a GERS id and gave two anchors one id, which `LabelTwice` caught on Rome's region. Path ids
+  hold between bakes of one store and change when the store is re-ingested.
+- The final bakes: `world.pmtiles` 20,728,310 bytes (18.2 MB before), `rome-region.pmtiles` 92,028,873 (78.8 MB
+  before) with 180,469 candidates, `rome.pmtiles` 12,468,231 (9.9 MB before).
 - Two bugs fixed on the way: Tessera refused a code equal to its local name, and point layers lost every point
   below about zoom 1.
 
