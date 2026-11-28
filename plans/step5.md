@@ -20,5 +20,9 @@ On 28 November 2026:
    region falls in, each at most 0.85 GB, and the one `building_part` file of 0.64 GB. Expected 1.5 to 2.5 GB,
    taking total downloads past the 10 GB soft limit to about 12 GB. Above 4 GB the main session tells MOY before
    fetching. MOY: "Yes, of course, I don't mind it."
+4. Models: the model kind is built end to end and proven with one simple tree, drawn by our own code and placed
+   where the data has trees. No landmark is made in this step. A landmark later needs only its model file in the
+   look folder and a short list saying which building it replaces. MOY: "Yes, that's good enough to me. And later
+   on, we can always I can bring custom 3D assets. Don't worry about that."
 
 The plan itself is not written yet: the facts are being gathered and MOY's other answers are being collected.
