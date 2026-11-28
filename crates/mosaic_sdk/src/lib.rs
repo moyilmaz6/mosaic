@@ -74,6 +74,8 @@ impl MapView {
         config.present_mode = wgpu::PresentMode::Fifo;
         if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
             config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+        } else if let Some(&mode) = caps.alpha_modes.first() {
+            config.alpha_mode = mode;
         }
         let view_format = config
             .view_formats

@@ -1,0 +1,18 @@
+package mosaic
+
+import android.graphics.Bitmap
+
+data class Camera(val lon: Double, val lat: Double, val zoom: Double, val bearing: Double)
+
+data class Pin(
+    val id: String,
+    val lon: Double,
+    val lat: Double,
+    val image: String,
+    val picture: String?,
+    val importance: Double,
+)
+
+class PinImage(val bitmap: Bitmap, val anchorX: Double, val anchorY: Double)
+
+data class Bubble(val image: String, val digits: List<String>)

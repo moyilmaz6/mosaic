@@ -47,6 +47,8 @@ thiserror = "2.0.21"
 anyhow = "1.0.104"
 libc = "0.2.191"
 ureq = "3.5.2"
+jni-sys = "0.4.1"
+ndk-sys = "0.6.0"
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "metal", "wgsl"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
