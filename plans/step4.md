@@ -659,6 +659,30 @@ impl Text {
 
 Piece A3 adds `Gpu::device()`, `Gpu::queue()`, `Gpu::format()` and `Gpu::frame_layout()`.
 
+As built by piece A2 (`cdc2dc5`), for the pieces that follow:
+
+- **`Shaped`, in ems.** Lines are 1.2 em apart and a glyph's baseline sits 0.9 em below its line's top.
+  `ShapedGlyph.y` is the baseline from the text's top, y down. `ShapedGlyph.x` is the pen position from its line's
+  left end. Lines are not centred: the caller aligns them with each line's `width`.
+- **`AtlasGlyph`.** `offset` runs from the pen to the image's top-left, in ems, y down. `size` is the image in ems,
+  the 8 px margin included. `rect` is in atlas texels. A glyph with no outline, such as a space, comes back with a
+  zero `size` and `rect`, and is skipped.
+- **`Text::glyph` returns `None`** when the frame's budget is spent or the atlas is full this frame. The caller
+  asks again next frame.
+- **`GlyphInstance`.** Device pixels with the origin at the top left: corner (u, v) is drawn at
+  `origin + u·x + v·y`. `halo_width` is in device pixels. Colours arrive already blended between night and day.
+- **`Shape::Missing`** is empty text, an unknown face, a character no font draws (its script reported once), or a
+  shaping failure. `Shape::Waiting` is a font asked for and not yet answered.
+- **`Text::draw`** binds the frame group with dynamic offset `[0]` and uses `crate::gpu::SAMPLES`.
+- **`FontData`** holds bytes that are `Send + Sync`. The phone bindings' keep-alive wrappers state that with an
+  `unsafe impl`.
+- **The atlas starts with two layers**, since WebGL2 cannot sample a one-layer texture as an array. It grows to
+  four.
+- **The 4 ms budget is counted, not timed**, since `wasm32-unknown-unknown` has no clock in `std`: shaping and
+  distance fields are charged from counts measured on the Mac.
+- **A character its script's chain lacks** is tried in the face's `Latn` chain, then asked of the device.
+- `crates/mosaic/src/lib.rs` carries `#[allow(dead_code)] mod text;`. Piece A3 removes the allow.
+
 ## Style entries
 
 Proposed for item 7, in the form of `plans/look.md` "The file". Colours are names from the colour sets. Sizes and
@@ -728,7 +752,7 @@ padding = 3.0                        # points kept clear around the name, and be
 
 ```rust
 pub struct FontData(Box<dyn AsRef<[u8]>>);   // bytes the host keeps alive until dropped
-impl FontData { pub fn new(bytes: impl AsRef<[u8]> + 'static) -> FontData; }
+impl FontData { pub fn new(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> FontData; }  // as built: read-fonts needs it
 pub struct DeviceFont { pub data: FontData, pub index: u32, pub name: String, pub axes: Vec<([u8; 4], f32)> }
 pub struct DeviceAsk { pub id: u32, pub script: String, pub language: Option<String>, pub sample: String, pub weight: u16, pub italic: bool }
 pub enum Ask { Picture(String), Font(String), Icon(String), DeviceFont(DeviceAsk) }
