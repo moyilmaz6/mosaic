@@ -1,3 +1,4 @@
+mod path;
 mod place;
 
 use std::collections::hash_map::Entry;
@@ -9,12 +10,12 @@ use tessera::{GRID, LabelLayer, NO_LANGUAGE};
 
 use crate::camera::{Camera, View};
 use crate::globe::{TileKey, tile_point};
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, Sprite};
 use crate::look::LabelLook;
-use crate::pins::{Pins, Shown};
+use crate::pins::{Pins, Shown, widened};
 use crate::smoothstep;
-use crate::style::{LabelStyle, Outline, Part, Stops, Title, Tone};
-use crate::text::{GlyphInstance, GlyphKey, Shape, Shaped, Text};
+use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
+use crate::text::{GlyphInstance, GlyphKey, Shape, Shaped, ShapedGlyph, Text};
 use crate::vec::Vec3;
 use place::{Grid, NO_OWNER, Rect, contains, grow};
 
@@ -22,6 +23,8 @@ const FADE: f64 = 0.25;
 const EVERY: f64 = 0.25;
 const MARGIN: f64 = 0.125;
 const CELL: f64 = 64.0;
+const GAP: f64 = 0.25;
+const SHIELD_SIDE: f64 = 0.3;
 
 // Counts from the last placement pass, and work summed since the last call to `Map::stats`; times are 0 where the platform has no clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,27 +37,46 @@ pub struct Stats {
     pub placing_ms: f64,
 }
 
-// One tile's label layer, with each candidate's place on the sphere.
+// One tile's label layer, with each candidate's place and path points on the sphere.
 pub(crate) struct TileLabels {
     layer: LabelLayer,
     places: Vec<Vec3>,
+    // Per candidate, where its points start in `path` and its anchor's index among them.
+    paths: Vec<(usize, usize)>,
+    path: Vec<Vec3>,
 }
 
 impl TileLabels {
     pub(crate) fn new(key: TileKey, layer: LabelLayer) -> TileLabels {
         let grid = f64::from(GRID);
-        let places = layer
+        let on_sphere = |at: [i16; 2]| {
+            tile_point(
+                key.z,
+                f64::from(key.x) + f64::from(at[0]) / grid,
+                f64::from(key.y) + f64::from(at[1]) / grid,
+            )
+        };
+        let places = layer.candidates.iter().map(|c| on_sphere(c.at)).collect();
+        let path = layer.path.iter().map(|&p| on_sphere(p)).collect();
+        let mut start = 0;
+        let paths = layer
             .candidates
             .iter()
             .map(|c| {
-                tile_point(
-                    key.z,
-                    f64::from(key.x) + f64::from(c.at[0]) / grid,
-                    f64::from(key.y) + f64::from(c.at[1]) / grid,
-                )
+                let end = start + usize::from(c.path);
+                let points = layer.path.get(start..end).unwrap_or_default();
+                let anchor = points.iter().position(|&p| p == c.at).unwrap_or(0);
+                let at = start;
+                start = end;
+                (at, anchor)
             })
             .collect();
-        TileLabels { layer, places }
+        TileLabels {
+            layer,
+            places,
+            paths,
+            path,
+        }
     }
 
     pub(crate) fn layer(&self) -> u16 {
@@ -65,6 +87,18 @@ impl TileLabels {
         let texts = self.layer.texts.get(column)?;
         let j = texts.at.binary_search(&u16::try_from(i).ok()?).ok()?;
         std::str::from_utf8(texts.get(j)?).ok()
+    }
+
+    fn code(&self, i: usize) -> Option<&str> {
+        let column = self.layer.texts.len().checked_sub(1).filter(|&c| c > 0)?;
+        self.text(column, i)
+    }
+
+    // A candidate's path points and its anchor's index among them; a point label's are empty.
+    fn path(&self, i: usize) -> (&[Vec3], usize) {
+        let (start, anchor) = self.paths[i];
+        let end = start + usize::from(self.layer.candidates[i].path);
+        (self.path.get(start..end).unwrap_or_default(), anchor)
     }
 }
 
@@ -160,13 +194,92 @@ impl Styled {
             Styled::Title(t) => &t.padding,
         }
     }
+
+    fn icon(&self) -> Option<&IconLook> {
+        match self {
+            Styled::Label(l) => l.icon.as_ref(),
+            Styled::Title(_) => None,
+        }
+    }
+}
+
+// Where a point label's text sits beside its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Right,
+    Left,
+    Below,
+}
+
+#[derive(Clone, Copy)]
+enum Align {
+    Start,
+    Centre,
+    End,
+}
+
+// Text parts stacked top to bottom; ems.
+struct Block {
+    parts: Vec<Arc<Shaped>>,
+    width: f32,
+    height: f32,
+}
+
+impl Block {
+    fn new(parts: Vec<Arc<Shaped>>) -> Block {
+        let width = parts.iter().map(|p| p.width).fold(0.0, f32::max);
+        let height = parts.iter().map(|p| p.height).sum();
+        Block {
+            parts,
+            width,
+            height,
+        }
+    }
+
+    fn size(&self, px: f64) -> [f64; 2] {
+        [f64::from(self.width) * px, f64::from(self.height) * px]
+    }
+}
+
+// A label's icon, by its rect in the kind atlas, and the code drawn centred on it.
+struct Badge {
+    rect: [u16; 4],
+    code: Option<Arc<Shaped>>,
+}
+
+impl Badge {
+    // Device pixels: a code widens the icon to fit it with 0.3 em clear on each side.
+    fn size(&self, px: f64) -> [f64; 2] {
+        let width = f64::from(self.rect[2]);
+        let width = match &self.code {
+            Some(code) => width.max((f64::from(code.width) * px + 2.0 * SHIELD_SIDE * px).ceil()),
+            None => width,
+        };
+        [width, f64::from(self.rect[3])]
+    }
+}
+
+enum Form {
+    Point {
+        block: Block,
+        badge: Option<Badge>,
+        side: Side,
+    },
+    // A venue name: from its pin's place on screen to the bottom centre of the pin's picture.
+    Under {
+        block: Block,
+        under: [f64; 2],
+    },
+    Path {
+        shaped: Arc<Shaped>,
+        path: Vec<Vec3>,
+        anchor: usize,
+    },
 }
 
 struct Draw {
     place: Vec3,
-    // A venue name: from its pin's place on screen to the bottom centre of the pin's picture.
-    under: Option<[f64; 2]>,
-    shaped: Arc<Shaped>,
+    form: Form,
     styled: Styled,
     pin: Option<String>,
 }
@@ -207,6 +320,39 @@ struct Offer<'a> {
     look: &'a Arc<LabelStyle>,
 }
 
+// A map label's text parts in the style's order, each with the language to shape it in; sizes in device pixels; the side its text took last time.
+struct Fit<'f> {
+    parts: Vec<(Part, &'f str, Option<&'f str>)>,
+    px: f64,
+    pad: f64,
+    side: Option<Side>,
+}
+
+enum Placing {
+    Placed(Form),
+    Waiting,
+    Skipped,
+}
+
+enum IconAsk {
+    Asked,
+    Missing,
+}
+
+enum Icon {
+    Held([u16; 4]),
+    Waiting,
+    Missing,
+}
+
+// Colours in the target's format, an outline width in device pixels, and the fade.
+struct Paint {
+    fill: [f32; 4],
+    halo: [f32; 4],
+    halo_width: f32,
+    opacity: f32,
+}
+
 #[derive(Default)]
 pub(crate) struct Labels {
     states: HashMap<Key, State>,
@@ -218,6 +364,8 @@ pub(crate) struct Labels {
     fading: bool,
     taps: Vec<(Rect, String)>,
     known: HashSet<GlyphKey>,
+    icons: HashMap<String, IconAsk>,
+    icon_asks: Vec<String>,
     stats: Stats,
 }
 
@@ -227,9 +375,10 @@ impl Labels {
         self.due = true;
     }
 
-    // Another frame is wanted: a fade runs, a pass is due, or labels wait for this frame's budget; a wait on a font the host has not answered asks for none.
+    // Another frame is wanted: a fade runs, a pass is due, or labels wait for this frame's budget; a wait on a font or icon the host has not answered asks for none.
     pub(crate) fn busy(&self, fonts_asked: bool) -> bool {
-        self.fading || self.due || (self.waiting && !fonts_asked)
+        let asked = fonts_asked || self.icons.values().any(|a| matches!(a, IconAsk::Asked));
+        self.fading || self.due || (self.waiting && !asked)
     }
 
     pub(crate) fn stats(&mut self) -> Stats {
@@ -242,6 +391,20 @@ impl Labels {
         stats
     }
 
+    // The icons asked for since the last call, each once.
+    pub(crate) fn icon_asks(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.icon_asks)
+    }
+
+    // The host's answer to an icon asked for: now in the kind atlas, or missing, so labels draw without it.
+    pub(crate) fn icon_answered(&mut self, name: &str, held: bool) {
+        match held {
+            true => self.icons.remove(name),
+            false => self.icons.insert(name.to_owned(), IconAsk::Missing),
+        };
+        self.due = true;
+    }
+
     // The pin whose shown venue name the last frame drew at a point in device pixels.
     pub(crate) fn pick(&self, at: [f64; 2]) -> Option<String> {
         self.taps
@@ -251,13 +414,14 @@ impl Labels {
             .map(|(_, id)| id.clone())
     }
 
+    // The glyphs to draw, and the label icons, which draw under them.
     pub(crate) fn frame(
         &mut self,
         scene: &Scene,
         text: &mut Text,
         gpu: &Gpu,
         now: f64,
-    ) -> Vec<GlyphInstance> {
+    ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
         let key = scene.key();
         let camera = scene.view.camera();
         let moving = self.camera.is_some_and(|c| c != camera);
@@ -271,6 +435,21 @@ impl Labels {
             self.key = Some(key);
         }
         self.draw(scene, text, gpu, now)
+    }
+
+    fn icon(&mut self, pins: &Pins, name: &str) -> Icon {
+        if let Some(rect) = pins.icon(name) {
+            return Icon::Held(rect);
+        }
+        match self.icons.get(name) {
+            Some(IconAsk::Missing) => Icon::Missing,
+            Some(IconAsk::Asked) => Icon::Waiting,
+            None => {
+                self.icons.insert(name.to_owned(), IconAsk::Asked);
+                self.icon_asks.push(name.to_owned());
+                Icon::Waiting
+            }
+        }
     }
 
     fn pass(&mut self, scene: &Scene, text: &mut Text, queue: &wgpu::Queue, now: f64) {
@@ -309,7 +488,7 @@ impl Labels {
                 let Some(name) = titled(scene.pins, d.pin) else {
                     continue;
                 };
-                let shaped = match self.shape(text, name, None, title.face) {
+                let shaped = match self.shape(text, name, None, title.face, true) {
                     Shape::Ready(s) => s,
                     Shape::Waiting => {
                         waiting = true;
@@ -324,7 +503,7 @@ impl Labels {
                 if grid.hits(r, d.pin) {
                     continue;
                 }
-                if !self.ready(text, queue, &shaped) {
+                if !self.ready(text, queue, glyphs_of(&shaped)) {
                     waiting = true;
                     continue;
                 }
@@ -334,8 +513,10 @@ impl Labels {
                     Key::Venue(id.clone()),
                     Draw {
                         place: scene.pins.place(d.pin),
-                        under: Some([cx - d.at[0], d.rect[3] - d.at[1]]),
-                        shaped,
+                        form: Form::Under {
+                            block: Block::new(vec![shaped]),
+                            under: [cx - d.at[0], d.rect[3] - d.at[1]],
+                        },
                         styled: Styled::Title(Arc::clone(title)),
                         pin: Some(id),
                     },
@@ -353,8 +534,7 @@ impl Labels {
                     let Some(look) = source.look.class(c.class) else {
                         continue;
                     };
-                    if c.path != 0 || !look.text.contains(&Part::Name) || look.size.at(zoom) <= 0.0
-                    {
+                    if look.size.at(zoom) <= 0.0 {
                         continue;
                     }
                     let Some(at) = view.project_point(tile.places[i]) else {
@@ -385,45 +565,67 @@ impl Labels {
         let mut repeats: Vec<HashMap<&str, Vec<[f64; 2]>>> =
             (0..scene.sources.len()).map(|_| HashMap::new()).collect();
         for o in offers {
-            let (name, language) = scene.name(o.tile, o.i);
-            let shaped = match self.shape(text, name, language, o.look.face) {
-                Shape::Ready(s) => s,
-                Shape::Waiting => {
-                    waiting = true;
-                    continue;
-                }
-                Shape::Missing => continue,
-            };
+            let key = Key::Map(scene.sources[o.source].look.layer, o.id);
             let px = f64::from(o.look.size.at(zoom)) * scale;
             let pad = f64::from(o.look.padding.at(zoom)) * scale;
             let repeat = f64::from(o.look.repeat.at(zoom)) * scale;
-            let (bw, bh) = (f64::from(shaped.width) * px, f64::from(shaped.height) * px);
-            let [x, y] = o.at;
-            let r = grow(
-                [x - bw / 2.0, y - bh / 2.0, x + bw / 2.0, y + bh / 2.0],
-                pad,
-            );
-            if grid.hits(r, NO_OWNER) {
+            let parts: Vec<(Part, &str, Option<&str>)> = o
+                .look
+                .text
+                .iter()
+                .filter_map(|&part| match part {
+                    Part::Name => {
+                        let (s, language) = scene.name(o.tile, o.i);
+                        Some((part, s, language))
+                    }
+                    Part::Code => o.tile.code(o.i).map(|s| (part, s, None)),
+                })
+                .collect();
+            let Some(&(_, first, _)) = parts.first() else {
                 continue;
-            }
+            };
+            let [x, y] = o.at;
             let near = repeats[o.source]
-                .get(name)
+                .get(first)
                 .is_some_and(|ps| ps.iter().any(|p| (p[0] - x).hypot(p[1] - y) < repeat));
             if near {
                 continue;
             }
-            if !self.ready(text, queue, &shaped) {
-                waiting = true;
-                continue;
-            }
-            grid.insert(r, NO_OWNER);
-            repeats[o.source].entry(name).or_default().push(o.at);
+            let side = match self.states.get(&key) {
+                Some(State {
+                    draw:
+                        Draw {
+                            form: Form::Point { side, .. },
+                            ..
+                        },
+                    ..
+                }) => Some(*side),
+                _ => None,
+            };
+            let fit = Fit {
+                parts,
+                px,
+                pad,
+                side,
+            };
+            let placing = match o.tile.layer.candidates[o.i].path {
+                0 => self.point_label(text, queue, scene.pins, &mut grid, &o, &fit),
+                _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
+            };
+            let form = match placing {
+                Placing::Placed(form) => form,
+                Placing::Waiting => {
+                    waiting = true;
+                    continue;
+                }
+                Placing::Skipped => continue,
+            };
+            repeats[o.source].entry(first).or_default().push(o.at);
             placed.insert(
-                Key::Map(scene.sources[o.source].look.layer, o.id),
+                key,
                 Draw {
                     place: o.tile.places[o.i],
-                    under: None,
-                    shaped,
+                    form,
                     styled: Styled::Label(Arc::clone(o.look)),
                     pin: None,
                 },
@@ -459,15 +661,136 @@ impl Labels {
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
 
-    fn draw(&mut self, scene: &Scene, text: &mut Text, gpu: &Gpu, now: f64) -> Vec<GlyphInstance> {
+    fn path_label(
+        &mut self,
+        text: &mut Text,
+        queue: &wgpu::Queue,
+        view: &View,
+        grid: &mut Grid,
+        o: &Offer,
+        fit: &Fit,
+    ) -> Placing {
+        let (_, s, language) = fit.parts[0];
+        let shaped = match self.shape(text, s, language, o.look.face, false) {
+            Shape::Ready(s) => s,
+            Shape::Waiting => return Placing::Waiting,
+            Shape::Missing => return Placing::Skipped,
+        };
+        let (points, anchor) = o.tile.path(o.i);
+        let laid = points
+            .iter()
+            .map(|p| view.project_point(*p))
+            .collect::<Option<Vec<_>>>()
+            .zip(shaped.lines.first())
+            .and_then(|(screen, line)| path::lay(&screen, anchor, line, fit.px));
+        let Some(laid) = laid else {
+            return Placing::Skipped;
+        };
+        let half = fit.px / 2.0 + fit.pad;
+        let boxes: Vec<Rect> = glyphs_of(&shaped)
+            .zip(&laid)
+            .filter(|(g, _)| g.advance > 0.0)
+            .map(|(_, l)| {
+                let [x, y] = l.at;
+                [x - half, y - half, x + half, y + half]
+            })
+            .collect();
+        if boxes.iter().any(|r| grid.hits(*r, NO_OWNER)) {
+            return Placing::Skipped;
+        }
+        if !self.ready(text, queue, glyphs_of(&shaped)) {
+            return Placing::Waiting;
+        }
+        for r in boxes {
+            grid.insert(r, NO_OWNER);
+        }
+        Placing::Placed(Form::Path {
+            shaped,
+            path: points.to_vec(),
+            anchor,
+        })
+    }
+
+    fn point_label(
+        &mut self,
+        text: &mut Text,
+        queue: &wgpu::Queue,
+        pins: &Pins,
+        grid: &mut Grid,
+        o: &Offer,
+        fit: &Fit,
+    ) -> Placing {
+        let art = match &o.look.icon {
+            None => None,
+            Some(icon) => match self.icon(pins, &icon.name) {
+                Icon::Held(rect) => Some(rect),
+                Icon::Waiting => return Placing::Waiting,
+                Icon::Missing => None,
+            },
+        };
+        let (mut shapes, mut code) = (Vec::new(), None);
+        for &(part, s, language) in &fit.parts {
+            match self.shape(text, s, language, o.look.face, part == Part::Name) {
+                Shape::Ready(shaped) if part == Part::Code && art.is_some() => code = Some(shaped),
+                Shape::Ready(shaped) => shapes.push(shaped),
+                Shape::Waiting => return Placing::Waiting,
+                Shape::Missing => return Placing::Skipped,
+            }
+        }
+        let block = Block::new(shapes);
+        let badge = art.map(|rect| Badge { rect, code });
+        let icon = badge.as_ref().map(|b| b.size(fit.px));
+        let sides = match (icon, block.parts.is_empty()) {
+            (Some(_), false) => fit
+                .side
+                .into_iter()
+                .chain([Side::Right, Side::Left, Side::Below])
+                .collect(),
+            _ => vec![Side::Right],
+        };
+        let chosen = sides.into_iter().find_map(|side| {
+            let (t, i) = point_boxes(o.at, fit.px, block.size(fit.px), icon, side);
+            let boxes: Vec<Rect> = [t, i]
+                .into_iter()
+                .flatten()
+                .map(|r| grow(r, fit.pad))
+                .collect();
+            (!boxes.iter().any(|r| grid.hits(*r, NO_OWNER))).then_some((side, boxes))
+        });
+        let Some((side, boxes)) = chosen else {
+            return Placing::Skipped;
+        };
+        let on_icon = badge.as_ref().and_then(|b| b.code.as_deref());
+        let glyphs = block
+            .parts
+            .iter()
+            .flat_map(|p| glyphs_of(p))
+            .chain(on_icon.into_iter().flat_map(glyphs_of));
+        if !self.ready(text, queue, glyphs) {
+            return Placing::Waiting;
+        }
+        for r in boxes {
+            grid.insert(r, NO_OWNER);
+        }
+        Placing::Placed(Form::Point { block, badge, side })
+    }
+
+    fn draw(
+        &mut self,
+        scene: &Scene,
+        text: &mut Text,
+        gpu: &Gpu,
+        now: f64,
+    ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
         let view = scene.view;
         let zoom = view.camera().zoom as f32;
         let scale = view.scale();
+        let queue = gpu.queue();
         let start = clock();
         self.states.retain(|_, s| s.shown || s.level(now) > 0.0);
         self.taps.clear();
         self.fading = false;
-        let mut out = Vec::new();
+        let (mut out, mut icons) = (Vec::new(), Vec::new());
         for state in self.states.values() {
             let level = state.level(now);
             self.fading |= match state.shown {
@@ -486,19 +809,6 @@ impl Labels {
             if px <= 0.0 {
                 continue;
             }
-            let (bw, bh) = (
-                f64::from(d.shaped.width) * px,
-                f64::from(d.shaped.height) * px,
-            );
-            let (cx, top) = match d.under {
-                None => (at[0], at[1] - bh / 2.0),
-                Some([dx, dy]) => (
-                    at[0] + dx,
-                    at[1] + dy + f64::from(s.padding().at(zoom)) * scale,
-                ),
-            };
-            let (left, top) = ((cx - bw / 2.0).round(), top.round());
-            let fill = gpu.colour(s.colour().at(zoom, scene.light));
             let (halo, halo_width) = match s.outline() {
                 Some(o) => (
                     gpu.colour(o.colour.at(zoom, scene.light)),
@@ -506,60 +816,133 @@ impl Labels {
                 ),
                 None => ([0.0; 4], 0.0),
             };
-            let opacity = smoothstep(level) as f32;
-            let first = out.len();
-            let mut whole = true;
-            'lines: for line in &d.shaped.lines {
-                let lx = left + (bw - f64::from(line.width) * px) / 2.0;
-                for g in &line.glyphs {
-                    let Some(a) = text.glyph(gpu.queue(), g.key) else {
-                        whole = false;
-                        break 'lines;
-                    };
-                    if a.size[0] <= 0.0 || a.size[1] <= 0.0 {
-                        continue;
+            let paint = Paint {
+                fill: gpu.colour(s.colour().at(zoom, scene.light)),
+                halo,
+                halo_width,
+                opacity: smoothstep(level) as f32,
+            };
+            let (first, first_icon) = (out.len(), icons.len());
+            let whole = match &d.form {
+                Form::Under { block, under } => {
+                    let [bw, bh] = block.size(px);
+                    let pad = f64::from(s.padding().at(zoom)) * scale;
+                    let left = (at[0] + under[0] - bw / 2.0).round();
+                    let top = (at[1] + under[1] + pad).round();
+                    let whole = upright(
+                        &mut out,
+                        text,
+                        queue,
+                        &block.parts,
+                        [left, top],
+                        bw,
+                        Align::Centre,
+                        px,
+                        &paint,
+                    );
+                    if whole && let Some(pin) = &d.pin {
+                        self.taps
+                            .push(([left, top, left + bw, top + bh], pin.clone()));
                     }
-                    out.push(GlyphInstance {
-                        origin: [
-                            (lx + f64::from(g.x + a.offset[0]) * px) as f32,
-                            (top + f64::from(g.y + a.offset[1]) * px) as f32,
-                        ],
-                        x: [(f64::from(a.size[0]) * px) as f32, 0.0],
-                        y: [0.0, (f64::from(a.size[1]) * px) as f32],
-                        rect: a.rect,
-                        layer: a.layer,
-                        fill,
-                        halo,
-                        halo_width,
-                        opacity,
-                    });
+                    whole
                 }
-            }
+                Form::Point { block, badge, side } => {
+                    let size = badge.as_ref().map(|b| b.size(px));
+                    let (t, i) = point_boxes(at, px, block.size(px), size, *side);
+                    let mut whole = true;
+                    if let (Some(b), Some(r)) = (badge, i) {
+                        let corner = [r[0].round(), r[1].round()];
+                        let tint = s
+                            .icon()
+                            .and_then(|i| i.tint.as_ref())
+                            .map_or([0.0; 4], |t| gpu.colour(t.at(zoom, scene.light)));
+                        widened(
+                            &mut icons,
+                            corner.map(|v| v as f32),
+                            b.rect,
+                            (r[2] - r[0]) as u32,
+                            paint.opacity,
+                            tint,
+                        );
+                        if let Some(code) = &b.code {
+                            let (cw, ch) =
+                                (f64::from(code.width) * px, f64::from(code.height) * px);
+                            let left = (corner[0] + (r[2] - r[0] - cw) / 2.0).round();
+                            let top = (corner[1] + (r[3] - r[1] - ch) / 2.0).round();
+                            whole &= upright(
+                                &mut out,
+                                text,
+                                queue,
+                                std::slice::from_ref(code),
+                                [left, top],
+                                cw,
+                                Align::Centre,
+                                px,
+                                &paint,
+                            );
+                        }
+                    }
+                    if let Some(r) = t {
+                        let align = match (badge, side) {
+                            (None, _) | (Some(_), Side::Below) => Align::Centre,
+                            (Some(_), Side::Right) => Align::Start,
+                            (Some(_), Side::Left) => Align::End,
+                        };
+                        whole &= upright(
+                            &mut out,
+                            text,
+                            queue,
+                            &block.parts,
+                            [r[0].round(), r[1].round()],
+                            r[2] - r[0],
+                            align,
+                            px,
+                            &paint,
+                        );
+                    }
+                    whole
+                }
+                Form::Path {
+                    shaped,
+                    path,
+                    anchor,
+                } => along(
+                    &mut out, text, queue, view, shaped, path, *anchor, px, &paint,
+                ),
+            };
             if !whole {
                 out.truncate(first);
-                continue;
-            }
-            if let Some(pin) = &d.pin {
-                self.taps
-                    .push(([left, top, left + bw, top + bh], pin.clone()));
+                icons.truncate(first_icon);
             }
         }
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
-        out
+        (out, icons)
     }
 
-    fn shape(&mut self, text: &mut Text, s: &str, language: Option<&str>, face: usize) -> Shape {
+    fn shape(
+        &mut self,
+        text: &mut Text,
+        s: &str,
+        language: Option<&str>,
+        face: usize,
+        wrap: bool,
+    ) -> Shape {
         let start = clock();
-        let shape = text.shape(s, language, face, true);
+        let shape = text.shape(s, language, face, wrap);
         self.stats.shaping_ms += (clock() - start) * 1000.0;
         shape
     }
 
-    // Whether every glyph of the text has its image, making those it lacks within this frame's budget.
-    fn ready(&mut self, text: &mut Text, queue: &wgpu::Queue, shaped: &Shaped) -> bool {
+    // Whether every glyph has its image, making those it lacks within this frame's budget.
+    fn ready<'g>(
+        &mut self,
+        text: &mut Text,
+        queue: &wgpu::Queue,
+        glyphs: impl Iterator<Item = &'g ShapedGlyph>,
+    ) -> bool {
         let start = clock();
         let mut ready = true;
-        for g in shaped.lines.iter().flat_map(|l| &l.glyphs) {
+        for g in glyphs {
             if text.glyph(queue, g.key).is_none() {
                 ready = false;
                 break;
@@ -571,6 +954,139 @@ impl Labels {
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
         ready
     }
+}
+
+fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {
+    shaped.lines.iter().flat_map(|l| &l.glyphs)
+}
+
+// Where a point label's text block and icon fall around its point on screen, in device pixels; the text alone is centred on it.
+fn point_boxes(
+    at: [f64; 2],
+    px: f64,
+    block: [f64; 2],
+    icon: Option<[f64; 2]>,
+    side: Side,
+) -> (Option<Rect>, Option<Rect>) {
+    let [x, y] = at;
+    let [bw, bh] = block;
+    let text = |left: f64, top: f64| (bw > 0.0).then_some([left, top, left + bw, top + bh]);
+    let Some([iw, ih]) = icon else {
+        return (text(x - bw / 2.0, y - bh / 2.0), None);
+    };
+    let icon = [x - iw / 2.0, y - ih / 2.0, x + iw / 2.0, y + ih / 2.0];
+    let gap = GAP * px;
+    let text = match side {
+        Side::Right => text(icon[2] + gap, y - bh / 2.0),
+        Side::Left => text(icon[0] - gap - bw, y - bh / 2.0),
+        Side::Below => text(x - bw / 2.0, icon[3] + gap),
+    };
+    (text, Some(icon))
+}
+
+// Upright glyphs for text parts stacked from `corner`, each line aligned within `width`; false when a glyph has no image yet.
+#[expect(clippy::too_many_arguments)]
+fn upright(
+    out: &mut Vec<GlyphInstance>,
+    text: &mut Text,
+    queue: &wgpu::Queue,
+    parts: &[Arc<Shaped>],
+    corner: [f64; 2],
+    width: f64,
+    align: Align,
+    px: f64,
+    paint: &Paint,
+) -> bool {
+    let mut top = corner[1];
+    for part in parts {
+        for line in &part.lines {
+            let free = width - f64::from(line.width) * px;
+            let lx = corner[0]
+                + match align {
+                    Align::Start => 0.0,
+                    Align::Centre => free / 2.0,
+                    Align::End => free,
+                };
+            for g in &line.glyphs {
+                let Some(a) = text.glyph(queue, g.key) else {
+                    return false;
+                };
+                if a.size[0] <= 0.0 || a.size[1] <= 0.0 {
+                    continue;
+                }
+                out.push(GlyphInstance {
+                    origin: [
+                        (lx + f64::from(g.x + a.offset[0]) * px) as f32,
+                        (top + f64::from(g.y + a.offset[1]) * px) as f32,
+                    ],
+                    x: [(f64::from(a.size[0]) * px) as f32, 0.0],
+                    y: [0.0, (f64::from(a.size[1]) * px) as f32],
+                    rect: a.rect,
+                    layer: a.layer,
+                    fill: paint.fill,
+                    halo: paint.halo,
+                    halo_width: paint.halo_width,
+                    opacity: paint.opacity,
+                });
+            }
+        }
+        top += f64::from(part.height) * px;
+    }
+    true
+}
+
+// Glyphs turned along a path label's projected path; nothing this frame where it no longer fits, false when a glyph has no image yet.
+#[expect(clippy::too_many_arguments)]
+fn along(
+    out: &mut Vec<GlyphInstance>,
+    text: &mut Text,
+    queue: &wgpu::Queue,
+    view: &View,
+    shaped: &Shaped,
+    path: &[Vec3],
+    anchor: usize,
+    px: f64,
+    paint: &Paint,
+) -> bool {
+    let Some(line) = shaped.lines.first() else {
+        return true;
+    };
+    let laid = path
+        .iter()
+        .map(|p| view.project_point(*p))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|screen| path::lay(&screen, anchor, line, px));
+    let Some(laid) = laid else {
+        return true;
+    };
+    let middle = f64::from(shaped.height) / 2.0;
+    for (g, l) in line.glyphs.iter().zip(laid) {
+        let Some(a) = text.glyph(queue, g.key) else {
+            return false;
+        };
+        if a.size[0] <= 0.0 || a.size[1] <= 0.0 {
+            continue;
+        }
+        let (sin, cos) = l.angle.sin_cos();
+        let dx = f64::from(a.offset[0] - g.advance / 2.0) * px;
+        let dy = (f64::from(g.y + a.offset[1]) - middle) * px;
+        let (w, h) = (f64::from(a.size[0]) * px, f64::from(a.size[1]) * px);
+        out.push(GlyphInstance {
+            origin: [
+                (l.at[0] + cos * dx - sin * dy) as f32,
+                (l.at[1] + sin * dx + cos * dy) as f32,
+            ],
+            x: [(cos * w) as f32, (sin * w) as f32],
+            y: [(-sin * h) as f32, (cos * h) as f32],
+            rect: a.rect,
+            layer: a.layer,
+            fill: paint.fill,
+            halo: paint.halo,
+            halo_width: paint.halo_width,
+            opacity: paint.opacity,
+        });
+    }
+    true
 }
 
 fn titled(pins: &Pins, p: u32) -> Option<&str> {

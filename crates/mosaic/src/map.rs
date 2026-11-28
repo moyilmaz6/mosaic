@@ -7,7 +7,7 @@ use tessera::{Decoder, GRID, Layer, Manifest, Tile};
 use crate::Report;
 use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
-use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Overlay, Pipe, grid};
+use crate::gpu::{DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, Overlay, Pipe, Sprite, grid};
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::Look;
 use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
@@ -164,11 +164,11 @@ impl Map {
                 .err()
                 .map(|e| e.to_string()),
         };
+        self.labels.icon_answered(name, refused.is_none());
         if let Some(why) = refused {
             self.reports
                 .push(Report::Text(format!("icon {name}: {why}")));
         }
-        self.labels.invalidate();
     }
 
     // What the map wants from its host since the last call, each asked once: own pictures, look fonts and icons, device fonts.
@@ -176,6 +176,7 @@ impl Map {
         self.gather();
         let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
         out.append(&mut self.asked);
+        out.extend(self.labels.icon_asks().into_iter().map(Ask::Icon));
         out
     }
 
@@ -365,9 +366,11 @@ impl Map {
         let plan = self.plan(&view);
         let chosen = self.choose(&plan, &drawn);
         let label_tiles = self.choose(&plan, &labelled);
-        let glyphs = self.place(&view, &label_tiles, now);
+        let (glyphs, mut icons) = self.place(&view, &label_tiles, now);
         self.text
             .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
+        let below = icons.len();
+        icons.extend(sprites);
         self.gather();
         let look = self.look.as_mut().expect("checked above");
         let space = look.paint(&self.gpu, self.camera.zoom, self.light, self.scale);
@@ -447,8 +450,8 @@ impl Map {
             }
         }
         let overlay = Overlay {
-            sprites: &sprites,
-            icons: 0,
+            sprites: &icons,
+            icons: below,
             text: Some(&self.text),
         };
         self.gpu
@@ -456,9 +459,14 @@ impl Map {
         self.evict();
     }
 
-    fn place(&mut self, view: &View, chosen: &[Vec<TileKey>], now: f64) -> Vec<GlyphInstance> {
+    fn place(
+        &mut self,
+        view: &View,
+        chosen: &[Vec<TileKey>],
+        now: f64,
+    ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
         let Some(look) = &self.look else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let sources = look
             .labels

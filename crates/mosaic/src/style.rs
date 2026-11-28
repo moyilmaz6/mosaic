@@ -90,6 +90,12 @@ pub(crate) enum Part {
 }
 
 #[derive(Debug)]
+pub(crate) struct IconLook {
+    pub name: String,
+    pub tint: Option<Tone>,
+}
+
+#[derive(Debug)]
 pub(crate) struct LabelStyle {
     pub face: usize,
     pub size: Stops<f32>,
@@ -99,6 +105,7 @@ pub(crate) struct LabelStyle {
     pub priority: Stops<f32>,
     pub padding: Stops<f32>,
     pub repeat: Stops<f32>,
+    pub icon: Option<IconLook>,
 }
 
 #[derive(Debug)]
@@ -565,12 +572,14 @@ impl LabelStyle {
         {
             return Err(bad("text names each part once"));
         }
-        if let Some(icon) = file.icon {
-            if icon.name.is_empty() {
-                return Err(bad("an icon has a name"));
-            }
-            icon.tint.map(|t| names.tone(at, t)).transpose()?;
-        }
+        let icon = match file.icon {
+            Some(icon) if icon.name.is_empty() => return Err(bad("an icon has a name")),
+            Some(icon) => Some(IconLook {
+                tint: icon.tint.map(|t| names.tone(at, t)).transpose()?,
+                name: icon.name,
+            }),
+            None => None,
+        };
         Ok(LabelStyle {
             face: face_index(at, faces, file.font)?,
             size: never_below_zero(at, file.size, "a size is never below 0")?,
@@ -580,6 +589,7 @@ impl LabelStyle {
             priority: file.priority.0,
             padding: never_below_zero(at, file.padding, "padding is never below 0")?,
             repeat: never_below_zero(at, file.repeat, "repeat is never below 0")?,
+            icon,
         })
     }
 }

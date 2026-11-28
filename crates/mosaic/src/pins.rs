@@ -149,6 +149,7 @@ pub(crate) struct Pins {
     kinds: Vec<Kind>,
     images: Vec<(String, Image)>,
     icons: Vec<(String, Image)>,
+    icon_rects: HashMap<String, [u16; 4]>,
     pins: Vec<Pin>,
     places: Vec<Vec3>,
     cells: Vec<u32>,
@@ -180,6 +181,7 @@ impl Pins {
             kinds: Vec::new(),
             images: Vec::new(),
             icons: Vec::new(),
+            icon_rects: HashMap::new(),
             pins: Vec::new(),
             places: Vec::new(),
             cells: Vec::new(),
@@ -223,9 +225,11 @@ impl Pins {
             }
         }
         let rects = upload(gpu, &images, &self.icons)?;
+        let (rects, icons) = rects.split_at(images.len());
+        self.icon_rects = named_rects(&self.icons, icons);
         self.kinds = images
             .iter()
-            .zip(&rects)
+            .zip(rects)
             .map(|((_, image), rect)| Kind {
                 size: [image.width, image.height],
                 anchor: image.anchor,
@@ -257,11 +261,18 @@ impl Pins {
             .collect();
         icons.push((name.to_owned(), image));
         let rects = upload(gpu, &self.images, &icons)?;
+        let (rects, placed) = rects.split_at(self.images.len());
         for (kind, rect) in self.kinds.iter_mut().zip(rects) {
-            kind.rect = rect;
+            kind.rect = *rect;
         }
+        self.icon_rects = named_rects(&icons, placed);
         self.icons = icons;
         Ok(())
+    }
+
+    // An icon's rect in the kind atlas; its size is the rect's.
+    pub(crate) fn icon(&self, name: &str) -> Option<[u16; 4]> {
+        self.icon_rects.get(name).copied()
     }
 
     pub(crate) fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
@@ -614,35 +625,8 @@ impl Pins {
                 if !on_screen(at, size, [w, h]) {
                     continue;
                 }
-                let [bx, by, bw, bh] = b.rect;
-                let mid = bw / 2;
-                let right = bw - mid - 1;
                 let o = item.opacity * level;
-                if mid > 0 {
-                    sprites.push(sprite(
-                        at,
-                        [u32::from(mid), size[1]],
-                        [bx, by, mid, bh],
-                        o,
-                        0,
-                    ));
-                }
-                sprites.push(sprite(
-                    [at[0] + f32::from(mid), at[1]],
-                    [1 + extra, size[1]],
-                    [bx + mid, by, 1, bh],
-                    o,
-                    0,
-                ));
-                if right > 0 {
-                    sprites.push(sprite(
-                        [at[0] + f32::from(mid) + 1.0 + extra as f32, at[1]],
-                        [u32::from(right), size[1]],
-                        [bx + mid + 1, by, right, bh],
-                        o,
-                        0,
-                    ));
-                }
+                widened(&mut sprites, at, b.rect, size[0], o, [0.0; 4]);
                 let number: u32 = digits.iter().map(|d| d.size[0]).sum();
                 let mut x = at[0] + ((f64::from(size[0]) - f64::from(number)) / 2.0).floor() as f32;
                 for d in &digits {
@@ -793,7 +777,15 @@ fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
     Ok(())
 }
 
-// Packs the images, then the icons, into a new kind atlas; the images' rects, in order.
+fn named_rects(icons: &[(String, Image)], rects: &[[u16; 4]]) -> HashMap<String, [u16; 4]> {
+    icons
+        .iter()
+        .zip(rects)
+        .map(|((name, _), rect)| (name.clone(), *rect))
+        .collect()
+}
+
+// Packs the images, then the icons, into a new kind atlas; the rects of both, in order.
 fn upload(
     gpu: &mut Gpu,
     images: &[(String, Image)],
@@ -807,7 +799,7 @@ fn upload(
         .map(|(rect, (_, image))| (*rect, &image.pixels[..]))
         .collect();
     gpu.set_atlas(side, &placed);
-    Ok(rects[..images.len()].to_vec())
+    Ok(rects)
 }
 
 fn pack(images: &[&(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
@@ -850,6 +842,41 @@ fn on_screen(at: [f32; 2], size: [u32; 2], screen: [f64; 2]) -> bool {
         let a = f64::from(at[i]);
         a < screen[i] && a + f64::from(size[i]) > 0.0
     })
+}
+
+// A kind atlas picture drawn `width` device pixels wide from `at` by repeating its middle column.
+pub(crate) fn widened(
+    out: &mut Vec<Sprite>,
+    at: [f32; 2],
+    rect: [u16; 4],
+    width: u32,
+    opacity: f32,
+    tint: [f32; 4],
+) {
+    let [bx, by, bw, bh] = rect;
+    let extra = width.saturating_sub(u32::from(bw));
+    let height = u32::from(bh);
+    let mid = bw / 2;
+    let right = bw - mid - 1;
+    let tinted = |at, size, rect| Sprite {
+        tint,
+        ..sprite(at, size, rect, opacity, 0)
+    };
+    if mid > 0 {
+        out.push(tinted(at, [u32::from(mid), height], [bx, by, mid, bh]));
+    }
+    out.push(tinted(
+        [at[0] + f32::from(mid), at[1]],
+        [1 + extra, height],
+        [bx + mid, by, 1, bh],
+    ));
+    if right > 0 {
+        out.push(tinted(
+            [at[0] + f32::from(mid) + 1.0 + extra as f32, at[1]],
+            [u32::from(right), height],
+            [bx + mid + 1, by, right, bh],
+        ));
+    }
 }
 
 fn sprite(at: [f32; 2], size: [u32; 2], rect: [u16; 4], opacity: f32, texture: u32) -> Sprite {
