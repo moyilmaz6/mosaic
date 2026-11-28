@@ -865,3 +865,46 @@ is not clear from the code.
 
 One Review after all six pieces returns an ordered list of issues and proposed tests. One Follow-up pass fixes the
 issues and writes the tests MOY approves.
+
+## As built
+
+Built, reviewed and followed up on 28 November 2026, commits `812d0cb` to this one. `plans/step3-followup.md` holds
+the review's fixes and what MOY decided after it. The SDK's calls (item 10) still wait for MOY's sign-off.
+
+What differs from the sections above:
+
+- Pins and bubbles show only from a zoom the app sets, `pinsFromZoom`, on every layer. Both demos and the viewer set
+  4, so the whole globe shows none.
+- Bubbles group by their own size (the "Groups" rule above). MOY stopped further work on overlap: a bubble that
+  grows can still touch a neighbour, and the globe's edge still squeezes them.
+- A flight takes at most 4 seconds. A press that stops a move is not a tap. A pinch never flings.
+- Grouping runs once per change, in the next frame: 85 ms for 50,000 pins on the Mac.
+- With no bubble picture, nothing groups.
+- `mosaic_set_bubble` takes a `count` before `digits`, so the ten-digit check is made once, in Rust.
+- Column decoding for pins, images and names lives once in `mosaic_sdk` (`columns.rs`).
+- `compileSdk` and `targetSdk` are 37. Android binds `jni-sys` 0.3.1.
+- The Android demo declares and asks for `ACCESS_LOCAL_NETWORK` when its `tiles` is an `http:` URL: Android 17
+  blocks local addresses, such as the emulator's `10.0.2.2`, without it.
+- The iOS demo takes no `-backend` argument.
+
+Checked, all headless:
+
+- Mac: `cargo fmt`, clippy on the workspace and on the wasm, iOS and Android targets, and 34 tests pass.
+- `mosaic shot`: the globe with no pins, Europe at zoom 4.5 and Rome at zooms 11 to 16 with bubbles, pins and own
+  pictures, at scales 1 to 3 and by night.
+- Browser, WebGPU and WebGL2: Rome draws with bubbles, pins and own pictures; a pin tap gives its id; a bubble
+  click flies in; a double click zooms by one; the map glides after a quick drag; the globe shows no pins.
+- iOS simulator (iPhone 17, iOS 27.0), Metal: the same views by day and night, a pin tap, a bubble tap, a double
+  tap, and the archive over HTTP.
+- Android emulators: Android 16 on Vulkan and Android 17 on OpenGL ES. The same views, a pin tap, a bubble tap, a
+  double tap, night, the archive over HTTP on both, and Home and return on both backends.
+
+Not proven:
+
+- Vulkan on Android 17. The API 37 emulator image's Vulkan driver reports no conformance version, so wgpu hides
+  it and Mosaic falls back to OpenGL ES; forcing it crashes inside that driver. A real phone settles it.
+- One launch on the Android 17 emulator drew Europe's bubbles over an empty map. It did not happen again in 13
+  launches, and its cause is not known.
+- A fling on the phones: `adb` swipes do not end like a finger, and the iOS pass did not fling.
+- Everything only a real phone shows: sharpness at 3x, frame rate, and how touch feels.
+- When Vulkan fails and OpenGL ES works, the reason Vulkan failed is not reported.

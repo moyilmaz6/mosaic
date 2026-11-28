@@ -1,6 +1,8 @@
 package mosaic.demo
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -70,7 +72,9 @@ class DemoActivity : Activity() {
         }
 
         map.look = LOOK
-        map.tiles = intent.getStringExtra("tiles") ?: WORLD
+        val tiles = intent.getStringExtra("tiles") ?: WORLD
+        if (tiles.startsWith("http:")) askLocalNetwork()
+        map.tiles = tiles
         map.camera = intent.getStringExtra("camera")?.let(::cameraOf) ?: WORLD_CAMERA
         loadVenues()
 
@@ -117,6 +121,13 @@ class DemoActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         loader.shutdownNow()
+    }
+
+    private fun askLocalNetwork() {
+        val local = Manifest.permission.ACCESS_LOCAL_NETWORK
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN && checkSelfPermission(local) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(local), 0)
+        }
     }
 
     private fun show(text: String) {
