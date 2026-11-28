@@ -448,6 +448,19 @@ A path is never cut, and each candidate belongs to one tile.
 - **Report.** The bake report counts, per label layer and zoom: candidates, names per language, codes and bytes.
   `kiln explain` shows label layers.
 
+### As built by piece A1 (`b621009`)
+
+- A label layer's local name key is `local_name` in the profile, since `name` is the layer's own name.
+- A pixel of `spacing_px` is a pixel of a 256-pixel tile, as `tolerance_px` and the rest of Kiln count them:
+  `D(z) = spacing_px * 2^(20-z)`. The profiles set 256, one anchor per tile width.
+- `rank` replaces `sort`. A missing rank stops the bake.
+- The place points were downloaded once: 538,824,903 bytes, so total downloads are 9.92 GB. Rome's region read
+  nothing from the network. The store version stays 7.
+- No division point in either store carries a perspective, so `places` has no view classes in practice.
+- The check bake of Rome: 44,846 candidates, 12,469,222 bytes against 9.9 MB before, 1.96 s.
+- Two bugs fixed on the way: Tessera refused a code equal to its local name, and point layers lost every point
+  below about zoom 1.
+
 ## Label layout
 
 Proposed for item 7. Every number is little-endian. A label layer in the body:
