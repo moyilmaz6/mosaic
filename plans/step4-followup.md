@@ -36,12 +36,12 @@ The pass is in at `2156051`, on 28 November 2026. All 20 fixes are closed and te
 - Added on the way: `Shape::Later` beside `Waiting` (fix 8), and a line break where a word changes between
   Mongolian and another script (fix 20).
 
-Open, for MOY:
+Settled by MOY on 28 November 2026: the place names of disputed areas show and only the claim notes are left out,
+by a short hand-kept list in the profiles. MOY: "we can do the middle column". As first built:
 
 - Fix 4's filter is wider than the claim notes. It leaves out every country-level point under a user-assigned code
   except Kosovo: the claim notes, and also the names of the Gaza Strip, the West Bank, the Golan, the southern
-  Kurils, Senkaku, Spratly, Paracel, Abu Musa, Tunb, Bir Tawil and Abyei. Their towns still show. Which of these
-  carry a name is MOY's to say.
+  Kurils, Senkaku, Spratly, Paracel, Abu Musa, Tunb, Bir Tawil and Abyei. Their towns still show.
 
 Not proven:
 
