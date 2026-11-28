@@ -71,12 +71,10 @@ impl View {
         self.camera
     }
 
-    // Where a place shows on screen; None when it is on the far side of the globe.
     pub fn project(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
         self.project_point(point(lon.to_radians(), lat.to_radians()))
     }
 
-    // The place (lon, lat) under a screen point; None when the point is off the globe.
     pub fn unproject(&self, at: [f64; 2]) -> Option<(f64, f64)> {
         let d = (self.right * (at[0] - self.width / 2.0) + self.up * (self.height / 2.0 - at[1])
             - self.centre * self.focal)

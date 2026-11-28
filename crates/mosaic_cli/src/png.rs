@@ -4,7 +4,6 @@ use flate2::Compression;
 use flate2::Crc;
 use flate2::write::ZlibEncoder;
 
-// An 8-bit RGBA PNG from tightly packed rows, top row first.
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut head = Vec::with_capacity(13);

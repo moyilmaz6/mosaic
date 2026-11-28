@@ -3,7 +3,6 @@ import re
 import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-# The repository, so the page reaches both tools/viewer/ and examples/look/.
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 

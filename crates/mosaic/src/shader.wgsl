@@ -1,18 +1,11 @@
-// Corner minus centre in whole world steps, then onto the sphere by difference formulas.
-
 struct Globals {
-    // The view centre: x in 2^32 steps east from -180, y in 2^31 steps south from Mercator's edge.
     centre: vec4<u32>,
-    // The centre's Mercator m, the sine and cosine of its latitude, the camera's height above it.
     frame: vec4<f32>,
-    // Cosine and sine of the bearing, then the clip scale in x and y.
     screen: vec4<f32>,
 }
 
 struct Draw {
-    // The tile's origin on both world axes, then the shifts from its grid steps to world steps.
     origin: vec4<u32>,
-    // Caps only: the latitude at the first row and at the last, and the row count.
     cap: vec4<f32>,
 }
 

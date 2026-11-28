@@ -469,7 +469,7 @@ impl Grid {
         for (a, shape) in (0u16..).zip(shapes) {
             nodes.clear();
             interior_nodes(&shape.xy, &shape.ends, level, &mut scratch, &mut nodes);
-            for n in &nodes {
+            for (n, _) in &nodes {
                 let d = u32::from(level - n.z);
                 let span = |v: u32, axis: usize| {
                     (v << d).max(origin[axis])..=(((v + 1) << d) - 1).min(last[axis])

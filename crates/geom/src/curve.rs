@@ -1,7 +1,10 @@
 use kiln_core::{GridRect, GridXY};
 
 use crate::clip::{ClipScratch, clip_cell};
-use crate::{Chain, Chains, RingGroups, Rings, Status, UnionScratch, union, winding_at};
+use crate::{
+    Chain, Chains, RingGroups, Rings, Status, UnionScratch, ValidScratch, feature_valid, union,
+    winding_at,
+};
 
 #[derive(Default)]
 pub struct CellScratch {
@@ -13,10 +16,10 @@ pub struct CellScratch {
     unioned: Rings,
     status: Vec<Status>,
     union: UnionScratch,
+    valid: ValidScratch,
 }
 
-// Feature `f` of `rings` (tile units, 0..=extent) cut along a grid of `cells` x `cells`: one feature per
-// cell it covers, appended. False when a cell's rings are signed and their union fails.
+// Feature `f` of `rings` (tile units) cut along a `cells` x `cells` grid, one feature per covered cell appended; how many needed a union.
 pub fn cut_cells(
     rings: &Rings,
     f: usize,
@@ -24,16 +27,16 @@ pub fn cut_cells(
     extent: i32,
     s: &mut CellScratch,
     out: &mut Rings,
-) -> bool {
+) -> Option<u32> {
     let side = extent / cells.max(1) as i32;
     let Some(b) = bounds(rings, f) else {
-        return true;
+        return Some(0);
     };
     let span = |lo: i32, hi: i32| (lo / side).max(0)..=((hi - 1) / side).min(cells as i32 - 1);
     let (columns, rows) = (span(b.min_x, b.max_x), span(b.min_y, b.max_y));
     if columns.start() == columns.end() && rows.start() == rows.end() {
         copy_feature(rings, f, out);
-        return true;
+        return Some(0);
     }
     let CellScratch {
         feature,
@@ -44,7 +47,9 @@ pub fn cut_cells(
         unioned,
         status,
         union: us,
+        valid,
     } = s;
+    let mut repaired = 0;
     chains_of(rings, f, feature);
     let tile = GridRect {
         min_x: 0,
@@ -60,10 +65,11 @@ pub fn cut_cells(
         };
         strip.clear();
         let w = winding_at(corner(column), segments(rings, f));
-        if clip_cell(feature, column, tile, w, clip, strip)
+        let signed = clip_cell(feature, column, tile, w, clip, strip);
+        if (signed || !valid_or_empty(strip, valid, &mut repaired))
             && !resolve(strip, tile, groups, us, unioned, status)
         {
-            return false;
+            return None;
         }
         let Some(sb) = bounds(strip, 0) else {
             continue;
@@ -76,17 +82,25 @@ pub fn cut_cells(
                 ..column
             };
             let w = winding_at(corner(cell), segments(strip, 0));
-            if clip_cell(strip_chains, cell, tile, w, clip, out)
+            let signed = clip_cell(strip_chains, cell, tile, w, clip, out);
+            if (signed || !valid_or_empty(out, valid, &mut repaired))
                 && !resolve(out, tile, groups, us, unioned, status)
             {
-                return false;
+                return None;
             }
             if out.features.last().is_some_and(|p| p.is_empty()) {
                 out.features.pop();
             }
         }
     }
-    true
+    Some(repaired)
+}
+
+fn valid_or_empty(rings: &Rings, s: &mut ValidScratch, repaired: &mut u32) -> bool {
+    let f = rings.features.len() - 1;
+    let ok = rings.features[f].is_empty() || feature_valid(rings, f, s);
+    *repaired += u32::from(!ok);
+    ok
 }
 
 fn corner(r: GridRect) -> GridXY {
@@ -96,7 +110,6 @@ fn corner(r: GridRect) -> GridXY {
     }
 }
 
-// Every directed segment of feature `f`'s rings.
 fn segments(rings: &Rings, f: usize) -> impl Iterator<Item = (GridXY, GridXY)> + '_ {
     rings.features[f].clone().flat_map(move |p| {
         rings.polygons[p as usize].clone().flat_map(move |r| {
@@ -107,7 +120,6 @@ fn segments(rings: &Rings, f: usize) -> impl Iterator<Item = (GridXY, GridXY)> +
     })
 }
 
-// Replaces the last feature of `out`, signed rings, by their union; false when the union fails.
 fn resolve(
     out: &mut Rings,
     tile: GridRect,

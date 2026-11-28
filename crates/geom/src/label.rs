@@ -18,7 +18,7 @@ const SIMPLIFY_SHARE: f64 = 1.0 / 2048.0;
 #[derive(Clone, Debug, Default)]
 pub struct LabelScratch {
     interior: InteriorScratch,
-    nodes: Vec<Node>,
+    nodes: Vec<(Node, i8)>,
     probes: BinaryHeap<Probe>,
     xs: Vec<f64>,
     simple: Simplified,
@@ -41,7 +41,7 @@ pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     if holds_cell(lo, hi, level) {
         s.nodes.clear();
         interior_nodes(xy, ends, level, &mut s.interior, &mut s.nodes);
-        if let Some(n) = s.nodes.iter().min_by_key(|n| (n.z, n.hilbert())) {
+        if let Some((n, _)) = s.nodes.iter().min_by_key(|(n, _)| (n.z, n.hilbert())) {
             let shift = WORLD_BITS - u32::from(n.z);
             let centre = |c: u32| (c << shift) + (1 << (shift - 1));
             return [centre(n.x), centre(n.y)];

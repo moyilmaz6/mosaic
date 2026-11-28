@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_core::{Counter, Counts, Node, WorldRect};
-use tessera::{GRID, Manifest, ShapeLayer, Side, Tile, check_seam};
+use tessera::{GRID, Manifest, SeamError, ShapeLayer, Side, Tile, check_seam};
 
 use crate::BakeError;
 use crate::plan::overlaps;
@@ -55,18 +55,25 @@ pub(crate) struct Seams<'m> {
     open: Mutex<HashMap<(u8, u32, u32), Open>>,
 }
 
-// A stretch of a tile edge where a stored segment of a polygon layer's class lies on the edge line, in tile
-// units along it; `side` is the edge's `TileSquare::edge_lines` bit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnEdge {
     pub side: u8,
     pub layer: u16,
     pub class: u32,
     pub lo: u16,
     pub hi: u16,
+    pub inward: bool,
 }
 
-// What the seam check reads of a tile: its triangles on its sides and its on-edge stretches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Excuse {
+    layer: u16,
+    class: u32,
+    lo: u16,
+    hi: u16,
+    faces: usize,
+}
+
 pub(crate) struct Edges {
     tile: Tile,
     on: Vec<OnEdge>,
@@ -87,7 +94,6 @@ struct Pair {
 const SIDES: [Side; 4] = [Side::North, Side::East, Side::South, Side::West];
 
 impl<'m> Seams<'m> {
-    // `extent`: where the store's data is complete, None for all of it; a seam is compared only there.
     pub fn new(
         manifest: &'m Manifest,
         bound: Option<WorldRect>,
@@ -101,7 +107,6 @@ impl<'m> Seams<'m> {
         }
     }
 
-    // One task's blocks: every seam whose two sides have now both been baked is checked, at the date line too.
     pub fn add(
         &self,
         blocks: Vec<(Block, Arc<Edges>)>,
@@ -172,26 +177,19 @@ impl<'m> Seams<'m> {
                 Stretch::Whole => (0, GRID),
                 Stretch::Part(lo, hi) => (lo, hi),
             };
-            let [a, b] = &p.edges;
-            let excused = excused(&a.on, &b.on, p.side, lo, hi);
-            counts[Counter::SeamsCompared] += 1;
-            counts[Counter::SeamSteps] += u64::from(hi - lo);
-            counts[Counter::SeamsExcused] += excused.len() as u64;
-            counts[Counter::SeamExcusedSteps] +=
-                excused.iter().map(|e| u64::from(e.hi - e.lo)).sum::<u64>();
-            let checked = if excused.is_empty() && (lo, hi) == (0, GRID) {
-                check_seam(self.manifest, &a.tile, p.side, &b.tile)
-            } else {
-                let (fa, fb, along_x) = fixed(p.side);
-                let sa = strip(&a.tile, fa, along_x, lo, hi, &excused);
-                let sb = strip(&b.tile, fb, along_x, lo, hi, &excused);
-                check_seam(self.manifest, &sa, p.side, &sb)
+            let world_edge = match p.side {
+                Side::East => p.b.x == 0,
+                Side::West => p.a.x == 0,
+                _ => false,
             };
-            checked.map_err(|source| BakeError::Seam {
-                a: p.a,
-                side: p.side,
-                b: p.b,
-                source,
+            let [a, b] = &p.edges;
+            compare(self.manifest, a, p.side, b, lo, hi, world_edge, counts).map_err(|source| {
+                BakeError::Seam {
+                    a: p.a,
+                    side: p.side,
+                    b: p.b,
+                    source,
+                }
             })?;
         }
         Ok(())
@@ -214,7 +212,6 @@ impl<'m> Seams<'m> {
         self.bound.is_none_or(|b| overlaps(tile.rect(), b))
     }
 
-    // The part of the pair's shared edge inside the extent, in tile grid steps along it.
     fn stretch(&self, p: &Pair) -> Stretch {
         let Some(e) = self.extent else {
             return Stretch::Whole;
@@ -274,7 +271,6 @@ enum Stretch {
     Part(u16, u16),
 }
 
-// Where each tile of a pair meets the seam, and whether it runs along x.
 fn fixed(side: Side) -> (u16, u16, bool) {
     match side {
         Side::North => (0, GRID, true),
@@ -284,7 +280,6 @@ fn fixed(side: Side) -> (u16, u16, bool) {
     }
 }
 
-// The `TileSquare::edge_lines` bit of a tile's side.
 fn bit(side: Side) -> u8 {
     match side {
         Side::West => 1,
@@ -294,45 +289,104 @@ fn bit(side: Side) -> u8 {
     }
 }
 
-// The on-edge stretches either tile of a pair recorded for their shared edge, cut to lo..=hi and merged per
-// layer and class; `side` is the side of the first tile.
-fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<OnEdge> {
+#[expect(clippy::too_many_arguments)]
+fn compare(
+    manifest: &Manifest,
+    a: &Edges,
+    side: Side,
+    b: &Edges,
+    lo: u16,
+    hi: u16,
+    world_edge: bool,
+    counts: &mut Counts,
+) -> Result<(), SeamError> {
+    let excused = excused(&a.on, &b.on, side, lo, hi);
+    let (stretches, steps) = if world_edge {
+        (Counter::WorldEdgeExcused, Counter::WorldEdgeExcusedSteps)
+    } else {
+        (Counter::SeamsExcused, Counter::SeamExcusedSteps)
+    };
+    counts[Counter::SeamsCompared] += 1;
+    counts[Counter::SeamSteps] += u64::from(hi - lo);
+    counts[stretches] += excused.len() as u64;
+    counts[steps] += excused.iter().map(|e| u64::from(e.hi - e.lo)).sum::<u64>();
+    if excused.is_empty() && (lo, hi) == (0, GRID) {
+        return check_seam(manifest, &a.tile, side, &b.tile);
+    }
+    let (fa, fb, along_x) = fixed(side);
+    let sa = strip(&a.tile, fa, along_x, lo, hi, &excused, 0);
+    let sb = strip(&b.tile, fb, along_x, lo, hi, &excused, 1);
+    check_seam(manifest, &sa, side, &sb)
+}
+
+fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excuse> {
     let opposite = match side {
         Side::North => Side::South,
         Side::South => Side::North,
         Side::West => Side::East,
         Side::East => Side::West,
     };
-    let mut all: Vec<OnEdge> = a
+    let mut ends: Vec<(u16, u32, u16, usize, i32)> = Vec::new();
+    let recorded = a
         .iter()
         .filter(|e| e.side == bit(side))
-        .chain(b.iter().filter(|e| e.side == bit(opposite)))
-        .filter_map(|e| {
-            let (l, h) = (e.lo.max(lo), e.hi.min(hi));
-            (l < h).then_some(OnEdge {
-                side: 0,
-                lo: l,
-                hi: h,
-                ..*e
-            })
-        })
-        .collect();
-    all.sort_unstable();
-    let mut merged: Vec<OnEdge> = Vec::with_capacity(all.len());
-    for e in all {
-        match merged.last_mut() {
-            Some(m) if (m.layer, m.class) == (e.layer, e.class) && e.lo <= m.hi => {
-                m.hi = m.hi.max(e.hi);
-            }
-            _ => merged.push(e),
+        .map(|e| (e, usize::from(!e.inward)))
+        .chain(
+            b.iter()
+                .filter(|e| e.side == bit(opposite))
+                .map(|e| (e, usize::from(e.inward))),
+        );
+    for (e, faces) in recorded {
+        let (l, h) = (e.lo.max(lo), e.hi.min(hi));
+        if l < h {
+            ends.push((e.layer, e.class, l, faces, 1));
+            ends.push((e.layer, e.class, h, faces, -1));
         }
     }
-    merged
+    ends.sort_unstable();
+    let mut out: Vec<Excuse> = Vec::new();
+    for run in ends.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
+        let mut depth = [0i32; 2];
+        for (k, &(layer, class, at, faces, step)) in run.iter().enumerate() {
+            depth[faces] += step;
+            let Some(&(.., next, _, _)) = run.get(k + 1) else {
+                break;
+            };
+            let one = match depth {
+                [0, 0] => None,
+                [_, 0] => Some(0),
+                [0, _] => Some(1),
+                _ => None,
+            };
+            let Some(faces) = one.filter(|_| at < next) else {
+                continue;
+            };
+            match out.last_mut() {
+                Some(x) if (x.layer, x.class, x.faces, x.hi) == (layer, class, faces, at) => {
+                    x.hi = next;
+                }
+                _ => out.push(Excuse {
+                    layer,
+                    class,
+                    lo: at,
+                    hi: next,
+                    faces,
+                }),
+            }
+        }
+    }
+    out
 }
 
-// The triangle edges of `tile` on the line `fixed`, cut to lo..=hi less the `excused` stretches of their layer and
-// class (an edge joining two classes is kept whole), each as a triangle with one corner off the line.
-fn strip(tile: &Tile, fixed: u16, along_x: bool, lo: u16, hi: u16, excused: &[OnEdge]) -> Tile {
+fn strip(
+    tile: &Tile,
+    fixed: u16,
+    along_x: bool,
+    lo: u16,
+    hi: u16,
+    excused: &[Excuse],
+    me: usize,
+) -> Tile {
     let (across, along) = if along_x { (1, 0) } else { (0, 1) };
     let off = if fixed == 0 { 1 } else { fixed - 1 };
     let at = |v: u16, w: u16| {
@@ -340,6 +394,14 @@ fn strip(tile: &Tile, fixed: u16, along_x: bool, lo: u16, hi: u16, excused: &[On
         (c[along], c[across]) = (v, w);
         c
     };
+    let push = |kept: &mut ShapeLayer, u: u16, v: u16, ci: u32, cj: u32| {
+        let n = kept.corners.len() as u32;
+        kept.corners
+            .extend([at(u, fixed), at(v, fixed), at(u, off)]);
+        kept.classes.extend([ci, cj, ci]);
+        kept.indices.extend([n, n + 1, n + 2]);
+    };
+    let others = || excused.iter().filter(|e| e.faces != me);
     let mut out = Tile::default();
     for layer in &tile.layers {
         let mut kept = ShapeLayer {
@@ -361,39 +423,41 @@ fn strip(tile: &Tile, fixed: u16, along_x: bool, lo: u16, hi: u16, excused: &[On
                     continue;
                 }
                 let (ci, cj) = (layer.classes[i], layer.classes[j]);
-                let mut push = |u: u16, v: u16| {
-                    let n = kept.corners.len() as u32;
-                    kept.corners
-                        .extend([at(u, fixed), at(v, fixed), at(u, off)]);
-                    kept.classes.extend([ci, cj, ci]);
-                    kept.indices.extend([n, n + 1, n + 2]);
-                };
                 if ci != cj {
-                    push(u, v);
+                    push(&mut kept, u, v, ci, cj);
                     continue;
                 }
                 let mut from = u;
-                for e in excused
-                    .iter()
-                    .filter(|e| (e.layer, e.class) == (layer.layer, ci))
-                {
+                for e in others().filter(|e| (e.layer, e.class) == (layer.layer, ci)) {
                     if e.hi <= from || e.lo >= v {
                         continue;
                     }
                     if e.lo > from {
-                        push(from, e.lo);
+                        push(&mut kept, from, e.lo, ci, ci);
                     }
                     from = from.max(e.hi);
                 }
                 if from < v {
-                    push(from, v);
+                    push(&mut kept, from, v, ci, ci);
                 }
             }
         }
-        if !kept.indices.is_empty() {
-            out.layers.push(kept);
-        }
+        out.layers.push(kept);
     }
+    for e in others() {
+        let k = match out.layers.iter().position(|l| l.layer == e.layer) {
+            Some(k) => k,
+            None => {
+                out.layers.push(ShapeLayer {
+                    layer: e.layer,
+                    ..ShapeLayer::default()
+                });
+                out.layers.len() - 1
+            }
+        };
+        push(&mut out.layers[k], e.lo, e.hi, e.class, e.class);
+    }
+    out.layers.retain(|l| !l.indices.is_empty());
     out
 }
 
@@ -406,7 +470,6 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
-// The triangles of `tile` with an edge on one of its four sides, and its on-edge stretches: all the seam check reads.
 pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     let on_side = |p: [u16; 2], q: [u16; 2]| {
         (p[0] == q[0] && (p[0] == 0 || p[0] == GRID))
@@ -443,5 +506,82 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
     Edges {
         tile: out,
         on: on.to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tessera::{Kind, LayerInfo};
+
+    use super::*;
+
+    fn rect(x0: u16, y0: u16, x1: u16, y1: u16) -> ShapeLayer {
+        ShapeLayer {
+            layer: 0,
+            corners: vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
+            classes: vec![0; 4],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        }
+    }
+
+    fn edges(layers: Vec<ShapeLayer>, on: &[(u8, bool)]) -> Edges {
+        Edges {
+            tile: Tile { layers },
+            on: on
+                .iter()
+                .map(|&(side, inward)| OnEdge {
+                    side,
+                    layer: 0,
+                    class: 0,
+                    lo: 0,
+                    hi: GRID,
+                    inward,
+                })
+                .collect(),
+        }
+    }
+
+    // The excuse never hides a real seam mismatch.
+    #[test]
+    fn same_class_polygons_meeting_on_a_tile_edge_are_not_excused() {
+        let m = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: "earth".to_owned(),
+                kind: Kind::Shapes,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes: vec!["land".to_owned()],
+            }],
+        );
+        let (east, west) = (2, 1);
+        let whole = || vec![rect(0, 0, GRID, GRID)];
+        let half = || vec![rect(0, 0, GRID / 2, GRID / 2)];
+        let seam = |a: &Edges, b: &Edges| {
+            compare(&m, a, Side::East, b, 0, GRID, false, &mut Counts::default())
+        };
+        let both = seam(
+            &edges(whole(), &[(east, true)]),
+            &edges(half(), &[(west, true)]),
+        );
+        assert!(both.is_err(), "boundaries facing both tiles compare them");
+        let one = seam(&edges(whole(), &[(east, true)]), &edges(half(), &[]));
+        assert!(one.is_ok(), "a side no boundary faces is not compared");
+        let bare = seam(&edges(half(), &[(east, true)]), &edges(whole(), &[]));
+        assert!(bare.is_err(), "the side a boundary faces must be covered");
+        let mut counts = Counts::default();
+        let world = compare(
+            &m,
+            &edges(whole(), &[(east, true)]),
+            Side::East,
+            &edges(half(), &[]),
+            0,
+            GRID,
+            true,
+            &mut counts,
+        );
+        assert!(world.is_ok(), "the world edge is excused as any other edge");
+        assert_eq!(counts[Counter::WorldEdgeExcused], 1);
+        assert_eq!(counts[Counter::SeamsExcused], 0);
     }
 }

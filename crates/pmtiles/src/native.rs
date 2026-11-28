@@ -1,5 +1,3 @@
-// Tasks hand over their tiles in memory, `ArchiveWriter` lays them out as they come.
-
 mod archive;
 mod writer;
 

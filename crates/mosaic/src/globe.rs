@@ -2,7 +2,6 @@ use std::f64::consts::{PI, TAU};
 
 use crate::vec::Vec3;
 
-// Mercator's edge: tiles stop here and the polar caps begin.
 pub const MAX_LAT: f64 = 85.051_128_779_806_59;
 pub(crate) const MAX_TILE_ZOOM: u8 = 18;
 

@@ -70,7 +70,6 @@ pub fn cut(
         return;
     }
 
-    // A ring's piece takes only its immediate neighbours; a line's staircases run over its kept neighbours.
     if !part.closed {
         let key = |p: usize| part.keep[p];
         nearest_smaller(0..n, key, -1, stack, prev);

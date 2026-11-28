@@ -18,7 +18,6 @@ const GLOBE: u32 = 0;
 const NORTH_CAP: u32 = 1;
 const SOUTH_CAP: u32 = 2;
 
-// A camera on a viewport, a style, and the archive as far as the host has delivered it.
 pub struct Map {
     gpu: Gpu,
     source: Source,
@@ -130,7 +129,6 @@ impl Map {
         self.camera = camera.normalised();
     }
 
-    // The size in pixels of the target `render` draws into.
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = [width.max(1), height.max(1)];
     }
@@ -164,8 +162,17 @@ impl Map {
         self.source.take_fresh()
     }
 
-    pub fn waiting(&self) -> bool {
-        self.source.waiting()
+    // A range `requests` asked for that the host could not fetch: `requests` asks for it again while the view needs it.
+    pub fn fail(&mut self, range: Range) {
+        for key in self.source.fail(range) {
+            if self
+                .tiles
+                .get(&key)
+                .is_some_and(|h| matches!(h.slot, Slot::Loading))
+            {
+                self.tiles.remove(&key);
+            }
+        }
     }
 
     // The bytes of a range `requests` asked for; fewer than asked means the archive ends early.
@@ -279,6 +286,7 @@ impl Map {
                 }
             }
         }
+        chosen.sort_by_key(|&(at, key)| (at, key.z));
         chosen
     }
 

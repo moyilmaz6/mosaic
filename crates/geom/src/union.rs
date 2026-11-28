@@ -34,7 +34,6 @@ impl Status {
 }
 
 // One output feature per group, empty unless `Done` or `Moved`; with `check`, one failing `feature_valid` is `Failed`.
-// With `keep`, a point strictly inside it is never rounded or snapped onto its edges.
 pub fn union(
     groups: &RingGroups,
     check: bool,
@@ -908,7 +907,6 @@ fn crossing(s: &Seg, t: &Seg, keep: Option<GridRect>) -> (GridXY, bool) {
     (r, (d.0 * num) % den == 0 && (d.1 * num) % den == 0)
 }
 
-// A hot pixel on an edge of `keep` takes only the segments that run along that edge.
 fn snaps<T: Wide>(s: &Seg, h: GridXY, keep: Option<GridRect>) -> bool {
     if !passes::<T>(s, h) {
         return false;

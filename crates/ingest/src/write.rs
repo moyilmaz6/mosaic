@@ -173,11 +173,15 @@ pub(crate) fn write_shard(
             copy_vertices(chunks, features, pieces, &starts, xy, vertex_keep);
         });
         s.spawn(move |_| {
-            for ((k, key), row) in interiors.iter().zip(interior_keys).zip(interior_rows) {
+            for ((&(k, winding), key), row) in
+                interiors.iter().zip(interior_keys).zip(interior_rows)
+            {
                 *key = k[0];
                 *row = InteriorRow {
                     feature: (k[1] >> 32) as u32,
                     part: k[1] as u32,
+                    winding,
+                    _0: [0; 3],
                 };
             }
             class_entries.copy_from_slice(&classes.entries);
@@ -436,8 +440,8 @@ impl FeatureOrder {
 
 // [cell << 17 | class << 1 | not ordinary, row << 32 | part, offset << 32 | chunk piece index]; the row gives the chunk.
 type PieceKey = [u64; 3];
-// [key, row << 32 | part].
-type InteriorKey = [u64; 2];
+// [key, row << 32 | part], and the node's winding.
+type InteriorKey = ([u64; 2], i8);
 
 // Sorted piece and interior keys of the kept features, and the vertex count of their pieces.
 fn piece_order(
@@ -446,7 +450,7 @@ fn piece_order(
     classes: &Classes,
 ) -> (Vec<PieceKey>, Vec<InteriorKey>, usize) {
     let mut pieces = vec![[0u64; 3]; chunks.iter().map(|c| c.pieces.len()).sum()];
-    let mut interiors = vec![[0u64; 2]; chunks.iter().map(|c| c.interiors.len()).sum()];
+    let mut interiors = vec![([0u64; 2], 0i8); chunks.iter().map(|c| c.interiors.len()).sum()];
     let piece_slices = split_mut(&mut pieces, chunks.iter().map(|c| c.pieces.len()));
     let interior_slices = split_mut(&mut interiors, chunks.iter().map(|c| c.interiors.len()));
     let tallies: Vec<[usize; 3]> = piece_slices
@@ -493,9 +497,9 @@ fn piece_order(
                 let row = rows[at];
                 *k = if row == DROPPED {
                     int_dropped += 1;
-                    [u64::MAX; 2]
+                    ([u64::MAX; 2], 0)
                 } else {
-                    [d.key, u64::from(row) << 32 | u64::from(d.part)]
+                    ([d.key, u64::from(row) << 32 | u64::from(d.part)], d.winding)
                 };
             }
             [vertices, dropped, int_dropped]

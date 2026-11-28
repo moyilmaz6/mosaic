@@ -124,8 +124,12 @@ fn piece(key: [u64; 2], p: Piece) -> u128 {
     m.finish()
 }
 
-fn interior(key: [u64; 2], node: u64, part: u32) -> u128 {
-    Mix::new(4, key).add(node).add(u64::from(part)).finish()
+fn interior(key: [u64; 2], node: u64, part: u32, winding: i8) -> u128 {
+    Mix::new(4, key)
+        .add(node)
+        .add(u64::from(part))
+        .add(winding as u64)
+        .finish()
 }
 
 fn wide(key: [u64; 2], lo: Pos, hi: Pos) -> u128 {
@@ -333,7 +337,7 @@ pub(crate) fn chunks(
                     at += 1;
                 }
                 if kept(ci, at) {
-                    add(interior(key(ci, at), d.key, d.part));
+                    add(interior(key(ci, at), d.key, d.part, d.winding));
                 }
             }
             for d in &c.wide {
@@ -466,6 +470,6 @@ fn shard(s: &ShardView, attrs: &[kiln_store::Attr]) -> u128 {
     let interiors = sum(keys
         .iter()
         .zip(rows)
-        .map(|(&k, r)| interior(key(r.feature), k, r.part)));
+        .map(|(&k, r)| interior(key(r.feature), k, r.part, r.winding)));
     features.wrapping_add(cells).wrapping_add(interiors)
 }

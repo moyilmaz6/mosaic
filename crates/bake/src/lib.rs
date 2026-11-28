@@ -46,7 +46,6 @@ pub struct BakeOptions {
     pub bbox: Option<Bbox>,
     pub resources: Resources,
     pub check_union: bool,
-    // Every pair of neighbouring tiles is checked to meet exactly.
     pub check_seams: bool,
 }
 
@@ -74,6 +73,13 @@ pub enum BakeError {
     },
     #[error("tile {}: {source}", address(.tile))]
     Tile { tile: Node, source: tessera::Error },
+    #[error("tile {}, layer {layer}: a polygon's triangles cover {covered}, not its {area} (doubled areas)", address(.tile))]
+    Triangles {
+        tile: Node,
+        layer: String,
+        covered: i64,
+        area: i64,
+    },
     #[error("tile {}, layer {layer}: a union of its shapes failed", address(.tile))]
     Union { tile: Node, layer: String },
     #[error("tiles {} and {} ({side:?} of the first) do not meet exactly: {source}", address(.a), address(.b))]
@@ -106,8 +112,9 @@ pub fn bake(
     rules.check_union(opts.check_union);
     drop(stage);
     let zooms = zoom_range(opts, &rules);
+    rules.within(zooms);
     let bound = bake_bound(opts, &store);
-    let manifest = manifest(&store, profile, &rules, zooms);
+    let manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
     let seams = opts
         .check_seams
         .then(|| Seams::new(&manifest, bound, store_extent(&store)));
@@ -195,16 +202,19 @@ pub fn bake(
     Ok(())
 }
 
-// Every layer of the profile in its order, with the zooms this bake gives it.
 fn manifest(
     store: &Store,
     profile: &Profile,
     rules: &BoundProfile<'_>,
     zooms: ZoomRange,
+    bbox: Option<Bbox>,
+    build: [u8; 32],
 ) -> Manifest {
     let mut h = blake3::Hasher::new();
+    h.update(&build);
     h.update(&store.manifest().root.to_le_bytes());
-    h.update(format!("{profile:?}").as_bytes());
+    h.update(&[zooms.min, zooms.max]);
+    h.update(format!("{bbox:?} {profile:?}").as_bytes());
     let stamp = u64::from_le_bytes(h.finalize().as_bytes()[..8].try_into().expect("8 bytes"));
     let layers = rules
         .layers
@@ -212,8 +222,8 @@ fn manifest(
         .map(|l| LayerInfo {
             name: l.name.clone(),
             kind: Kind::Shapes,
-            min_zoom: l.min_zoom.max(zooms.min),
-            max_zoom: l.max_zoom.min(zooms.max),
+            min_zoom: l.min_zoom,
+            max_zoom: l.max_zoom,
             classes: l.classes.clone(),
         })
         .collect();
@@ -299,7 +309,7 @@ fn center_zoom(b: &Bbox) -> u8 {
 }
 
 // The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
-const ZOOM_COUNTERS: [Counter; 40] = [
+const ZOOM_COUNTERS: [Counter; 43] = [
     Counter::Tasks,
     Counter::TilesOut,
     Counter::TaskBytes,
@@ -340,6 +350,9 @@ const ZOOM_COUNTERS: [Counter; 40] = [
     Counter::SeamSteps,
     Counter::SeamsExcused,
     Counter::SeamExcusedSteps,
+    Counter::WorldEdgeExcused,
+    Counter::WorldEdgeExcusedSteps,
+    Counter::CellsRepaired,
 ];
 
 fn zoom_reports(per: &BTreeMap<u8, Counts>) -> Vec<ZoomReport> {

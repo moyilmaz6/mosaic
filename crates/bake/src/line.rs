@@ -113,9 +113,6 @@ fn row_key(prog: u32, src: u8, shard: u16, stroke: u32, tuple: u32) -> u128 {
         | u128::from(tuple)
 }
 
-// One line layer of one tile: the kept chains of the strokes whose pieces meet the clip square, one
-// feature per (chain, span) clipped and snapped, then attributes from the spans' tuples and order,
-// left in `s`: Tessera has no kind for lines yet. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     tile: Node,

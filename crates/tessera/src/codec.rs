@@ -10,6 +10,7 @@ pub const MARK: [u8; 4] = *b"TSRA";
 pub const HEADER_LEN: usize = 20;
 // Per layer: manifest index u16, corner count u32, triangle count u32.
 const LAYER_HEAD_LEN: usize = 10;
+const DEFLATE_RATIO: u64 = 1032;
 
 // Checks the tile, then writes header and Deflate body into `out`, replacing what it held.
 pub fn encode(manifest: &Manifest, tile: &Tile, out: &mut Vec<u8>) -> Result<(), Error> {
@@ -57,7 +58,6 @@ fn write_layer(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
     Ok(())
 }
 
-// Holds the inflate buffer between tiles.
 #[derive(Default)]
 pub struct Decoder {
     body: Vec<u8>,
@@ -90,6 +90,12 @@ impl Decoder {
             });
         }
         let unpacked = u32_at(head, 16);
+        if u64::from(unpacked) > DEFLATE_RATIO * packed.len() as u64 {
+            return Err(Error::Oversize {
+                unpacked,
+                packed: packed.len(),
+            });
+        }
         self.body.clear();
         let read = DeflateDecoder::new(packed)
             .take(u64::from(unpacked) + 1)
@@ -179,5 +185,183 @@ impl<'a> Cursor<'a> {
 
     fn u32(&mut self) -> Result<u32, Error> {
         Ok(u32_at(self.take(1, 4)?, 0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{GRID, Kind, LayerInfo};
+
+    fn manifest() -> Manifest {
+        let layer = |name: &str, classes: &[&str]| LayerInfo {
+            name: name.to_owned(),
+            kind: Kind::Shapes,
+            min_zoom: 0,
+            max_zoom: 15,
+            classes: classes.iter().map(|c| (*c).to_owned()).collect(),
+        };
+        Manifest::new(
+            0x0102_0304_0506_0708,
+            vec![
+                layer("earth", &["land"]),
+                layer("water", &["ocean", "lake"]),
+            ],
+        )
+    }
+
+    fn square(layer: u16, class: u32) -> ShapeLayer {
+        ShapeLayer {
+            layer,
+            corners: vec![[0, 0], [GRID, 0], [GRID, GRID], [0, GRID]],
+            classes: vec![class; 4],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        }
+    }
+
+    fn raw(mark: &[u8; 4], version: u32, stamp: u64, unpacked: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(mark);
+        out.extend_from_slice(&version.to_le_bytes());
+        out.extend_from_slice(&stamp.to_le_bytes());
+        out.extend_from_slice(&unpacked.to_le_bytes());
+        let mut deflate = DeflateEncoder::new(&mut out, Compression::best());
+        deflate.write_all(body).expect("memory");
+        deflate.finish().expect("memory");
+        out
+    }
+
+    fn body(layers: &[ShapeLayer]) -> Vec<u8> {
+        let mut body = (layers.len() as u16).to_le_bytes().to_vec();
+        for l in layers {
+            write_layer(&mut body, l).expect("small");
+        }
+        body
+    }
+
+    fn tile(m: &Manifest, layers: &[ShapeLayer]) -> Vec<u8> {
+        let b = body(layers);
+        raw(&MARK, VERSION, m.stamp, b.len() as u32, &b)
+    }
+
+    // The byte layout is the contract between Kiln and Mosaic.
+    #[test]
+    fn tessera_tile_golden_bytes_and_round_trip() {
+        let m = manifest();
+        let t = Tile {
+            layers: vec![
+                square(0, 0),
+                ShapeLayer {
+                    layer: 1,
+                    corners: vec![[10, 20], [30, 20], [10, 40]],
+                    classes: vec![1, 0, 1],
+                    indices: vec![0, 1, 2],
+                },
+            ],
+        };
+        let mut bytes = Vec::new();
+        encode(&m, &t, &mut bytes).unwrap();
+        let golden_body: Vec<u8> = [
+            &[2, 0][..],
+            &[0, 0, 4, 0, 0, 0, 2, 0, 0, 0],
+            &[0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 32, 0, 224, 0, 0],
+            &[0; 16],
+            &[
+                0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 2, 0, 0, 0, 1, 0, 0, 0,
+            ],
+            &[1, 0, 3, 0, 0, 0, 1, 0, 0, 0],
+            &[10, 0, 20, 0, 20, 0, 0, 0, 236, 255, 20, 0],
+            &[1, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0],
+            &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+        ]
+        .concat();
+        let header: Vec<u8> = [
+            &b"TSRA"[..],
+            &1u32.to_le_bytes(),
+            &[8, 7, 6, 5, 4, 3, 2, 1],
+            &(golden_body.len() as u32).to_le_bytes(),
+        ]
+        .concat();
+        assert_eq!(bytes[..HEADER_LEN], header[..]);
+        let mut unpacked = Vec::new();
+        DeflateDecoder::new(&bytes[HEADER_LEN..])
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, golden_body);
+        let mut back = Tile::default();
+        Decoder::default().decode(&bytes, &m, &mut back).unwrap();
+        assert_eq!(back, t);
+    }
+
+    // A bad tile is skipped and reported, never a crash.
+    #[test]
+    fn decoder_refuses_every_malformed_tile_without_panicking() {
+        let m = manifest();
+        let good = tile(&m, &[square(0, 0)]);
+        let mut d = Decoder::default();
+        let mut out = Tile::default();
+        let mut refuse = |bytes: &[u8], what: &str| {
+            assert!(d.decode(bytes, &m, &mut out).is_err(), "{what}");
+        };
+        for n in 0..good.len() {
+            refuse(&good[..n], "truncated");
+        }
+        let mut bad = good.clone();
+        bad[0] = b'X';
+        refuse(&bad, "mark");
+        let b = body(&[square(0, 0)]);
+        let n = b.len() as u32;
+        refuse(&raw(&MARK, VERSION + 1, m.stamp, n, &b), "version");
+        refuse(&raw(&MARK, VERSION, m.stamp ^ 1, n, &b), "stamp");
+        refuse(&raw(&MARK, VERSION, m.stamp, n - 1, &b), "size short");
+        refuse(&raw(&MARK, VERSION, m.stamp, n + 1, &b), "size long");
+        refuse(&raw(&MARK, VERSION, m.stamp, u32::MAX, &b), "oversize");
+        let mut huge = b.clone();
+        huge[0..2].copy_from_slice(&u16::MAX.to_le_bytes());
+        refuse(&raw(&MARK, VERSION, m.stamp, n, &huge), "huge layer count");
+        let mut huge = b.clone();
+        huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        refuse(&raw(&MARK, VERSION, m.stamp, n, &huge), "huge corner count");
+        let mut huge = b.clone();
+        huge[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        refuse(
+            &raw(&MARK, VERSION, m.stamp, n, &huge),
+            "huge triangle count",
+        );
+        let mut trailing = b.clone();
+        trailing.push(0);
+        refuse(
+            &raw(&MARK, VERSION, m.stamp, n + 1, &trailing),
+            "trailing bytes",
+        );
+        let layers = |l: ShapeLayer| tile(&m, &[l]);
+        refuse(
+            &tile(&m, &[square(1, 0), square(0, 0)]),
+            "layers out of order",
+        );
+        refuse(&tile(&m, &[square(0, 0), square(0, 0)]), "a layer twice");
+        refuse(&layers(square(2, 0)), "layer outside the manifest");
+        let mut l = square(0, 0);
+        l.indices[5] = 4;
+        refuse(&layers(l), "index out of range");
+        let mut l = square(0, 0);
+        l.indices[5] = u32::MAX;
+        refuse(&layers(l), "index wrapping past the corners");
+        let mut l = square(0, 0);
+        l.corners[2] = [GRID + 1, GRID];
+        refuse(&layers(l), "position off the grid");
+        let mut l = square(0, 0);
+        l.classes[1] = 1;
+        refuse(&layers(l), "class outside the list");
+        let mut l = square(0, 0);
+        l.classes.pop();
+        refuse(&layers(l), "counts disagree");
+        let mut l = square(0, 0);
+        l.indices[2] = 0;
+        refuse(&layers(l), "flat triangle");
+        let mut l = square(0, 0);
+        l.indices.swap(1, 2);
+        refuse(&layers(l), "wrongly wound triangle");
+        assert!(d.decode(&good, &m, &mut out).is_ok());
     }
 }

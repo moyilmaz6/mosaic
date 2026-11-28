@@ -644,3 +644,76 @@ fn slope(a: [i64; 2], b: [i64; 2]) -> Ordering {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RingGroups, Rings, Status, UnionScratch, union};
+
+    // Lost area passes every other check.
+    #[test]
+    fn triangles_cover_the_polygon_area_exactly() {
+        let mut seed: u64 = 0x5851_f42d_4c95_7f2d;
+        let mut rng = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut s, mut us, mut out, mut status) = (
+            TriScratch::default(),
+            UnionScratch::default(),
+            Rings::default(),
+            Vec::new(),
+        );
+        let mut triangles = Vec::new();
+        let mut polygons = 0;
+        for _ in 0..3000 {
+            let mut groups = RingGroups::default();
+            for _ in 0..1 + rng() % 4 {
+                let x0 = groups.rings.xy.len() as u32;
+                let n = 3 + rng() % 9;
+                let step = [1, 4, 16][(rng() % 3) as usize];
+                groups.rings.xy.extend((0..n).map(|_| GridXY {
+                    x: step * (rng() % 9) as i32,
+                    y: step * (rng() % 9) as i32,
+                }));
+                let r = groups.rings.rings.len() as u32;
+                groups.rings.rings.push(x0..groups.rings.xy.len() as u32);
+                groups.rings.polygons.push(r..r + 1);
+            }
+            groups
+                .rings
+                .features
+                .push(0..groups.rings.polygons.len() as u32);
+            groups.groups.push(0..1);
+            union(&groups, true, None, &mut us, &mut out, &mut status);
+            if !matches!(status[0], Status::Done | Status::Moved) {
+                continue;
+            }
+            for p in out.features[0].clone() {
+                let rings = &out.rings[out.polygons[p as usize].start as usize
+                    ..out.polygons[p as usize].end as usize];
+                triangles.clear();
+                triangulate(&out.xy, rings, &mut s, &mut triangles);
+                let area: i128 = rings
+                    .iter()
+                    .enumerate()
+                    .map(|(k, r)| {
+                        let a = area2(&out.xy[r.start as usize..r.end as usize]).abs();
+                        if k == 0 { a } else { -a }
+                    })
+                    .sum();
+                let covered: i128 = triangles
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| area2(&t.map(|k| out.xy[k as usize])))
+                    .sum();
+                assert_eq!(covered, area, "{rings:?} of {:?}", out.xy);
+                polygons += 1;
+            }
+        }
+        assert!(polygons > 1000);
+    }
+}

@@ -4,6 +4,15 @@ pub enum Error {
     Manifest(#[from] serde_json::Error),
     #[error("manifest grid is {found}, expected {expected}")]
     ManifestGrid { found: u32, expected: u32 },
+    #[error(
+        "manifest layer {layer}: {classes} classes (at most 256) and zooms {min_zoom} to {max_zoom}"
+    )]
+    ManifestLayer {
+        layer: String,
+        classes: usize,
+        min_zoom: u8,
+        max_zoom: u8,
+    },
     #[error("bad tile mark")]
     Mark,
     #[error("version {found}, expected {expected}")]
@@ -14,6 +23,8 @@ pub enum Error {
     Truncated,
     #[error("deflate: {0}")]
     Inflate(#[from] std::io::Error),
+    #[error("unpacked size {unpacked} is more than Deflate makes of {packed} bytes")]
+    Oversize { unpacked: u32, packed: usize },
     #[error("unpacked size {found}, header says {expected}")]
     UnpackedSize { found: u64, expected: u32 },
     #[error("bytes left after the last layer")]

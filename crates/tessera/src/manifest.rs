@@ -4,6 +4,7 @@ use crate::Error;
 
 pub const VERSION: u32 = 1;
 pub const GRID: u16 = 8192;
+pub const MAX_CLASSES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,7 +48,7 @@ impl Manifest {
         Ok(serde_json::to_vec(self)?)
     }
 
-    // Refuses any version but `VERSION`, before reading the rest.
+    // Refuses a version other than `VERSION` before reading on, and a layer with over `MAX_CLASSES` classes or no zooms.
     pub fn from_json(bytes: &[u8]) -> Result<Manifest, Error> {
         let probe: Probe = serde_json::from_slice(bytes)?;
         if probe.version != VERSION {
@@ -62,6 +63,16 @@ impl Manifest {
                 found: manifest.grid,
                 expected: u32::from(GRID),
             });
+        }
+        for l in &manifest.layers {
+            if l.classes.len() > MAX_CLASSES || l.min_zoom > l.max_zoom {
+                return Err(Error::ManifestLayer {
+                    layer: l.name.clone(),
+                    classes: l.classes.len(),
+                    min_zoom: l.min_zoom,
+                    max_zoom: l.max_zoom,
+                });
+            }
         }
         Ok(manifest)
     }

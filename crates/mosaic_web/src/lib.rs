@@ -20,7 +20,6 @@ fn start() {
     }));
 }
 
-// The map on a canvas. JavaScript fetches the archive's byte ranges and the style and hands them over.
 #[wasm_bindgen]
 pub struct Viewer {
     shared: Rc<Shared>,
@@ -189,6 +188,16 @@ impl Viewer {
             len: len as u64,
         };
         self.shared.state.borrow_mut().map.deliver(range, bytes);
+        self.shared.changed();
+    }
+
+    // A wanted range that could not be fetched: it is wanted again while the view needs it.
+    pub fn fail(&self, offset: f64, len: f64) {
+        let range = Range {
+            offset: offset as u64,
+            len: len as u64,
+        };
+        self.shared.state.borrow_mut().map.fail(range);
         self.shared.changed();
     }
 

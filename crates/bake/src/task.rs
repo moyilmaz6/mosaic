@@ -119,7 +119,6 @@ thread_local! {
     static SCRATCH: RefCell<TileScratch> = RefCell::default();
 }
 
-// One thread's buffers for a tile: its units', the tile being built and its encoding.
 #[derive(Default)]
 struct TileScratch {
     unit: UnitScratch,
@@ -186,9 +185,8 @@ pub(crate) fn run_task(
     Ok(res)
 }
 
-// The layer's bytes in a tile body before Deflate: its head, then 4 + 1 per corner and 4 per index.
 fn packed_len(l: &ShapeLayer) -> usize {
-    10 + 5 * l.corners.len() + 4 * l.indices.len()
+    10 + 8 * l.corners.len() + 4 * l.indices.len()
 }
 
 fn reach_of(node: Node, reach: i64) -> WorldRect {
@@ -250,7 +248,6 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    // The tile's non-empty units in layer order, checked and encoded; the same for `run` tiles from it.
     fn tile(
         &self,
         tile: Node,

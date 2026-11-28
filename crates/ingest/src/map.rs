@@ -198,7 +198,7 @@ pub(crate) struct Shaper {
     xy: Vec<Pos>,
     index: Vec<u32>,
     stored_keep: Vec<KeepZoom>,
-    nodes: Vec<Node>,
+    nodes: Vec<(Node, i8)>,
     keep_scratch: KeepScratch,
     cut: CutScratch,
     interior: InteriorScratch,
@@ -209,8 +209,6 @@ pub(crate) struct Shaper {
 }
 
 impl Shaper {
-    // One ring: keep-zooms with its anchors, the vertices present at `store`, cut into z13 pieces, and the
-    // nodes wholly inside it; at = [local, part, class].
     fn ring(
         &mut self,
         chunk: &mut Chunk,
@@ -218,9 +216,14 @@ impl Shaper {
         xy: &[Pos],
         anchors: &[u32],
         at: [u32; 3],
-    ) {
+    ) -> bool {
         self.part(chunk, rule, xy, anchors, &[], true, at);
         self.interiors(chunk, at[0], at[1]);
+        let n = self.xy.len();
+        (0..n).any(|i| {
+            let (a, b) = (self.xy[i][0], self.xy[(i + 1) % n][0]);
+            a == b && (a == 0 || a == GRID_STEPS)
+        })
     }
 
     // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
@@ -342,7 +345,6 @@ impl Shaper {
         }
     }
 
-    // The nodes wholly inside the stored ring of the last `part`, when its box can hold a cell.
     fn interiors(&mut self, chunk: &mut Chunk, local: u32, part: u32) {
         let Some(&first) = self.xy.first() else {
             return;
@@ -367,10 +369,12 @@ impl Shaper {
         chunk.counts[Counter::InteriorNodes] += self.nodes.len() as u64;
         chunk
             .interiors
-            .extend(self.nodes.iter().map(|n| InteriorDesc {
+            .extend(self.nodes.iter().map(|&(n, winding)| InteriorDesc {
                 key: (n.hilbert() << (2 * (BASE_LEVEL - n.z)) << 8) | u64::from(n.z),
                 local,
                 part,
+                winding,
+                _0: [0; 7],
             }));
     }
 }
@@ -467,7 +471,9 @@ pub(crate) fn shape_raw(
             junctions += anchors.len() as u64;
             bare += u64::from(anchors.is_empty());
             vertices += n as u64;
-            s.ring(chunk, rule, xy, &anchors, [local, part, u32::from(class)]);
+            if s.ring(chunk, rule, xy, &anchors, [local, part, u32::from(class)]) {
+                chunk.parts[p as usize].keep = KeepZoom::MIN;
+            }
             if let Some(keep) = keep.as_deref_mut() {
                 keep.extend_from_slice(&s.keep);
                 keep.push(s.keep[0]);
@@ -985,18 +991,23 @@ impl Mapper<'_> {
             for ring in rings {
                 let part = chunk.parts.len() as u32 - first_part;
                 let xy = &wkb.xy[ring.start as usize..ring.end as usize];
-                match raw {
+                let world_edge = match raw {
                     Some(raw) => {
                         raw.xy.extend_from_slice(xy);
                         raw.xy.push(xy[0]);
                         raw.ends.push(raw.xy.len() as u32);
+                        false
                     }
                     None => shape.ring(chunk, rule, xy, &[], [local, part, u32::from(class)]),
-                }
+                };
                 chunk.parts.push(PartDesc {
                     size: ring.size,
                     polygon: outer_part,
-                    keep: KeepZoom::from_area(ring.size, limits.size_floor_px),
+                    keep: if world_edge {
+                        KeepZoom::MIN
+                    } else {
+                        KeepZoom::from_area(ring.size, limits.size_floor_px)
+                    },
                     role: if ring.outer {
                         PartRole::Outer
                     } else {

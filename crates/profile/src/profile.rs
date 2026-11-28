@@ -66,7 +66,7 @@ pub struct Layer {
 
 impl Layer {
     // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
-    pub const KNOBS: [&'static str; 9] = [
+    pub const KNOBS: [&'static str; 7] = [
         "buffer_px",
         "tolerance_px",
         "min_size_px",
@@ -74,16 +74,13 @@ impl Layer {
         "label_grid.limit",
         "merge.min_length_px",
         "smooth",
-        "merge.gap_px",
-        "merge.min_size_px",
     ];
 
     // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
     pub const CLASS_KNOBS: [usize; 2] = [1, 2];
 
-    pub fn knobs(&self) -> [Option<&ZoomValue>; 9] {
+    pub fn knobs(&self) -> [Option<&ZoomValue>; 7] {
         let grid = self.label_grid.as_ref();
-        let gap = self.merge.polygons();
         [
             self.buffer_px.as_ref(),
             Some(&self.tolerance_px),
@@ -92,8 +89,6 @@ impl Layer {
             grid.map(|g| &g.limit),
             self.merge.lines().map(|m| &m.min_length_px),
             self.smooth.as_ref(),
-            gap.map(|m| &m.gap_px),
-            gap.and_then(|m| m.min_size_px.as_ref()),
         ]
     }
 }
@@ -493,16 +488,8 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.buffer_px.is_some() {
         return Err("buffer_px: a shape layer is cut exactly at the tile edge".to_owned());
     }
-    match &l.merge {
-        Merge::Lines(_) => {
-            return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
-        }
-        Merge::Polygons(_) => {
-            return Err(
-                "merge = { gap_px = ... } needs a buffer, and a shape layer has none".to_owned(),
-            );
-        }
-        Merge::Union(_) => {}
+    if let Merge::Lines(_) = l.merge {
+        return Err("merge = { min_length_px = ... } is only for line layers".to_owned());
     }
     if l.label_grid.is_some() {
         return Err("label_grid is only for point layers".to_owned());

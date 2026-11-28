@@ -184,13 +184,12 @@ pub struct LabelGrid {
     pub limit: ZoomValue,
 }
 
-// `merge`: true unions equal-attribute polygons; `min_length_px` (lines), `gap_px` and `min_size_px` (polygons) tune it.
+// `merge`: true unions equal-attribute polygons; `min_length_px` tunes it for lines.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum Merge {
     Union(bool),
     Lines(LineMerge),
-    Polygons(PolygonMerge),
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -199,33 +198,18 @@ pub struct LineMerge {
     pub min_length_px: ZoomValue,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PolygonMerge {
-    pub gap_px: ZoomValue,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_size_px: Option<ZoomValue>,
-}
-
 impl Merge {
     pub fn is_off(&self) -> bool {
         *self == Merge::Union(false)
     }
 
     pub fn union(&self) -> bool {
-        matches!(self, Merge::Union(true) | Merge::Polygons(_))
+        *self == Merge::Union(true)
     }
 
     pub fn lines(&self) -> Option<&LineMerge> {
         match self {
             Merge::Lines(m) => Some(m),
-            _ => None,
-        }
-    }
-
-    pub fn polygons(&self) -> Option<&PolygonMerge> {
-        match self {
-            Merge::Polygons(m) => Some(m),
             _ => None,
         }
     }

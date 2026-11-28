@@ -6,7 +6,7 @@ use wgpu::util::DeviceExt;
 use crate::style::Rgb;
 
 pub(crate) const SAMPLES: u32 = 4;
-pub(crate) const PALETTE_LEN: usize = 256;
+pub(crate) const PALETTE_LEN: usize = tessera::MAX_CLASSES;
 
 pub(crate) type Palette = [[f32; 4]; PALETTE_LEN];
 

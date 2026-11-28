@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
 
-use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, world_per_px};
+use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, ZoomRange, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
-use kiln_geom::Gap;
 use kiln_profile::{
     Attribute, Check, ClassSchema, ColumnType, Layer, Profile, ZoomSchema, ZoomValue,
 };
@@ -12,8 +11,8 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::row::{CLASS_LEVEL, FACT, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    ClassProgram, Cut, EXTENT, Gate, LabelCells, LayerOut, NONE, OutType, Outputs, Rule, ShardRule,
-    Smooth, Source, margin,
+    ClassProgram, Cut, Gate, LabelCells, LayerOut, NONE, OutType, Outputs, Rule, ShardRule, Smooth,
+    Source, margin,
 };
 
 // A store's class key: subtype, then class.
@@ -36,6 +35,40 @@ impl<'s> BoundProfile<'s> {
     pub(crate) fn check_union(&mut self, on: bool) {
         for rule in self.zooms.iter_mut().flatten() {
             rule.check_union = on;
+        }
+    }
+
+    pub(crate) fn within(&mut self, zooms: ZoomRange) {
+        let listed: Vec<bool> = self
+            .layers
+            .iter()
+            .map(|l| l.min_zoom <= zooms.max && l.max_zoom >= zooms.min)
+            .collect();
+        let at: Vec<u16> = listed
+            .iter()
+            .scan(0u16, |n, &k| {
+                let i = *n;
+                *n += u16::from(k);
+                Some(i)
+            })
+            .collect();
+        for (z, rules) in (0u8..).zip(&mut self.zooms) {
+            if z < zooms.min || z > zooms.max {
+                rules.clear();
+            }
+            for rule in rules {
+                rule.layer = at[usize::from(rule.layer)];
+            }
+        }
+        let mut keep = listed.iter().copied();
+        self.layers.retain(|_| keep.next() == Some(true));
+        for l in &mut self.layers {
+            l.min_zoom = l.min_zoom.max(zooms.min);
+            l.max_zoom = l.max_zoom.min(zooms.max);
+        }
+        if self.notes.len() == listed.len() {
+            let mut keep = listed.iter().copied();
+            self.notes.retain(|_| keep.next() == Some(true));
         }
     }
 }
@@ -345,39 +378,6 @@ impl<'a, 's> Shape<'a, 's> {
         }
     }
 
-    fn gap(
-        &self,
-        z: u8,
-        buffer_px: f64,
-        gap_px: f64,
-        min_px: f64,
-    ) -> Result<Option<Gap>, BindError> {
-        if ![gap_px, min_px].iter().all(|v| v.is_finite() && *v >= 0.0) {
-            return Err(self.profile_err(format!(
-                "merge.gap_px = {gap_px} and merge.min_size_px = {min_px} at zoom {z} must be 0 px or more"
-            )));
-        }
-        let per_px = f64::from(EXTENT) / 256.0;
-        let half = (gap_px * per_px / 2.0).round() as i32;
-        let min_u = (min_px * per_px).ceil() as i64;
-        if (half, min_u) == (0, 0) {
-            return Ok(None);
-        }
-        let buffer_u = (buffer_px * per_px).floor() as i64;
-        let need = (2 * i64::from(half) + 1).saturating_add(min_u);
-        if buffer_u < need {
-            return Err(self.profile_err(format!(
-                "merge.gap_px = {gap_px} and merge.min_size_px = {min_px} at zoom {z} need buffer_px = {} or more, not {buffer_px}",
-                need as f64 / per_px
-            )));
-        }
-        Ok(Some(Gap {
-            half,
-            min_area2: 2 * min_u * min_u,
-            whole: (buffer_u - 2 * i64::from(half) - 1) as i32,
-        }))
-    }
-
     // The rule at zoom `z`, and with `explain` what it prints for the zoom.
     fn rule(
         &self,
@@ -444,21 +444,6 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .transpose()?
             .filter(|&px| px > 0.0);
-        let gap_px = layer
-            .merge
-            .polygons()
-            .map(|m| -> Result<(f64, f64), BindError> {
-                let min_px = match m.min_size_px {
-                    Some(_) => self.knob(MERGE_MIN_SIZE, z, frame)?,
-                    None => 0.0,
-                };
-                Ok((self.knob(MERGE_GAP, z, frame)?, min_px))
-            })
-            .transpose()?;
-        let gap = gap_px
-            .map(|(gap, min)| self.gap(z, buffer_px, gap, min))
-            .transpose()?
-            .flatten();
 
         let zoom_row = KnownRow {
             zoom: z,
@@ -582,16 +567,7 @@ impl<'a, 's> Shape<'a, 's> {
                 buffer: line.then_some(buffer_px),
                 grid: grid_values,
                 merge: if layer.merge.union() {
-                    let mut text = "union of equal attributes".to_owned();
-                    if let Some((gap, min)) = gap_px {
-                        if gap > 0.0 {
-                            text.push_str(&format!("; gaps under {gap} px closed"));
-                        }
-                        if min > 0.0 {
-                            text.push_str(&format!("; results under {min} px dropped"));
-                        }
-                    }
-                    Some(text)
+                    Some("union of equal attributes".to_owned())
                 } else {
                     min_length.map(|px| match px {
                         0.0 => "lines joined end to end".to_owned(),
@@ -616,8 +592,6 @@ impl<'a, 's> Shape<'a, 's> {
             radius: px * steps_per_px,
             tol: tolerance * steps_per_px,
         });
-        // A point shows in the one tile whose half-open square holds it, and a shape is read from the
-        // tile's own cells: no buffer, no margin.
         let (buffer, margin) = if line {
             let tolerance = programs
                 .iter()
@@ -642,7 +616,6 @@ impl<'a, 's> Shape<'a, 's> {
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,
             check_union: true,
             smooth,
-            gap,
             min_length: min_length.filter(|_| line),
             ids: layer.feature_ids,
             sources,
@@ -771,8 +744,6 @@ const GRID_SIZE: usize = 3;
 const GRID_LIMIT: usize = 4;
 const MIN_LENGTH: usize = 5;
 const SMOOTH: usize = 6;
-const MERGE_GAP: usize = 7;
-const MERGE_MIN_SIZE: usize = 8;
 
 // A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
 // tolerance and the minimum size of another that may also read the class key.

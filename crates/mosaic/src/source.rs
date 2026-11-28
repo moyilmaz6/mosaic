@@ -64,8 +64,18 @@ impl Source {
         mem::take(&mut self.fresh)
     }
 
-    pub(crate) fn waiting(&self) -> bool {
-        !self.asked.is_empty()
+    pub(crate) fn fail(&mut self, range: Range) -> Vec<TileKey> {
+        let mut tiles = Vec::new();
+        for want in self.asked.remove(&range).unwrap_or_default() {
+            match want {
+                Want::Start | Want::Root | Want::Meta => self.started = false,
+                Want::Leaf(at) => {
+                    self.leaves.remove(&at);
+                }
+                Want::Tile(key) => tiles.push(key),
+            }
+        }
+        tiles
     }
 
     pub(crate) fn lookup(&mut self, key: TileKey) -> Lookup {

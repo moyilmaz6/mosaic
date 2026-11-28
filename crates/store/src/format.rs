@@ -3,7 +3,7 @@ use kiln_core::GersId;
 
 pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
-pub(crate) const VERSION: u32 = 5;
+pub(crate) const VERSION: u32 = 6;
 
 // counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -186,6 +186,9 @@ pub struct WideRow {
 pub struct InteriorRow {
     pub feature: u32,
     pub part: u32,
+    // The ring's `winding_at` inside the node; never 0.
+    pub winding: i8,
+    pub _0: [u8; 3],
 }
 
 // (start, len) of subtype and class in the class bytes; len `ClassEntry::NONE` is an absent value.

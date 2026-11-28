@@ -2,8 +2,8 @@ use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::Registry;
 
 use crate::source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, PolygonMerge,
-    ProfileSource, Scalar, TransliterationSource, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, LineMerge, Merge, ProfileSource,
+    Scalar, TransliterationSource, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -188,18 +188,6 @@ impl LayerSource {
     // Polygon layers: unions the features of equal attributes.
     pub fn merge(mut self) -> Self {
         self.merge = Merge::Union(true);
-        self
-    }
-
-    pub fn merge_gap(
-        mut self,
-        gap_px: impl Into<ZoomValue>,
-        min_size_px: impl Into<ZoomValue>,
-    ) -> Self {
-        self.merge = Merge::Polygons(PolygonMerge {
-            gap_px: gap_px.into(),
-            min_size_px: Some(min_size_px.into()),
-        });
         self
     }
 

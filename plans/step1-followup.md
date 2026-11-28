@@ -22,8 +22,8 @@ eight tests. It serves `plans/step1.md` and `plans/step1-edges.md`.
   under `min_size_px` while the other stays.
 - Rule: a ring with a stored segment on the world edge (two consecutive stored vertices both at x = 0 or both at
   x = `GRID_STEPS`) is never dropped by size. Its holes follow it as today.
-- The seam comparison passes no excused stretches for a pair across the world edge (`Side::East` with `b.x == 0`,
-  `Side::West` with `a.x == 0`; zoom 0 against itself included).
+- The world edge is an edge like any other: the excuse below applies there too, and its stretches are counted apart
+  from interior ones. See "Found while closing".
 
 ### The seam excuse
 
@@ -93,6 +93,18 @@ Each carries one line saying why it exists.
 
 - Whether one feature's pieces can be split across store shard rows (`settle` groups by source, shard and row).
 - Antarctica at ±180 below about 84.35° south: the same size drop, or a true mismatch in Overture's data.
+
+## Found while closing
+
+- Overture's data disagrees with itself at ±180 in two places, with nothing dropped by size: Fiji's land polygon
+  runs along the date line from 15.51° to 16.14° south on the +180 side only, and Antarctica's ring leaves the
+  meridian by under a metre below 84.35° south on the -180 side. So the world edge cannot go unexcused; the
+  faced-side rule covers it. To be confirmed by MOY.
+- `cut_cells` rounds crossings to the grid, which can push an edge past a nearby vertex and leave a cell piece
+  that crosses itself (Italy 7/67/45, land cover); its triangles then overlap. The area check of fix 5 found it. A
+  cell piece is checked with `feature_valid` and repaired by union when it fails, as a tile is after snap. Its
+  cost in bake time is measured.
+- A bake's manifest lists only the layers with a zoom in the bake, each range clamped to the bake's zooms.
 
 ## Verification
 

@@ -252,7 +252,6 @@ impl Columns {
         }
     }
 
-    // Feature `f`'s string in text column `a`, once `fill` has coded the column.
     pub fn text(&self, a: usize, f: u32) -> Option<&[u8]> {
         let code = self.get(a, f)? as usize;
         let r = &self.dict[self.dict_at[a].start as usize + code];

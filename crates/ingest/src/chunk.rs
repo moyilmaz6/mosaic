@@ -98,6 +98,8 @@ pub(crate) struct InteriorDesc {
     pub key: u64,
     pub local: u32,
     pub part: u32,
+    pub winding: i8,
+    pub _0: [u8; 7],
 }
 
 // A polygon feature with a piece outside LOCAL: its index in `Chunk::features` and the box of its pieces' vertices, inclusive.

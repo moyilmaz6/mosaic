@@ -31,8 +31,6 @@ impl PieceRef<'_> {
         (0, self.left, e - self.right, e)
     }
 
-    // The stored segments through the piece's cell: around a whole ring, else from the last left
-    // staircase vertex to the first right one.
     pub fn segments(self, ring: bool) -> impl Iterator<Item = (GridXY, GridXY)> {
         let (_, l, r, e) = self.bounds();
         let (lo, hi) = if ring && l == 0 && r == e {
@@ -169,19 +167,13 @@ fn emit<'s>(
     });
 }
 
-// One thread's buffers for `tile_part`.
 #[derive(Default)]
 pub(crate) struct PartScratch {
     links: Vec<bool>,
     run: Vec<(GridXY, KeepZoom)>,
-    // The stored segments lying on an edge of the square, appended by `tile_part`: edge bit and ends.
-    pub(crate) on: Vec<(u8, GridXY, GridXY)>,
+    pub(crate) on: Vec<(u8, GridXY, GridXY, bool)>,
 }
 
-// The stored part of pieces 0..n inside the closed `square`, as chains: its vertices kept at `t` and
-// the forced points, which are every crossing of the square's edge, every stored vertex on it, and,
-// between two points on one edge line whose stored path leaves the line, that path's farthest stored
-// vertex. `pin` is told of each vertex whether it is forced, and its keep zoom.
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn tile_part<'s>(
     n: usize,
@@ -233,7 +225,6 @@ pub(crate) fn tile_part<'s>(
         e.cycle(run);
         return;
     }
-    // A cycle with no inside vertex is one segment seen from every piece: stream it once.
     if links.iter().all(|&l| l)
         && let Some(last) = links.last_mut()
     {
@@ -273,14 +264,12 @@ pub(crate) fn tile_part<'s>(
     }
 }
 
-// `tile_part`'s output: one chain at a time, the last point emitted and what it lies on, and the
-// farthest skipped vertex since it from each of those edge lines.
 struct Emit<'a, P> {
     sq: &'a TileSquare,
     t: KeepZoom,
     out: &'a mut Chains,
     pin: P,
-    on: &'a mut Vec<(u8, GridXY, GridXY)>,
+    on: &'a mut Vec<(u8, GridXY, GridXY, bool)>,
     start: usize,
     last: Option<GridXY>,
     lines: u8,
@@ -288,8 +277,6 @@ struct Emit<'a, P> {
 }
 
 impl<P: FnMut(bool, KeepZoom)> Emit<'_, P> {
-    // A whole stored ring: one closed chain when it stays inside, else streamed from after a segment that
-    // leaves the square or lies outside it.
     fn cycle(&mut self, run: &[(GridXY, KeepZoom)]) {
         let n = run.len();
         let outside = (0..n).find(|&i| {
@@ -303,12 +290,22 @@ impl<P: FnMut(bool, KeepZoom)> Emit<'_, P> {
         let Some(k0) = (0..n).find(|&k| self.shown(run[k])) else {
             return;
         };
+        let first = run[k0].0;
+        let last = (1..n)
+            .rev()
+            .find(|&i| {
+                let v = run[(k0 + i) % n];
+                v.0 != first && self.shown(v)
+            })
+            .unwrap_or(0);
         self.begin();
-        self.put(run[k0].0, run[k0].1);
+        self.put(first, run[k0].1);
         for i in 1..n {
             let v = run[(k0 + i) % n];
             if self.shown(v) {
-                self.put(v.0, v.1);
+                if i <= last {
+                    self.put(v.0, v.1);
+                }
             } else {
                 self.skip(v.0);
             }
@@ -320,7 +317,6 @@ impl<P: FnMut(bool, KeepZoom)> Emit<'_, P> {
         keep.present(self.t) || self.sq.edge_lines(p) != 0
     }
 
-    // `count` segments from vertex `from` (cyclically), cut into chains from border to border.
     fn path(&mut self, run: &[(GridXY, KeepZoom)], from: usize, count: usize) {
         let n = run.len();
         let mut open = false;
@@ -379,7 +375,6 @@ impl<P: FnMut(bool, KeepZoom)> Emit<'_, P> {
         self.far = [None; 4];
     }
 
-    // Before a point on `lines`: the farthest skipped vertex from the edge line it shares with the last.
     fn farthest(&mut self, lines: u8) {
         let common = self.lines & lines;
         if common == 0 {

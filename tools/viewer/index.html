@@ -79,7 +79,11 @@ const fetchRange = async (offset, len, gen) => {
       bytes = new Uint8Array(await res.arrayBuffer());
       if (res.status === 200) bytes = bytes.subarray(offset, offset + len);
     } catch (e) {
-      if (gen === generation) note("tiles", `${tiles.pathname} bytes ${offset}+${len}: ${e.message}`);
+      if (gen !== generation) return;
+      note("tiles", `${tiles.pathname} bytes ${offset}+${len}: ${e.message}`);
+      setTimeout(() => {
+        if (gen === generation) viewer.fail(offset, len);
+      }, 1000);
       return;
     }
   }
@@ -107,6 +111,7 @@ const loadStyle = async () => {
 const stamp = async (url) => {
   try {
     const res = await fetch(url, { method: "HEAD", cache: "no-store" });
+    await res.arrayBuffer();
     if (!res.ok) return `missing ${res.status}`;
     const h = (name) => res.headers.get(name);
     return h("ETag") ?? `${h("Last-Modified")} ${h("Content-Length")}`;

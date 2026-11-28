@@ -8,7 +8,6 @@ pub enum Side {
     West,
 }
 
-// A segment of the seam covered by one class: class, start, end along the seam.
 type Run = (u32, u16, u16);
 
 // `a` and `b` are decoded tiles; `side` is the side of `a` that touches `b`.
@@ -44,7 +43,6 @@ fn find(tile: &Tile, index: u16) -> Option<&ShapeLayer> {
     tile.layers.iter().find(|l| l.layer == index)
 }
 
-// Merged, sorted runs of the triangle edges lying on the line; Err holds the position of an edge joining two classes.
 fn coverage(layer: Option<&ShapeLayer>, fixed: u16, along_x: bool) -> Result<Vec<Run>, u16> {
     let Some(layer) = layer else {
         return Ok(Vec::new());

@@ -229,7 +229,6 @@ pub(crate) fn bake_bound(opts: &BakeOptions, store: &Store) -> Option<WorldRect>
     })
 }
 
-// The store's ingest box rounded inward, where its data is complete; None when it holds the whole source.
 pub(crate) fn store_extent(store: &Store) -> Option<WorldRect> {
     let Extent::Bbox(bbox) = store.manifest().extent else {
         return None;

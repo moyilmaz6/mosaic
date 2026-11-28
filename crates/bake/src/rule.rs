@@ -1,15 +1,12 @@
 use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
-use kiln_geom::Gap;
 use kiln_store::{Column, ShardView};
 
 use crate::row::StoreRow;
 use kiln_profile::Check;
 
-// Steps across a tile at every zoom.
 pub(crate) const EXTENT: u32 = tessera::GRID as u32;
 
-// The type of an output column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OutType {
     Bool,
@@ -24,7 +21,6 @@ pub(crate) struct LayerOut {
     pub name: String,
     pub min_zoom: u8,
     pub max_zoom: u8,
-    // In manifest order.
     pub classes: Vec<String>,
 }
 
@@ -33,7 +29,6 @@ pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
     pub kind: GeomKind,
-    // Line layers: the clip buffer in world units; 0 for the others.
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,
@@ -45,7 +40,6 @@ pub(crate) struct Rule<'s> {
     pub check_union: bool,
     // Polygon layers only; applied before the clip.
     pub smooth: Option<Smooth>,
-    pub gap: Option<Gap>,
     // Line layers that merge: lines of equal output joined end to end, then those shorter than this many px dropped.
     pub min_length: Option<f64>,
     // Each tile feature carries `attrs::feature_id` of its GERS id; a merged feature carries its smallest member's, a part of a multipoint its own.

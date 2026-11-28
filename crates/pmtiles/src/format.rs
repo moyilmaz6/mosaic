@@ -10,6 +10,7 @@ pub(crate) const ROOT_MAX: usize = 16_384 - HEADER_LEN;
 const NO_COMPRESSION: u8 = 1;
 const GZIP: u8 = 2;
 const OTHER: u8 = 0;
+const DEFLATE_RATIO: u64 = 1032;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FormatError {
@@ -249,14 +250,18 @@ pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     z.finish().expect("writing to memory")
 }
 
-// A directory or the metadata as stored, unpacked.
+// A directory or the metadata as stored, unpacked; None when corrupt or past Deflate's ratio.
 pub fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
     if !gzipped {
         return Some(Cow::Borrowed(bytes));
     }
+    let most = DEFLATE_RATIO * bytes.len() as u64;
     let mut out = Vec::new();
-    GzDecoder::new(bytes).read_to_end(&mut out).ok()?;
-    Some(Cow::Owned(out))
+    GzDecoder::new(bytes)
+        .take(most + 1)
+        .read_to_end(&mut out)
+        .ok()?;
+    (out.len() as u64 <= most).then_some(Cow::Owned(out))
 }
 
 // The tile entry whose run holds `tile_id`, or the leaf pointer (`run == 0`) to look in next.

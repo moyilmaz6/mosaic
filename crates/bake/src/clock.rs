@@ -22,7 +22,6 @@ pub(crate) enum Phase {
     // Attribute columns and feature ids.
     Attributes,
     Order,
-    // Shape features: cut into cells and triangulated.
     Shapes,
 }
 

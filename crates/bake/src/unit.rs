@@ -6,10 +6,9 @@ use kiln_core::{
 };
 use kiln_expr::{Frame as ExprFrame, Saved};
 use kiln_geom::{
-    CellScratch, Chains, ClipScratch, ClusterScratch, GapScratch, RingGroups, Rings, SmoothScratch,
-    Status, TileGrid, TileSquare, TriScratch, UnionScratch, ValidScratch, clip_close, close_gaps,
-    clusters, cut_cells, feature_valid, reduce_ring, smooth, snap, triangulate, union,
-    winding_step,
+    CellScratch, Chains, ClipScratch, ClusterScratch, RingGroups, Rings, SmoothScratch, Status,
+    TileGrid, TileSquare, TriScratch, UnionScratch, ValidScratch, clip_close, clusters, cut_cells,
+    feature_valid, reduce_ring, smooth, snap, triangulate, union, winding_step,
 };
 use kiln_store::{BLOCK, CellView, PartRole, PieceRow};
 use tessera::ShapeLayer;
@@ -64,7 +63,6 @@ pub(crate) struct UnitScratch {
     out: Rings,
     pub(crate) feats: Vec<OutFeat>,
     gather: Vec<Gathered>,
-    // The features passed over because their box misses the square, with repeats.
     skipped: Vec<(u8, u16, u32)>,
     pub(crate) hits: Vec<u32>,
     kept: Chains,
@@ -97,10 +95,8 @@ pub(crate) struct UnitScratch {
     retry: RingGroups,
     retried: Rings,
     retry_status: Vec<Status>,
-    gap: GapScratch,
     pub(crate) cols: Columns,
     pub(crate) order: Vec<u32>,
-    // Shapes: one feature's cell pieces, its triangles, and the layer's corner of each (x, y, class).
     cells: CellScratch,
     pieces: Rings,
     tri: TriScratch,
@@ -117,10 +113,8 @@ pub(crate) struct UnitScratch {
     pub(crate) frame: ExprFrame,
     // The lets the gates of this unit's features computed.
     pub(crate) saved: Saved,
-    // The selected features with on-edge stretches, the stretches by feature, and their classes' columns;
-    // then the tile's stretches, of every polygon layer so far.
     edge_found: Vec<Found>,
-    edge_feat: Vec<(u32, u8, u16, u16)>,
+    edge_feat: Vec<(u32, u8, u16, u16, bool)>,
     edge_cols: Columns,
     pub(crate) on_edge: Vec<OnEdge>,
 }
@@ -161,7 +155,6 @@ impl UnitScratch {
         );
     }
 
-    // The on-edge stretches of the selected features, with their classes, into `on_edge`.
     fn edge_classes(&mut self, rule: &Rule<'_>, layer: &LayerOut) {
         let found = &self.edge_found;
         self.edge_cols.fill(
@@ -175,7 +168,7 @@ impl UnitScratch {
                 store_row(rule, f.src, f.shard, f.row, f.prog, f.saved)
             },
         );
-        for &(f, side, lo, hi) in &self.edge_feat {
+        for &(f, side, lo, hi, inward) in &self.edge_feat {
             if let Some(class) = class_of(layer, &self.edge_cols, f) {
                 self.on_edge.push(OnEdge {
                     side,
@@ -183,6 +176,7 @@ impl UnitScratch {
                     class: class as u32,
                     lo,
                     hi,
+                    inward,
                 });
             }
         }
@@ -226,8 +220,6 @@ struct ScanCell<'a, 's> {
     probe: Probe,
 }
 
-// A piece or interior record of a feature the scan could not settle in its cell, keyed so that a
-// sort groups features, then parts, with each part's pieces in offset order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Gathered {
     src: u8,
@@ -243,7 +235,6 @@ struct Gathered {
     piece: u32,
 }
 
-// `rect` + tolerance in unwrapped world units: x may extend past the world edge, y is clamped.
 pub(crate) fn read_region(rule: &Rule<'_>, rect: WorldRect) -> WorldRect {
     let r = grow(rect, rule.margin);
     WorldRect {
@@ -269,8 +260,6 @@ struct At<'a> {
     edge: TileSquare,
     region: WorldRect,
     grid: TileGrid,
-    // The z13 cell holding the tile's north-west corner, that corner of the cell in the frame, and
-    // whether the tile lies inside the cell.
     cell: (i64, u32),
     cell_corner: GridXY,
     deep: bool,
@@ -414,8 +403,6 @@ fn copy_offset(frame: Frame, copy: i64) -> (i64, i64) {
     )
 }
 
-// One shape layer of one tile: scan the tile's cells, settle each feature on the common or the general
-// path, cut exactly at the tile edge, then class, order, cells and triangles pushed to `tile`. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     layer: &LayerOut,
@@ -485,7 +472,6 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Attributes);
     s.fill(rule, counts);
-    s.feature_ids(rule, counts);
     s.clock.to(Phase::Order);
     layer_order(rule, &s.feats, &s.cols, &mut s.order);
     let corners = square_corners(&at);
@@ -498,7 +484,7 @@ pub(crate) fn unit(
     }
     s.clock.to(Phase::Shapes);
     let fill = matches!(s.order[..], [f] if is_square(&s.out, f as usize, &corners));
-    let out = triangles(rule.layer, layer, &at, s)?;
+    let out = triangles(rule.layer, layer, &at, s, counts)?;
     if out.indices.is_empty() {
         return Ok(Unit::Empty);
     }
@@ -514,17 +500,16 @@ fn class_of(layer: &LayerOut, cols: &Columns, f: u32) -> Option<usize> {
     layer.classes.iter().position(|c| c.as_bytes() == value)
 }
 
-// Cells across a tile for the globe's curve: 64 at zoom 0, halving every two zooms, 1 from zoom 12.
 fn cells_across(z: u8) -> u32 {
     if z >= 12 { 1 } else { 64 >> (z / 2) }
 }
 
-// The unit's features in layer order, cut into cells and triangulated, one corner per (position, class).
 fn triangles(
     index: u16,
     layer: &LayerOut,
     at: &At<'_>,
     s: &mut UnitScratch,
+    counts: &mut Counts,
 ) -> Result<ShapeLayer, BakeError> {
     let tile = at.tile;
     let UnitScratch {
@@ -559,21 +544,37 @@ fn triangles(
             (&*out, f as usize..f as usize + 1)
         } else {
             pieces.clear();
-            if !cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces) {
+            let Some(repaired) = cut_cells(out, f as usize, across, EXTENT as i32, cells, pieces)
+            else {
                 return Err(at.union_failed());
-            }
+            };
+            counts[Counter::CellsRepaired] += u64::from(repaired);
             (&*pieces, 0..pieces.features.len())
         };
         for g in features {
             for p in src.features[g].clone() {
                 let rings = &src.polygons[p as usize];
+                let rings = &src.rings[rings.start as usize..rings.end as usize];
                 triangles.clear();
-                triangulate(
-                    &src.xy,
-                    &src.rings[rings.start as usize..rings.end as usize],
-                    tri,
-                    triangles,
-                );
+                triangulate(&src.xy, rings, tri, triangles);
+                let area = rings.iter().enumerate().fold(0, |sum, (k, r)| {
+                    let a = shoelace(&src.xy[r.start as usize..r.end as usize]).abs();
+                    if k == 0 { sum + a } else { sum - a }
+                });
+                let covered = triangles
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| shoelace(&t.map(|k| src.xy[k as usize])))
+                    .sum::<i64>();
+                if covered != area {
+                    return Err(BakeError::Triangles {
+                        tile,
+                        layer: layer.name.clone(),
+                        covered,
+                        area,
+                    });
+                }
                 for &k in triangles.iter() {
                     let q = src.xy[k as usize];
                     let [x, y] = [q.x, q.y].map(|v| u16::try_from(v).unwrap_or(u16::MAX));
@@ -779,7 +780,6 @@ fn gather_interiors(
     }
 }
 
-// A feature whose every piece is a whole ring of this cell, with a present piece that may meet the square.
 fn local_feature(
     rule: &Rule<'_>,
     c: &ScanCell<'_, '_>,
@@ -877,15 +877,14 @@ fn local_feature(
     Ok(())
 }
 
-// The on-edge stretches `tile_part` found for a selected feature, in tile units along their edge.
 fn keep_edges(at: &At<'_>, found: Found, s: &mut UnitScratch) {
     let f = s.edge_found.len() as u32;
-    for &(bit, a, b) in &s.part.on {
+    for &(bit, a, b, inward) in &s.part.on {
         let (p, q) = (at.grid.shape_point(a), at.grid.shape_point(b));
         let (u, v) = if bit & 3 != 0 { (p.y, q.y) } else { (p.x, q.x) };
         let (lo, hi) = (u.min(v) as u16, u.max(v) as u16);
         if lo < hi {
-            s.edge_feat.push((f, bit, lo, hi));
+            s.edge_feat.push((f, bit, lo, hi, inward));
         }
     }
     if s.edge_feat.last().is_some_and(|e| e.0 == f) {
@@ -895,14 +894,11 @@ fn keep_edges(at: &At<'_>, found: Found, s: &mut UnitScratch) {
 
 enum Common {
     Ring,
-    // Snapped to nothing, or a kept ring without area.
     Collapsed,
     // The general path decides.
     Undecided,
 }
 
-// One ring strictly inside the square, in one fused pass: keep filter, rebase, snap, drop repeats
-// and spikes, start at the smallest vertex; equal to clip_close then snap.
 fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) -> Common {
     let t = vertex_t;
     let n = p.xy.len();
@@ -953,6 +949,12 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) ->
     Common::Ring
 }
 
+fn shoelace(ring: &[GridXY]) -> i64 {
+    let mut s = Shoelace::default();
+    ring.iter().for_each(|&q| s.add(q));
+    s.area()
+}
+
 // Twice a ring's signed area, summed as its vertices come; exact while coordinates stay under 2^29
 // (a ring inside a square of the unit frame).
 #[derive(Default)]
@@ -985,8 +987,6 @@ impl Shoelace {
     }
 }
 
-// Feature `f` of the unit buffer, just appended: snapped unless done, dropped when empty, repaired
-// when signed or invalid, and recorded when it survives.
 #[expect(clippy::too_many_arguments)]
 fn finish(
     rule: &Rule<'_>,
@@ -1007,7 +1007,6 @@ fn finish(
         counts[Counter::DroppedEmptyAfterClip] += 1;
         return Ok(());
     }
-    // A merge layer's valid features are checked, and repaired, in their groups.
     if signed || (!rule.merge && !feature_valid(out, f, &mut s.valid)) {
         counts[Counter::FeaturesRepaired] += 1;
         s.clock.to(Phase::Union);
@@ -1042,8 +1041,6 @@ fn finish(
     Ok(())
 }
 
-// Replaces feature `f`, the last one, by its union; drops it when the union leaves nothing. False when
-// the union fails.
 fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) -> bool {
     let UnitScratch {
         out,
@@ -1129,8 +1126,6 @@ fn merge(
     let UnitScratch {
         out,
         cols,
-        feats,
-        ids,
         order,
         rank,
         by_row,
@@ -1155,7 +1150,6 @@ fn merge(
         retry,
         retried,
         retry_status,
-        gap: gaps,
         clock,
         ..
     } = s;
@@ -1181,25 +1175,10 @@ fn merge(
     for group in by_row.chunk_by(|&a, &b| cols.cmp_rows(a, b).is_eq()) {
         let first = group[0];
         shown[first as usize] = true;
-        if rule.ids {
-            let smallest = group.iter().map(|&f| feats[f as usize].id).min();
-            ids[first as usize] = feature_id(smallest.unwrap_or(feats[first as usize].id));
-        }
         count += 1;
         if let Some(&fill) = group.iter().find(|&&f| is_square(out, f as usize, corners)) {
             out.features[first as usize] = out.features[fill as usize].clone();
             fills += 1;
-            continue;
-        }
-        if let Some(gap) = rule.gap {
-            clock.to(Phase::Union);
-            let ps = close_gaps(out, group, gap, rule.check_union, gaps, us, counts);
-            clock.to(Phase::Merge);
-            if ps.is_empty() {
-                shown[first as usize] = false;
-            } else {
-                out.features[first as usize] = ps;
-            }
             continue;
         }
         boxes.clear();
@@ -1373,8 +1352,6 @@ fn touching(boxes: &[[i32; 4]], sweep: &mut Vec<u32>, touched: &mut Vec<bool>) {
     }
 }
 
-// The features the scan handed on, grouped, each settled from its pieces in the tile's cells and its
-// winding just inside the tile's north-west corner.
 fn general(
     rule: &Rule<'_>,
     window: &Window<'_>,
@@ -1444,7 +1421,6 @@ fn settle(
             let c = cell(e);
             (c.x, c.y) == at.cell
         };
-        // An interior record of the ring holds the cell of the tile's north-west corner.
         let holds = |e: &Gathered| {
             let w = &dw.interiors[e.at as usize];
             let (x, y) = at.cell;
@@ -1473,12 +1449,8 @@ fn settle(
                 continue;
             }
             if ring[0].interior {
-                if ring.iter().any(holds) {
-                    w += if parts[p as usize].role() == PartRole::Inner {
-                        -1
-                    } else {
-                        1
-                    };
+                if let Some(e) = ring.iter().find(|e| holds(e)) {
+                    w += i32::from(dw.interiors[e.at as usize].row.winding);
                 }
                 continue;
             }
@@ -1572,4 +1544,174 @@ fn vertices(out: &Rings, order: &[u32]) -> u64 {
         .flat_map(|p| out.polygons[p as usize].clone())
         .map(|r| out.rings[r as usize].len() as u64)
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::Pos;
+    use kiln_geom::winding_at;
+    use tessera::{Kind, LayerInfo, Manifest, Side, Tile, check_seam};
+
+    use super::*;
+
+    fn shape(rings: &[(Vec<Pos>, Vec<KeepZoom>)], t: KeepZoom, node: Node) -> Tile {
+        let r = node.rect();
+        let frame = Frame {
+            x: r.min_x,
+            y: r.min_y,
+        };
+        let square = frame.rect(r);
+        let edge = TileSquare::new(square);
+        let (ox, oy) = (-(frame.x >> GRID_SHIFT), -(frame.y >> GRID_SHIFT));
+        let (mut kept, mut part) = (Chains::default(), PartScratch::default());
+        let mut w = 0;
+        for (xy, keep) in rings {
+            let piece = PieceRef {
+                xy,
+                keep,
+                left: 0,
+                right: 0,
+                offset: 0,
+                ox,
+                oy,
+            };
+            tile_part(
+                1,
+                |_| piece,
+                true,
+                &edge,
+                t,
+                &mut part,
+                &mut kept,
+                |_, _| {},
+            );
+            w += winding_at(GridXY::default(), piece.segments(true));
+        }
+        if kept.chains.is_empty() && w <= 0 {
+            return Tile::default();
+        }
+        let mut out = Rings::default();
+        let signed = clip_close(&kept, square, w, &mut ClipScratch::default(), &mut out);
+        snap(&mut out, 0, &TileGrid::new(node, frame, EXTENT));
+        if out.features[0].is_empty() {
+            return Tile::default();
+        }
+        if signed || !feature_valid(&out, 0, &mut ValidScratch::default()) {
+            let groups = RingGroups {
+                rings: out.clone(),
+                groups: std::iter::once(0..1).collect(),
+            };
+            let mut status = Vec::new();
+            let us = &mut UnionScratch::default();
+            union(&groups, true, Some(TILE_GRID), us, &mut out, &mut status);
+            assert_ne!(status[0], Status::Failed, "{node:?}: {rings:?}");
+        }
+        let mut layer = ShapeLayer::default();
+        let (mut corners, mut triangles) = (HashMap::new(), Vec::new());
+        for p in out.features.first().cloned().unwrap_or_default() {
+            let rings = out.polygons[p as usize].clone();
+            triangles.clear();
+            triangulate(
+                &out.xy,
+                &out.rings[rings.start as usize..rings.end as usize],
+                &mut TriScratch::default(),
+                &mut triangles,
+            );
+            for &k in &triangles {
+                let q = out.xy[k as usize];
+                let c = [q.x as u16, q.y as u16];
+                let id = *corners.entry(c).or_insert_with(|| {
+                    layer.corners.push(c);
+                    layer.classes.push(0);
+                    layer.corners.len() as u32 - 1
+                });
+                layer.indices.push(id);
+            }
+        }
+        Tile {
+            layers: vec![layer],
+        }
+    }
+
+    // Seam exactness is the step's acceptance rule.
+    #[test]
+    fn neighbouring_tiles_agree_exactly_with_no_excuse() {
+        const Z: u8 = 12;
+        let size = 1u32 << (32 - GRID_SHIFT - u32::from(Z));
+        let (tx, ty) = (1000, 1000);
+        let mut seed: u64 = 0x1234_5678_9abc_def1;
+        let mut rng = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let manifest = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: "earth".to_owned(),
+                kind: Kind::Shapes,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes: vec!["land".to_owned()],
+            }],
+        );
+        let t = KeepZoom(50);
+        for _ in 0..1500 {
+            let coord = |v: u64, base: u32| {
+                base + match v % 4 {
+                    0 => size * ((v >> 8) % 4) as u32,
+                    1 => (size / 2) * ((v >> 8) % 7) as u32,
+                    _ => ((v >> 8) % u64::from(4 * size)) as u32,
+                } - size / 4
+            };
+            let mut rings = Vec::new();
+            for _ in 0..1 + rng() % 3 {
+                let mut xy: Vec<Pos> = Vec::new();
+                for _ in 0..3 + rng() % 8 {
+                    let p = match xy.len() {
+                        k if k >= 2 && rng() % 5 == 0 => xy[(rng() % (k as u64 - 1)) as usize],
+                        _ => [coord(rng(), tx * size), coord(rng(), ty * size)],
+                    };
+                    if xy.last() != Some(&p) {
+                        xy.push(p);
+                    }
+                }
+                while xy.len() > 1 && xy.last() == xy.first() {
+                    xy.pop();
+                }
+                if xy.len() < 3 {
+                    continue;
+                }
+                let keep = xy
+                    .iter()
+                    .map(|_| KeepZoom(if rng() % 3 == 0 { 100 } else { 0 }))
+                    .collect();
+                rings.push((xy, keep));
+            }
+            let tiles: Vec<Vec<Tile>> = (0..3)
+                .map(|i| {
+                    (0..3)
+                        .map(|j| {
+                            let node = Node {
+                                z: Z,
+                                x: tx + i,
+                                y: ty + j,
+                            };
+                            shape(&rings, t, node)
+                        })
+                        .collect()
+                })
+                .collect();
+            for i in 0..3 {
+                for j in 0..3 {
+                    let pairs = [(i + 1, j, Side::East), (i, j + 1, Side::South)];
+                    for (k, l, side) in pairs.into_iter().filter(|p| p.0 < 3 && p.1 < 3) {
+                        let seam = check_seam(&manifest, &tiles[i][j], side, &tiles[k][l]);
+                        assert!(seam.is_ok(), "{i},{j} {side:?}: {seam:?} for {rings:?}");
+                    }
+                }
+            }
+        }
+    }
 }

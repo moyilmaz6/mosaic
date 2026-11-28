@@ -175,7 +175,6 @@ fn shot(
     Ok(())
 }
 
-// Runs a future to its end on this thread; wgpu's native futures are ready when first polled.
 fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let mut cx = Context::from_waker(Waker::noop());

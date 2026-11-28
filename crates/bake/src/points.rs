@@ -8,8 +8,6 @@ use crate::rule::{EXTENT, LabelCells, Rule};
 use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks};
 use crate::window::{CellBox, WinCell, Window};
 
-// One point layer of one tile: the points of the tile's half-open square that the rule shows, the
-// label grid, attributes and order, left in `s`: Tessera has no kind for points yet. Pure.
 pub(crate) fn unit(
     rule: &Rule<'_>,
     tile: Node,
