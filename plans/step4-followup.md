@@ -13,12 +13,8 @@ On 28 November 2026:
   session: tests 2 and 3. Test 2 is a label layer added to Tessera's existing golden-bytes test, not a new one.
   Test 1 is not written, since every bake already runs that check on every label. Test 4 is not written, since
   the release sits in one `Drop`.
-
-## Waiting on MOY
-
-Asked one at a time:
-
-1. What to do with names in the Mongolian vertical script (fix 20).
+- Fix 20, the Mongolian vertical script, is built properly. MOY: "yes do it properly". If the render disappoints,
+  the main session brings it back to MOY; nothing is left out without MOY's word.
 
 ## What the checks showed
 
@@ -113,11 +109,17 @@ From the review:
       `DeviceFonts::find`).
     - The TypeScript SDK encodes a font's file name in its URL (`mosaic.ts:423`).
 
-For MOY to choose (question 3):
+Added by MOY's choice:
 
 20. **Mongolian vertical script.** Mongolia's local name carries a second line in the traditional script, and so do
-    places in Inner Mongolia. The script is written top to bottom; Mosaic lays every script out in horizontal
-    lines, so those names draw as sideways glyphs.
+    places in Inner Mongolia. The script is written top to bottom, and today those lines draw as sideways glyphs.
+    - A line of a point label or a venue name whose text is in the script `Mong` is shaped as it is now and drawn
+      as a column: the whole line turned a quarter turn clockwise, so it reads top to bottom.
+    - A name's lines stack as before; a column takes its turned width and height in the box, so collision,
+      `padding` and icon sides hold. A wrapped Mongolian line becomes columns side by side, left to right.
+    - Path labels do not change: they already follow their line.
+    - The cause of the clipped look in the first renders is found and fixed on the way.
+    - Checked with `mosaic shot` of the globe over Mongolia at zooms 2 and 4 with no languages.
 
 ## Tests
 
