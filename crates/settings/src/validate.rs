@@ -52,6 +52,9 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
                 "dataset.\"{id}\".label: only polygon datasets have label points"
             ));
         }
+        if ds.label_only && !ds.label {
+            return Err(format!("dataset.\"{id}\".label_only: needs `label = true`"));
+        }
         if ds.simplify == Simplify::Vw && id.kind == GeomKind::Point {
             return Err(format!(
                 "dataset.\"{id}\".simplify: point datasets have no vertices to simplify"

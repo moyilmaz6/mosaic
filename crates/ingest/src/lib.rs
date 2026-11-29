@@ -193,6 +193,12 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                     id.ty.name()
                 ));
             }
+            if ds.label_only && id.ty.is_overture() {
+                return Err(format!(
+                    "dataset.\"{id}\".label_only: {} stores its label points with its polygons",
+                    id.ty.name()
+                ));
+            }
         }
         Ok(())
     })
@@ -318,7 +324,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     let mut natural_earth_sources = Vec::new();
     if let Some((polygon, label)) = &plan.natural_earth {
         let _stage = run.stage("ingest.natural_earth");
-        let w = natural_earth::write(&ctx, polygon, label.as_ref(), &builder)?;
+        let w = natural_earth::write(&ctx, polygon.as_ref(), label.as_ref(), &builder)?;
         shards.extend(w.shards);
         times.extend(w.times);
         natural_earth_sources = w.sources;

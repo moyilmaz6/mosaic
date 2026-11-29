@@ -139,7 +139,11 @@ fn ingest_columns(settings: &IngestSettings) -> String {
             .chain(ds.ancestors.iter().map(String::as_str))
             .chain(ds.natural_earth.iter().map(String::as_str))
             .collect();
-        let label = if ds.label { " + label" } else { "" };
+        let label = match (ds.label, ds.label_only) {
+            (true, true) => " label only",
+            (true, false) => " + label",
+            _ => "",
+        };
         let centre = if ds.centre.is_some() { " + centre" } else { "" };
         out += &format!("  {id}{label}{centre}: {}\n", paths.join(", "));
     }
@@ -157,7 +161,7 @@ fn store_lacks(
             continue;
         };
         let enabled = match id.role {
-            Role::Native => true,
+            Role::Native => !s.label_only,
             Role::Label => s.label,
             Role::Centre => s.centre.is_some(),
         };

@@ -26,8 +26,8 @@ pub(crate) struct IngestPlan {
     pub countries: Need,
     // The land cover dataset when the settings hold it; written from its own files, not from the source.
     pub landcover: Option<MappedDataset>,
-    // Natural Earth's polygon dataset and its label dataset when enabled; written from its own files.
-    pub natural_earth: Option<(MappedDataset, Option<MappedDataset>)>,
+    // Natural Earth's polygon dataset then its label dataset, each when written, at least one; from its own files.
+    pub natural_earth: Option<(Option<MappedDataset>, Option<MappedDataset>)>,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -246,13 +246,20 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .key();
         keys.insert(ty, key);
         if !ty.is_overture() {
-            absent.extend(mains.iter().map(|ds| (ds.id, Vec::new())));
             let mut mains = mains.into_iter();
             match ty {
                 DataType::NaturalEarth => {
-                    natural_earth = mains.next().map(|polygon| (polygon, mains.next()));
+                    let settings = &ctx.opts.settings.datasets;
+                    let polygon = mains.next().filter(|p| !settings[&p.id].label_only);
+                    let label = mains.next();
+                    absent.extend(polygon.iter().chain(&label).map(|ds| (ds.id, Vec::new())));
+                    natural_earth =
+                        (polygon.is_some() || label.is_some()).then_some((polygon, label));
                 }
-                _ => landcover = mains.next(),
+                _ => {
+                    landcover = mains.next();
+                    absent.extend(landcover.iter().map(|ds| (ds.id, Vec::new())));
+                }
             }
             continue;
         }

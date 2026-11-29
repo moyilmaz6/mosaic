@@ -59,6 +59,8 @@ impl IngestSettings {
                     specs.cloned().collect()
                 };
                 let centre = has(id.centre()) || read.contains(SPLIT_ZOOM) || read.contains(GAP_M);
+                let label = ds.label && has(id.label());
+                let unread = !reads.contains_key(id) && !id.ty.is_overture();
                 let ds = DatasetSettings {
                     attributes: keep(&ds.attributes),
                     range_attributes: keep(&ds.range_attributes),
@@ -74,7 +76,8 @@ impl IngestSettings {
                         .filter(|a| read.contains(a.as_str()))
                         .cloned()
                         .collect(),
-                    label: ds.label && has(id.label()),
+                    label,
+                    label_only: label && (ds.label_only || unread),
                     centre: ds.centre.clone().filter(|_| centre),
                     ..ds.clone()
                 };
@@ -148,6 +151,9 @@ pub struct DatasetSettings {
     // Polygon datasets only: also store one label point per feature with a primary name, as dataset `<type>.polygon.label`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
+    // With `label`, Natural Earth only: store the label dataset alone, not the polygons.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label_only: bool,
     // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<CentreSettings>,

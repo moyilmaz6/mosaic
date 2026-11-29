@@ -222,16 +222,19 @@ enum Column {
     MinLabel,
 }
 
-// The marine then the regions polygons mapped and written as one shard of `polygon` and of `label`, when enabled.
+// Marine then regions polygons as one shard of `polygon` and of `label`, each when held; else their counts go to `label`.
 pub(crate) fn write(
     ctx: &IngestCtx,
-    polygon: &MappedDataset,
+    polygon: Option<&MappedDataset>,
     label: Option<&MappedDataset>,
     builder: &StoreBuilder,
 ) -> Result<Written> {
     let dir = &ctx.opts.natural_earth;
     let fields = label_fields();
-    let columns: Vec<Option<Column>> = polygon
+    let ds = polygon
+        .or(label)
+        .expect("Natural Earth is written for its polygons or its labels");
+    let columns: Vec<Option<Column>> = ds
         .attrs
         .iter()
         .map(|a| match a.dotted().as_str() {
@@ -259,21 +262,29 @@ pub(crate) fn write(
             .par_chunks(RUN)
             .map_init(Scratch::default, |s, run| {
                 let cpu = thread_cpu_s();
-                let chunks = map_run(ctx, polygon, label.is_some(), &columns, file, run, s);
-                clock.cpu(polygon.id, Stage::Map, thread_cpu_s() - cpu);
+                let chunks = map_run(ctx, ds, label.is_some(), &columns, file, run, s);
+                clock.cpu(ds.id, Stage::Map, thread_cpu_s() - cpu);
                 chunks
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(&refused)?;
-        for (p, l) in mapped {
-            polygons.push(p);
+        for (mut p, mut l) in mapped {
+            if polygon.is_some() {
+                polygons.push(p);
+            } else {
+                p.counts[Counter::ChunkBytes] = 0;
+                l.counts += &p.counts;
+            }
             labels.push(l);
         }
     }
-    let mut shards = vec![(
-        polygon.id,
-        write_plain(ctx, builder, &clock, polygon, SHARD, &polygons)?,
-    )];
+    let mut shards = Vec::new();
+    if let Some(polygon) = polygon {
+        shards.push((
+            polygon.id,
+            write_plain(ctx, builder, &clock, polygon, SHARD, &polygons)?,
+        ));
+    }
     if let Some(label) = label {
         shards.push((
             label.id,
