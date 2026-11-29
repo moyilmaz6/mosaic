@@ -146,7 +146,7 @@ min_size_px = 1.0
 labels = true
 views = true
 where = "has(kind) && !claim"
-feature_min_zoom = "subtype == 'dependency' ? (score >= 15.0 ? 0 : 4) : kind == 'region' && has(code_country[country]) ? 6 : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 15.0 ? 0 : 4) : kind == 'region' && has(code_country[country]) ? 6 : has(ne_min_zoom) ? max(floor(ne_min_zoom) - 2, 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
 class = "kind"
 classes = [
   "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",
@@ -158,11 +158,11 @@ label_grid = { size_px = 64, limit = 16 }
 
   [layer.let]
   capital = "subtype == 'locality' && 'country' in capital_of_divisions.subtype"
-  score = "((population ?? 0) > 0 ? log2(population) : has(cartography.prominence) ? cartography.prominence / 7.0 + 8.8 : 7.0) + ('region' in capital_of_divisions.subtype ? 0.5 : 0.0)"
-  big = "subtype == 'locality' && class in ['megacity', 'city', 'town']"
+  score = "((ne_pop_max ?? 0) > 0 ? log2(ne_pop_max) : (population ?? 0) > 0 ? log2(population) : has(cartography.prominence) ? cartography.prominence / 7.0 + 8.8 : 7.0) + ('region' in capital_of_divisions.subtype ? 0.5 : 0.0)"
+  big = "subtype == 'locality' && (has(ne_min_zoom) || class in ['megacity', 'city', 'town'])"
   # A microhood without wikidata, or named for a street or square, is no neighbourhood.
   street = "subtype == 'microhood' && (!has(wikidata) || has(street_word[before(names.primary, ' ')]))"
-  kind = "capital ? 'capital' : big && score >= 19.5 ? 'city_1' : big && score >= 17.6 ? 'city_2' : street ? null : place_class[subtype == 'locality' ? class : subtype]"
+  kind = "capital ? 'capital' : big && score >= 19.5 && (ne_min_zoom ?? 0.0) <= 5.0 ? 'city_1' : big && score >= 17.6 ? 'city_2' : has(ne_min_zoom) ? 'city_3' : street ? null : place_class[subtype == 'locality' ? class : subtype]"
   # Notes that are not place names (a claim's extent, no man's land), by their user-assigned code; disputed areas' own names show.
   claim = "subtype == 'country' && (country ?? '') in ['XB', 'XZ']"
 
@@ -182,3 +182,57 @@ local_name = "squash_spaces(names.primary)"
 code = "after(region, '-')"
 rank = "clamp(round(1000.0 * (40.0 - log2(max(population ?? 1, 1)))), 0, 99999)"
 label_grid = { size_px = 64, limit = 8 }
+
+# Natural Earth's physical labels, by their feature class.
+[tables.physical_class]
+ocean = "ocean"
+sea = "sea"
+gulf = "bay"
+bay = "bay"
+strait = "bay"
+sound = "bay"
+channel = "bay"
+fjord = "bay"
+inlet = "bay"
+lagoon = "bay"
+continent = "continent"
+range_mtn = "range"
+foothills = "range"
+desert = "desert"
+plateau = "landform"
+plain = "landform"
+basin = "landform"
+lowland = "landform"
+tundra = "landform"
+valley = "landform"
+delta = "landform"
+wetlands = "landform"
+depression = "landform"
+gorge = "landform"
+pen_cape = "peninsula"
+peninsula = "peninsula"
+isthmus = "peninsula"
+island = "island"
+island_group = "island_group"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Oceans, seas and bays, continents, ranges, deserts, landforms, peninsulas and islands; from Natural Earth's zoom
+# less 2, smaller scalerank then larger area first.
+[[layer]]
+name = "physical_names"
+from = "natural_earth.polygon.label"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && has(names.primary)"
+feature_min_zoom = "max(floor(min_label) - 2, 0)"
+class = "kind"
+classes = ["continent", "ocean", "sea", "bay", "range", "desert", "landform", "peninsula", "island", "island_group"]
+local_name = "squash_spaces(names.primary)"
+rank = "scalerank * 100000 + clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "physical_class[class]"

@@ -8,6 +8,8 @@ cache = true
 elevation = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium"
 # Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
 landcover = "https://daylight-openstreetmap.s3.amazonaws.com/landcover"
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+natural_earth = "https://naciscdn.org/naturalearth/5.1.2"
 
 [bake]
 out = "../tools/viewer/tiles/rome-region.pmtiles"
