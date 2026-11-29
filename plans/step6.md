@@ -28,6 +28,13 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
    over the four trade-offs (world archive 39, 79 and 200 MB against 21 MB before relief), MOY: "detail level
    should be like that high detail that you mentioned, which is fine, I guess, because looks better than the other
    ones." Both example profiles carry `cells = 256`.
+6. **Polish is the work now, and the look must not fall short of Apple's.** Shown Apple's California beside ours,
+   MOY: "if we have built everything we need to start focusing on how to make this more polished so that we get
+   this baseline polish place. Because I don't want this to look less than what Apple Maps look like. I don't like
+   the cream color as well. Apple never uses almost cream anywhere. Like you look at it and you see some gorgeous
+   blue ball, like the world is supposed to be. Lightning and everything is also nicer over there. Maybe it's not
+   the lighting, maybe it's the colors". The example look drops cream everywhere, takes a saturated blue ocean and
+   a natural land tone, and is judged against the captures from the globe to the street, by day and night.
 
 ## Facts
 
@@ -87,6 +94,18 @@ street. Ours were drawn with `mosaic shot`. Both sets are in the scratchpad unde
 | Tilted city | Softly shaded buildings; no sky or fog in the captures | Shaded buildings and shadows; no sky |
 
 Not seen in the captures: whether the stars turn with the globe, the poles, and the sky at full tilt.
+
+### Land cover at world zooms
+
+Measured on 28 November 2026, read-only. Apple colours land by what covers it, from the globe down; relief is a
+fine texture over that. Our world tiles carry no land cover.
+
+- Overture's `base/land_cover` (release 2026-11-18.0) is 128 files, 123,302,114 rows and 109.06 GB. Its source
+  is ESA WorldCover, CC BY 4.0, with a required credit.
+- It has two bands: `min_zoom` 0 to `max_zoom` 7, about 23,000 rows (an estimate from 13 files), and 8 to 15, the
+  rest. Nearly every row group mixes both, so Kiln cannot skip the detailed rows: a world ingest reads about
+  104 GB.
+- `examples/green-menu.toml`'s `landcover` layer, zooms 7 to 15, comes from `land.polygon`, not from `land_cover`.
 
 ## What exists at the end
 
