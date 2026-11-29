@@ -148,3 +148,33 @@ archives are in `work/step6/t4/`.
   a label cell holding 32 up to zoom 3; small capitals still at 5; the subtler ferry.
 - Seen in `work/step6/finish/lazio-pair.jpg` and `europe-pair.jpg`: rivers, lakes and motorways from zoom 6 around
   Rome; capitals beside their country's name across Europe.
+
+## T2, what was built
+
+In at `40536d1`. Pictures: `work/step6/t2/beads.jpg`, `digits.jpg`, `walls.jpg`, `pins-now.jpg`.
+
+- **Beads.** No line is see-through; the beads were shapes drawn over the road. A bridge is drawn after the road it
+  joins, and its round end lay across it; and every segment drew a round cap at both ends. The nine road bridge
+  classes end `butt`; a join is now only the outer wedge between a segment and the next (each segment reads the
+  point after its own), and a cap is drawn only at a line's start and end. Street views at zooms 14.5 and 16 differ
+  by 39 and 1 pixels. Left, and accepted by the main session: short ticks where one carriageway's bridge starts
+  beside the other's road.
+- **Bubble digits.** Every digit image is as wide as the widest, so a "1" left a hole. A digit is set by its inked
+  columns, the gap is the narrowest margin of the ten, and the run is centred. Grouping uses the same width.
+- **Lit walls.** A face the sun reaches also receives the sun's share from sunlit ground:
+  `sun'·v·GROUND_BOUNCE·(1 − n.z)/2·sun.z`, with `GROUND_BOUNCE` 0.5. A sunlit wall goes from 206 209 208 to
+  211 212 210 by day; roofs, shade and ground are unchanged. Apple's warmth (R over B by 9 at 205) is out of reach
+  while a roof is exactly its colour and shade is unchanged: the lit increment is the wall's colour times one
+  number, so hue moves only with brightness.
+- **Icon tint.** Not changed. A tint replaces an image's colour; multiplying instead would leave today's white
+  icons as they are and let a badge dim by night, with its glyph taking the tint too.
+- Frame time at Rome zoom 16 tilt 60 is flat (6.4 ms against 6.35).
+- **Pins over pins, flat.** Groups were measured between places, but a pin's picture hangs above its place and a
+  bubble sits on it, so a bubble north of a pin covered it. Spacing is now the two sizes plus twice the distance
+  between the two pictures' centre offsets, which holds at any bearing; and a group that becomes a bubble or grows
+  is checked again against the groups already settled at its level. Cost, chosen by the main session: a pin within
+  about 58 pt of a bubble joins it, so central Rome at zoom 12.5 shows 83 bubbles and no lone pin (was 95 and 9);
+  at zoom 11, 35 and 1 (was 38 and 2). `work/step6/t2/pins.jpg`.
+- **Pins over pins, tilted.** Not built: groups are made for a flat camera, and perspective piles far pins up.
+  Choosing each group's level by its local zoom would fix it and make groups split and merge with tilt; hiding a
+  covered pin breaks "every venue is counted". The owner's.

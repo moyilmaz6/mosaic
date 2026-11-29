@@ -61,6 +61,8 @@ impl Default for Groups {
 #[derive(Default)]
 pub(crate) struct Sizes {
     pub pins: Vec<u32>,
+    // Each pin picture's centre from its place, in device pixels, y down.
+    pub offsets: Vec<[f64; 2]>,
     pub bubble: Option<BubbleSize>,
     pub scale: f64,
 }
@@ -69,6 +71,7 @@ pub(crate) struct Sizes {
 pub(crate) struct BubbleSize {
     pub width: u32,
     pub height: u32,
+    pub anchor: [f32; 2],
     // Each digit picture's inked columns: the first, and how many.
     pub inks: [[u32; 2]; 10],
     // The space between two digits' inks.
@@ -102,14 +105,43 @@ impl BubbleSize {
     fn bound(&self, count: u32) -> u32 {
         (self.width + count.ilog10() * (self.widest() + self.gap)).max(self.height)
     }
+
+    fn offset(&self, width: u32) -> [f64; 2] {
+        let [ax, ay] = self.anchor.map(f64::from);
+        [
+            (0.5 - ax) * f64::from(width),
+            (0.5 - ay) * f64::from(self.height),
+        ]
+    }
+}
+
+// How an item is drawn at a level: its size, and its picture's centre from its place.
+#[derive(Clone, Copy)]
+struct Form {
+    size: u32,
+    offset: [f64; 2],
 }
 
 impl Sizes {
-    fn of(&self, g: &Group) -> u32 {
+    fn form(&self, g: &Group) -> Form {
         match self.bubble {
-            Some(b) if g.count > 1 => b.of(g.count),
-            _ => self.pins[g.pin as usize],
+            Some(b) if g.count > 1 => Form {
+                size: b.of(g.count),
+                offset: b.offset(b.wide(g.count)),
+            },
+            _ => Form {
+                size: self.pins[g.pin as usize],
+                offset: self.offsets[g.pin as usize],
+            },
         }
+    }
+}
+
+impl Form {
+    // The least distance between two places, in sizes summed, so the pictures stay apart at any bearing.
+    fn apart(&self, other: &Form) -> usize {
+        let [dx, dy] = [0, 1].map(|i| self.offset[i] - other.offset[i]);
+        (self.size + other.size) as usize + (2.0 * dx.hypot(dy)).ceil() as usize
     }
 }
 
@@ -215,8 +247,8 @@ fn group(
     per_pixel: f64,
     above: u8,
 ) -> Option<(Vec<Group>, Vec<u32>)> {
-    let size: Vec<u32> = items.iter().map(|g| sizes.of(g)).collect();
-    let largest = size.iter().copied().max().unwrap_or(0);
+    let form: Vec<Form> = items.iter().map(|g| sizes.form(g)).collect();
+    let largest = form.iter().map(|f| f.size).max().unwrap_or(0);
     let total: u32 = items.iter().map(|g| g.count).sum();
     let grown = match sizes.bubble {
         Some(b) if total > 1 => largest.max(b.bound(total)),
@@ -225,9 +257,18 @@ fn group(
     if grown == 0 || !per_pixel.is_finite() || per_pixel <= 0.0 {
         return None;
     }
-    let chord = |sum: u32| 2.0 * ((f64::from(sum) * per_pixel).min(PI) / 2.0).sin();
-    let limit: Vec<f64> = (0..=2 * grown).map(|sum| chord(sum).powi(2)).collect();
-    let width = 2.0 * chord(if largest > 0 { 2 * largest } else { grown });
+    let furthest = form
+        .iter()
+        .map(|f| f.offset)
+        .chain(sizes.bubble.map(|b| b.offset(b.bound(total))))
+        .map(|[x, y]| x.hypot(y))
+        .fold(0.0, f64::max);
+    let shift = (4.0 * furthest).ceil() as usize;
+    let chord = |sum: usize| 2.0 * ((sum as f64 * per_pixel).min(PI) / 2.0).sin();
+    let limit: Vec<f64> = (0..=2 * grown as usize + shift)
+        .map(|sum| chord(sum).powi(2))
+        .collect();
+    let width = 2.0 * chord(if largest > 0 { 2 * largest } else { grown } as usize);
     let scaled = |v: f64| (v / width).clamp(-1e9, 1e9).floor() as i64;
     let key = |p: Vec3| (scaled(p.x), scaled(p.y), scaled(p.z));
     let at = |i: usize| places[items[i].pin as usize];
@@ -241,19 +282,35 @@ fn group(
     }
     let mut parent = vec![u32::MAX; items.len()];
     let mut groups: Vec<Group> = Vec::new();
+    let mut seeds: Vec<usize> = Vec::new();
+    let mut members: Vec<u32> = Vec::new();
+    let mut alias: Vec<u32> = Vec::new();
+    let root = |alias: &[u32], mut g: u32| {
+        while alias[g as usize] != g {
+            g = alias[g as usize];
+        }
+        g
+    };
+    let mut hits = Vec::new();
     for &seed in by_rank {
-        if parent[seed as usize] != u32::MAX {
+        let seed = seed as usize;
+        if parent[seed] != u32::MAX {
             continue;
         }
-        let g = groups.len() as u32;
-        let first = items[seed as usize];
-        let p = at(seed as usize);
-        let (mut count, mut members) = (0, 0);
-        let mut reach = size[seed as usize];
+        let mut g = groups.len() as u32;
+        groups.push(items[seed]);
+        seeds.push(seed);
+        members.push(1);
+        alias.push(g);
+        parent[seed] = g;
         loop {
-            let r = limit[(reach + largest) as usize].sqrt();
+            let i = g as usize;
+            let p = at(seeds[i]);
+            let own = sizes.form(&groups[i]);
+            let r = limit[(own.size + grown) as usize + shift].sqrt();
             let span = |v: f64| scaled(v - r)..=scaled(v + r);
             let mut took = 0;
+            hits.clear();
             for x in span(p.x) {
                 for y in span(p.y) {
                     for z in span(p.z) {
@@ -263,35 +320,58 @@ fn group(
                         for &(_, j) in &sorted[a..b] {
                             let j = j as usize;
                             let d = at(j) - p;
-                            if parent[j] == u32::MAX
-                                && d.dot(d) <= limit[(reach + size[j]) as usize]
+                            if parent[j] == u32::MAX {
+                                if d.dot(d) <= limit[own.apart(&form[j])] {
+                                    parent[j] = g;
+                                    groups[i].count += items[j].count;
+                                    members[i] += 1;
+                                    took += 1;
+                                }
+                                continue;
+                            }
+                            let h = root(&alias, parent[j]);
+                            if h != g
+                                && seeds[h as usize] == j
+                                && d.dot(d) <= limit[own.apart(&sizes.form(&groups[h as usize]))]
                             {
-                                parent[j] = g;
-                                count += items[j].count;
-                                took += 1;
+                                hits.push(h);
                             }
                         }
                     }
                 }
             }
-            members += took;
-            let now = sizes.of(&Group { count, ..first });
-            if took == 0 || now <= reach {
-                break;
+            if hits.is_empty() {
+                if took == 0 {
+                    break;
+                }
+                continue;
             }
-            reach = now;
+            hits.push(g);
+            hits.sort_unstable();
+            hits.dedup();
+            let keep = hits[0];
+            for &h in &hits[1..] {
+                alias[h as usize] = keep;
+                groups[keep as usize].count += groups[h as usize].count;
+                members[keep as usize] += members[h as usize];
+            }
+            g = keep;
         }
-        let split = match members {
-            1 => first.split,
-            _ => above,
-        };
-        groups.push(Group {
-            pin: first.pin,
-            count,
-            split,
-        });
     }
-    (groups.len() < items.len()).then_some((groups, parent))
+    let mut kept = vec![u32::MAX; groups.len()];
+    let mut out = Vec::new();
+    for (g, group) in groups.iter().enumerate() {
+        if alias[g] == g as u32 {
+            kept[g] = out.len() as u32;
+            let split = if members[g] > 1 { above } else { group.split };
+            out.push(Group { split, ..*group });
+        }
+    }
+    let parent = parent
+        .iter()
+        .map(|&p| kept[root(&alias, p) as usize])
+        .collect();
+    (out.len() < items.len()).then_some((out, parent))
 }
 
 #[cfg(test)]
@@ -351,9 +431,11 @@ mod tests {
         }
         let sizes = Sizes {
             pins: vec![40; venues.len()],
+            offsets: vec![[0.0; 2]; venues.len()],
             bubble: Some(BubbleSize {
                 width: 30,
                 height: 30,
+                anchor: [0.5; 2],
                 inks: [[0, 9]; 10],
                 gap: 0,
             }),

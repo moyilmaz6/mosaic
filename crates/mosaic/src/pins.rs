@@ -730,6 +730,7 @@ impl Pins {
                 size: BubbleSize {
                     width: b.width,
                     height: b.height,
+                    anchor: b.anchor,
                     inks,
                     gap,
                 },
@@ -760,6 +761,16 @@ impl Pins {
                 .kind_of
                 .iter()
                 .map(|k| k.map_or(0, |k| size(k)[0].max(size(k)[1])))
+                .collect(),
+            offsets: self
+                .kind_of
+                .iter()
+                .map(|k| {
+                    k.map_or([0.0; 2], |k| {
+                        let kind = &self.kinds[usize::from(k)];
+                        [0, 1].map(|i| (0.5 - f64::from(kind.anchor[i])) * f64::from(kind.size[i]))
+                    })
+                })
                 .collect(),
             bubble: self.art.as_ref().map(|art| art.size),
             scale: self.scale,
