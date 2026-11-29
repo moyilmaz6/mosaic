@@ -253,3 +253,25 @@ MOY, 29 November 2026, asked whether to add streams from zoom 12 inward for abou
 archive: "Yes, add the streams". Class `stream` of layer `waterways` in `examples/green-menu.toml`, tile zooms 12
 to 15, from the stored `water.line`; its look in the style is the river's, thinner. Built with T7, which owns the
 profiles and the server; the archive's growth is measured.
+
+## T8, Apple's warm walls
+
+MOY, 29 November 2026, told that matching Apple's sunlit walls means the sun's colour reaches the whole building,
+so a roof is no longer exactly the style's roof colour but very slightly warm by day, and asked whether to go for
+it: "Yes, go for Apple's warmth".
+
+- Today the light is normalised per channel so that a flat roof in full light is exactly its colour; a lit wall is
+  then the shaded wall plus the wall's colour times one number, and its hue cannot move without its brightness
+  (T2). Built: the normalisation keeps a roof's brightness, not its hue, so the sun's and the sky's colours show:
+  sunlit faces warm, shaded faces cool. One light model; no second path.
+- Targets, from Apple's captures at Rome zoom 16 tilt 60 (`plans/step6-light.md` "The values after tuning",
+  `work/step6/light-tune/`): a sunlit wall near 205 200 196 (red over blue by about 9), a roof within 3 levels of
+  today's brightness and no more than 4 warm, shade and ground in shadow within 3 levels of today's. By night the
+  picture is within 2 levels of today's everywhere.
+- Owns `crates/mosaic/src/shader.wgsl`, the lighting part of `gpu.rs`, and the `[light]` values and the `sunlight`
+  and `skylight` colours of `examples/look/style.toml`. No new style entry unless the model needs one, and then
+  it is brought back first.
+- Checked by: scoped clippy and the wasm target, `cargo test -p mosaic`, every shader entry point translating to
+  GLSL ES 3.00, the patch table before and after by day and night, the frame time at Rome zoom 16 tilt 60, and a
+  before, after and Apple sheet.
+- Starts when T6 is in, since both build the same crate.
