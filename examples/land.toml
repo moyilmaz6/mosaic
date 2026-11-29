@@ -264,7 +264,7 @@ label_grid = { size_px = 64, limit = 8 }
   kind = "physical_class[class]"
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-# Lake names from Natural Earth's label zoom, smaller scalerank then larger area first.
+# Lake names from one zoom before Natural Earth's label zoom (a view far from the equator reads coarser tiles), smaller scalerank then larger area first.
 [[layer]]
 name = "water_names"
 from = "natural_earth.polygon.label"
@@ -274,7 +274,7 @@ tolerance_px = 0.1
 min_size_px = 1.0
 labels = true
 where = "has(min_zoom) && has(names.primary)"
-feature_min_zoom = "floor(min_label)"
+feature_min_zoom = "max(floor(min_label) - 1, 0)"
 class = "'lake'"
 classes = ["lake"]
 local_name = "squash_spaces(names.primary)"

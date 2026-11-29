@@ -527,7 +527,7 @@ label_grid = { size_px = 64, limit = 8 }
   kind = "physical_class[class]"
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-# Below zoom 5 Natural Earth's lake names, from its label zoom. From 5 Overture's: seas and bays from their points,
+# Below zoom 5 Natural Earth's lake names, from one zoom before its label zoom. From 5 Overture's: seas and bays from their points,
 # lakes and reservoirs from their label points of at least 20,000 m², the larger from lower zooms; larger first, and
 # other points after every area. No basin, so no fountain.
 [[layer]]
@@ -539,7 +539,7 @@ tolerance_px = 0.1
 min_size_px = 1.0
 labels = true
 where = "has(kind) && (kind in ['sea', 'bay'] || (area_m2 ?? 0.0) >= 20000.0)"
-feature_min_zoom = "has(min_zoom) ? floor(min_label) : kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_label) - 1, 0) : kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
 feature_max_zoom = "has(min_zoom) ? 4 : 15"
 class = "kind"
 classes = ["sea", "bay", "lake", "reservoir", "water"]
