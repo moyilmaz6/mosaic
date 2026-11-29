@@ -1,6 +1,6 @@
-# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, two
-# line layers, transport and borders, and nine label layers in 19 languages. Tolerance 0.1 px (0.0625 at z15),
-# min size 1 px (0.25 at z15, Kiln's store floor).
+# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, three
+# line layers, waterways, transport and borders, and nine label layers in 19 languages. Tolerance 0.1 px
+# (0.0625 at z15), min size 1 px (0.25 at z15, Kiln's store floor).
 
 name = "Map Lab Overture"
 attribution = "© Overture Maps Foundation"
@@ -50,8 +50,8 @@ funicular = "light_rail"
 subway = "subway"
 
 [tables.transport_min_zoom]
-motorway = 6
-trunk = 6
+motorway = 4
+trunk = 5
 primary = 9
 secondary = 12
 tertiary = 12
@@ -124,7 +124,6 @@ microhood = "neighbourhood"
 
 [tables.place_min_zoom]
 country = 0
-capital = 2
 city_1 = 2
 region = 5
 city_2 = 3
@@ -292,6 +291,19 @@ where = "has(water_class[subtype])"
 class = "water_class[subtype]"
 classes = ["ocean", "river", "stream", "lake", "reservoir", "canal", "pond", "water"]
 
+# Rivers from zoom 5, a stroke from where it is 8 px long, from zoom 7 where it is 4; canals from 10.
+[[layer]]
+name = "waterways"
+from = "water.line"
+min_zoom = 5
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : class == 'river' && zoom <= 6 ? 8.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
+where = "class in ['river', 'canal']"
+feature_min_zoom = "class == 'river' ? 5 : 10"
+class = "class"
+classes = ["canal", "river"]
+
 [[layer]]
 name = "landcover"
 from = "land.polygon"
@@ -320,18 +332,19 @@ classes = ["park", "cemetery", "recreation", "golf", "pedestrian", "protected"]
   kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
 
 # Roads, rail and ferries. Inside one level a class draws over the classes before it: tunnels, ferries,
-# then the plain classes and the bridges, each from minor to major.
+# then the plain classes and the bridges, each from minor to major. To zoom 8 every road is plain and on one
+# level, so a road is one line rather than pieces at each bridge and tunnel.
 [[layer]]
 name = "transport"
 from = "segment.line"
-min_zoom = 6
+min_zoom = 4
 max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 where = "has(kind)"
 feature_min_zoom = "transport_min_zoom[kind]"
-class = "bridge ? bridge_class[kind] ?? kind : tunnel ? tunnel_class[kind] ?? kind : kind"
-level = "level_rules ?? 0"
+class = "zoom <= 8 ? kind : bridge ? bridge_class[kind] ?? kind : tunnel ? tunnel_class[kind] ?? kind : kind"
+level = "zoom <= 8 ? 0 : level_rules ?? 0"
 classes = [
   "footway_tunnel", "steps_tunnel", "service_tunnel", "pedestrian_tunnel", "living_street_tunnel",
   "residential_tunnel", "tertiary_tunnel", "secondary_tunnel", "primary_tunnel", "trunk_tunnel",
@@ -354,7 +367,7 @@ classes = [
   feature = { subtype = "road", class = "cycleway" }
   drop = true
 
-# Country and region borders and maritime boundaries, with each country's view of disputed borders.
+# Country and region borders, on land and at sea, with each country's view of disputed borders.
 [[layer]]
 name = "borders"
 from = "division_boundary.line"
@@ -363,13 +376,10 @@ max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 views = true
-where = "class == 'maritime' || subtype in ['country', 'region']"
-feature_min_zoom = "kind == 'region' ? 4 : 0"
-class = "kind"
-classes = ["maritime", "region", "country"]
-
-  [layer.let]
-  kind = "class == 'maritime' ? 'maritime' : subtype"
+where = "subtype in ['country', 'region']"
+feature_min_zoom = "subtype == 'region' ? 4 : 0"
+class = "class == 'maritime' ? (subtype == 'country' ? 'maritime' : 'region_maritime') : subtype"
+classes = ["region_maritime", "maritime", "region", "country"]
 
 # Buildings and building parts, raised. A building with parts is drawn as its parts. Heights are Overture's,
 # else 3 m a floor, else 9 m.
@@ -416,7 +426,7 @@ min_size_px = 1.0
 labels = true
 views = true
 where = "has(kind) && !claim"
-feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && ((population ?? 0) > 0 || has(cartography.prominence)) && score < 20.0 ? (score >= 18.0 ? 4 : 6) : capital && score < 17.0 ? 5 : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - 2, 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && ((population ?? 0) > 0 || has(cartography.prominence) || !has(capital_division_ids)) && score < 20.0 ? (score >= 18.0 ? 4 : 6) : capital ? (score < 17.0 ? 5 : 0) : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - 2, 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
 class = "kind"
 classes = [
   "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",
@@ -424,7 +434,8 @@ classes = [
 local_name = "squash_spaces(names.primary)"
 language = "local_language[country]"
 rank = "place_order[kind] * 100000 + (subtype == 'dependency' ? 50000 : 0) + clamp(round(1000.0 * (40.0 - score)), 0, 49999)"
-label_grid = { size_px = 64, limit = 16 }
+# Up to zoom 3 a cell holds several countries' names, and their capitals arrive with them.
+label_grid = { size_px = 64, limit = "zoom <= 3 ? 32 : 16" }
 
   [layer.let]
   capital = "subtype == 'locality' && 'country' in capital_of_divisions.subtype"

@@ -351,6 +351,19 @@ strength = [[0, 0.55], [4, 0.45], [6, 0.32], [9, 0.15], [12, 0.0]]
 depth = [[10, "deep"], [12, "clear"]]
 
 [[layer]]
+name = "waterways"
+
+[layer.line.river]
+width = [[5, 0.5], [8, 0.9], [11, 1.4], [14, 2.5], [18, 6.0]]
+colour = [[8, "ocean_low"], [11, "ocean"]]
+end = "round"
+
+[layer.line.canal]
+width = [[10, 0.6], [14, 1.8], [18, 5.0]]
+colour = [[8, "ocean_low"], [11, "ocean"]]
+end = "round"
+
+[[layer]]
 name = "transport"
 [layer.line]
 subway = "hidden"
@@ -592,7 +605,7 @@ dash = [3.0, 3.0]
 end = "butt"
 
 [layer.line.ferry]
-width = [[8, 0.8], [12, 1.2], [15, 1.8], [18, 2.5]]
+width = [[8.9, 0.0], [9, 0.6], [12, 0.9], [15, 1.2], [18, 1.8]]
 colour = "ferry"
 dash = [[[8, 3.0], [15, 6.0]], [[8, 3.0], [15, 5.0]]]
 end = "round"
@@ -632,6 +645,18 @@ end = "round"
 width = [[0, 0.5], [8, 0.9], [14, 1.4]]
 colour = "maritime"
 dash = [[[0, 3.0], [14, 6.0]], [[0, 2.0], [14, 4.0]]]
+end = "butt"
+
+[layer.line.region_maritime]
+width = [[7, 0.0], [8, 0.6], [14, 1.0]]
+colour = "maritime"
+dash = [[[8, 2.0], [14, 4.0]], [[8, 2.0], [14, 4.0]]]
+end = "butt"
+
+[layer.line.region_maritime_disputed]
+width = [[7, 0.0], [8, 0.6], [14, 1.0]]
+colour = "maritime"
+dash = [[[8, 1.0], [14, 2.0]], [[8, 2.0], [14, 4.0]]]
 end = "butt"
 
 [[layer]]

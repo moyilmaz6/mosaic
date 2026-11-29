@@ -98,3 +98,53 @@ Neither lever is in. Measured on ten views (`work/step6/t3/table.txt`):
 - **In: the line gap.** A name moved off its point keeps 1 em beyond both paddings from a name of its own class on
   its line, both ways. AURELIO no longer reads as one name with VATICAN CITY; at zoom 2.6 the runs "IRELAND
   NETHERLANDS POLAND" and "SUDAN KENYA" are gone. Placing time is flat.
+
+## T4, what was built
+
+In `examples/land.toml` and `examples/green-menu.toml`; no Kiln code changed. Evidence, scripts and the split
+archives are in `work/step6/t4/`.
+
+- **ABU MUSA.** Overture keeps disputed areas as countries with user-assigned codes (Abu Musa XM, Tunb XN, Bir Tawil
+  XT, Spratly XR, Paracel XP and nine more) and no population, prominence or capital; they took F3's zoom 0. A
+  country with none of the three now comes at 6. Antarctica moves with them (Natural Earth's ANTARCTICA still names
+  it from 0). Reads the column `capital_division_ids`: 946,365 bytes once, world store +2.4 MB.
+- **ROMA I.** Rome's fifteen municipi are Overture neighbourhoods with 130,000 to 305,000 people, and score puts them
+  above real neighbourhoods. Not built: every rule found moves places the wrong way (population over 100,000 drops
+  Paris 11e to 20e but also Borough Park; parents of microhoods catch Trastevere) or is a typed list.
+- **Maritime at zoom 8 near Rome.** No maritime boundary is in Lazio's tiles at any zoom; the dashed line at sea is
+  the Civitavecchia ferry. The split is in: `maritime` for countries, `region_maritime` for regions; county
+  maritime lines (2,721) are dropped. World borders −517,908 bytes.
+- **The Tiber's dashed line.** The Tiber boat line, a `transport` ferry. The data is right; whether a ferry on a
+  river is dashed is the style's.
+- **Capitals after their country.** Budapest and Bratislava do have Natural Earth rows; capitals took Natural
+  Earth's zoom less 2, and to zoom 3 a 64-px cell was full of country names. Capitals now come from 0 (F3's small
+  ones still at 5), and to zoom 3 a cell holds 32. Capitals present at tile zooms 0 to 4: 3, 13, 72, 160, 169
+  before; 43, 106, 161, 169, 169 after. World places +196,875 bytes.
+- **ROCKY MOUNTAINS.** A candidate in world tiles 0 to 4 at (−108.3, 42.0); it shows at 2.3, 3 and 4 and is hidden
+  at 1.5 by NORTH AMERICA and at 3.5 by Wyoming's names. The renderer's priorities, not the data.
+- **Oklahoma City.** City_1 by Natural Earth (scalerank 3, 788,000). Every threshold that drops it also drops Natural
+  Earth scalerank-2 cities (New Orleans, Makkah); not built.
+
+### Lakes, rivers and main roads in `green-menu`
+
+- Lakes were already there: a polygon of a tile pixel or more, Bracciano from 5, Vico and Albano by 7.
+- A `waterways` layer from the stored `water.line`: rivers from tile zoom 5 where a stroke is 8 px long, from 7
+  where 4; canals from 10. Streams cost 6.9 MB at 12 to 15 and are left out.
+- Motorways from 4, trunks from 5. To zoom 8 every road is plain and on one level, so a road is one line rather
+  than pieces at each bridge and tunnel: transport bytes at 6 to 8 fall by 63 to 82 per cent.
+- No new download. Archives: rome-region 139,324,349 (was 138,522,141), rome 23,218,604 (was 23,204,067), world
+  217,337,277 (was 217,554,205). A cool bake of the world job takes 51.3 s against 49 s; Rome's region 20.2 s.
+- The style needs looks for `waterways` (river, canal) and for `region_maritime`, `region_maritime_disputed` before
+  these archives draw; `tools/viewer/tiles/` holds bakes without them until then.
+- The world profile gains no rivers: it holds no water today, and Overture's water would be about 27 GB to read
+  (geometry 25.6 GB of 28.9 GB, every row group holding a river or lake).
+
+### T4, the style's side and what the main session chose
+
+- The style gains `waterways` (river, canal: the ocean's colour, 0.5 pt at zoom 5 to 6 pt at 18) and the two
+  `region_maritime` looks (from zoom 8, thinner than a country's). A ferry line starts at zoom 9 and is a third
+  thinner: the dashed lines along the Tiber and off Civitavecchia were ferries drawn as heavily as a border.
+- Chosen by the main session, not by MOY, and told at sign-off: Antarctica and the disputed areas at tile zoom 6;
+  a label cell holding 32 up to zoom 3; small capitals still at 5; the subtler ferry.
+- Seen in `work/step6/finish/lazio-pair.jpg` and `europe-pair.jpg`: rivers, lakes and motorways from zoom 6 around
+  Rome; capitals beside their country's name across Europe.
