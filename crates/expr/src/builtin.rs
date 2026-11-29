@@ -56,6 +56,26 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         },
     },
     Builtin {
+        name: "before",
+        params: &[STR, STR],
+        variadic: false,
+        returns: STR,
+        call: |args, _| match *args {
+            [Value::Str(s), Value::Str(sep)] => text::split_at_first(s, sep, true),
+            _ => Value::Null,
+        },
+    },
+    Builtin {
+        name: "after",
+        params: &[STR, STR],
+        variadic: false,
+        returns: STR,
+        call: |args, _| match *args {
+            [Value::Str(s), Value::Str(sep)] => text::split_at_first(s, sep, false),
+            _ => Value::Null,
+        },
+    },
+    Builtin {
         name: "clean_name",
         params: &[STR],
         variadic: false,

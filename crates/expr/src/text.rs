@@ -16,6 +16,23 @@ pub(crate) fn lower<'a>(raw: &'a [u8], scratch: &'a Scratch) -> &'a [u8] {
     }
 }
 
+// The bytes before, or after, the first `sep`; null when `sep` is empty or absent or that side is empty.
+pub(crate) fn split_at_first<'a>(raw: &'a [u8], sep: &[u8], before: bool) -> Value<'a> {
+    let Some(at) = raw.windows(sep.len().max(1)).position(|w| w == sep) else {
+        return Value::Null;
+    };
+    let side = if before {
+        &raw[..at]
+    } else {
+        &raw[at + sep.len()..]
+    };
+    if sep.is_empty() || side.is_empty() {
+        Value::Null
+    } else {
+        Value::Str(side)
+    }
+}
+
 #[inline]
 fn separator(c: char) -> bool {
     c.is_whitespace() || c.is_control()

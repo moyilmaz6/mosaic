@@ -49,6 +49,7 @@ shared_stretches = [
 # division.point the chosen hierarchy's names and ids; `[disputes] prefer = [...]` picks a side where claims overlap.
 
 [dataset."building.polygon"]
+label = true                            # building names
 ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },

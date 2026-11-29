@@ -58,8 +58,20 @@ tolerance_px = 0.1
 min_size_px = 1.0
 merge = true
 where = "subtype in ['country', 'dependency'] && is_land"
-class = "'land'"
-classes = ["land"]
+class = "country == 'AQ' ? 'ice' : 'land'"
+classes = ["land", "ice"]
+
+# Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+[[layer]]
+name = "cover"
+from = "daylight_landcover.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+class = "class"
+classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
 
 # Country and region borders and maritime boundaries, with each country's view of disputed borders.
 [[layer]]
