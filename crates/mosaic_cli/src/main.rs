@@ -6,6 +6,7 @@ use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
@@ -13,6 +14,7 @@ use mosaic::{Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Map, P
 use serde_json::Value;
 
 const FRAMES: u32 = 100;
+const TIMED_FRAMES: u32 = 20;
 
 #[derive(Parser)]
 #[command(name = "mosaic", about = "Mosaic, the map renderer")]
@@ -230,6 +232,23 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         "raised: {} tiles, {} triangles, {} models",
         raised.tiles, raised.triangles, raised.models
     );
+
+    let mut times = Vec::with_capacity(TIMED_FRAMES as usize);
+    for frame in 0..TIMED_FRAMES {
+        let start = Instant::now();
+        map.render(&target, f64::from(frames + frame));
+        device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })?;
+        times.push(start.elapsed());
+    }
+    times.sort();
+    println!(
+        "frame: {:.2} ms, median of {TIMED_FRAMES}",
+        times[times.len() / 2].as_secs_f64() * 1000.0
+    );
+    check(map.reports())?;
 
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);

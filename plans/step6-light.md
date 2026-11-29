@@ -282,6 +282,15 @@ never commit or push; build to "Shared names".
 - `map.rs`: the ground shade's new condition, the `Lighting` for the frame.
 - Ends with the clippy line of `plans/step6.md` "Pieces".
 
+## The baseline
+
+L0 is in. Measured on 28 November 2026 on the Mac, release build, 1440 by 900 at scale 2, by day, each run twice:
+
+- Rome's centre at zoom 16, tilt 60: 5.61 and 5.63 ms a frame.
+- The Colosseum at zoom 17, tilt 60: 3.28 and 3.96 ms.
+
+The eight "before" stills are in scratchpad `step6/light/before/`.
+
 ## Verification
 
 Run once, after L2, with failures fixed in one pass. Headless, on the Mac.
