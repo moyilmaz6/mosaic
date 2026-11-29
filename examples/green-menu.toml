@@ -181,7 +181,7 @@ protected = "protected"
 name = "relief"
 min_zoom = 0
 max_zoom = 10
-cells = 128
+cells = 256
 
 # Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
 [[layer]]

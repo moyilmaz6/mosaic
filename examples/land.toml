@@ -46,7 +46,7 @@ neighbourhood = 13
 name = "relief"
 min_zoom = 0
 max_zoom = 6
-cells = 128
+cells = 256
 
 [[layer]]
 name = "earth"

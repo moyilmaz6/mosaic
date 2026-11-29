@@ -24,6 +24,10 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
 
 4. **Stars are generated, not a real sky.** Asked "Is generated fine with you?" with the table over the four
    trade-offs, MOY: "sure". No star catalogue is downloaded or shipped.
+5. **Relief is baked at 256 cells, the fine detail.** Shown the Himalaya at 64, 128 and 256 cells with the table
+   over the four trade-offs (world archive 39, 79 and 200 MB against 21 MB before relief), MOY: "detail level
+   should be like that high detail that you mentioned, which is fine, I guess, because looks better than the other
+   ones." Both example profiles carry `cells = 256`.
 
 ## Facts
 
