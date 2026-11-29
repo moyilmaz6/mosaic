@@ -366,3 +366,28 @@ contract.
     roof or the ground out of the sun darkens by `shadow`; a wall sees half the sky and darkens more; every face
     and the ground darken by `occlusion` where heights stand close around.
 - `plans/look.md` "What the style sets": the Globe and sky row's "the one light" gains "its tints and occlusion".
+
+## What the build showed
+
+L1 and L2 are in at `66e76e7`, on 29 November 2026. Checked by the Build agent: format, clippy on the workspace and
+the wasm target, the workspace tests, the eight stills (in `work/step6/light-after/`, the before set in
+`work/step6/light-before/`), and all 25 shader entry points translated to GLSL ES 3.00 with naga 30.0.2. The WebGL2
+viewer load of "Verification" item 5 has not run.
+
+- **Frame time**, by day, 1440 by 900 at scale 2: Rome's centre at zoom 16 tilt 60, 7.29 and 7.23 ms against 5.61 and
+  5.63 (1.6 to 1.7 ms more; the estimate was 0.9 to 1.6). The Colosseum at zoom 17 tilt 60, 4.37 and 4.22 ms against
+  3.28 and 3.96.
+- **Seen in the stills**: walls a step darker than roofs; two facades of a block apart, one cool and one warm; a
+  soft band at every foot and darker courtyards and narrow streets; shadow edges without steps; shadowed ground
+  cool blue-grey.
+- **Against Apple, with the starting values**: shaded walls about 161 and lit walls about 189, against 172 to 180
+  and about 205; night walls `#2e384a` against `#46576b`; ground halos heavier. The values are being tuned.
+- **As built, differing from "Shared names"**: `COVER_TOP_M` exists only in the shader (nothing on the CPU reads
+  it); `Gpu::lighting_group` holds the uniform alone for the cover pipelines, which cannot bind the cover map while
+  drawing into it; `shadow_layout` is `light_layout`; `Gpu::gamma()` is shared with relief; `Lighting` derives
+  `Default`.
+- **Left open by the design and chosen in the build**: a face is "mostly level" when its normal is within 45° of
+  level, a hard switch; the eight taps are 45° apart, at 10 m on the axes and 5 m on the diagonals; the cover map
+  stores `floor(metres)` so a roof never occludes itself; the cover pass runs whenever occlusion is above 0 and a
+  shadowed call exists.
+- `R8Unorm` with `Max` blending is renderable and blendable on WebGL2 (wgpu-hal 30.0.2 `gles/adapter.rs`).

@@ -48,7 +48,7 @@ Not run for any of step 6: the web viewer on WebGPU and WebGL2, the iOS simulato
    the globe; Overture's serve regional zooms inward.
 5. **Lakes, rivers and major roads at country zooms**, from Overture only, proven on Rome's region
    (`examples/green-menu.toml` at zooms 4 to 8). Not planned yet. No second source: "Settled with MOY" item 11.
-6. **Land cover's tolerance**: bake the world once at 0.5 px (`plans/step6-landcover.md` question 2) and compare
+6. **Land cover tolerance: done** (`plans/step6-landcover.md` "Question 2, closed by measurement"): 0.5 px, 12.5 MB
    pictures. If nothing visible changes it saves about 15 MB and half of the 34 s the layer added; then it is
    built without a question. The coast clip (question 1) stays unbuilt; no picture showed a spill worth it.
 7. **Small audit items**, not started: pins overlapping each other and uneven digits in count bubbles; beads where
