@@ -275,3 +275,9 @@ it: "Yes, go for Apple's warmth".
   GLSL ES 3.00, the patch table before and after by day and night, the frame time at Rome zoom 16 tilt 60, and a
   before, after and Apple sheet.
 - Starts when T6 is in, since both build the same crate.
+
+## The Deflate level
+
+MOY, 29 November 2026, told that the default level baked the world 31% faster for an archive 0.8% larger (measured
+before land cover) and asked whether to switch: "Yes, switch to the default level". Built after T7, which owns the
+Kiln crates until then, and measured again on the three jobs, cool.
