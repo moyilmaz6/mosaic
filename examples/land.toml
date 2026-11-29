@@ -21,6 +21,7 @@ KP = "ko"
 
 [tables.place_class]
 country = "country"
+dependency = "country"
 region = "region"
 megacity = "city"
 city = "city"
@@ -56,7 +57,7 @@ max_zoom = 6
 tolerance_px = 0.1
 min_size_px = 1.0
 merge = true
-where = "subtype == 'country' && is_land"
+where = "subtype in ['country', 'dependency'] && is_land"
 class = "'land'"
 classes = ["land"]
 
@@ -94,7 +95,7 @@ class = "kind"
 classes = ["country", "region", "capital", "city", "town", "village", "district", "neighbourhood"]
 local_name = "squash_spaces(names.primary)"
 language = "local_language[country]"
-rank = "(kind == 'country' ? 0 : 101 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
+rank = "(subtype == 'country' ? 0 : subtype == 'dependency' ? 1 : 101 - clamp(cartography.prominence ?? 0, 0, 100)) * 100000 + clamp(99999 - round(1000.0 * log2(max(population ?? 1, 1))), 0, 99999)"
 label_grid = { size_px = 64, limit = 8 }
 
   [layer.let]
