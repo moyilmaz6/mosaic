@@ -39,6 +39,13 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
    that the gap is the wrong labels, no points of interest, flat-coloured land and flat-looking buildings, and
    asked whether to start on the label and points-of-interest fixes, MOY: "Well, hierarchy does matter of course!
    Let's make it as good as it gets". The polish plan is `plans/step6-polish.md`.
+8. **Land colour at world zooms comes from Daylight's land cover, for now.** Asked "May I download it (34.5 MB)
+   and bake it into the world tiles?", MOY: "sure you can!". The question called its licence open with credit to
+   ESA and OpenStreetMap. The dataset research, finished after the question, found it less clear: Daylight is
+   ODbL, the land cover post states no licence, the content derives from ESA WorldCover 2020 (CC BY 4.0), the
+   file is a frozen 2020 snapshot and the bucket carries no retention promise. The research ranks WorldCover's
+   coarse overviews first as the lasting source. MOY was told this after the yes. The plan is
+   `plans/step6-landcover.md`.
 
 ## Facts
 
