@@ -926,3 +926,44 @@ For the main session to take to MOY. None is in the pieces.
   - The Relief row becomes "Strength, ocean depth tint; lit by the one light".
   - A new part, "Relief, stars and atmosphere", takes "Style entries".
 - `cells` in both example profiles takes MOY's answer to question 1.
+
+## What the checks showed so far
+
+On 28 November 2026. The final verification of "Verification" has not run yet.
+
+- Waves 1 to 3 are in, with format, clippy and 37 tests passing after each.
+- Bakes on the server, every tile and seam check passing. `world.toml`: 39,379,424 bytes at 64 cells, 79,290,003 at
+  128, 199,688,494 at 256 (20,762,423 before relief). `rome.toml` at 256 cells: 22,857,370. Elevation fetched in
+  all: 306 MB.
+- Bake time for the world at 256 cells, `bake.tasks`: 57.5 s and 420 cpu-seconds, of which relief is about four
+  fifths: Deflate at its best level about half, a second encode that only reported a size about a quarter, our
+  PNG reader a fifth. With the second encode removed: 43.5 s and 310 cpu-seconds, every tile byte-identical.
+  Measured and not changed: Deflate at the default level bakes in 29.9 s for an archive 0.8% larger; at the fast
+  level 22.3 s and 12.8% larger. The PNG reader's unfilter loop is slow per pixel.
+- The palette pass replaced cream everywhere, made relief brighten as well as darken (`x / sqrt(1 + x²)`, with a
+  ridge and valley term), gave the seabed 35% of the land's shading and a depth tint of `1 - 2^(-depth / 700)`,
+  faded shading out between 80° and 85° so the caps show no edge, and draws the glow only while the globe's edge
+  is on screen. `Sky` is 64 bytes; `Shading.shape` is (E, 1 / `DEPTH_HALF_M`, gamma, seabed share).
+- The profiles took only countries as land, so Greenland and every other dependency was sea. Both now take
+  dependencies as land and name them, ranked after countries. Not yet baked.
+
+### The rendering audit
+
+An independent reviewer drew our views against each kind of Apple capture and judged from stills. Its verdict: at
+pixel level the renderer is close to Apple's (edges, text, curved labels, shields, 3D geometry, trees, the globe's
+glow; no seams or z-fighting). Its rough split of the visible gap: 35% bake, 25% data, 20% renderer, 20% style.
+
+| Gap, most visible first | Cause |
+| --- | --- |
+| No points of interest or landmark names in the base map | Data and bake |
+| Which labels are chosen: fountains, dog areas and small reservoirs shown; few streets, no districts | Bake and style |
+| Place hierarchy at zooms 4 to 7: every city the same size, San Francisco missing, no state names | Bake and renderer |
+| Land at zooms 3 to 7: one colour, soft relief, no lakes, rivers or roads in the world profile | Bake and data |
+| Building light: walls as light as roofs, hard faint shadows, nothing darkening the base | Renderer and style |
+| No letter-spaced or capital labels; no sea or range names | Renderer and data |
+| No crosswalks, tracks or lane edges at street zoom | Data |
+| Pins overlap; bubble digits unevenly spaced | Renderer and style |
+| Darker beads where motorway segments join | Renderer |
+| A dashed line along the Tiber's middle; a maritime line at zoom 8 | Style and bake |
+
+Not judged: anything in motion, real phone screens, the horizon at full tilt.
