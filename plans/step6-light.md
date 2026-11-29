@@ -372,7 +372,8 @@ contract.
 L1 and L2 are in at `66e76e7`, on 29 November 2026. Checked by the Build agent: format, clippy on the workspace and
 the wasm target, the workspace tests, the eight stills (in `work/step6/light-after/`, the before set in
 `work/step6/light-before/`), and all 25 shader entry points translated to GLSL ES 3.00 with naga 30.0.2. The WebGL2
-viewer load of "Verification" item 5 has not run.
+viewer load of "Verification" item 5 ran on 29 November 2026 with the tuned values: the viewer forced to WebGL2 on
+Rome's centre at zoom 16 tilt 60 drew the lit city with no console error from the shader.
 
 - **Frame time**, by day, 1440 by 900 at scale 2: Rome's centre at zoom 16 tilt 60, 7.29 and 7.23 ms against 5.61 and
   5.63 (1.6 to 1.7 ms more; the estimate was 0.9 to 1.6). The Colosseum at zoom 17 tilt 60, 4.37 and 4.22 ms against
