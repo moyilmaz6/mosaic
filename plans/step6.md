@@ -22,7 +22,8 @@ On 28 November 2026:
 
 The main session's choice, told to MOY: Kiln reads the tiles with our own PNG reader, so no library is added.
 
-Not yet put to MOY: stars.
+4. **Stars are generated, not a real sky.** Asked "Is generated fine with you?" with the table over the four
+   trade-offs, MOY: "sure". No star catalogue is downloaded or shipped.
 
 ## Facts
 
