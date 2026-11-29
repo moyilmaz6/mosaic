@@ -35,6 +35,10 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
    blue ball, like the world is supposed to be. Lightning and everything is also nicer over there. Maybe it's not
    the lighting, maybe it's the colors". The example look drops cream everywhere, takes a saturated blue ocean and
    a natural land tone, and is judged against the captures from the globe to the street, by day and night.
+7. **The audit's gaps are worked on, hierarchy first.** Told that the renderer draws about as well as Apple's and
+   that the gap is the wrong labels, no points of interest, flat-coloured land and flat-looking buildings, and
+   asked whether to start on the label and points-of-interest fixes, MOY: "Well, hierarchy does matter of course!
+   Let's make it as good as it gets". The polish plan is `plans/step6-polish.md`.
 
 ## Facts
 
