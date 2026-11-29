@@ -8,8 +8,8 @@ use crate::Report;
 use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
 use crate::gpu::{
-    self, DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, ModelMesh, Overlay, Pipe, Rows,
-    SkyPass, Sprite, Volumes, grid,
+    self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
+    Rows, SkyPass, Sprite, Volumes, grid,
 };
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::{LayerLook, Look};
@@ -415,8 +415,16 @@ impl Map {
                 icons: 0,
                 text: None,
             };
-            self.gpu
-                .draw(target, self.size, [0.0; 4], &globals, &[], overlay);
+            let lighting = Lighting::default();
+            self.gpu.draw(
+                target,
+                self.size,
+                [0.0; 4],
+                &globals,
+                &lighting,
+                &[],
+                overlay,
+            );
             return;
         };
         let drawn: Vec<usize> = look.layers.iter().map(|l| l.layer).collect();
@@ -433,7 +441,7 @@ impl Map {
         let look = self.look.as_mut().expect("checked above");
         let edge_depth = view.edge_depth();
         let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
-        let light = look.light(self.camera.zoom);
+        let light = look.light(self.camera.zoom, self.light);
         let look = self.look.as_ref().expect("checked above");
         let mut found = raised_tiles(look, &chosen, &self.tiles);
         let (kept, raised) = budget(&view, look, &found, &self.models);
@@ -462,6 +470,8 @@ impl Map {
         if casts {
             [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
         }
+        let shades = !found.is_empty() && (light.shadow > 0.0 || light.occlusion > 0.0);
+        let lighting = light.lighting(&view, self.gpu.gamma());
         let mut calls = Vec::new();
         let sky = |pass| DrawCall {
             pipe: Pipe::Sky(pass),
@@ -560,7 +570,7 @@ impl Map {
                 }
             }
         }
-        if casts {
+        if shades {
             for key in &plan.bare {
                 calls.push(DrawCall {
                     pipe: Pipe::Shade,
@@ -604,8 +614,9 @@ impl Map {
             icons: below,
             text: Some(&self.text),
         };
-        self.gpu
-            .draw(target, self.size, space, &globals, &calls, overlay);
+        self.gpu.draw(
+            target, self.size, space, &globals, &lighting, &calls, overlay,
+        );
         self.evict();
     }
 

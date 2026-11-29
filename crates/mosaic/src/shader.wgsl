@@ -39,6 +39,14 @@ struct Shading {
     shape: vec4<f32>,
 }
 
+struct Lighting {
+    sun: vec4<f32>,
+    sky: vec4<f32>,
+    cover_x: vec4<f32>,
+    cover_y: vec4<f32>,
+    shape: vec4<f32>,
+}
+
 struct Sky {
     stars: vec4<f32>,
     glow: vec4<f32>,
@@ -57,6 +65,9 @@ struct Sky {
 @group(2) @binding(1) var shadow_test: sampler_comparison;
 @group(2) @binding(2) var heights: texture_2d<f32>;
 @group(2) @binding(3) var heights_linear: sampler;
+@group(2) @binding(4) var cover_map: texture_2d<f32>;
+@group(2) @binding(5) var cover_linear: sampler;
+@group(2) @binding(6) var<uniform> lighting: Lighting;
 
 struct Corner {
     @location(0) at: vec2<u32>,
@@ -96,6 +107,15 @@ const HEIGHT_STEP: f32 = 0.1;
 const SHADOW_SIDE: f32 = 2048.0;
 const SHADOW_OFFSET: f32 = 1.5;
 const SHADOW_FADE: f32 = 0.1;
+const COVER_SIDE: f32 = 2048.0;
+const COVER_TOP_M: f32 = 255.0;
+const COVER_OFFSET: f32 = 1.5;
+const COVER_FADE: f32 = 0.1;
+const OCCLUSION_M: f32 = 10.0;
+const CONTACT: f32 = 0.5;
+const CONTACT_M: f32 = 3.0;
+const GROUND_BOUNCE: f32 = 0.5;
+const HALF_SQRT2: f32 = 0.70710678;
 const TURN_STEP: f32 = 9.587379924285257e-5;
 const SIZE_ONE: f32 = 64.0;
 const GRID: f32 = 8192.0;
@@ -359,17 +379,27 @@ struct Surface {
     p: vec3<f32>,
     normal: vec3<f32>,
     colour: vec4<f32>,
+    metres: f32,
+    above: f32,
 }
 
 struct Raised {
     @builtin(position) position: vec4<f32>,
     @location(0) colour: vec4<f32>,
     @location(1) light: vec4<f32>,
+    @location(2) cover: vec4<f32>,
+    @location(3) facing: vec4<f32>,
 }
 
 struct Shaded {
     @builtin(position) position: vec4<f32>,
     @location(0) shadow: vec3<f32>,
+    @location(1) cover: vec2<f32>,
+}
+
+struct Covered {
+    @builtin(position) position: vec4<f32>,
+    @location(0) metres: f32,
 }
 
 fn up_at(p: vec3<f32>) -> vec3<f32> {
@@ -383,7 +413,9 @@ fn height(steps: u32) -> f32 {
 fn roof_surface(c: VolumeCorner) -> Surface {
     let g = ground(c.at);
     let n = up_at(g);
-    return Surface(g + n * height(c.heights.y), normalize(n), tints.roofs[c.bits.x]);
+    let top = f32(c.heights.y) * HEIGHT_STEP;
+    let above = (f32(c.heights.y) - f32(c.heights.x)) * HEIGHT_STEP;
+    return Surface(g + n * height(c.heights.y), normalize(n), tints.roofs[c.bits.x], top, above);
 }
 
 fn wall_surface(v: WallVertex) -> Surface {
@@ -398,7 +430,9 @@ fn wall_surface(v: WallVertex) -> Surface {
     if v.a_bits.y == 0u {
         colour.a = 0.0;
     }
-    return Surface(g + n * height(h), normalize(cross(n, pb - pa)), colour);
+    let metres = f32(h) * HEIGHT_STEP;
+    let above = (f32(h) - f32(heights.x)) * HEIGHT_STEP;
+    return Surface(g + n * height(h), normalize(cross(n, pb - pa)), colour, metres, above);
 }
 
 fn model_surface(v: ModelVertex) -> Surface {
@@ -407,12 +441,14 @@ fn model_surface(v: ModelVertex) -> Surface {
     let turn = f32(v.bits.x) * TURN_STEP;
     let s = sin(turn);
     let c = cos(turn);
-    let k = f32(v.bits.y >> 8u) / SIZE_ONE * globals.tilt.w;
+    let size = f32(v.bits.y >> 8u) / SIZE_ONE;
+    let k = size * globals.tilt.w;
     let q = v.position;
     let p = p0 + vec3<f32>(q.x * c - q.z * s, -q.x * s - q.z * c, 0.0) * k + n0 * (q.y * k);
     let m = v.normal.xyz;
     let normal = vec3<f32>(m.x * c - m.z * s, -m.x * s - m.z * c, 0.0) + n0 * m.y;
-    return Surface(p, normalize(normal), v.colour * palette.colours[v.bits.y & 0xffu]);
+    let metres = q.y * size;
+    return Surface(p, normalize(normal), v.colour * palette.colours[v.bits.y & 0xffu], metres, metres);
 }
 
 fn shadow_at(p: vec3<f32>) -> vec3<f32> {
@@ -428,20 +464,60 @@ fn received(p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
     return shadow_at(p + normal * (SHADOW_OFFSET * texel));
 }
 
+fn compare_row(at: vec2<f32>, depth: f32, w: vec3<f32>) -> f32 {
+    let step = vec2<f32>(1.0 / SHADOW_SIDE, 0.0);
+    return w.x * textureSampleCompareLevel(shadow_map, shadow_test, at - step, depth)
+        + w.y * textureSampleCompareLevel(shadow_map, shadow_test, at, depth)
+        + w.z * textureSampleCompareLevel(shadow_map, shadow_test, at + step, depth);
+}
+
 fn visibility(s: vec3<f32>) -> f32 {
-    let t = s.xy * SHADOW_SIDE - 0.5;
+    let t = s.xy * SHADOW_SIDE;
     let base = floor(t);
-    let f = t - base;
+    let f = t - base - 0.5;
+    let wx = vec3<f32>(0.5 - f.x, 1.0, 0.5 + f.x) * 0.5;
+    let wy = vec3<f32>(0.5 - f.y, 1.0, 0.5 + f.y) * 0.5;
     let at = (base + 0.5) / SHADOW_SIDE;
-    let step = 1.0 / SHADOW_SIDE;
+    let step = vec2<f32>(0.0, 1.0 / SHADOW_SIDE);
     let depth = min(s.z, 1.0);
-    let a = textureSampleCompareLevel(shadow_map, shadow_test, at, depth);
-    let b = textureSampleCompareLevel(shadow_map, shadow_test, at + vec2<f32>(step, 0.0), depth);
-    let c = textureSampleCompareLevel(shadow_map, shadow_test, at + vec2<f32>(0.0, step), depth);
-    let d = textureSampleCompareLevel(shadow_map, shadow_test, at + vec2<f32>(step, step), depth);
-    let v = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    let v = wy.x * compare_row(at - step, depth, wx) + wy.y * compare_row(at, depth, wx)
+        + wy.z * compare_row(at + step, depth, wx);
     let edge = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
     return mix(v, 1.0, clamp(1.0 - edge / SHADOW_FADE, 0.0, 1.0));
+}
+
+fn cover_at(p: vec3<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        dot(lighting.cover_x.xyz, p) + lighting.cover_x.w,
+        dot(lighting.cover_y.xyz, p) + lighting.cover_y.w,
+    );
+}
+
+fn occlusion(at: vec2<f32>, metres: f32, facing: vec2<f32>, above: f32) -> f32 {
+    let per_m = vec2<f32>(length(lighting.cover_x.xyz), length(lighting.cover_y.xyz)) * globals.tilt.w;
+    let level = dot(facing, facing) > 0.5;
+    let ahead = select(vec2<f32>(0.0), facing * inverseSqrt(max(dot(facing, facing), 1e-12)), level);
+    let start = at + ahead * (COVER_OFFSET / COVER_SIDE);
+    var d = vec2<f32>(1.0, 0.0);
+    var sum = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let r = select(OCCLUSION_M, 0.5 * OCCLUSION_M, (i & 1u) == 1u);
+        let behind = min(dot(d, ahead), 0.0);
+        let toward = d - 2.0 * behind * ahead;
+        let t = textureSampleLevel(cover_map, cover_linear, start + toward * r * per_m, 0.0).r * COVER_TOP_M;
+        sum += clamp((t - metres) / r, 0.0, 1.0);
+        d = vec2<f32>(d.x - d.y, d.x + d.y) * HALF_SQRT2;
+    }
+    var o = sum / 8.0;
+    if level {
+        o = max(o, CONTACT * clamp(1.0 - above / CONTACT_M, 0.0, 1.0));
+    }
+    let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
+    return o * clamp(edge / COVER_FADE, 0.0, 1.0);
+}
+
+fn light_of(normal_sun: f32, skyward: f32, v: f32, o: f32) -> vec3<f32> {
+    return lighting.sky.rgb * (skyward * (1.0 - lighting.shape.x * o)) + lighting.sun.rgb * (normal_sun * v);
 }
 
 fn lit(s: Surface) -> Raised {
@@ -451,8 +527,22 @@ fn lit(s: Surface) -> Raised {
         out.position = AWAY;
     }
     out.colour = s.colour;
-    let sun = globals.sun.xyz;
-    out.light = vec4<f32>(received(s.p, s.normal), clamp(dot(s.normal, sun) / sun.z, 0.0, 1.0));
+    let n = s.normal;
+    out.light = vec4<f32>(received(s.p, n), max(dot(n, globals.sun.xyz), 0.0));
+    out.cover = vec4<f32>(cover_at(s.p), s.metres, s.above);
+    let skyward = (1.0 + n.z) * 0.5 + GROUND_BOUNCE * (1.0 - n.z) * 0.5;
+    out.facing = vec4<f32>(n.x, n.y, skyward, 0.0);
+    return out;
+}
+
+fn covering(s: Surface) -> Covered {
+    var out: Covered;
+    let c = cover_at(s.p);
+    out.position = vec4<f32>(2.0 * c.x - 1.0, 1.0 - 2.0 * c.y, 0.5, 1.0);
+    if s.colour.a == 0.0 {
+        out.position = AWAY;
+    }
+    out.metres = s.metres;
     return out;
 }
 
@@ -494,11 +584,27 @@ fn model_cast(v: ModelVertex) -> @builtin(position) vec4<f32> {
     return caster(model_surface(v));
 }
 
+@vertex
+fn roof_cover(c: VolumeCorner) -> Covered {
+    return covering(roof_surface(c));
+}
+
+@vertex
+fn model_cover(v: ModelVertex) -> Covered {
+    return covering(model_surface(v));
+}
+
+@fragment
+fn cover_height(in: Covered) -> @location(0) vec4<f32> {
+    return vec4<f32>(floor(max(in.metres, 0.0)) / COVER_TOP_M, 0.0, 0.0, 1.0);
+}
+
 @fragment
 fn shaded(in: Raised) -> @location(0) vec4<f32> {
-    let s = globals.sun.w;
     let v = visibility(in.light.xyz);
-    return vec4<f32>(in.colour.rgb * (1.0 - s * (1.0 - in.light.w * v)), 1.0);
+    let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
+    let l = light_of(in.light.w, in.facing.z, v, o);
+    return vec4<f32>(in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y)), 1.0);
 }
 
 @vertex
@@ -507,12 +613,16 @@ fn shade(corner: Corner) -> Shaded {
     var out: Shaded;
     out.position = clip(p);
     out.shadow = received(p, normalize(up_at(p)));
+    out.cover = cover_at(p);
     return out;
 }
 
 @fragment
 fn darken(in: Shaded) -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0, 0.0, 0.0, globals.sun.w * (1.0 - visibility(in.shadow)));
+    let v = visibility(in.shadow);
+    let o = occlusion(in.cover, 0.0, vec2<f32>(0.0), 0.0);
+    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o);
+    return vec4<f32>(pow(l, vec3<f32>(lighting.shape.y)), 1.0);
 }
 
 struct Lit {

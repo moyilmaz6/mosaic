@@ -82,8 +82,9 @@ impl Look {
         self.style.title.as_ref()
     }
 
-    pub(crate) fn light(&self, zoom: f64) -> Light {
-        Light::new(&self.style.light, zoom as f32)
+    // The light at the camera's zoom, its tints blended by `light`, the day and night number.
+    pub(crate) fn light(&self, zoom: f64, light: f32) -> Light {
+        Light::new(&self.style.light, zoom as f32, &self.style.blend(light))
     }
 
     // The model file a model layer's class draws, when it is shown.
@@ -258,15 +259,15 @@ impl Look {
                 Paint::Relief(relief) => {
                     let strength = relief.strength.at(z);
                     let [r, g, b] = linear(relief.depth.colour(z, &colours));
-                    let gamma = if gpu.format().is_srgb() {
-                        1.0
-                    } else {
-                        1.0 / 2.2
-                    };
                     l.hidden = strength <= 0.0;
                     let shading = Shading {
                         depth: [r, g, b, strength],
-                        shape: [exaggeration(z), 1.0 / DEPTH_HALF_M, gamma, SEABED_SHADE],
+                        shape: [
+                            exaggeration(z),
+                            1.0 / DEPTH_HALF_M,
+                            gpu.gamma(),
+                            SEABED_SHADE,
+                        ],
                     };
                     gpu.write(&l.table, &[shading]);
                 }

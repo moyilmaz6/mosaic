@@ -171,6 +171,9 @@ pub(crate) struct LightLook {
     pub azimuth: Stops<f32>,
     pub elevation: Stops<f32>,
     pub shadow: Stops<f32>,
+    pub occlusion: Stops<f32>,
+    pub sun: Stops<usize>,
+    pub sky: Stops<usize>,
 }
 
 #[derive(Debug)]
@@ -237,6 +240,9 @@ struct LightFile {
     azimuth: Num,
     elevation: Num,
     shadow: Num,
+    occlusion: Num,
+    sun: Named,
+    sky: Named,
 }
 
 #[derive(Deserialize)]
@@ -498,7 +504,7 @@ impl Style {
                 paint,
             });
         }
-        let light = LightLook::new(file.light.ok_or(StyleError::NoLight)?)?;
+        let light = LightLook::new(file.light.ok_or(StyleError::NoLight)?, &names)?;
         let atmosphere = match file.atmosphere {
             Some(AtmosphereFile {
                 colour: Some(colour),
@@ -801,7 +807,7 @@ impl LabelStyle {
 }
 
 impl LightLook {
-    fn new(file: LightFile) -> Result<LightLook, StyleError> {
+    fn new(file: LightFile, names: &Names) -> Result<LightLook, StyleError> {
         let range =
             |name: &str, value: Num, ok: &dyn Fn(f32) -> bool, rule: &'static str| match value
                 .0
@@ -832,6 +838,14 @@ impl LightLook {
                 &|v| (0.0..=1.0).contains(&v),
                 "a shadow is from 0 to 1",
             )?,
+            occlusion: range(
+                "occlusion",
+                file.occlusion,
+                &|v| (0.0..=1.0).contains(&v),
+                "an occlusion is from 0 to 1",
+            )?,
+            sun: names.stops(&|| "[light] sun".to_owned(), file.sun)?,
+            sky: names.stops(&|| "[light] sky".to_owned(), file.sky)?,
         })
     }
 }
@@ -1131,6 +1145,9 @@ south_cap = "land"
 azimuth = 315.0
 elevation = 50.0
 shadow = 0.35
+occlusion = 0.6
+sun = "sunlight"
+sky = "skylight"
 
 [atmosphere]
 colour = "sea"
@@ -1142,6 +1159,8 @@ sea = "#2040a0"
 land = "#20a040"
 road = "#ffffff"
 border = "#808080"
+sunlight = "#fff7ec"
+skylight = "#e9f0fb"
 
 [colours.night]
 ink = "#000000"
@@ -1149,6 +1168,8 @@ sea = "#102050"
 land = "#105020"
 road = "#808080"
 border = "#404040"
+sunlight = "#dfe6f4"
+skylight = "#c6d2ea"
 
 [[layer]]
 name = "earth"

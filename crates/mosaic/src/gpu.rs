@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use tessera::{LinePoint, ModelRow, VolumeCorner};
 use wgpu::util::DeviceExt;
 
-use crate::light::SHADOW_SIDE;
+use crate::light::{COVER_SIDE, SHADOW_SIDE};
 use crate::model::{ModelData, ModelVertex};
 use crate::style::Rgb;
 use crate::text::Text;
@@ -23,6 +23,7 @@ const ROW: u64 = size_of::<ModelRow>() as u64;
 pub(crate) const OWN_SIDE: u32 = 2048;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
+pub(crate) const COVER: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 
 pub(crate) type Palette = [[f32; 4]; CLASSES];
 pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
@@ -54,6 +55,16 @@ pub(crate) struct DrawUniform {
 pub(crate) struct Shading {
     pub depth: [f32; 4], // the depth tint in linear rgb; the strength
     pub shape: [f32; 4], // exaggeration E; 1 / DEPTH_HALF_M; gamma; the seabed's share of the shading
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct Lighting {
+    pub sun: [f32; 4],     // the sun's light in linear rgb, normalised; 0
+    pub sky: [f32; 4],     // the sky's light in linear rgb, normalised; 0
+    pub cover_x: [f32; 4], // the cover map's u row
+    pub cover_y: [f32; 4], // the cover map's v row
+    pub shape: [f32; 4],   // occlusion; gamma; 0; 0
 }
 
 #[repr(C)]
@@ -178,6 +189,10 @@ impl Pipe {
     fn casts(self) -> bool {
         matches!(self, Pipe::Roof | Pipe::Wall | Pipe::Model)
     }
+
+    fn covers(self) -> bool {
+        matches!(self, Pipe::Roof | Pipe::Model)
+    }
 }
 
 pub(crate) enum Geometry<'a> {
@@ -218,8 +233,9 @@ struct Targets {
     depth: wgpu::TextureView,
 }
 
-struct ShadowMap {
-    view: wgpu::TextureView,
+struct LightMaps {
+    shadow: wgpu::TextureView,
+    cover: wgpu::TextureView,
     group: wgpu::BindGroup,
 }
 
@@ -238,6 +254,8 @@ pub(crate) struct Gpu {
     roof_cast: wgpu::RenderPipeline,
     wall_cast: wgpu::RenderPipeline,
     model_cast: wgpu::RenderPipeline,
+    roof_cover: wgpu::RenderPipeline,
+    model_cover: wgpu::RenderPipeline,
     relief: wgpu::RenderPipeline,
     stars: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
@@ -256,9 +274,12 @@ pub(crate) struct Gpu {
     relief_layout: wgpu::BindGroupLayout,
     relief_sampler: wgpu::Sampler,
     nothing: wgpu::BindGroup,
-    shadow_layout: wgpu::BindGroupLayout,
+    light_layout: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
-    shadow: Option<ShadowMap>,
+    cover_sampler: wgpu::Sampler,
+    lighting: wgpu::Buffer,
+    lighting_group: wgpu::BindGroup,
+    light_maps: Option<LightMaps>,
     transient: bool,
     targets: Option<Targets>,
     uniforms: Vec<u8>,
@@ -340,8 +361,24 @@ impl Gpu {
             layout: &nothing_layout,
             entries: &[],
         });
-        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("mosaic shadow"),
+        let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let filtering = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let light_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic light"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -359,8 +396,12 @@ impl Gpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                picture(4),
+                filtering(5),
+                uniform(6, size_of::<Lighting>(), false, both),
             ],
         });
+        let lighting_layout = table_layout(6, size_of::<Lighting>(), vertex);
         let layout = |groups: &[&wgpu::BindGroupLayout]| {
             let groups: Vec<Option<&wgpu::BindGroupLayout>> = [&frame_layout]
                 .into_iter()
@@ -375,25 +416,11 @@ impl Gpu {
         };
         let (shapes, strokes) = (layout(&[&palette_layout]), layout(&[&paints_layout]));
         let tinted = layout(&[&tints_layout]);
-        let shaded_volumes = layout(&[&tints_layout, &shadow_layout]);
-        let shaded_models = layout(&[&palette_layout, &shadow_layout]);
-        let shaded_ground = layout(&[&nothing_layout, &shadow_layout]);
-        let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: fragment,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let filtering = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: fragment,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
+        let shaded_volumes = layout(&[&tints_layout, &light_layout]);
+        let shaded_models = layout(&[&palette_layout, &light_layout]);
+        let shaded_ground = layout(&[&nothing_layout, &light_layout]);
+        let covered_volumes = layout(&[&tints_layout, &lighting_layout]);
+        let covered_models = layout(&[&palette_layout, &lighting_layout]);
         let relief_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic relief"),
             entries: &[picture(2), filtering(3)],
@@ -546,6 +573,14 @@ impl Gpu {
                 operation: wgpu::BlendOperation::Add,
             },
         };
+        let shade_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::Zero,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: blend.alpha,
+        };
         let shaded = |entry: &str,
                       layout: &wgpu::PipelineLayout,
                       buffers: &[Option<wgpu::VertexBufferLayout>],
@@ -577,7 +612,7 @@ impl Gpu {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: ground.then_some(blend),
+                        blend: ground.then_some(shade_blend),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -618,6 +653,46 @@ impl Gpu {
                 cache: None,
             })
         };
+        let highest = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
+        };
+        let cover = |entry: &str,
+                     layout: &wgpu::PipelineLayout,
+                     buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("cover_height"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: COVER,
+                        blend: Some(wgpu::BlendState {
+                            color: highest,
+                            alpha: highest,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         let cw = wgpu::FrontFace::Cw;
         let shade = shaded("shade", &shaded_ground, &corner, cw);
         let roof = shaded("roof", &shaded_volumes, &roof_buffers, cw);
@@ -631,6 +706,28 @@ impl Gpu {
         let roof_cast = cast("roof_cast", &tinted, &roof_buffers);
         let wall_cast = cast("wall_cast", &tinted, &wall_buffers);
         let model_cast = cast("model_cast", &shapes, &model_buffers);
+        let roof_cover = cover("roof_cover", &covered_volumes, &roof_buffers);
+        let model_cover = cover("model_cover", &covered_models, &model_buffers);
+        let cover_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mosaic cover"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let lighting = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mosaic lighting"),
+            size: size_of::<Lighting>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let lighting_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic lighting"),
+            layout: &lighting_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 6,
+                resource: lighting.as_entire_binding(),
+            }],
+        });
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("mosaic shadow"),
             compare: Some(wgpu::CompareFunction::LessEqual),
@@ -838,6 +935,8 @@ impl Gpu {
             roof_cast,
             wall_cast,
             model_cast,
+            roof_cover,
+            model_cover,
             relief,
             stars,
             glow,
@@ -856,9 +955,12 @@ impl Gpu {
             relief_layout,
             relief_sampler,
             nothing,
-            shadow_layout,
+            light_layout,
             shadow_sampler,
-            shadow: None,
+            cover_sampler,
+            lighting,
+            lighting_group,
+            light_maps: None,
             transient: device.adapter_info().transient_saves_memory == Some(true),
             targets: None,
             uniforms: Vec::new(),
@@ -877,6 +979,14 @@ impl Gpu {
 
     pub(crate) fn format(&self) -> wgpu::TextureFormat {
         self.format
+    }
+
+    // The power that takes linear light to the target's values: 1 on an sRGB target, else 1 / 2.2.
+    pub(crate) fn gamma(&self) -> f32 {
+        match self.format.is_srgb() {
+            true => 1.0,
+            false => 1.0 / 2.2,
+        }
     }
 
     pub(crate) fn frame_layout(&self) -> &wgpu::BindGroupLayout {
@@ -1101,23 +1211,27 @@ impl Gpu {
         }
     }
 
-    // With a shadow strength in `globals.sun`, the raised calls are drawn into the shadow map first, for the main pass to read.
+    // With a shadow strength in `globals.sun`, the raised calls are drawn into the shadow map first, and with an occlusion in `lighting` roofs and models into the cover map, for the main pass to read.
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         target: &wgpu::TextureView,
         size: [u32; 2],
         clear: [f32; 4],
         globals: &Globals,
+        lighting: &Lighting,
         calls: &[DrawCall],
         overlay: Overlay,
     ) {
         let sprites = overlay.sprites;
+        let shadowed = calls.iter().any(|c| c.pipe.shadowed());
         let casts = globals.sun[3] > 0.0;
+        let covers = shadowed && lighting.shape[0] > 0.0;
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             self.targets = Some(self.make_targets(size));
         }
-        if self.shadow.is_none() && calls.iter().any(|c| c.pipe.shadowed()) {
-            self.shadow = Some(self.make_shadow());
+        if self.light_maps.is_none() && shadowed {
+            self.light_maps = Some(self.make_light_maps());
         }
         let needed = self.stride * calls.len().max(1) as u64;
         if needed > self.draws.size() {
@@ -1135,6 +1249,8 @@ impl Gpu {
         }
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(globals));
+        self.queue
+            .write_buffer(&self.lighting, 0, bytemuck::bytes_of(lighting));
         if !self.uniforms.is_empty() {
             self.queue.write_buffer(&self.draws, 0, &self.uniforms);
         }
@@ -1153,12 +1269,12 @@ impl Gpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mosaic"),
             });
-        if casts && let Some(shadow) = &self.shadow {
+        if casts && let Some(maps) = &self.light_maps {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mosaic shadow"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &shadow.view,
+                    view: &maps.shadow,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
@@ -1181,6 +1297,39 @@ impl Gpu {
                         Pipe::Model => &self.model_cast,
                         _ => &self.roof_cast,
                     });
+                }
+                self.draw_call(&mut pass, i, call);
+            }
+        }
+        if covers && let Some(maps) = &self.light_maps {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mosaic cover"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &maps.cover,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let mut pipe = None;
+            for (i, call) in calls.iter().enumerate() {
+                if !call.pipe.covers() {
+                    continue;
+                }
+                if pipe != Some(call.pipe) {
+                    pipe = Some(call.pipe);
+                    pass.set_pipeline(match call.pipe {
+                        Pipe::Model => &self.model_cover,
+                        _ => &self.roof_cover,
+                    });
+                    pass.set_bind_group(2, &self.lighting_group, &[]);
                 }
                 self.draw_call(&mut pass, i, call);
             }
@@ -1229,9 +1378,9 @@ impl Gpu {
                         Pipe::Sky(SkyPass::Glow) => &self.glow,
                     });
                     if call.pipe.shadowed()
-                        && let Some(shadow) = &self.shadow
+                        && let Some(maps) = &self.light_maps
                     {
-                        pass.set_bind_group(2, &shadow.group, &[]);
+                        pass.set_bind_group(2, &maps.group, &[]);
                     }
                 }
                 self.draw_call(&mut pass, i, call);
@@ -1321,40 +1470,59 @@ impl Gpu {
         }
     }
 
-    fn make_shadow(&self) -> ShadowMap {
-        let view = self
-            .device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("mosaic shadow"),
-                size: wgpu::Extent3d {
-                    width: SHADOW_SIDE,
-                    height: SHADOW_SIDE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default());
+    fn make_light_maps(&self) -> LightMaps {
+        let map = |label, side, format| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: side,
+                        height: side,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let shadow = map("mosaic shadow", SHADOW_SIDE, SHADOW);
+        let cover = map("mosaic cover", COVER_SIDE, COVER);
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("mosaic shadow"),
-            layout: &self.shadow_layout,
+            label: Some("mosaic light"),
+            layout: &self.light_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: wgpu::BindingResource::TextureView(&shadow),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&cover),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&self.cover_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: self.lighting.as_entire_binding(),
+                },
             ],
         });
-        ShadowMap { view, group }
+        LightMaps {
+            shadow,
+            cover,
+            group,
+        }
     }
 
     fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, first: usize, end: usize) {
