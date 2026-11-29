@@ -729,3 +729,27 @@ On 28 November 2026, from 62 stills against the earlier audit's and Apple's capt
 
 The same piece finds why, at `rome-region` `12.48,41.895,12.5`, a street name runs through the lines of "Parco
 Regionale Urbano del Pineto", and fixes it if the cause is in `labels/` or `text/`.
+
+## What piece Q showed
+
+Built on 29 November 2026 and committed at `3aa54d5`, with one change after its first bake.
+
+- **Numbers** (server, Rome's region): `place.point` keeps 9,233 of 406,041 rows read, 1,442,976 bytes. The ingest
+  read 44,969,468 bytes from the network, against the 27.3 MB told to MOY; the report does not split it by dataset.
+  Archives: `rome-region` 138,517,962 bytes (was 138,324,633), `rome` 23,200,328 (was 23,090,686). `pois`
+  candidates: region 1,798 at zoom 14 and 3,151 at 15; city 1,086 and 1,930. Every other label layer's candidates
+  are unchanged.
+- **Follow-up fix 4 is proven**: `building.polygon.label` fell from 1,098,697 rows (126,848,192 bytes) to 12,548
+  rows (1,888,560 bytes), and the store from 530,996,287 to 389,769,132 bytes, with every label count unchanged.
+- **Changed by the main session after the first pictures: the confidence floor is 0.9 for every kind but
+  `poi_transit`, which keeps 0.7.** Measured in the 20 zoom-15 tiles of the centre: all 18 airports there had a
+  confidence under 0.9 and were Fiumicino and Ciampino placed in the city; the rows under 0.9 of the other kinds
+  were mostly misplaced copies ("Basilica di San Pietro" at Termini, "Collesseo Rome Italy"). Metro stations sit
+  near 0.77, so transit keeps the lower floor. Real places under 0.9 are lost with them (Palatine Hill and Terme di
+  Diocleziano at 0.89).
+- **Known gaps.** Confidence says a place exists, not that it matters: "CasaCau" and "Baja Bikes" (0.99) show as
+  sights, and "Pantheon Roma" (0.96) loses its place to "Palazzo Giustiniani" (0.99) beside it. Overture's places
+  carry no importance. `names.common` is empty for every kind: a point of interest shows its primary name in any
+  language. `poi_sight` and `landmark` share the column glyph; the dome reads as a bell. No picture held a venue
+  pin, so "a point of interest gives way to a pin" is not yet seen.
+- Pictures: `work/step6/poi/`.
