@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use crate::camera::View;
+use crate::camera::{MAX_ZOOM, View};
 use crate::globe::{point, world_x, world_y};
 use crate::gpu::{Gpu, Sprite};
 use crate::groups::{BubbleSize, Group, Groups, HYSTERESIS, Sizes, TOP, cell};
@@ -116,11 +116,32 @@ struct Slide {
     start: f64,
 }
 
+#[derive(Clone, Copy)]
 struct Item {
     group: Group,
     at: [f64; 2],
     opacity: f32,
     settled: bool,
+    // The zoom a tap on it flies to.
+    fly: f64,
+}
+
+// Settled items whose pictures overlap on screen, drawn as the most important one's group holding them all.
+#[derive(Clone)]
+struct Cluster {
+    group: Group,
+    at: [f64; 2],
+    members: Vec<(Group, [f64; 2])>,
+    fly: f64,
+}
+
+// A cluster's form sliding into the one it joins, or out of the one it leaves; each with its tap zoom.
+#[derive(Clone, Copy)]
+struct Move {
+    fine: (Group, f64),
+    coarse: (Group, f64),
+    splitting: bool,
+    start: f64,
 }
 
 // A pin or bubble the last frame drew: its box in device pixels, and the place it stands for on screen.
@@ -136,7 +157,7 @@ pub(crate) struct Shown {
 
 enum Tap {
     Pin(u32),
-    Bubble(u32, u8),
+    Bubble(u32, f64),
 }
 
 struct Hit {
@@ -164,6 +185,8 @@ pub(crate) struct Pins {
     stale: bool,
     shown: Option<u8>,
     slide: Option<Slide>,
+    clusters: Vec<Cluster>,
+    moves: Vec<Move>,
     from: f64,
     showing: Option<bool>,
     fade: Option<f64>,
@@ -196,6 +219,8 @@ impl Pins {
             stale: false,
             shown: None,
             slide: None,
+            clusters: Vec::new(),
+            moves: Vec::new(),
             from: 0.0,
             showing: None,
             fade: None,
@@ -378,7 +403,7 @@ impl Pins {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.slide.is_some() || self.fade.is_some()
+        self.slide.is_some() || self.fade.is_some() || !self.moves.is_empty()
     }
 
     pub(crate) fn reports(&mut self) -> Vec<PinError> {
@@ -392,12 +417,12 @@ impl Pins {
         })?;
         Some(match hit.tap {
             Tap::Pin(p) => Picked::Pin(self.pins[p as usize].id.clone()),
-            Tap::Bubble(p, split) => {
+            Tap::Bubble(p, zoom) => {
                 let pin = &self.pins[p as usize];
                 Picked::Bubble {
                     lon: pin.lon,
                     lat: pin.lat,
-                    zoom: f64::from(split),
+                    zoom,
                 }
             }
         })
@@ -460,6 +485,7 @@ impl Pins {
             self.ask(view, shown, &cells);
         }
         let items = self.items(view, shown, &cells, eased);
+        let items = self.gather(view, items, now);
         let sprites = self.sprites(view, items, level as f32);
         if !on {
             self.hits.clear();
@@ -547,6 +573,7 @@ impl Pins {
                             at,
                             opacity: 1.0,
                             settled: true,
+                            fly: f64::from(group.split),
                         });
                     }
                     continue;
@@ -563,6 +590,7 @@ impl Pins {
                         at,
                         opacity: opacity as f32,
                         settled: false,
+                        fly: f64::from(group.split),
                     });
                 }
             }
@@ -576,17 +604,227 @@ impl Pins {
                     at,
                     opacity: opacity as f32,
                     settled: false,
+                    fly: f64::from(group.split),
                 });
             }
         }
         items.retain(|item| item.opacity > 0.0);
-        items.sort_unstable_by_key(|item| {
+        items
+    }
+
+    // Merges settled items whose pictures touch the screen and overlap into the more important one's bubble, and moves those that join or leave one.
+    fn gather(&mut self, view: &View, items: Vec<Item>, now: f64) -> Vec<Item> {
+        self.moves.retain(|m| now - m.start < SLIDE);
+        let mut out = items;
+        if self.art.is_some() {
+            let [w, h] = view.size();
+            let (mut taking, rest): (Vec<Item>, Vec<Item>) = out.into_iter().partition(|i| {
+                i.settled
+                    && self
+                        .picture(i.group, i.at)
+                        .is_some_and(|r| r[0] < w && r[2] > 0.0 && r[1] < h && r[3] > 0.0)
+            });
+            out = rest;
+            taking.sort_unstable_by_key(|i| self.rank[i.group.pin as usize]);
+            let clusters = self.clusters(view, &taking);
+            if !same(&clusters, &self.clusters) {
+                self.regroup(&clusters, now);
+            }
+            self.clusters = clusters;
+            let key = |g: &Group| (g.pin, g.count);
+            let standing: HashSet<(u32, u32)> = self
+                .moves
+                .iter()
+                .map(|m| key(if m.splitting { &m.fine.0 } else { &m.coarse.0 }))
+                .collect();
+            for c in &self.clusters {
+                if !standing.contains(&key(&c.group)) {
+                    out.push(Item {
+                        group: c.group,
+                        at: c.at,
+                        opacity: 1.0,
+                        settled: true,
+                        fly: c.fly,
+                    });
+                }
+            }
+            let mut fading = HashSet::new();
+            for m in &self.moves {
+                let e = smoothstep((now - m.start) / SLIDE);
+                let place = |g: &Group| self.places[g.pin as usize];
+                let (fine, coarse) = (place(&m.fine.0), place(&m.coarse.0));
+                let (at, opacity) = match m.splitting {
+                    true => (slerp(coarse, fine, e), e),
+                    false => (slerp(fine, coarse, e), 1.0 - e),
+                };
+                let mut push = |(group, fly): (Group, f64), place: Vec3, opacity: f64| {
+                    if let Some(at) = view.project_point(place) {
+                        out.push(Item {
+                            group,
+                            at,
+                            opacity: opacity as f32,
+                            settled: false,
+                            fly,
+                        });
+                    }
+                };
+                push(m.fine, at, opacity);
+                if fading.insert(key(&m.coarse.0)) {
+                    push(m.coarse, coarse, 1.0 - opacity);
+                }
+            }
+            out.retain(|item| item.opacity > 0.0);
+        }
+        out.sort_unstable_by_key(|item| {
             (
                 Reverse(self.rank[item.group.pin as usize]),
                 Reverse(item.group.count),
             )
         });
-        items
+        out
+    }
+
+    // In rank order, an item is absorbed by the first kept one its picture overlaps by more than 2 px; a pair together last time stays so until clear by a tenth of the smaller side.
+    fn clusters(&self, view: &View, taking: &[Item]) -> Vec<Cluster> {
+        let last: HashMap<u32, u32> = self
+            .clusters
+            .iter()
+            .flat_map(|c| c.members.iter().map(|(g, _)| (g.pin, c.group.pin)))
+            .collect();
+        let mut found: Vec<Option<Cluster>> = taking
+            .iter()
+            .map(|i| {
+                Some(Cluster {
+                    group: i.group,
+                    at: i.at,
+                    members: vec![(i.group, i.at)],
+                    fly: i.fly,
+                })
+            })
+            .collect();
+        let picture = |c: &Cluster| self.picture(c.group, c.at).unwrap_or([0.0; 4]);
+        loop {
+            let mut changed = false;
+            for i in 1..found.len() {
+                let Some(a) = &found[i] else { continue };
+                let (ra, was) = (picture(a), last.get(&a.group.pin));
+                let keeper = (0..i).find(|&j| {
+                    found[j].as_ref().is_some_and(|b| {
+                        let rb = picture(b);
+                        let together = was.is_some() && was == last.get(&b.group.pin);
+                        overlap(ra, rb)
+                            > match together {
+                                true => -side(ra).min(side(rb)) / 10.0,
+                                false => 2.0,
+                            }
+                    })
+                });
+                if let Some(j) = keeper {
+                    let a = found[i].take().expect("checked above");
+                    let b = found[j].as_mut().expect("found above");
+                    b.group.count += a.group.count;
+                    b.members.extend(a.members);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let zoom = view.camera().zoom;
+        found
+            .into_iter()
+            .flatten()
+            .map(|mut c| {
+                if c.members.len() > 1 {
+                    c.fly = self.apart(zoom, &c.members);
+                }
+                c
+            })
+            .collect()
+    }
+
+    // The zoom at which the members' pictures clear each other by a tenth of the smaller side, the view scaling about them.
+    fn apart(&self, zoom: f64, members: &[(Group, [f64; 2])]) -> f64 {
+        let mut by = 1.0f64;
+        for (i, &(ga, pa)) in members.iter().enumerate() {
+            for &(gb, pb) in &members[i + 1..] {
+                let (Some(a), Some(b)) = (self.picture(ga, pa), self.picture(gb, pb)) else {
+                    continue;
+                };
+                let margin = side(a).min(side(b)) / 10.0;
+                let axis = |n: usize| {
+                    let need = (a[n + 2] - a[n] + b[n + 2] - b[n]) / 2.0 + margin;
+                    let shift = (b[n] + b[n + 2] - a[n] - a[n + 2]) / 2.0 - (pb[n] - pa[n]);
+                    let d = pb[n] - pa[n];
+                    match d == 0.0 {
+                        true => f64::INFINITY,
+                        false => (need - shift * d.signum()) / d.abs(),
+                    }
+                };
+                by = by.max(axis(0).min(axis(1)));
+            }
+        }
+        (zoom + by.log2()).min(MAX_ZOOM)
+    }
+
+    // Starts the moves from the last clusters to `new`: one that joins another slides into it, one that leaves slides out.
+    fn regroup(&mut self, new: &[Cluster], now: f64) {
+        let key = |g: &Group| (g.pin, g.count);
+        let alive: HashSet<(u32, u32)> = new.iter().map(|c| key(&c.group)).collect();
+        self.moves
+            .retain(|m| alive.contains(&key(if m.splitting { &m.fine.0 } else { &m.coarse.0 })));
+        let old: HashMap<u32, usize> = self
+            .clusters
+            .iter()
+            .enumerate()
+            .flat_map(|(o, c)| c.members.iter().map(move |(g, _)| (g.pin, o)))
+            .collect();
+        let pins = |c: &Cluster| {
+            c.members
+                .iter()
+                .map(|(g, _)| g.pin)
+                .collect::<HashSet<u32>>()
+        };
+        for n in new {
+            let mut olds: Vec<usize> = n
+                .members
+                .iter()
+                .filter_map(|(g, _)| old.get(&g.pin).copied())
+                .collect();
+            olds.sort_unstable();
+            olds.dedup();
+            let mine = pins(n);
+            for o in olds {
+                let was = &self.clusters[o];
+                let theirs = pins(was);
+                if theirs == mine {
+                    continue;
+                }
+                let splitting = mine.is_subset(&theirs);
+                let (n, was) = ((n.group, n.fly), (was.group, was.fly));
+                self.moves.push(Move {
+                    fine: if splitting { n } else { was },
+                    coarse: if splitting { was } else { n },
+                    splitting,
+                    start: now,
+                });
+            }
+        }
+    }
+
+    // A group's picture box with its place at `at`, as `sprites` draws it.
+    fn picture(&self, g: Group, at: [f64; 2]) -> Option<[f64; 4]> {
+        let (anchor, size) = if g.count == 1 {
+            let kind = &self.kinds[usize::from(self.kind_of[g.pin as usize]?)];
+            (kind.anchor, kind.size)
+        } else {
+            let art = self.art.as_ref()?;
+            let b = &self.kinds[usize::from(art.bubble)];
+            (b.anchor, [art.size.wide(g.count), b.size[1]])
+        };
+        let [x, y] = [0, 1].map(|i| at[i] - f64::from(anchor[i]) * f64::from(size[i]));
+        Some([x, y, x + f64::from(size[0]), y + f64::from(size[1])])
     }
 
     fn sprites(&mut self, view: &View, items: Vec<Item>, level: f32) -> Vec<Sprite> {
@@ -634,7 +872,7 @@ impl Pins {
                     sprites.push(sprite([x - left as f32, y], d.size, d.rect, o, 0));
                     x += (ink + art.size.gap) as f32;
                 }
-                (at, size, Tap::Bubble(g.pin, g.split))
+                (at, size, Tap::Bubble(g.pin, item.fly))
             };
             let corner = [f64::from(at[0]), f64::from(at[1])];
             self.drawn.push(Shown {
@@ -778,6 +1016,8 @@ impl Pins {
         self.groups = Groups::build(&self.places, &self.cells, &self.rank, &sizes);
         self.shown = None;
         self.slide = None;
+        self.clusters.clear();
+        self.moves.clear();
         self.hits.clear();
     }
 }
@@ -867,6 +1107,25 @@ fn pack(images: &[&(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
         }
     }
     Err(PinError::Fit(images[first_out].0.clone()))
+}
+
+// How far two boxes overlap on the axis they overlap least; negative, the gap between them.
+fn overlap(a: [f64; 4], b: [f64; 4]) -> f64 {
+    (a[2].min(b[2]) - a[0].max(b[0])).min(a[3].min(b[3]) - a[1].max(b[1]))
+}
+
+fn side(r: [f64; 4]) -> f64 {
+    (r[2] - r[0]).min(r[3] - r[1])
+}
+
+fn same(a: &[Cluster], b: &[Cluster]) -> bool {
+    let pins = |c: &Cluster| {
+        c.members
+            .iter()
+            .map(|(g, _)| (g.pin, g.count))
+            .collect::<Vec<_>>()
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| pins(a) == pins(b))
 }
 
 fn top_left(at: [f64; 2], anchor: [f32; 2], size: [u32; 2]) -> [f32; 2] {

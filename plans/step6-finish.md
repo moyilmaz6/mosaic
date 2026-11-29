@@ -200,15 +200,22 @@ lines; Overture names Bogotá "Bogotá ciudad"; `v_lc_rome8`'s strip at the left
 MOY, 29 November 2026, asked whether groups should follow how crowded pins are on screen, splitting and merging
 with tilt as Apple's do: "Yes, build it the way Apple does".
 
-- Today a group's level comes from the camera's whole zoom, as if looking straight down, so far pins in a tilted
-  view pile up while their pictures keep their size.
-- Built: each group's level is chosen by its local zoom, the camera's zoom plus log2 of the ground's scale on
-  screen at the group's place, walking down the existing tree of levels. A flat view is unchanged. A group that
-  splits or merges as the tilt or bearing changes moves as it does when the zoom changes.
-- Owns `crates/mosaic/src/pins.rs` and `groups.rs`. No style, profile or SDK surface changes.
-- Checked by: scoped clippy (and the wasm target), `cargo test -p mosaic`, the flat views `o05` to `o08`
-  unchanged in their groups, the tilted views `o09` to `o12` before and after with no pin's picture covering
-  another's, and the frame time of `o12`.
+- Tried and not kept: cutting the tree by tilt. A level of the tree is a factor of two in spacing, and a group
+  opens whole or not at all, so both a local zoom (the camera's zoom plus log2 of the ground's scale at the place)
+  and an exact on-screen test of each group's children merged the middle of the screen: thirty lone pins in `o12`
+  became three, then one.
+- **In: a pass on screen, over the cut the zoom makes**, as MapKit clusters. In the tree's rank order, an item
+  whose picture overlaps a kept one by more than 2 px joins it; the keeper becomes a bubble at its own place with
+  the summed count, and is checked again until nothing changes. A merged pair stays merged until the two clear by a
+  tenth of the smaller picture's side. An item takes part when its picture touches the screen. Joining and leaving
+  slide and fade as a zoom's split does. A tap on such a bubble flies, keeping tilt and bearing, to the zoom where
+  its members clear each other. Only `crates/mosaic/src/pins.rs` changed.
+- It runs in a flat view too: at a half zoom the tree's spacing is half a zoom short, and `o06` had two real
+  overlaps, now merged. Chosen by the main session.
+- Measured, before to after (lone pins, bubbles, overlapping pairs): `o09` 18, 2, 4 to 12, 5, 0; `o10` 10, 1, 1 to
+  8, 2, 0; `o11` unchanged; `o12` 30, 6, 17 to 12, 13, 0; `o05`, `o07`, `o08` pixel-identical. Venues counted are
+  the same in every view. The frame at `o12` is flat (5.9 ms). `work/step6/t6/tilt.jpg`.
+- Left: a picture may still be asked for a pin the pass absorbed; the tap's flight is reasoned, not run in an app.
 
 ## T7, the world's rivers and lakes from Natural Earth
 
