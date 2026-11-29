@@ -14,6 +14,13 @@ serves `plans/step6.md` and changes nothing it settled.
   cause "Renderer and style".
 - Phones are tested at the end of the whole build; simulators until then (item 2).
 
+- **Question 1: the cover map.** On 28 November 2026, told that nothing darkens where buildings meet the ground,
+  in courtyards or in narrow streets, that the best way costs about 1 ms more a frame on the Mac (5.6 ms today on
+  a tilted Rome view; the 1 ms an estimate) and 4 MB of graphics memory with no change to the tiles, and that a
+  cheaper version darkens only the foot of each wall for about 0.3 ms, and asked "Shall I go with the full
+  version?", MOY: "sure".
+- Question 2, the tinted light, is the main session's choice: built with tints, told to MOY at the sign-off.
+
 Nothing in this file is settled beyond that. Every new style entry and every row of "Questions for MOY" goes to MOY.
 
 ## Facts
