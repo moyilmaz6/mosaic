@@ -429,13 +429,14 @@ struct Offer<'a> {
     look: &'a Arc<LabelStyle>,
 }
 
-// A map label's text parts in the style's order, each with the language to shape it in; its icon at this zoom; sizes in device pixels; the side its text took last time.
+// A map label's text parts in the style's order, each with the language to shape it in; its icon at this zoom; sizes in device pixels; the side its text took last time; its offer's place in the pass.
 struct Fit<'f> {
     parts: Vec<(Part, Cow<'f, str>, Option<&'f str>)>,
     icon: Option<&'f IconLook>,
     px: f64,
     pad: f64,
     side: Option<Side>,
+    order: u32,
 }
 
 // `Waiting` for a font or icon the host was asked for; `Later` for this frame's budget, holding the boxes it would take.
@@ -719,8 +720,25 @@ impl Labels {
                 .then(a.id.cmp(&b.id))
                 .then(a.position.cmp(&b.position))
         });
+        let mut points = Grid::new(area, CELL * scale);
+        for (k, o) in offers.iter().enumerate() {
+            let Some(icon) = icon_at(o.look, zoom) else {
+                continue;
+            };
+            if o.tile.layer.candidates[o.i].path > 0 {
+                continue;
+            }
+            let [w, h] = scene
+                .pins
+                .icon(&icon.name)
+                .map_or([0.0; 2], |r| [f64::from(r[2]), f64::from(r[3])]);
+            let [x, y] = o.at;
+            let pad = f64::from(o.look.padding.at(zoom)) * scale;
+            let r = [x - w / 2.0, y - h / 2.0, x + w / 2.0, y + h / 2.0];
+            points.insert(grow(r, pad), k as u32);
+        }
         let mut repeats: HashMap<&str, Vec<[f64; 2]>> = HashMap::new();
-        for o in offers {
+        for (k, o) in offers.into_iter().enumerate() {
             let key = Key::Map(scene.sources[o.source].look.layer, o.id, o.position);
             let px = f64::from(o.look.size.at(zoom)) * scale;
             let pad = f64::from(o.look.padding.at(zoom)) * scale;
@@ -754,11 +772,7 @@ impl Labels {
                     false => (part, Cow::Borrowed(s), language),
                 })
                 .collect();
-            let icon = o
-                .look
-                .icon
-                .as_ref()
-                .filter(|i| i.until.is_none_or(|u| zoom < u));
+            let icon = icon_at(o.look, zoom);
             let side = match self.states.get(&key) {
                 Some(State {
                     draw:
@@ -776,9 +790,10 @@ impl Labels {
                 px,
                 pad,
                 side,
+                order: k as u32,
             };
             let placing = match o.tile.layer.candidates[o.i].path {
-                0 => self.point_label(text, queue, scene.pins, view, &mut grid, &o, &fit),
+                0 => self.point_label(text, queue, scene.pins, view, &mut grid, &points, &o, &fit),
                 _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
             };
             let form = match placing {
@@ -896,6 +911,7 @@ impl Labels {
         pins: &Pins,
         view: &View,
         grid: &mut Grid,
+        points: &Grid,
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
@@ -928,16 +944,26 @@ impl Labels {
         let block = Block::new(shapes);
         let badge = art.map(|(icon, size)| Badge { icon, size, code });
         let icon = badge.as_ref().map(|b| b.size(fit.px));
+        let size = block.size(fit.px);
         let sides = match (icon, block.parts.is_empty()) {
-            (Some(_), false) => fit
-                .side
-                .into_iter()
-                .chain([Side::Right, Side::Left, Side::Below])
-                .collect(),
+            (Some(_), false) => {
+                let [w, h] = view.size();
+                let (clear, hiding): (Vec<Side>, Vec<Side>) =
+                    [Side::Right, Side::Left, Side::Below]
+                        .into_iter()
+                        .partition(|&side| {
+                            let (t, _) = point_boxes(o.at, fit.px, size, icon, side);
+                            !t.is_some_and(|t| {
+                                let cut = t[0] < 0.0 || t[1] < 0.0 || t[2] > w || t[3] > h;
+                                cut || points.hits_owned(grow(t, fit.pad), |k| k > fit.order)
+                            })
+                        });
+                fit.side.into_iter().chain(clear).chain(hiding).collect()
+            }
             _ => vec![Side::Right],
         };
         let chosen = sides.into_iter().find_map(|side| {
-            let (t, i) = point_boxes(o.at, fit.px, block.size(fit.px), icon, side);
+            let (t, i) = point_boxes(o.at, fit.px, size, icon, side);
             let drawn: Vec<Rect> = [t, i].into_iter().flatten().collect();
             let boxes: Vec<Rect> = drawn.iter().map(|r| grow(*r, fit.pad)).collect();
             let free = drawn.iter().all(|r| view.on_globe(*r))
@@ -1154,6 +1180,12 @@ impl Labels {
         self.stats.glyphs_ms += (clock() - start) * 1000.0;
         ready
     }
+}
+
+fn icon_at(look: &LabelStyle, zoom: f32) -> Option<&IconLook> {
+    look.icon
+        .as_ref()
+        .filter(|i| i.until.is_none_or(|u| zoom < u))
 }
 
 fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {

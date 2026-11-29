@@ -57,12 +57,17 @@ impl Grid {
 
     // Whether `r` overlaps a placed box, leaving out those of `ignore`.
     pub(crate) fn hits(&self, r: Rect, ignore: u32) -> bool {
+        self.hits_owned(r, |owner| ignore == NO_OWNER || owner != ignore)
+    }
+
+    // Whether `r` overlaps a placed box whose owner `counts`.
+    pub(crate) fn hits_owned(&self, r: Rect, counts: impl Fn(u32) -> bool) -> bool {
         let ([x0, x1], [y0, y1]) = self.span(r);
         (y0..=y1).any(|y| {
             (x0..=x1).any(|x| {
                 self.cells[y * self.cols + x].iter().any(|&b| {
                     let (placed, owner) = self.boxes[b as usize];
-                    (ignore == NO_OWNER || owner != ignore) && overlaps(placed, r)
+                    counts(owner) && overlaps(placed, r)
                 })
             })
         })
