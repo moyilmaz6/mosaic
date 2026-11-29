@@ -709,7 +709,7 @@ case = "upper"
 tracking = 0.1
 priority = 56
 padding = 4.0
-repeat = 0.0
+repeat = 400.0
 
 [layer.label.neighbourhood]
 font = "bold"
@@ -721,7 +721,7 @@ case = "upper"
 tracking = 0.1
 priority = 46
 padding = 4.0
-repeat = 0.0
+repeat = 300.0
 
 [layer.label.village]
 font = "regular"
