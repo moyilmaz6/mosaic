@@ -2,7 +2,7 @@ use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
-use crate::{TypeSpec, ancestors, of};
+use crate::{TypeSpec, ancestors, ne_place, of};
 
 const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
@@ -147,6 +147,7 @@ impl LogicalSchema {
             .iter()
             .copied()
             .chain(own.map(|&a| (a, Type::Str)))
+            .chain(ne_place(self.spec).iter().copied())
     }
 
     fn row_level(&self) -> Level {

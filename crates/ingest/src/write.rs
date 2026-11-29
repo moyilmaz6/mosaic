@@ -329,7 +329,7 @@ impl Classes {
                 last = Some(key);
             }
             map[k as usize] = u16::try_from(entries.len() - 1)
-                .map_err(|_| IngestError::Source("more than 65536 classes in a shard".into()))?;
+                .map_err(|_| IngestError::Data("more than 65536 classes in a shard".into()))?;
         }
         Ok(Classes {
             map,
@@ -919,7 +919,7 @@ impl<'a> SrcCols<'a> {
             }
         }
         if bytes > u32::MAX as usize || items > u32::MAX as usize {
-            return Err(IngestError::Source(
+            return Err(IngestError::Data(
                 "an attribute column of a shard holds more than 4 GiB".into(),
             ));
         }

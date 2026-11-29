@@ -74,6 +74,49 @@ pub fn of(ty: DataType) -> &'static TypeSpec {
 pub const LANDCOVER_CLASSES: &[&str] =
     &["trees", "shrub", "grass", "crop", "urban", "barren", "snow"];
 
+// Natural Earth's `featurecla` in lower case, `/`, space and `-` as `_`: the marine polygons' then the regions'.
+pub const NATURAL_EARTH_CLASSES: &[&str] = &[
+    "ocean",
+    "sea",
+    "gulf",
+    "bay",
+    "strait",
+    "sound",
+    "channel",
+    "fjord",
+    "inlet",
+    "lagoon",
+    "reef",
+    "river",
+    "generic",
+    "continent",
+    "range_mtn",
+    "foothills",
+    "desert",
+    "plateau",
+    "plain",
+    "basin",
+    "lowland",
+    "tundra",
+    "valley",
+    "delta",
+    "wetlands",
+    "depression",
+    "gorge",
+    "pen_cape",
+    "peninsula",
+    "isthmus",
+    "island",
+    "island_group",
+    "geoarea",
+    "coast",
+    "lake",
+    "dragons_be_here",
+];
+
+// The columns ingest derives on divisions from Natural Earth's populated places, after the ancestors.
+pub const NE_PLACE: [(&str, Type); 2] = [("ne_min_zoom", Type::Float), ("ne_pop_max", Type::Int)];
+
 // The columns ingest may derive from a feature's country and, on divisions, from its chosen hierarchy.
 pub const ANCESTORS: [&str; 9] = [
     "country",
@@ -91,7 +134,16 @@ pub const ANCESTORS: [&str; 9] = [
 pub fn ancestors(spec: &TypeSpec) -> &'static [&'static str] {
     match spec.name {
         "division" => &ANCESTORS,
-        "division_area" | "division_boundary" | "address" | "daylight_landcover" => &[],
+        "division_area" | "division_boundary" | "address" | "daylight_landcover"
+        | "natural_earth" => &[],
         _ => &ANCESTORS[..1],
+    }
+}
+
+// The Natural Earth place columns a type may list: all on divisions, none elsewhere.
+pub fn ne_place(spec: &TypeSpec) -> &'static [(&'static str, Type)] {
+    match spec.name {
+        "division" => &NE_PLACE,
+        _ => &[],
     }
 }

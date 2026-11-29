@@ -22,7 +22,7 @@ pub(crate) struct Cache {
 impl Cache {
     pub fn open(root: &Path, release: &str) -> Result<Cache> {
         if !crate::plan::is_release(release) {
-            return Err(IngestError::Source(
+            return Err(IngestError::Data(
                 "`cache = true` needs a source whose last URL segment is a release id, e.g. 2026-11-18.0"
                     .to_owned(),
             ));
@@ -84,7 +84,7 @@ impl Cache {
             },
         };
         if first != seen {
-            return Err(IngestError::Source(format!(
+            return Err(IngestError::Data(format!(
                 "{}: source file changed since it was cached; remove {}",
                 file.url,
                 dir.display()

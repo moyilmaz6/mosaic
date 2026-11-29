@@ -42,6 +42,8 @@ pub struct JobIngest {
     pub elevation: Option<String>,
     // The base URL of Daylight's land cover, read for `daylight_landcover.polygon`: `{base}/low.shp` and `{base}/low.dbf`.
     pub landcover: Option<String>,
+    // The base URL of Natural Earth's archives, read for `natural_earth.polygon` and the `natural_earth` columns.
+    pub natural_earth: Option<String>,
 }
 
 // Which of the settings' datasets and columns ingest reads: those the profile can read, or all.
@@ -175,6 +177,7 @@ fn validate(job: &Job) -> Result<(), String> {
         let urls = [
             ("elevation", &ingest.elevation),
             ("landcover", &ingest.landcover),
+            ("natural_earth", &ingest.natural_earth),
         ];
         for (key, base) in urls {
             if let Some(base) = base

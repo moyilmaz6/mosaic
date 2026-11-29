@@ -10,6 +10,7 @@ use rayon::prelude::*;
 use crate::attrs::AttrPath;
 use crate::country::Need;
 use crate::filter::{self, ClassFilter};
+use crate::natural_earth::place_column;
 use crate::source::{OpenFile, SourceFile, list_files};
 use crate::{IngestCtx, IngestError, Result, Source};
 
@@ -25,6 +26,8 @@ pub(crate) struct IngestPlan {
     pub countries: Need,
     // The land cover dataset when the settings hold it; written from its own files, not from the source.
     pub landcover: Option<MappedDataset>,
+    // Natural Earth's polygon dataset and its label dataset when enabled; written from its own files.
+    pub natural_earth: Option<(MappedDataset, Option<MappedDataset>)>,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -110,6 +113,8 @@ const HIERARCHY: [&str; 4] = [
     "hierarchies.name",
     "country",
 ];
+// What the Natural Earth join reads of a division row.
+const NE_JOIN: [&str; 2] = ["subtype", "wikidata"];
 
 // Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
@@ -118,6 +123,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     let mut absent = BTreeMap::new();
     let mut keys = BTreeMap::new();
     let mut landcover = None;
+    let mut natural_earth = None;
     for ty in types {
         let datasets: Vec<DatasetId> = ctx
             .opts
@@ -129,7 +135,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .collect();
         let mapped = |id: DatasetId| -> Result<MappedDataset> {
             let settings = &ctx.opts.settings.datasets[&id];
-            let schema = filter::keyed(id, settings).map_err(IngestError::Source)?;
+            let schema = filter::keyed(id, settings).map_err(IngestError::Data)?;
             let ancestors = settings.ancestors.iter().map(|name| AttrPath {
                 root: name.clone(),
                 tail: Vec::new(),
@@ -138,6 +144,14 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .iter()
                     .position(|a| a == name)
                     .map(|i| i as u8),
+                ne_place: None,
+            });
+            let places = settings.natural_earth.iter().filter_map(|name| {
+                let (i, kind) = place_column(name)?;
+                Some(AttrPath {
+                    ne_place: Some(i),
+                    ..AttrPath::new(name, kind)
+                })
             });
             Ok(MappedDataset {
                 id,
@@ -146,6 +160,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .iter()
                     .map(|a| AttrPath::new(&a.path, a.kind))
                     .chain(ancestors)
+                    .chain(places)
                     .collect(),
                 key: schema.key().map(|p| AttrPath::new(p, AttrKind::String)),
                 filter: settings
@@ -153,7 +168,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     .as_deref()
                     .map(|s| ClassFilter::compile(schema, s))
                     .transpose()
-                    .map_err(|e| IngestError::Source(format!("dataset.\"{id}\".where: {e}")))?,
+                    .map_err(|e| IngestError::Data(format!("dataset.\"{id}\".where: {e}")))?,
                 simplify: settings.simplify,
             })
         };
@@ -227,12 +242,18 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .collect();
         // The datasets of a type share their key.
         let key = filter::keyed(datasets[0], &ctx.opts.settings.datasets[&datasets[0]])
-            .map_err(IngestError::Source)?
+            .map_err(IngestError::Data)?
             .key();
         keys.insert(ty, key);
         if !ty.is_overture() {
-            absent.extend(datasets.iter().map(|&id| (id, Vec::new())));
-            landcover = mains.into_iter().next();
+            absent.extend(mains.iter().map(|ds| (ds.id, Vec::new())));
+            let mut mains = mains.into_iter();
+            match ty {
+                DataType::NaturalEarth => {
+                    natural_earth = mains.next().map(|polygon| (polygon, mains.next()));
+                }
+                _ => landcover = mains.next(),
+            }
             continue;
         }
         let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
@@ -251,12 +272,16 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             && datasets
                 .iter()
                 .any(|id| !ctx.opts.settings.datasets[id].ancestors.is_empty());
+        let places = datasets
+            .iter()
+            .any(|id| !ctx.opts.settings.datasets[id].natural_earth.is_empty());
         let paths: Vec<&str> = REQUIRED
             .into_iter()
             .chain(lists.iter().flat_map(|(_, p)| p.iter().copied()))
             .chain(key)
             .chain(matched.iter().flatten().map(String::as_str))
             .chain(HIERARCHY.into_iter().filter(|_| hierarchies))
+            .chain(NE_JOIN.into_iter().filter(|_| places))
             .collect();
         let planned = list_files(&ctx.remote, &ctx.opts.source, ty, ctx.opts.bbox)?
             .into_par_iter()
@@ -330,6 +355,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         keys,
         countries,
         landcover,
+        natural_earth,
     })
 }
 

@@ -319,7 +319,7 @@ pub(crate) fn run(
 ) -> Result<Written> {
     let limits = &ctx.opts.settings.limits;
     if limits.stroke_join_level > 8 {
-        return Err(IngestError::Source(
+        return Err(IngestError::Data(
             "stroke_join_level above 8 does not fit the 16-bit join cell of an end key".into(),
         ));
     }
@@ -1360,7 +1360,7 @@ impl Assembly {
             )
             .ok_or_else(|| {
                 let id = GersId(u128::from(key.0) << 64 | u128::from(key.1));
-                IngestError::Source(format!(
+                IngestError::Data(format!(
                     "stroke {id}: longer than u32::MAX along units (about 640,000 km)"
                 ))
             })?;

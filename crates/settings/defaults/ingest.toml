@@ -47,6 +47,7 @@ shared_stretches = [
 # features are named areas a minimal visual map labels; a change re-ingests.
 # `ancestors` are columns derived at ingest: `country` (ISO code) at a point of the feature inside the extent, and on
 # division.point the chosen hierarchy's names and ids; `[disputes] prefer = [...]` picks a side where claims overlap.
+# `natural_earth` (division.point) are columns joined at ingest from Natural Earth's populated places by Wikidata id.
 
 [dataset."building.polygon"]
 label = true                            # building names
@@ -165,6 +166,16 @@ attributes = [
 [dataset."daylight_landcover.polygon"]
 attributes = []
 
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+[dataset."natural_earth.polygon"]
+label = true                            # ocean, sea, range, continent and island names
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "scalerank", kind = "int" },
+  { path = "min_label", kind = "float" },
+]
+
 [dataset."bathymetry.polygon"]          # nested deeper-than tiers; sort_key grows with depth
 attributes = [
   { path = "depth", kind = "int" },
@@ -250,6 +261,8 @@ ancestors = [
   "country", "country_name", "country_id", "region_name", "region_id",
   "county_name", "county_id", "locality_name", "locality_id",
 ]
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+natural_earth = ["ne_min_zoom", "ne_pop_max"]
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },

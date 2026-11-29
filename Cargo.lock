@@ -901,6 +901,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "bytes",
+ "flate2",
  "kiln_core",
  "kiln_expr",
  "kiln_geom",

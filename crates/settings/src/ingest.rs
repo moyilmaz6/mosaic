@@ -68,6 +68,12 @@ impl IngestSettings {
                         .filter(|a| read.contains(a.as_str()))
                         .cloned()
                         .collect(),
+                    natural_earth: ds
+                        .natural_earth
+                        .iter()
+                        .filter(|a| read.contains(a.as_str()))
+                        .cloned()
+                        .collect(),
                     label: ds.label && has(id.label()),
                     centre: ds.centre.clone().filter(|_| centre),
                     ..ds.clone()
@@ -131,6 +137,9 @@ pub struct DatasetSettings {
     // Columns derived from the feature's country and, on divisions, its chosen hierarchy; stored as strings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ancestors: Vec<String>,
+    // Columns derived from Natural Earth's populated places, joined by Wikidata id; division points only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub natural_earth: Vec<String>,
     #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
     pub key: KeyColumns,
     // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.

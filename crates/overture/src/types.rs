@@ -3,7 +3,7 @@ use kiln_expr::Type::{self, Bool, Float, Int, Str, StrList, StrMap};
 
 use crate::enums::*;
 use crate::taxonomy::{BASIC_CATEGORIES, TAXONOMY_PRIMARY};
-use crate::{ClassSet, Column, Divided, LANDCOVER_CLASSES, TypeSpec};
+use crate::{ClassSet, Column, Divided, LANDCOVER_CLASSES, NATURAL_EARTH_CLASSES, TypeSpec};
 
 const fn col(path: &'static str, ty: Type) -> Column {
     Column {
@@ -269,11 +269,18 @@ const ADDRESS_COLUMNS: &[Column] = &[
     col("version", Int),
 ];
 
+const NATURAL_EARTH_COLUMNS: &[Column] = &[
+    col("names.primary", Str),
+    col("names.common", StrMap),
+    col("scalerank", Int),
+    col("min_label", Float),
+];
+
 const VERSION_ONLY: &[Column] = &[col("version", Int)];
 
 const ALL_GEOMETRIES: &[GeomKind] = &[Point, Line, Polygon];
 
-pub(crate) static TYPES: [TypeSpec; 16] = [
+pub(crate) static TYPES: [TypeSpec; 17] = [
     spec("addresses", "address", &[Point], &[], &[], ADDRESS_COLUMNS),
     spec(
         "base",
@@ -401,5 +408,14 @@ pub(crate) static TYPES: [TypeSpec; 16] = [
         &[],
         &[any(LANDCOVER_CLASSES)],
         &[],
+    ),
+    // Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+    spec(
+        "natural_earth",
+        "natural_earth",
+        &[Polygon],
+        &[],
+        &[any(NATURAL_EARTH_CLASSES)],
+        NATURAL_EARTH_COLUMNS,
     ),
 ];

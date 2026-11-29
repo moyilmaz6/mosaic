@@ -137,6 +137,7 @@ fn ingest_columns(settings: &IngestSettings) -> String {
             .chain(&ds.range_attributes)
             .map(|a| a.path.as_str())
             .chain(ds.ancestors.iter().map(String::as_str))
+            .chain(ds.natural_earth.iter().map(String::as_str))
             .collect();
         let label = if ds.label { " + label" } else { "" };
         let centre = if ds.centre.is_some() { " + centre" } else { "" };
@@ -169,6 +170,7 @@ fn store_lacks(
             .chain(&s.range_attributes)
             .map(|a| a.path.as_str())
             .chain(s.ancestors.iter().map(String::as_str))
+            .chain(s.natural_earth.iter().map(String::as_str))
             .chain(derived)
             .collect();
         let Some(d) = stored.get(&id) else {
@@ -258,6 +260,14 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             .keys()
             .any(|id| id.ty == DataType::DaylightLandcover);
         let landcover = job_ingest.landcover.as_deref().filter(|_| reads_landcover);
+        let reads_natural_earth = settings
+            .datasets
+            .iter()
+            .any(|(id, ds)| id.ty == DataType::NaturalEarth || !ds.natural_earth.is_empty());
+        let natural_earth = job_ingest
+            .natural_earth
+            .as_deref()
+            .filter(|_| reads_natural_earth);
         let ingest = IngestOptions {
             source,
             store: job.store.clone(),
@@ -267,9 +277,10 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             verify: job_ingest.verify,
             resources: job.resources.clone(),
             landcover: home()?.join("landcover"),
+            natural_earth: home()?.join("natural_earth"),
         };
         let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest, landcover)?;
+        let fingerprint = ingest_fingerprint(&ingest, [landcover, natural_earth])?;
         if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
             eprintln!("ingest skipped: {} is current", ingest.store.display());
         } else {
@@ -281,6 +292,9 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             ingest_report = Some(with_report(&ingest.store, |run| {
                 if let Some(base) = landcover {
                     kiln_ingest::fetch_landcover(base, &ingest.landcover, run)?;
+                }
+                if let Some(base) = natural_earth {
+                    kiln_ingest::fetch_natural_earth(base, &ingest.natural_earth, run)?;
                 }
                 Ok(kiln_ingest::run(&ingest, run)?)
             })?);
@@ -311,7 +325,8 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     }
 }
 
-fn ingest_fingerprint(opts: &IngestOptions, landcover: Option<&str>) -> Result<blake3::Hash> {
+// `sources`: the land cover's and Natural Earth's base URLs, each while the settings read it.
+fn ingest_fingerprint(opts: &IngestOptions, sources: [Option<&str>; 2]) -> Result<blake3::Hash> {
     // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {
         Source::Url(url) => url.clone(),
@@ -329,7 +344,10 @@ fn ingest_fingerprint(opts: &IngestOptions, landcover: Option<&str>) -> Result<b
         source.as_bytes(),
         bbox.as_bytes(),
     ];
-    for part in parts.into_iter().chain(landcover.map(str::as_bytes)) {
+    for part in parts
+        .into_iter()
+        .chain(sources.into_iter().flatten().map(str::as_bytes))
+    {
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);
     }

@@ -207,6 +207,57 @@ impl AttrColumn {
         }
     }
 
+    // Row `i`'s value, rows set in ascending order; a value of another kind is not set.
+    pub fn put_str(&mut self, i: usize, value: &[u8]) {
+        if let AttrValues::Str { lens, bytes } = &mut self.values {
+            lens.push(value.len() as u32);
+            bytes.extend_from_slice(value);
+            self.set(i);
+        }
+    }
+
+    pub fn put_int(&mut self, i: usize, value: i64) {
+        if let AttrValues::Int(values) = &mut self.values {
+            values.push(value);
+            self.set(i);
+        }
+    }
+
+    pub fn put_float(&mut self, i: usize, value: f64) {
+        if let AttrValues::Float(values) = &mut self.values {
+            values.push(value);
+            self.set(i);
+        }
+    }
+
+    pub fn put_map<'v>(&mut self, i: usize, pairs: impl IntoIterator<Item = (&'v [u8], &'v [u8])>) {
+        if let AttrValues::List {
+            counts,
+            lens,
+            bytes,
+        } = &mut self.values
+        {
+            let mut n = 0;
+            for (key, value) in pairs {
+                for s in [key, value] {
+                    lens.push(s.len() as u32);
+                    bytes.extend_from_slice(s);
+                }
+                n += 1;
+            }
+            counts.push(n);
+            self.set(i);
+        }
+    }
+
+    fn set(&mut self, i: usize) {
+        if self.valid.len() <= i >> 6 {
+            self.valid.resize((i >> 6) + 1, 0);
+        }
+        self.valid[i >> 6] |= 1 << (i & 63);
+        self.len += 1;
+    }
+
     fn bytes(&self) -> usize {
         size_of_val(self.valid.as_slice())
             + match &self.values {

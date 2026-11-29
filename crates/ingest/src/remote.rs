@@ -1,5 +1,8 @@
+use std::borrow::Cow;
+use std::fs;
 use std::io::{ErrorKind, Read};
 use std::ops::{Range, RangeInclusive};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -14,7 +17,7 @@ use ureq::{Agent, Body};
 
 use crate::cache::Cache;
 use crate::source::{Location, SourceFile};
-use crate::{IngestError, Result};
+use crate::{IngestError, Result, io_error};
 
 const STAC: &str = "https://stac.overturemaps.org";
 const ATTEMPTS: u32 = 3;
@@ -43,11 +46,11 @@ pub struct Release {
 // From the Overture STAC catalog; `base_url` is the release's STAC root.
 pub fn latest_release() -> Result<Release> {
     let url = format!("{STAC}/catalog.json");
-    let catalog = json(&url)?.ok_or_else(|| IngestError::Source(format!("{url}: not found")))?;
+    let catalog = json(&url)?.ok_or_else(|| IngestError::Data(format!("{url}: not found")))?;
     let id = catalog
         .get("latest")
         .and_then(Value::as_str)
-        .ok_or_else(|| IngestError::Source(format!("{url}: no latest release")))?;
+        .ok_or_else(|| IngestError::Data(format!("{url}: no latest release")))?;
     Ok(Release {
         id: id.to_owned(),
         base_url: format!("{STAC}/{id}"),
@@ -98,7 +101,7 @@ pub(crate) fn list_files(
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let url = format!("{base_url}/{}/{}/collection.json", ty.theme(), ty.name());
-    let bad = |what: &str| IngestError::Source(format!("{url}: {what}"));
+    let bad = |what: &str| IngestError::Data(format!("{url}: {what}"));
     let collection = remote.json(&url)?.ok_or_else(|| {
         bad(&format!(
             "not found; `source` must be a release's STAC root, e.g. {STAC}/{}",
@@ -136,7 +139,7 @@ pub(crate) fn list_files(
 }
 
 fn item_file(remote: &Remote, ty: DataType, href: &str) -> Result<SourceFile> {
-    let bad = |what: &str| IngestError::Source(format!("{href}: {what}"));
+    let bad = |what: &str| IngestError::Data(format!("{href}: {what}"));
     let item = remote.json(href)?.ok_or_else(|| bad("not found"))?;
     let asset = item.pointer("/assets/aws").ok_or_else(|| bad("no asset"))?;
     let data = asset
@@ -212,6 +215,76 @@ pub(crate) fn fetch(url: &str, range: Option<&str>) -> Result<Response<Body>, ur
             result => return result,
         }
     }
+}
+
+// The files of a second source fetched: how many and their bytes.
+pub(crate) struct Fetched {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+// Fetches each `{base}/{path}` whose file name `dir` does not hold, a body over `limit` bytes refused; when any is
+// fetched, `check` sees every file's bytes in `paths` order, fetched or held, before any is written.
+pub(crate) fn fetch_held(
+    key: &'static str,
+    base: &str,
+    paths: &[&str],
+    dir: &Path,
+    limit: u64,
+    check: impl FnOnce(&[&[u8]]) -> Result<(), String>,
+) -> Result<Fetched> {
+    let base = base.trim_end_matches('/');
+    let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+    let mut bodies: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (i, &path) in paths.iter().enumerate() {
+        if dir.join(name(path)).is_file() {
+            continue;
+        }
+        let url = format!("{base}/{path}");
+        let refused = |message: String| IngestError::Source {
+            key,
+            at: url.clone(),
+            message,
+        };
+        let body = fetch(&url, None)
+            .map_err(|e| refused(e.to_string()))?
+            .into_body()
+            .with_config()
+            .limit(limit)
+            .read_to_vec()
+            .map_err(|e| refused(e.to_string()))?;
+        bodies.push((i, body));
+    }
+    if bodies.is_empty() {
+        return Ok(Fetched { files: 0, bytes: 0 });
+    }
+    let all = (0..paths.len())
+        .map(|i| match bodies.iter().find(|(k, _)| *k == i) {
+            Some((_, body)) => Ok(Cow::Borrowed(body.as_slice())),
+            None => {
+                let path = dir.join(name(paths[i]));
+                fs::read(&path).map(Cow::Owned).map_err(io_error(&path))
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let slices: Vec<&[u8]> = all.iter().map(|b| &b[..]).collect();
+    check(&slices).map_err(|message| IngestError::Source {
+        key,
+        at: base.to_owned(),
+        message,
+    })?;
+    fs::create_dir_all(dir).map_err(io_error(dir))?;
+    for (i, body) in &bodies {
+        let path = dir.join(name(paths[*i]));
+        let mut part = path.clone().into_os_string();
+        part.push(format!(".{}.part", std::process::id()));
+        fs::write(&part, body).map_err(io_error(&path))?;
+        fs::rename(&part, &path).map_err(io_error(&path))?;
+    }
+    Ok(Fetched {
+        files: bodies.len(),
+        bytes: bodies.iter().map(|(_, b)| b.len() as u64).sum(),
+    })
 }
 
 fn http_error(url: &str, e: impl std::fmt::Display) -> IngestError {

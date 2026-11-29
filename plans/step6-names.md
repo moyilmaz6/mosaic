@@ -698,3 +698,21 @@ the build carries the first column of each until then.
   Natural Earth share the code instead of copying it.
 - **Polygons of several outer rings in the reader**, which these files need; the land cover reads the same.
 - **The populated places' `.shp` point is not used**: the join is by id.
+
+## What piece K showed
+
+Built on 29 November 2026. Format, clippy on the workspace and 40 tests pass; `Cargo.lock` gained one line.
+
+- Against the real archives (a temporary test, removed): each ZIP member inflates byte-identical to the unzipped
+  copy; 7,342 places, 7,192 with an id, 7,183 distinct; marine 306 records, 827 rings, 481 holes; regions 1,047
+  records, 2,475 rings, 39 holes; every `featurecla` maps. 1,144 truncated archives are refused and 6,000 mutated
+  files cause no panic.
+- **Differing from "Shared names", accepted by the main session:**
+  - `IngestError::Source(String)` already existed; it is renamed `IngestError::Data(String)` and the new
+    `Source { key, at, message }` displays `[ingest] {key}: {at}: {message}`.
+  - `IngestPlan::natural_earth` is `Option<(MappedDataset, Option<MappedDataset>)>`: a profile may read the polygons
+    without their labels.
+  - The places note counts distinct ids (7,183 for the world) and, for a job with a box, only places inside it.
+  - `fetch_held` keeps the `<name>.<pid>.part` name of the follow-up pass.
+  - `label = true` is refused only for `daylight_landcover`.
+- Stages `ingest.natural_earth.fetch`, `.places` and `ingest.natural_earth`; counter `natural_earth.matched`.

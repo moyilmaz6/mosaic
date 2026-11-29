@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::chunk::{AttrColumn, AttrValues, RangedRec, Way};
 use crate::country::{Countries, Lookup};
+use crate::natural_earth::Places;
 use crate::plan::CentrePlan;
 use crate::tuple::{self, put_str};
 
@@ -24,6 +25,8 @@ pub(crate) struct AttrPath {
     pub kind: AttrKind,
     // An ancestor column, by its index in `kiln_overture::ANCESTORS`: derived, not read from the row.
     pub ancestor: Option<u8>,
+    // A Natural Earth place column, by its index in `kiln_overture::NE_PLACE`: derived, not read from the row.
+    pub ne_place: Option<u8>,
 }
 
 impl AttrPath {
@@ -34,7 +37,13 @@ impl AttrPath {
             tail: names.collect(),
             kind,
             ancestor: None,
+            ne_place: None,
         }
+    }
+
+    // Read from the row, not derived.
+    pub fn is_read(&self) -> bool {
+        self.ancestor.is_none() && self.ne_place.is_none()
     }
 
     pub fn dotted(&self) -> String {
@@ -335,7 +344,52 @@ pub(crate) fn gather_hierarchy(
                     entry.and_then(|e| text(field, e))
                 }
             };
-            put(col, i, value);
+            if let Some(v) = value {
+                col.put_str(i, v);
+            }
+        }
+    }
+}
+
+// A locality whose `wikidata` is a Natural Earth place's id gets that place's columns; other rows get nulls.
+pub(crate) fn gather_natural_earth(
+    batch: &RecordBatch,
+    paths: &[AttrPath],
+    rows: &[u32],
+    first: usize,
+    places: &Places,
+    cols: &mut [AttrColumn],
+    counts: &mut Counts,
+) {
+    if paths.iter().all(|p| p.ne_place.is_none()) {
+        return;
+    }
+    for (path, col) in paths.iter().zip(cols.iter_mut()) {
+        if path.ne_place.is_some() {
+            col.valid.resize((first + rows.len()).div_ceil(64), 0);
+        }
+    }
+    let (Some(subtypes), Some(ids)) = (
+        batch.column_by_name("subtype"),
+        batch.column_by_name("wikidata"),
+    ) else {
+        return;
+    };
+    for (i, &r) in (first..).zip(rows) {
+        let r = r as usize;
+        if text(subtypes, r) != Some(b"locality") {
+            continue;
+        }
+        let Some(place) = text(ids, r).and_then(|id| places.get(id)) else {
+            continue;
+        };
+        counts[Counter::NaturalEarthMatched] += 1;
+        for (path, col) in paths.iter().zip(cols.iter_mut()) {
+            match (path.ne_place, place.min_zoom, place.pop_max) {
+                (Some(0), Some(zoom), _) => col.put_float(i, zoom),
+                (Some(1), _, Some(pop)) => col.put_int(i, pop),
+                _ => {}
+            }
         }
     }
 }
@@ -368,16 +422,9 @@ pub(crate) fn fill_country(
                 Some(a)
             }
         };
-        let code = area.map(|a| countries.code(a));
-        put(col, i, code.as_ref().map(<[u8; 2]>::as_slice));
-    }
-}
-
-fn put(col: &mut AttrColumn, i: usize, value: Option<&[u8]>) {
-    if let (Some(v), AttrValues::Str { lens, bytes }) = (value, &mut col.values) {
-        col.valid[i >> 6] |= 1 << (i & 63);
-        col.len += 1;
-        push_str(v, lens, bytes);
+        if let Some(a) = area {
+            col.put_str(i, &countries.code(a));
+        }
     }
 }
 

@@ -1,27 +1,76 @@
-// The polygons of a Shapefile of shape type 5 and one text field of its dBase table, read from memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Point,
+    Polygon,
+}
+
+impl Shape {
+    fn code(self) -> i32 {
+        match self {
+            Shape::Point => 1,
+            Shape::Polygon => 5,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Shape::Point => "Point",
+            Shape::Polygon => "Polygon",
+        }
+    }
+}
+
+// The records of a Shapefile of one shape type and the named fields of its dBase table, read from memory.
 pub(crate) struct Shapefile<'a> {
     shp: &'a [u8],
     dbf: &'a [u8],
+    shape: Shape,
     len: usize,
     header: usize,
     record: usize,
-    field: (usize, usize),
+    fields: Vec<Field>,
 }
 
-// One record: its number from 1, its trimmed field value, and its closed (lon, lat) rings, the outer one first.
+struct Field {
+    name: String,
+    offset: usize,
+    width: usize,
+    numeric: bool,
+}
+
+// One record: its number (1 to len), its fields' values in the order asked, and its shape.
 pub(crate) struct Record<'a> {
     pub number: u32,
-    pub value: &'a str,
+    values: Vec<Value<'a>>,
+    // A Point record's (lon, lat), or a Polygon record's part starts and point bytes.
+    point: (f64, f64),
     parts: &'a [u8],
     points: &'a [u8],
+    // The rings that start a polygon, ascending from 0.
+    starts: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+enum Value<'a> {
+    Blank,
+    Text(&'a str),
+    Number(f64),
 }
 
 const SHP_HEADER: usize = 100;
-const POLYGON: i32 = 5;
+const POINT_LEN: usize = 20;
 const POLYGON_HEAD: usize = 44;
+const DBF_HEADER: usize = 32;
+const DESCRIPTOR: usize = 32;
 
 impl<'a> Shapefile<'a> {
-    pub fn open(shp: &'a [u8], dbf: &'a [u8], field: &str) -> Result<Shapefile<'a>, String> {
+    // `fields` match the table's names ignoring ASCII case; each must exist and be of type C or N.
+    pub fn open(
+        shp: &'a [u8],
+        dbf: &'a [u8],
+        shape: Shape,
+        fields: &[&str],
+    ) -> Result<Shapefile<'a>, String> {
         if shp.len() < SHP_HEADER {
             return Err(format!(
                 ".shp: {} bytes, shorter than its header",
@@ -36,9 +85,13 @@ impl<'a> Shapefile<'a> {
         if version != 1000 {
             return Err(format!(".shp: version {version}, not 1000"));
         }
-        let shape = le(shp, 32);
-        if shape != POLYGON {
-            return Err(format!(".shp: shape type {shape}, not {POLYGON} (Polygon)"));
+        let ty = le(shp, 32);
+        if ty != shape.code() {
+            return Err(format!(
+                ".shp: shape type {ty}, not {} ({})",
+                shape.code(),
+                shape.name()
+            ));
         }
         let length = i64::from(be(shp, 24)) * 2;
         if length != shp.len() as i64 {
@@ -54,7 +107,7 @@ impl<'a> Shapefile<'a> {
             at = content(shp, at, len)?.end;
         }
 
-        if dbf.len() < 32 {
+        if dbf.len() < DBF_HEADER {
             return Err(format!(
                 ".dbf: {} bytes, shorter than its header",
                 dbf.len()
@@ -69,42 +122,70 @@ impl<'a> Shapefile<'a> {
         }
         let header = usize::from(u16::from_le_bytes([dbf[8], dbf[9]]));
         let record = usize::from(u16::from_le_bytes([dbf[10], dbf[11]]));
-        if header < 33 {
+        if header < DBF_HEADER + 1 {
             return Err(format!(
                 ".dbf: a {header} byte header, too short for a field"
             ));
         }
-        if header > dbf.len() || record == 0 || dbf.len() - header < count * record {
+        let fits = count
+            .checked_mul(record)
+            .is_some_and(|rows| header <= dbf.len() && rows <= dbf.len() - header);
+        if record == 0 || !fits {
             return Err(format!(
                 ".dbf: {count} records of {record} bytes after a {header} byte header do not fit in {} bytes",
                 dbf.len()
             ));
         }
         let mut offset = 1;
-        let mut found = None;
-        for d in dbf[32..header].as_chunks::<32>().0 {
+        let mut found: Vec<Option<Field>> = fields.iter().map(|_| None).collect();
+        for d in dbf[DBF_HEADER..header].as_chunks::<DESCRIPTOR>().0 {
             if d[0] == 0x0D {
                 break;
             }
             let name = &d[..11];
             let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(11)];
             let width = usize::from(d[16]);
-            if name == field.as_bytes() && d[11] == b'C' {
-                found = Some((offset, width));
+            for (want, slot) in fields.iter().zip(&mut found) {
+                if !name.eq_ignore_ascii_case(want.as_bytes()) {
+                    continue;
+                }
+                let numeric = match d[11] {
+                    b'C' => false,
+                    b'N' => true,
+                    other => {
+                        return Err(format!(
+                            ".dbf: field {want:?} is of type {:?}, not C or N",
+                            char::from(other)
+                        ));
+                    }
+                };
+                if offset + width > record {
+                    return Err(format!(
+                        ".dbf: field {want:?} runs past its {record} byte record"
+                    ));
+                }
+                *slot = Some(Field {
+                    name: (*want).to_owned(),
+                    offset,
+                    width,
+                    numeric,
+                });
             }
             offset += width;
         }
-        let field = found.ok_or_else(|| format!(".dbf: no text (C) field {field:?}"))?;
-        if field.0 + field.1 > record {
-            return Err(format!(".dbf: field runs past its {record} byte record"));
-        }
+        let fields = fields
+            .iter()
+            .zip(found)
+            .map(|(want, f)| f.ok_or_else(|| format!(".dbf: no field {want:?}")))
+            .collect::<Result<_, _>>()?;
         Ok(Shapefile {
             shp,
             dbf,
+            shape,
             len,
             header,
             record,
-            field,
+            fields,
         })
     }
 
@@ -133,97 +214,162 @@ impl<'a> Shapefile<'a> {
 
     fn record(&self, c: &'a [u8], number: usize) -> Result<Record<'a>, String> {
         let bad = |message: String| format!(".shp record {number}: {message}");
-        let shape = le(c, 0);
-        if shape != POLYGON {
-            return Err(bad(format!("shape type {shape}, not {POLYGON} (Polygon)")));
-        }
-        if c.len() < POLYGON_HEAD {
-            return Err(bad(format!("{} bytes, shorter than a polygon", c.len())));
-        }
-        let (parts, points) = (le(c, 36), le(c, 40));
-        if parts <= 0 {
-            return Err(bad("no part".to_owned()));
-        }
-        let (parts, points) = (parts as usize, points.max(0) as usize);
-        let need = POLYGON_HEAD + 4 * parts + 16 * points;
-        if need != c.len() {
+        let ty = le(c, 0);
+        if ty != self.shape.code() {
             return Err(bad(format!(
-                "{parts} parts and {points} points take {need} bytes, the record has {}",
-                c.len()
+                "shape type {ty}, not {} ({})",
+                self.shape.code(),
+                self.shape.name()
             )));
         }
-        let record = Record {
+        let mut record = Record {
             number: number as u32,
-            value: "",
-            parts: &c[POLYGON_HEAD..POLYGON_HEAD + 4 * parts],
-            points: &c[POLYGON_HEAD + 4 * parts..],
+            values: Vec::with_capacity(self.fields.len()),
+            point: (0.0, 0.0),
+            parts: &[],
+            points: &[],
+            starts: Vec::new(),
         };
-        let mut end = points;
-        for k in (0..parts).rev() {
-            let start = le(record.parts, 4 * k);
-            if start < 0 || start as usize >= end || (k == 0 && start != 0) {
-                return Err(bad(format!(
-                    "part {k} starts at {start}, not ascending from 0 within {points} points"
-                )));
-            }
-            end = start as usize;
-        }
-        for (k, ring) in record.rings().enumerate() {
-            let n = ring.len();
-            let mut ring = ring.peekable();
-            let first = *ring.peek().expect("a part has a point");
-            if n < 4 {
-                return Err(bad(format!("ring {k} has {n} points, under 4")));
-            }
-            let (mut last, mut twice) = (first, 0.0);
-            for (x, y) in ring {
-                if !x.is_finite() || !y.is_finite() {
-                    return Err(bad(format!("ring {k} has a point at ({x}, {y})")));
+        match self.shape {
+            Shape::Point => {
+                if c.len() != POINT_LEN {
+                    return Err(bad(format!("{} bytes, not a point's {POINT_LEN}", c.len())));
                 }
-                twice += (last.0 - first.0) * (y - first.1) - (x - first.0) * (last.1 - first.1);
-                last = (x, y);
+                let (x, y) = (f64_at(c, 4), f64_at(c, 12));
+                if !x.is_finite() || !y.is_finite() {
+                    return Err(bad(format!("a point at ({x}, {y})")));
+                }
+                record.point = (x, y);
             }
-            if last != first {
-                return Err(bad(format!("ring {k} is not closed")));
-            }
-            if k > 0 && twice < 0.0 {
-                return Err(bad(format!("ring {k} is clockwise, a second outer ring")));
-            }
+            Shape::Polygon => polygon(c, &mut record).map_err(bad)?,
         }
         let row = &self.dbf[self.header + (number - 1) * self.record..][..self.record];
         if row[0] != b' ' {
             return Err(format!(".dbf record {number}: deleted"));
         }
-        let (offset, width) = self.field;
-        let value = std::str::from_utf8(&row[offset..offset + width])
-            .map_err(|e| format!(".dbf record {number}: {e}"))?;
-        Ok(Record {
-            value: value.trim_matches([' ', '\0']),
-            ..record
-        })
+        for field in &self.fields {
+            let bad = |message: String| format!(".dbf record {number}: {}: {message}", field.name);
+            let raw = std::str::from_utf8(&row[field.offset..field.offset + field.width])
+                .map_err(|e| bad(e.to_string()))?
+                .trim_matches([' ', '\0']);
+            record.values.push(match (raw.is_empty(), field.numeric) {
+                (true, _) => Value::Blank,
+                (false, false) => Value::Text(raw),
+                (false, true) => match raw.parse::<f64>() {
+                    Ok(n) if n.is_finite() => Value::Number(n),
+                    _ => return Err(bad(format!("{raw:?} is not a number"))),
+                },
+            });
+        }
+        Ok(record)
     }
 }
 
+// Checks a Polygon record's parts and rings into `record`: a later clockwise ring starts a polygon, any other is a
+// hole of the polygon before it.
+fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
+    if c.len() < POLYGON_HEAD {
+        return Err(format!("{} bytes, shorter than a polygon", c.len()));
+    }
+    let (parts, points) = (le(c, 36), le(c, 40));
+    if parts <= 0 {
+        return Err("no part".to_owned());
+    }
+    let (parts, points) = (parts as usize, points.max(0) as usize);
+    let need = POLYGON_HEAD as u64 + 4 * parts as u64 + 16 * points as u64;
+    if need != c.len() as u64 {
+        return Err(format!(
+            "{parts} parts and {points} points take {need} bytes, the record has {}",
+            c.len()
+        ));
+    }
+    record.parts = &c[POLYGON_HEAD..POLYGON_HEAD + 4 * parts];
+    record.points = &c[POLYGON_HEAD + 4 * parts..];
+    let mut end = points;
+    for k in (0..parts).rev() {
+        let start = le(record.parts, 4 * k);
+        if start < 0 || start as usize >= end || (k == 0 && start != 0) {
+            return Err(format!(
+                "part {k} starts at {start}, not ascending from 0 within {points} points"
+            ));
+        }
+        end = start as usize;
+    }
+    for k in 0..parts {
+        let ring = record.ring(k);
+        let n = ring.len();
+        if n < 4 {
+            return Err(format!("ring {k} has {n} points, under 4"));
+        }
+        let mut ring = ring.peekable();
+        let first = *ring.peek().expect("a part has a point");
+        let (mut last, mut twice) = (first, 0.0);
+        for (x, y) in ring {
+            if !x.is_finite() || !y.is_finite() {
+                return Err(format!("ring {k} has a point at ({x}, {y})"));
+            }
+            twice += (last.0 - first.0) * (y - first.1) - (x - first.0) * (last.1 - first.1);
+            last = (x, y);
+        }
+        if last != first {
+            return Err(format!("ring {k} is not closed"));
+        }
+        if k == 0 || twice < 0.0 {
+            record.starts.push(k as u32);
+        }
+    }
+    Ok(())
+}
+
 impl Record<'_> {
-    pub fn rings(&self) -> impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>> + '_ {
-        let parts = self.parts.len() / 4;
-        let points = self.points.len() / 16;
-        (0..parts).map(move |k| {
-            let start = le(self.parts, 4 * k) as usize;
-            let end = if k + 1 < parts {
-                le(self.parts, 4 * (k + 1)) as usize
-            } else {
-                points
-            };
-            self.points[16 * start..16 * end]
-                .as_chunks::<16>()
-                .0
-                .iter()
-                .map(|p| {
-                    let f = |i: usize| f64::from_le_bytes(*p[i..].first_chunk().expect("8 bytes"));
-                    (f(0), f(8))
-                })
+    // A field's text; None when blank.
+    pub fn text(&self, field: usize) -> Option<&str> {
+        match self.values[field] {
+            Value::Text(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    // An N field's number; None when blank.
+    pub fn number(&self, field: usize) -> Option<f64> {
+        match self.values[field] {
+            Value::Number(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    // A Point record's (lon, lat).
+    pub fn point(&self) -> (f64, f64) {
+        self.point
+    }
+
+    // A Polygon record's polygons in file order: each a run of rings, the first its outer ring, each ring a
+    // closed run of (lon, lat).
+    pub fn polygons(
+        &self,
+    ) -> impl Iterator<Item = impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>>> + '_
+    {
+        let rings = self.parts.len() / 4;
+        (0..self.starts.len()).map(move |p| {
+            let start = self.starts[p] as usize;
+            let end = self.starts.get(p + 1).map_or(rings, |&s| s as usize);
+            (start..end).map(|k| self.ring(k))
         })
+    }
+
+    fn ring(&self, k: usize) -> impl ExactSizeIterator<Item = (f64, f64)> + '_ {
+        let parts = self.parts.len() / 4;
+        let start = le(self.parts, 4 * k) as usize;
+        let end = if k + 1 < parts {
+            le(self.parts, 4 * (k + 1)) as usize
+        } else {
+            self.points.len() / 16
+        };
+        self.points[16 * start..16 * end]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|p| (f64_at(p, 0), f64_at(p, 8)))
     }
 }
 
@@ -255,9 +401,13 @@ fn le(b: &[u8], at: usize) -> i32 {
     i32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
 }
 
+fn f64_at(b: &[u8], at: usize) -> f64 {
+    f64::from_le_bytes(*b[at..].first_chunk().expect("8 bytes"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Shapefile;
+    use super::{Shape, Shapefile};
 
     fn files() -> (Vec<u8>, Vec<u8>) {
         let ring = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
@@ -297,9 +447,9 @@ mod tests {
     }
 
     fn read(shp: &[u8], dbf: &[u8]) -> Result<Vec<String>, String> {
-        let file = Shapefile::open(shp, dbf, "NAME")?;
+        let file = Shapefile::open(shp, dbf, Shape::Polygon, &["NAME"])?;
         file.records()
-            .map(|r| r.map(|r| r.value.to_owned()))
+            .map(|r| r.map(|r| r.text(0).unwrap_or_default().to_owned()))
             .collect()
     }
 

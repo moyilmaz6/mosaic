@@ -61,7 +61,7 @@ pub(crate) fn list_files(
             .join(format!("type={}", ty.name())),
     };
     let none = || {
-        IngestError::Source(format!(
+        IngestError::Data(format!(
             "{}: no parquet files; `source` must be a theme=*/type=* directory or a release's STAC root",
             dir.display()
         ))

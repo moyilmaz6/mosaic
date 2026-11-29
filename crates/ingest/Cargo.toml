@@ -12,6 +12,7 @@ arrow-schema.workspace = true
 blake3.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 bytes.workspace = true
+flate2.workspace = true
 kiln_core.workspace = true
 kiln_expr.workspace = true
 kiln_geom.workspace = true

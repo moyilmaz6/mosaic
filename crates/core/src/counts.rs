@@ -58,6 +58,7 @@ counters! {
     CountryDisputed => "country.disputed",
     HierarchyPreferred => "hierarchy.preferred",
     HierarchyUnknown => "hierarchy.unknown",
+    NaturalEarthMatched => "natural_earth.matched",
     DroppedBadId => "dropped.bad_id",
     DroppedBadGeometry => "dropped.bad_geometry",
     DroppedOtherKind => "dropped.other_kind",

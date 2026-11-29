@@ -10,6 +10,7 @@ mod elevation;
 mod filter;
 mod landcover;
 mod map;
+mod natural_earth;
 mod plan;
 mod rejoin;
 mod remote;
@@ -21,6 +22,7 @@ mod strokes;
 mod tuple;
 mod wkb;
 mod write;
+mod zip;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -48,6 +50,7 @@ use crate::cache::Cache;
 use crate::chunk::{Chunk, LineChunk};
 use crate::country::{Countries, Need};
 use crate::filter::ClassFilter;
+use crate::natural_earth::Places;
 use crate::rejoin::CutEnd;
 use crate::remote::Remote;
 use crate::shared::{Mark, SegRec, VerRec};
@@ -58,6 +61,7 @@ use rayon::prelude::*;
 
 pub use elevation::fetch_elevation;
 pub use landcover::fetch_landcover;
+pub use natural_earth::fetch_natural_earth;
 pub use remote::{Release, latest_release};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +78,9 @@ pub struct IngestOptions {
     pub resources: Resources,
     // The folder of the land cover files, read when the settings hold `daylight_landcover.polygon`.
     pub landcover: PathBuf,
+    // The folder of the Natural Earth archives, read when the settings hold `natural_earth.polygon` or a
+    // `natural_earth` column.
+    pub natural_earth: PathBuf,
 }
 
 // A local hive directory (theme=*/type=*/*.parquet) or a release base URL.
@@ -114,10 +121,15 @@ pub enum IngestError {
     Http { url: String, message: String },
     #[error("elevation {url}: {message}")]
     Elevation { url: String, message: String },
-    #[error("landcover {at}: {message}")]
-    Landcover { at: String, message: String },
+    // A file of a second source (`[ingest] <key>`) missing, unfetchable or unreadable.
+    #[error("[ingest] {key}: {at}: {message}")]
+    Source {
+        key: &'static str,
+        at: String,
+        message: String,
+    },
     #[error("{0}")]
-    Source(String),
+    Data(String),
 }
 
 pub type Result<T, E = IngestError> = std::result::Result<T, E>;
@@ -175,7 +187,7 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                     .map_err(|e| format!("dataset.\"{id}\": {e}"))?;
             }
             check_ancestors(id, ds, schema)?;
-            if ds.label && !id.ty.is_overture() {
+            if ds.label && id.ty == DataType::DaylightLandcover {
                 return Err(format!(
                     "dataset.\"{id}\".label: {} has no label points",
                     id.ty.name()
@@ -205,18 +217,39 @@ fn check_ancestors(
             "dataset.\"{id}\".ancestors: `{a}` is not an ancestor: {hint}"
         ));
     }
+    let places = kiln_overture::ne_place(spec);
+    if let Some(a) = ds
+        .natural_earth
+        .iter()
+        .find(|a| places.iter().all(|(p, _)| p != a))
+    {
+        let hint = if places.is_empty() {
+            format!("{} has none", spec.name)
+        } else {
+            let names: Vec<&str> = places.iter().map(|(p, _)| *p).collect();
+            format!("{} has {}", spec.name, names.join(", "))
+        };
+        return Err(format!(
+            "dataset.\"{id}\".natural_earth: `{a}` is not a Natural Earth column: {hint}"
+        ));
+    }
     let attributes = ds.attributes.iter().chain(&ds.range_attributes);
     let names = schema
         .key()
         .map(|k| ("the key", k))
         .into_iter()
         .chain(attributes.map(|a| ("attributes", a.path.as_str())))
-        .chain(ds.ancestors.iter().map(|a| ("ancestors", a.as_str())));
+        .chain(ds.ancestors.iter().map(|a| ("ancestors", a.as_str())))
+        .chain(
+            ds.natural_earth
+                .iter()
+                .map(|a| ("natural_earth", a.as_str())),
+        );
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for (group, name) in names {
-        let clash = seen
-            .iter()
-            .find(|&&(g, n)| n == name && (g != group || group == "ancestors"));
+        let clash = seen.iter().find(|&&(g, n)| {
+            n == name && (g != group || matches!(g, "ancestors" | "natural_earth"))
+        });
         if let Some(&(first, _)) = clash {
             let clash = match (first, group) {
                 ("attributes", "ancestors") => "is in both attributes and ancestors; drop it from attributes, as an ancestor it holds the chosen hierarchy's value".to_owned(),
@@ -240,7 +273,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         }
         (Source::Url(_), true) => {
             let dir = opts.resources.cache_dir.as_deref().ok_or_else(|| {
-                IngestError::Source("`cache = true` needs resources.cache_dir".to_owned())
+                IngestError::Data("`cache = true` needs resources.cache_dir".to_owned())
             })?;
             Some(Cache::open(dir, &plan::release(&opts.source))?)
         }
@@ -249,6 +282,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         opts: opts.clone(),
         remote: Arc::new(Remote::new(cache)),
         countries: None,
+        places: None,
     };
     let plan = {
         let _stage = run.stage("ingest.plan");
@@ -257,6 +291,11 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     if plan.countries != Need::None {
         let _stage = run.stage("ingest.countries");
         ctx.countries = Some(Countries::load(&ctx, run, plan.countries == Need::Areas)?);
+    }
+    let settings = &opts.settings.datasets;
+    if settings.values().any(|ds| !ds.natural_earth.is_empty()) {
+        let _stage = run.stage("ingest.natural_earth.places");
+        ctx.places = Some(Places::load(&opts.natural_earth)?);
     }
     if plan.release != kiln_overture::RELEASE {
         run.add_note(format!(
@@ -275,6 +314,18 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         shards.push((ds.id, w.shard));
         times.extend(w.times);
         landcover_sources = w.sources;
+    }
+    let mut natural_earth_sources = Vec::new();
+    if let Some((polygon, label)) = &plan.natural_earth {
+        let _stage = run.stage("ingest.natural_earth");
+        let w = natural_earth::write(&ctx, polygon, label.as_ref(), &builder)?;
+        shards.extend(w.shards);
+        times.extend(w.times);
+        natural_earth_sources = w.sources;
+    }
+    if let Some(places) = &ctx.places {
+        run.add_note(places.note(opts.bbox));
+        natural_earth_sources.push(places.source.clone());
     }
     let remote = &ctx.remote;
     if let (Some(cache), Some(dir)) = (&remote.cache, &opts.resources.cache_dir) {
@@ -317,6 +368,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                     bytes: f.open.file.bytes,
                 })
                 .chain(landcover_sources)
+                .chain(natural_earth_sources)
                 .collect(),
             datasets: plan
                 .absent
@@ -338,6 +390,13 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                         path: a.clone(),
                         kind: AttrKind::String,
                     });
+                    let places = s.natural_earth.iter().filter_map(|a| {
+                        let (_, kind) = natural_earth::place_column(a)?;
+                        Some(AttributeSpec {
+                            path: a.clone(),
+                            kind,
+                        })
+                    });
                     let d = DatasetManifest {
                         features: 0,
                         attributes: s
@@ -345,6 +404,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                             .iter()
                             .cloned()
                             .chain(ancestors)
+                            .chain(places)
                             .chain(ranged.cloned())
                             .chain(derived.iter().map(|&(path, kind)| AttributeSpec {
                                 path: path.to_owned(),
@@ -1318,6 +1378,7 @@ pub(crate) struct IngestCtx {
     pub opts: IngestOptions,
     pub remote: Arc<Remote>,
     pub countries: Option<Countries>,
+    pub places: Option<Places>,
 }
 
 pub(crate) fn io_error(path: &Path) -> impl FnOnce(std::io::Error) -> IngestError + '_ {

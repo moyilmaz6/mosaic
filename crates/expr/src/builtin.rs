@@ -168,18 +168,30 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         returns: Param::Type(Type::Int),
         call: |args, _| match *args {
             // Half away from zero; null outside the i64 range.
-            [Value::Float(x)] => {
-                let r = x.round();
-                if (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&r) {
-                    Value::Int(r as i64)
-                } else {
-                    Value::Null
-                }
-            }
+            [Value::Float(x)] => int(x.round()),
+            _ => Value::Null,
+        },
+    },
+    Builtin {
+        name: "floor",
+        params: &[FLOAT],
+        variadic: false,
+        returns: Param::Type(Type::Int),
+        call: |args, _| match *args {
+            // The largest integer not above x; null outside the i64 range.
+            [Value::Float(x)] => int(x.floor()),
             _ => Value::Null,
         },
     },
 ];
+
+fn int(r: f64) -> Value<'static> {
+    if (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&r) {
+        Value::Int(r as i64)
+    } else {
+        Value::Null
+    }
+}
 
 fn finite(x: f64) -> Value<'static> {
     if x.is_finite() {

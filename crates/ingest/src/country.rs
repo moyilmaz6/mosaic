@@ -298,7 +298,7 @@ fn batches(
 ) -> Result<impl Iterator<Item = Result<RecordBatch>>> {
     let name = file.file.location.name();
     let read = file.read(rg, mask, fetched)?;
-    Ok(read.map(move |b| b.map_err(|e| IngestError::Source(format!("{name}: {e}")))))
+    Ok(read.map(move |b| b.map_err(|e| IngestError::Data(format!("{name}: {e}")))))
 }
 
 fn rows(

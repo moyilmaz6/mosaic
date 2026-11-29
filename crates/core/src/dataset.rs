@@ -15,7 +15,7 @@ pub enum ParseError {
     Zooms(String),
 }
 
-// Overture's types, no Connector (connectors are never ingested), and Daylight's land cover.
+// Overture's types, no Connector (connectors are never ingested), Daylight's land cover and Natural Earth's label polygons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DataType {
     Address,
@@ -33,10 +33,11 @@ pub enum DataType {
     Segment,
     Water,
     DaylightLandcover,
+    NaturalEarth,
 }
 
 impl DataType {
-    pub const ALL: [DataType; 15] = [
+    pub const ALL: [DataType; 16] = [
         DataType::Address,
         DataType::Bathymetry,
         DataType::Building,
@@ -52,9 +53,10 @@ impl DataType {
         DataType::Segment,
         DataType::Water,
         DataType::DaylightLandcover,
+        DataType::NaturalEarth,
     ];
 
-    // The Overture `type=` partition name; Daylight's own name for its land cover.
+    // The Overture `type=` partition name; Daylight's and Natural Earth's own names otherwise.
     pub fn name(self) -> &'static str {
         match self {
             DataType::Address => "address",
@@ -72,10 +74,11 @@ impl DataType {
             DataType::Segment => "segment",
             DataType::Water => "water",
             DataType::DaylightLandcover => "daylight_landcover",
+            DataType::NaturalEarth => "natural_earth",
         }
     }
 
-    // The Overture `theme=` partition name; `daylight` for Daylight's land cover.
+    // The Overture `theme=` partition name; `daylight` and `natural_earth` for the other sources.
     pub fn theme(self) -> &'static str {
         match self {
             DataType::Address => "addresses",
@@ -90,11 +93,12 @@ impl DataType {
             | DataType::LandUse
             | DataType::Water => "base",
             DataType::DaylightLandcover => "daylight",
+            DataType::NaturalEarth => "natural_earth",
         }
     }
 
     pub fn is_overture(self) -> bool {
-        self != DataType::DaylightLandcover
+        !matches!(self, DataType::DaylightLandcover | DataType::NaturalEarth)
     }
 }
 

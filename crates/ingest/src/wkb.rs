@@ -35,21 +35,24 @@ impl Wkb {
         if wkb.is_empty() { self.kind } else { None }
     }
 
-    // One polygon of rings of finite (lon, lat), the first its outer ring; longitude is held to the world's edges.
-    pub fn polygon<R>(&mut self, rings: impl Iterator<Item = R>)
+    // Polygons, each of rings of finite (lon, lat), the first its outer ring; longitude is held to the world's edges.
+    pub fn polygons<P, R>(&mut self, polygons: impl Iterator<Item = P>)
     where
+        P: Iterator<Item = R>,
         R: Iterator<Item = (f64, f64)>,
     {
         self.clear();
-        for ring in rings {
-            let start = self.xy.len();
-            for (lon, lat) in ring {
-                self.coords += 1;
-                self.point(start, lon.clamp(-180.0, 180.0), lat);
+        for rings in polygons {
+            for ring in rings {
+                let start = self.xy.len();
+                for (lon, lat) in ring {
+                    self.coords += 1;
+                    self.point(start, lon.clamp(-180.0, 180.0), lat);
+                }
+                self.rings.push(self.xy.len() as u32);
             }
-            self.rings.push(self.xy.len() as u32);
+            self.polygons.push(self.rings.len() as u32);
         }
-        self.polygons.push(self.rings.len() as u32);
         self.kind = Some(GeomKind::Polygon);
     }
 

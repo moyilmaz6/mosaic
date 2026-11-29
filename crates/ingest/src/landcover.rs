@@ -1,6 +1,5 @@
 // Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
 
-use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -13,12 +12,11 @@ use rayon::prelude::*;
 use crate::chunk::Chunk;
 use crate::map::{self, Scratch};
 use crate::plan::MappedDataset;
-use crate::remote::fetch;
-use crate::shapefile::{Record, Shapefile};
-use crate::{
-    Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, io_error, write_plain,
-};
+use crate::remote::fetch_held;
+use crate::shapefile::{Record, Shape, Shapefile};
+use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, write_plain};
 
+const KEY: &str = "landcover";
 const FILES: [&str; 2] = ["low.shp", "low.dbf"];
 const FIELD: &str = "class";
 const FILE_LIMIT: u64 = 64 << 20;
@@ -28,49 +26,15 @@ const SHARD: &str = "0000-0000";
 // Fetches `{base}/low.shp` and `{base}/low.dbf` not yet held in `dir`, checking the pair; a file present is whole and kept.
 pub fn fetch_landcover(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.landcover.fetch");
-    let base = base.trim_end_matches('/');
-    let mut bodies: Vec<(&str, Vec<u8>)> = Vec::new();
-    for name in FILES.into_iter().filter(|name| !dir.join(name).is_file()) {
-        let url = format!("{base}/{name}");
-        let refused = |message: String| IngestError::Landcover {
-            at: url.clone(),
-            message,
-        };
-        let body = fetch(&url, None)
-            .map_err(|e| refused(e.to_string()))?
-            .into_body()
-            .with_config()
-            .limit(FILE_LIMIT)
-            .read_to_vec()
-            .map_err(|e| refused(e.to_string()))?;
-        bodies.push((name, body));
-    }
-    if !bodies.is_empty() {
-        let [shp, dbf] = FILES.map(|name| match bodies.iter().find(|(n, _)| *n == name) {
-            Some((_, body)) => Ok(Cow::Borrowed(body.as_slice())),
-            None => {
-                let path = dir.join(name);
-                fs::read(&path).map(Cow::Owned).map_err(io_error(&path))
-            }
-        });
-        Shapefile::open(&shp?, &dbf?, FIELD).map_err(|message| IngestError::Landcover {
-            at: base.to_owned(),
-            message,
-        })?;
-        fs::create_dir_all(dir).map_err(io_error(dir))?;
-        for (name, body) in &bodies {
-            let path = dir.join(name);
-            let mut part = path.clone().into_os_string();
-            part.push(format!(".{}.part", std::process::id()));
-            fs::write(&part, body).map_err(io_error(&path))?;
-            fs::rename(&part, &path).map_err(io_error(&path))?;
-        }
-    }
+    let fetched = fetch_held(KEY, base, &FILES, dir, FILE_LIMIT, |files| {
+        Shapefile::open(files[0], files[1], Shape::Polygon, &[FIELD]).map(|_| ())
+    })?;
     run.add_note(format!(
-        "landcover: {} fetched ({} bytes), {} held, from {base}",
-        bodies.len(),
-        bodies.iter().map(|(_, b)| b.len() as u64).sum::<u64>(),
-        FILES.len() - bodies.len()
+        "landcover: {} fetched ({} bytes), {} held, from {}",
+        fetched.files,
+        fetched.bytes,
+        FILES.len() - fetched.files,
+        base.trim_end_matches('/')
     ));
     Ok(())
 }
@@ -90,17 +54,19 @@ pub(crate) fn write(
     let dir = &ctx.opts.landcover;
     let [shp, dbf] = FILES.map(|name| {
         let path = dir.join(name);
-        fs::read(&path).map_err(|e| IngestError::Landcover {
+        fs::read(&path).map_err(|e| IngestError::Source {
+            key: KEY,
             at: path.display().to_string(),
-            message: format!("{e}; `[ingest] landcover` names the base URL it is fetched from"),
+            message: format!("{e}; `[ingest] {KEY}` names the base URL it is fetched from"),
         })
     });
     let (shp, dbf) = (shp?, dbf?);
-    let refused = |message: String| IngestError::Landcover {
+    let refused = |message: String| IngestError::Source {
+        key: KEY,
         at: dir.display().to_string(),
         message,
     };
-    let file = Shapefile::open(&shp, &dbf, FIELD).map_err(refused)?;
+    let file = Shapefile::open(&shp, &dbf, Shape::Polygon, &[FIELD]).map_err(refused)?;
     let mut records = Vec::with_capacity(file.len());
     for record in file.records() {
         records.push(record.map_err(refused)?);
@@ -141,7 +107,7 @@ fn map_run(
     let mut chunk = Chunk::new(&ds.attrs, records.len(), 0);
     for (local, record) in (0u32..).zip(records) {
         chunk.counts[Counter::FeaturesRead] += 1;
-        let class = record.value;
+        let class = record.text(0).unwrap_or_default();
         if !LANDCOVER_CLASSES.contains(&class) {
             return Err(format!(
                 ".dbf record {}: class {class:?} is not one of {}",
@@ -157,7 +123,7 @@ fn map_run(
             chunk.counts[Counter::DroppedFiltered] += 1;
             continue;
         }
-        s.wkb.polygon(record.rings());
+        s.wkb.polygons(record.polygons());
         if ctx.opts.bbox.is_some_and(|b| !s.wkb.intersects(&b)) {
             chunk.counts[Counter::DroppedOutsideExtent] += 1;
             continue;

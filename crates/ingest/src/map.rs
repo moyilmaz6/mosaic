@@ -593,7 +593,7 @@ pub(crate) fn map_row_group(
     let mut local = 0;
     for batch in file.open.read(rg, file.mask.clone(), fetched)? {
         let batch = batch
-            .map_err(|e| IngestError::Source(format!("{}: {e}", file.open.file.location.name())))?;
+            .map_err(|e| IngestError::Data(format!("{}: {e}", file.open.file.location.name())))?;
         m.batch(&batch, local)?;
         local += batch.num_rows() as u32;
     }
@@ -705,12 +705,12 @@ impl Mapper<'_> {
         let column = |name: &str| {
             batch.column_by_name(name).ok_or_else(|| {
                 let file = self.file.open.file.location.name();
-                IngestError::Source(format!("{file}: no `{name}` column"))
+                IngestError::Data(format!("{file}: no `{name}` column"))
             })
         };
         let bad = |name: &str| {
             let file = self.file.open.file.location.name();
-            IngestError::Source(format!("{file}: `{name}` has an unexpected type"))
+            IngestError::Data(format!("{file}: `{name}` has an unexpected type"))
         };
         let ids = column("id")?
             .as_string_view_opt()
@@ -741,7 +741,7 @@ impl Mapper<'_> {
                 .ok_or_else(|| bad(&ds.key.each_ref().map(AttrPath::dotted).join(" or ")))?,
             );
         }
-        let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
+        let too_many = || IngestError::Data("more than 65535 classes in a row group".into());
         let primary = AttrPath::new("names.primary", AttrKind::String);
         let names = self
             .label
@@ -810,7 +810,7 @@ impl Mapper<'_> {
             let rows = &self.s.rows[k];
             let first = main.chunk.features.len() - rows.len();
             for (path, col) in main.ds.attrs.iter().zip(&mut main.chunk.attrs) {
-                if path.ancestor.is_none() {
+                if path.is_read() {
                     attrs::gather(batch, path, rows, first, col);
                 }
             }
@@ -824,13 +824,18 @@ impl Mapper<'_> {
                     attrs::fill_country(points, first, countries, paths, cols, counts);
                 }
             }
+            if let Some(places) = &self.ctx.places {
+                let (paths, chunk) = (&main.ds.attrs, &mut main.chunk);
+                let (cols, counts) = (&mut chunk.attrs, &mut chunk.counts);
+                attrs::gather_natural_earth(batch, paths, rows, first, places, cols, counts);
+            }
         }
         if let Some(line) = self.line.as_mut() {
             let k = GeomKind::Line as usize;
             let rows = &self.s.rows[k];
             let first = line.rows as usize - rows.len();
             for (path, col) in line.ds.ds.attrs.iter().zip(&mut line.attrs) {
-                if path.ancestor.is_none() {
+                if path.is_read() {
                     attrs::gather(batch, path, rows, first, col);
                 }
             }
