@@ -2,7 +2,7 @@ space = "space"
 stars = "star"
 globe = "ocean"
 north_cap = "abyss"
-south_cap = "land"
+south_cap = "cover_snow"
 
 [light]
 azimuth = 315.0
@@ -77,6 +77,13 @@ building_wall = "#d3d7de"
 religious_roof = "#e6dccd"
 religious_wall = "#d6cab8"
 tree = "#ffffff"
+cover_trees = "#a8cf8e"
+cover_shrub = "#cbd8a2"
+cover_grass = "#c4dfa6"
+cover_crop = "#d5e4a5"
+cover_urban = "#d6dad6"
+cover_barren = "#d8cfb1"
+cover_snow = "#f2f6f9"
 
 [colours.night]
 space = "#010204"
@@ -142,6 +149,13 @@ building_wall = "#3c4a60"
 religious_roof = "#5a5466"
 religious_wall = "#4a4556"
 tree = "#7d8494"
+cover_trees = "#28504a"
+cover_shrub = "#41563f"
+cover_grass = "#2f5b55"
+cover_crop = "#3b5c46"
+cover_urban = "#3f4855"
+cover_barren = "#544e41"
+cover_snow = "#8e9bab"
 
 [fonts.regular]
 weight = 400
@@ -246,7 +260,19 @@ padding = 2.0
 [[layer]]
 name = "earth"
 [layer.fill]
-land = [[6, "land"], [11, "ground"]]
+land = [[9, "land"], [11, "ground"]]
+ice = [[9, "cover_snow"], [11, "ground"]]
+
+[[layer]]
+name = "cover"
+[layer.fill]
+trees = [[7, "cover_trees"], [9, "land"], [11, "ground"]]
+shrub = [[7, "cover_shrub"], [9, "land"], [11, "ground"]]
+grass = [[7, "cover_grass"], [9, "land"], [11, "ground"]]
+crop = [[7, "cover_crop"], [9, "land"], [11, "ground"]]
+urban = [[7, "cover_urban"], [9, "land"], [11, "ground"]]
+barren = [[7, "cover_barren"], [9, "land"], [11, "ground"]]
+snow = [[9, "cover_snow"], [11, "ground"]]
 
 [[layer]]
 name = "landcover"
