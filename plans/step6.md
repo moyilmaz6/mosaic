@@ -46,6 +46,12 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
    file is a frozen 2020 snapshot and the bucket carries no retention promise. The research ranks WorldCover's
    coarse overviews first as the lasting source. MOY was told this after the yes. The plan is
    `plans/step6-landcover.md`.
+9. **Natural Earth for city importance and for ocean, sea, range and continent names.** Told that Overture ranks
+   cities only by the people inside city limits (San Jose over San Francisco) and names no ocean or continent, that
+   Natural Earth is public domain with a curated rank for about 7,000 cities and those names, a few MB (quoted as
+   about 4 MB, not measured), and that it becomes a second small source beside Overture, and asked "May I download
+   it and use it for city ranks and for ocean, sea, range and continent names?", MOY: "sure". The plan is
+   `plans/step6-names.md`.
 
 ## Facts
 
