@@ -209,3 +209,32 @@ with tilt as Apple's do: "Yes, build it the way Apple does".
 - Checked by: scoped clippy (and the wasm target), `cargo test -p mosaic`, the flat views `o05` to `o08`
   unchanged in their groups, the tilted views `o09` to `o12` before and after with no pin's picture covering
   another's, and the frame time of `o12`.
+
+## T7, the world's rivers and lakes from Natural Earth
+
+MOY, 29 November 2026. Overture's water has every river in full, in pieces, with no rank; reading it for the world
+is about 27 GB. Natural Earth holds the major rivers and lakes, generalized and ranked. Asked whether to use it at
+world zooms and Overture from regional zooms inward: "Yes, go with Natural Earth for world zooms". This is the
+second-source rule's case (`plans/step6.md` "Settled with MOY" 11): Overture lacks the rank. It replaces, for world
+zooms only, the earlier "lakes and rivers from Overture".
+
+Names fixed before the build:
+
+- Files, from the pinned release Kiln already fetches: `10m/physical/ne_10m_rivers_lake_centerlines.zip` and
+  `10m/physical/ne_10m_lakes.zip`. One scale; each feature's own `min_zoom` says when it shows.
+- Datasets: `natural_earth.line` for the rivers, and the lakes as real polygons in `natural_earth.polygon`. Only
+  lake polygons are stored as geometry; the marine and region polygons stay label-only, as `label_only` keeps them
+  today, and the store's growth is measured.
+- The shapefile reader gains the line shape.
+- Layers and classes: the ones `examples/green-menu.toml` and the style already have for Overture's water, so the
+  style gains no new look: rivers are class `river` of layer `waterways`; lakes take green-menu's water layer and
+  class. A large lake's name takes green-menu's water-name layer and class.
+- `examples/land.toml` (zooms 0 to 6): rivers and lakes from Natural Earth at every zoom. `examples/green-menu.toml`:
+  Natural Earth below tile zoom 5, Overture from 5 as built in T4, so a tile never holds both.
+
+Owns the Kiln crates, `examples/*.toml`, the water entries of `examples/look/style.toml` if a width or zoom stop
+needs a value below zoom 5, and the server. Not `crates/mosaic/`.
+
+Checked by: format check on its files, clippy and tests of the Kiln crates; on the server one ingest and bake of
+the three jobs with every check on, sizes and times against `f0635ca`'s; pictures of North America, Europe, Africa
+and Asia at zooms 2 to 5, the hand-off at Rome's region at zooms 4, 5 and 6, day and night.
