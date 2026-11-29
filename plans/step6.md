@@ -106,6 +106,14 @@ fine texture over that. Our world tiles carry no land cover.
   rest. Nearly every row group mixes both, so Kiln cannot skip the detailed rows: a world ingest reads about
   104 GB.
 - `examples/green-menu.toml`'s `landcover` layer, zooms 7 to 15, comes from `land.polygon`, not from `land_cover`.
+- Fetching only the low band costs 20 to 28 GB (an estimate from two files): the files carry no page index. The
+  band is scattered patches about half a degree wide, well under 1% of the land, not a world cover.
+- Natural Earth I at 1:50m is a painted picture of the land with shaded relief, 10,800 by 5,400 pixels,
+  equirectangular, public domain. `NE1_50M_SR.zip` (land only) is 40,889,620 bytes and holds one uncompressed
+  RGB TIFF in a single strip, 175,039,298 bytes. With water it is 88.4 MB; the 1:10m version is 192.3 MB.
+- MOY agreed its download for a mock-up of the globe. Asked "May I download the 41 MB land version to mock up
+  our globe with it, so you can see whether it gets us the look?", MOY: "sure". Whether it becomes part of the
+  map is not decided.
 
 ## What exists at the end
 
