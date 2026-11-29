@@ -283,6 +283,22 @@ it: "Yes, go for Apple's warmth".
   before, after and Apple sheet.
 - Starts when T6 is in, since both build the same crate.
 
+### T8, what was built
+
+- The light on a flat roof is normalised by its luminance, one number, where it was normalised channel by
+  channel (`Light::lighting` in `crates/mosaic/src/light.rs`): a roof keeps its brightness and takes the hue of
+  the sun and sky together; sunlit faces lean warm, shaded faces cool. The old model is the case of a neutral mix,
+  and the night colours are that case.
+- The ground's shade is still relative to open ground, channel by channel (the `darken` shader), so sunlit ground
+  and roads are exactly their colour whether or not a building is in view. The uniform did not grow.
+- Day `sunlight` `#ffe0ab`, `skylight` `#ebf1fa`; night `#fffaf2`, `#e3e4e8`. `[light]` is unchanged.
+- Rome zoom 16 tilt 60 by day, before to after: roof 228 229 231 to 231 229 227; a clean sunlit wall 205 204 204 to
+  208 204 200 (red over blue by 8; Apple's 205 200 196); shaded wall 174 180 190 to 175 180 188; ground in shadow
+  and sunlit ground unchanged. By night every patch is within 1 and no pixel moves more than 2. The frame is flat
+  (6.3 ms). `work/step6/t8/walls.jpg`, `walls-night.jpg`, `edge.jpg`.
+- Left: the wall is 3 levels brighter than Apple's; only the sun's elevation moves that, with the shadows. Dusk,
+  between the two colour sets, was not looked at.
+
 ## The Deflate level
 
 MOY, 29 November 2026, told that the default level baked the world 31% faster for an archive 0.8% larger (measured

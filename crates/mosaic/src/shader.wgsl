@@ -654,7 +654,8 @@ fn shade(corner: Corner) -> Shaded {
 fn darken(in: Shaded) -> @location(0) vec4<f32> {
     let v = visibility(in.shadow);
     let o = occlusion(in.cover, 0.0, vec2<f32>(0.0), 0.0);
-    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o);
+    let open = light_of(max(globals.sun.z, 0.0), 1.0, 1.0, 0.0);
+    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o) / max(open, vec3<f32>(1e-6));
     return vec4<f32>(pow(l, vec3<f32>(lighting.shape.y)), 1.0);
 }
 

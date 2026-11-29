@@ -62,17 +62,19 @@ impl Light {
         ]
     }
 
-    // The frame's light: the tints normalised so a roof in full sun shows its own colour, and the cover map's rows, the shadow box seen from straight above.
+    // The frame's light: the tints scaled so a roof in full sun keeps its colour's brightness, taking the light's hue, and the cover map's rows, the shadow box seen from straight above.
     pub(crate) fn lighting(&self, view: &View, gamma: f32) -> Lighting {
         let ambient = 1.0 - self.shadow;
         let direct = self.shadow / self.elevation.sin() as f32;
-        let (mut sun, mut sky) = ([0.0; 4], [0.0; 4]);
-        for i in 0..3 {
-            let n = (ambient * self.skylight[i] + self.shadow * self.sunlight[i])
-                .max(f32::MIN_POSITIVE);
-            sun[i] = self.sunlight[i] * direct / n;
-            sky[i] = self.skylight[i] * ambient / n;
-        }
+        let full = luminance(self.skylight) * ambient + luminance(self.sunlight) * self.shadow;
+        let scaled = |c: Rgb, k: f32| {
+            let k = k / full.max(f32::MIN_POSITIVE);
+            [c[0] * k, c[1] * k, c[2] * k, 0.0]
+        };
+        let (sun, sky) = (
+            scaled(self.sunlight, direct),
+            scaled(self.skylight, ambient),
+        );
         let ground = Ground::of(view);
         let (u, v) = across(UP);
         let side = f64::from(COVER_SIDE);
@@ -84,6 +86,10 @@ impl Light {
             shape: [self.occlusion, gamma, 0.0, 0.0],
         }
     }
+}
+
+fn luminance(c: Rgb) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 fn across(w: Vec3) -> (Vec3, Vec3) {
