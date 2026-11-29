@@ -7,8 +7,12 @@ chunks and are not in it.
 
 ## Agreed by MOY
 
-Nothing yet. The fixes are bugs, hardening and tidying with no trade-off; the main session orders them. The tests
-wait for MOY's word.
+On 28 November 2026:
+
+- Asked whether all six proposed tests should be written, MOY: "choose minimal". The main session's choice: tests
+  1, 2 and 3, the two readers of bytes from outside and the tile byte format. Tests 4, 5 and 6 are not written.
+- Fixes 1 to 12 are all made in the same pass. That is the main session's order: they are bugs, hardening and
+  tidying with no trade-off.
 
 ## Fixes
 
@@ -50,7 +54,7 @@ stay exact.
 
 ## Tests
 
-Proposed by the review. Each carries one line saying why it exists. None is written until MOY says so.
+Proposed by the review. Each carries one line saying why it exists. Written: 1, 2 and 3.
 
 1. `kiln_png::decode` refuses a body that inflates past the header's size, and a 16,384-square header on a tiny
    body, with bounded memory: it reads bytes from outside.
