@@ -380,7 +380,7 @@ end = "round"
 width = [[6, 1.0], [9, 2.0], [12, 4.0], [15, 10.0], [18, 30.0]]
 colour = "motorway"
 edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "motorway_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.motorway_tunnel]
 width = [[6, 1.0], [9, 2.0], [12, 4.0], [15, 10.0], [18, 30.0]]
@@ -398,7 +398,7 @@ end = "round"
 width = [[6, 0.8], [9, 1.6], [12, 3.5], [15, 9.0], [18, 27.0]]
 colour = "trunk"
 edge = { width = [[6, 0.0], [9, 0.5], [12, 1.0], [15, 1.5], [18, 3.0]], colour = "trunk_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.trunk_tunnel]
 width = [[6, 0.8], [9, 1.6], [12, 3.5], [15, 9.0], [18, 27.0]]
@@ -416,7 +416,7 @@ end = "round"
 width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
 colour = "road"
 edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.primary_tunnel]
 width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
@@ -434,7 +434,7 @@ end = "round"
 width = [[12, 2.2], [15, 7.0], [18, 21.0]]
 colour = "road"
 edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.secondary_tunnel]
 width = [[12, 2.2], [15, 7.0], [18, 21.0]]
@@ -452,7 +452,7 @@ end = "round"
 width = [[12, 1.8], [15, 6.0], [18, 19.0]]
 colour = "road"
 edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.tertiary_tunnel]
 width = [[12, 1.8], [15, 6.0], [18, 19.0]]
@@ -470,7 +470,7 @@ end = "round"
 width = [[14, 1.6], [15, 4.0], [18, 16.0]]
 colour = "minor"
 edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.residential_tunnel]
 width = [[14, 1.6], [15, 4.0], [18, 16.0]]
@@ -488,7 +488,7 @@ end = "round"
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
 colour = "minor"
 edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.living_street_tunnel]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
@@ -506,7 +506,7 @@ end = "round"
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
 colour = "pedestrian"
 edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.pedestrian_tunnel]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
@@ -524,7 +524,7 @@ end = "round"
 width = [[15, 2.0], [18, 9.0]]
 colour = "minor"
 edge = { width = [[15, 0.6], [18, 1.2]], colour = "minor_edge" }
-end = "round"
+end = "butt"
 
 [layer.line.service_tunnel]
 width = [[15, 2.0], [18, 9.0]]

@@ -459,6 +459,11 @@ impl Gpu {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![4 => Uint16x2, 5 => Uint32, 6 => Uint32],
             }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: POINT,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![7 => Uint16x2],
+            }),
         ];
         let pipeline = |entry: &str, stroke: bool| {
             let (layout, buffers, fragment): (_, &[_], _) = match stroke {
@@ -1102,7 +1107,7 @@ impl Gpu {
         }
     }
 
-    // `points` sorted by level, as a tile holds them.
+    // `points` sorted by level, as a tile holds them; the buffer holds one point more, so every segment can read the point after its own.
     pub(crate) fn lines(&self, points: &[LinePoint]) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
         for (i, p) in points.iter().enumerate() {
@@ -1115,8 +1120,13 @@ impl Gpu {
                 }),
             }
         }
+        let padded: Vec<LinePoint> = points
+            .iter()
+            .copied()
+            .chain([LinePoint::zeroed()])
+            .collect();
         Lines {
-            points: self.buffer(bytemuck::cast_slice(points), wgpu::BufferUsages::VERTEX),
+            points: self.buffer(bytemuck::cast_slice(&padded), wgpu::BufferUsages::VERTEX),
             runs,
         }
     }
@@ -1405,6 +1415,10 @@ impl Gpu {
                 pass.set_vertex_buffer(0, self.template.slice(..));
                 pass.set_vertex_buffer(1, lines.points.slice(first * POINT..(last - 1) * POINT));
                 pass.set_vertex_buffer(2, lines.points.slice((first + 1) * POINT..last * POINT));
+                pass.set_vertex_buffer(
+                    3,
+                    lines.points.slice((first + 2) * POINT..(last + 1) * POINT),
+                );
                 pass.draw(0..TEMPLATE_LEN, 0..run.count - 1);
             }
             Geometry::Roofs(volumes) => {
@@ -1566,7 +1580,7 @@ pub(crate) fn depth(raised: bool) -> Option<wgpu::DepthStencilState> {
     })
 }
 
-// Per vertex: which end (0 at the first point, 1 at the next), then the offset along and across the segment in half widths.
+// Per vertex: which end (0 at the first point, 1 at the next; 2 more on a cap), then the offset along and across the segment in half widths.
 fn capsule() -> Vec<[f32; 3]> {
     let mut out = vec![
         [0.0, 0.0, -1.0],
@@ -1576,7 +1590,7 @@ fn capsule() -> Vec<[f32; 3]> {
         [1.0, 0.0, 1.0],
         [0.0, 0.0, 1.0],
     ];
-    for (end, sign) in [(0.0, -1.0), (1.0, 1.0)] {
+    for (end, sign) in [(2.0, -1.0), (3.0, 1.0)] {
         let rim = |k: u32| {
             let a = PI * k as f32 / DISC as f32;
             let along = if k == 0 || k == DISC { 0.0 } else { a.sin() };

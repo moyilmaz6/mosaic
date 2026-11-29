@@ -69,22 +69,38 @@ pub(crate) struct Sizes {
 pub(crate) struct BubbleSize {
     pub width: u32,
     pub height: u32,
-    pub digits: [u32; 10],
+    // Each digit picture's inked columns: the first, and how many.
+    pub inks: [[u32; 2]; 10],
+    // The space between two digits' inks.
+    pub gap: u32,
 }
 
 impl BubbleSize {
-    fn of(&self, count: u32) -> u32 {
-        let (mut width, mut n) = (self.width, count);
-        while n >= 10 {
-            width += self.digits[(n % 10) as usize];
+    // The width of the count's digits, set by their inks `gap` apart.
+    pub(crate) fn number(&self, count: u32) -> u32 {
+        let (mut width, mut n) = (self.inks[(count % 10) as usize][1], count / 10);
+        while n > 0 {
+            width += self.gap + self.inks[(n % 10) as usize][1];
             n /= 10;
         }
-        width.max(self.height)
+        width
+    }
+
+    // The bubble picture's drawn width: it holds one digit and widens for the rest.
+    pub(crate) fn wide(&self, count: u32) -> u32 {
+        self.width + self.number(count).saturating_sub(self.widest())
+    }
+
+    fn widest(&self) -> u32 {
+        self.inks.iter().map(|ink| ink[1]).max().unwrap_or(0)
+    }
+
+    fn of(&self, count: u32) -> u32 {
+        self.wide(count).max(self.height)
     }
 
     fn bound(&self, count: u32) -> u32 {
-        let widest = self.digits.iter().copied().max().unwrap_or(0);
-        (self.width + count.ilog10() * widest).max(self.height)
+        (self.width + count.ilog10() * (self.widest() + self.gap)).max(self.height)
     }
 }
 
@@ -338,7 +354,8 @@ mod tests {
             bubble: Some(BubbleSize {
                 width: 30,
                 height: 30,
-                digits: [9; 10],
+                inks: [[0, 9]; 10],
+                gap: 0,
             }),
             scale: 2.0,
         };

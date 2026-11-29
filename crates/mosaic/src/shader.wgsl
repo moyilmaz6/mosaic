@@ -87,6 +87,7 @@ struct Segment {
     @location(4) b_at: vec2<u32>,
     @location(5) b_along: u32,
     @location(6) b_bits: u32,
+    @location(7) c_at: vec2<u32>,
 }
 
 struct Stroke {
@@ -121,6 +122,7 @@ const SIZE_ONE: f32 = 64.0;
 const GRID: f32 = 8192.0;
 const FOUR_PI: f32 = 12.566370614359172;
 const QUARTER_PI: f32 = 0.7853981633974483;
+const PI: f32 = 3.141592653589793;
 const STAR_CELLS: f32 = 64.0;
 const STAR_CHANCE: u32 = 32u;
 const RELIEF_HOLLOW: f32 = 0.35;
@@ -211,6 +213,21 @@ fn fill(in: Out) -> @location(0) vec4<f32> {
     return in.colour;
 }
 
+// The turn from this segment to the next on screen, as (angle, side): the side is above 0 for a turn toward +across.
+fn bend(sb: vec2<f32>, dir: vec2<f32>, valid: bool, c_at: vec2<u32>, px: vec2<f32>) -> vec2<f32> {
+    if !valid {
+        return vec2<f32>(PI, 0.0);
+    }
+    let cc = clip(ground(c_at));
+    let d = cc.xy / cc.w * px - sb;
+    if cc.w < globals.tilt.z || dot(d, d) < 1e-6 {
+        return vec2<f32>(PI, 0.0);
+    }
+    let e = normalize(d);
+    let side = dir.x * e.y - dir.y * e.x;
+    return vec2<f32>(atan2(abs(side), dot(dir, e)), side);
+}
+
 fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> Stroke {
     var out: Stroke;
     out.position = AWAY;
@@ -235,7 +252,8 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     var ca = clip(pa);
     var cb = clip(pb);
     let near = globals.tilt.z;
-    if ca.w < near && cb.w < near {
+    let b_near = cb.w < near;
+    if ca.w < near && b_near {
         return out;
     }
     if ca.w < near {
@@ -252,11 +270,24 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     if len > 1e-6 {
         dir = d / len;
     }
-    let at_b = v.shape.x > 0.5;
+    let at_b = (u32(v.shape.x) & 1u) == 1u;
     let end = select(a_end, b_end, at_b);
     var along = v.shape.y;
     var across = v.shape.z;
-    if (end & END_CUT) == 0u && (end & (END_FIRST | END_LAST)) != 0u {
+    let joins = (end & (END_FIRST | END_LAST)) == 0u;
+    if joins && v.shape.x > 1.5 {
+        if at_b {
+            let turn = bend(sb, dir, len > 1e-6 && !b_near, v.c_at, px);
+            let a = acos(clamp(across, -1.0, 1.0)) / PI;
+            let swept = select(a * turn.x, PI - turn.x * (1.0 - a), turn.y > 0.0);
+            let round = along * along + across * across > 0.5;
+            along = select(0.0, sin(swept), round);
+            across = select(0.0, cos(swept), round);
+        } else {
+            along = 0.0;
+            across = 0.0;
+        }
+    } else if (end & END_CUT) == 0u && !joins {
         let shape = u32(p.fill.a + 0.5);
         if shape == BUTT {
             along = 0.0;
@@ -528,9 +559,11 @@ fn lit(s: Surface) -> Raised {
     }
     out.colour = s.colour;
     let n = s.normal;
-    out.light = vec4<f32>(received(s.p, n), max(dot(n, globals.sun.xyz), 0.0));
+    let toward = dot(n, globals.sun.xyz);
+    let thrown = GROUND_BOUNCE * (1.0 - n.z) * 0.5;
+    out.light = vec4<f32>(received(s.p, n), max(toward, 0.0) + select(0.0, thrown * globals.sun.z, toward > 0.0));
     out.cover = vec4<f32>(cover_at(s.p), s.metres, s.above);
-    let skyward = (1.0 + n.z) * 0.5 + GROUND_BOUNCE * (1.0 - n.z) * 0.5;
+    let skyward = (1.0 + n.z) * 0.5 + thrown;
     out.facing = vec4<f32>(n.x, n.y, skyward, 0.0);
     return out;
 }

@@ -106,6 +106,7 @@ struct Kind {
 struct Art {
     bubble: u16,
     digits: [u16; 10],
+    size: BubbleSize,
 }
 
 #[derive(Clone, Copy)]
@@ -592,7 +593,6 @@ impl Pins {
         let [w, h] = view.size();
         let tap = TAP * view.scale();
         let mut sprites = Vec::with_capacity(items.len());
-        let mut digits = Vec::new();
         for item in items {
             let g = item.group;
             let (at, size, tap_of) = if g.count == 1 {
@@ -617,28 +617,22 @@ impl Pins {
             } else {
                 let Some(art) = &self.art else { continue };
                 let b = &self.kinds[usize::from(art.bubble)];
-                digits.clear();
-                digits.extend(
-                    g.count
-                        .to_string()
-                        .bytes()
-                        .map(|d| &self.kinds[usize::from(art.digits[usize::from(d - b'0')])]),
-                );
-                let extra: u32 = digits[1..].iter().map(|d| d.size[0]).sum();
-                let size = [b.size[0] + extra, b.size[1]];
+                let size = [art.size.wide(g.count), b.size[1]];
                 let at = top_left(item.at, b.anchor, size);
                 if !on_screen(at, size, [w, h]) {
                     continue;
                 }
                 let o = item.opacity * level;
                 widened(&mut sprites, at, b.rect, size[0], o, [0.0; 4]);
-                let number: u32 = digits.iter().map(|d| d.size[0]).sum();
+                let number = art.size.number(g.count);
                 let mut x = at[0] + ((f64::from(size[0]) - f64::from(number)) / 2.0).floor() as f32;
-                for d in &digits {
+                for digit in g.count.to_string().bytes().map(|d| usize::from(d - b'0')) {
+                    let d = &self.kinds[usize::from(art.digits[digit])];
+                    let [left, ink] = art.size.inks[digit];
                     let y =
                         at[1] + ((f64::from(size[1]) - f64::from(d.size[1])) / 2.0).floor() as f32;
-                    sprites.push(sprite([x, y], d.size, d.rect, o, 0));
-                    x += d.size[0] as f32;
+                    sprites.push(sprite([x - left as f32, y], d.size, d.rect, o, 0));
+                    x += (ink + art.size.gap) as f32;
                 }
                 (at, size, Tap::Bubble(g.pin, g.split))
             };
@@ -721,9 +715,24 @@ impl Pins {
             for (d, name) in digits.iter_mut().zip(&bubble.digits) {
                 *d = find(name)?;
             }
+            let picture = |k: u16| &self.images[usize::from(k)].1;
+            let inks = digits.map(|d| inked(picture(d)));
+            let gap = digits
+                .iter()
+                .zip(&inks)
+                .map(|(&d, ink)| picture(d).width - ink[1])
+                .min()
+                .unwrap_or(0);
+            let b = picture(image);
             Ok(Art {
                 bubble: image,
                 digits,
+                size: BubbleSize {
+                    width: b.width,
+                    height: b.height,
+                    inks,
+                    gap,
+                },
             })
         });
         match art {
@@ -752,11 +761,7 @@ impl Pins {
                 .iter()
                 .map(|k| k.map_or(0, |k| size(k)[0].max(size(k)[1])))
                 .collect(),
-            bubble: self.art.as_ref().map(|art| BubbleSize {
-                width: size(art.bubble)[0],
-                height: size(art.bubble)[1],
-                digits: art.digits.map(|d| size(d)[0]),
-            }),
+            bubble: self.art.as_ref().map(|art| art.size),
             scale: self.scale,
         };
         self.groups = Groups::build(&self.places, &self.cells, &self.rank, &sizes);
@@ -780,6 +785,21 @@ fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
         });
     }
     Ok(())
+}
+
+// A picture's inked columns, any alpha above 0: the first and how many; all of it when none is inked.
+fn inked(image: &Image) -> [u32; 2] {
+    let width = image.width as usize;
+    let mut columns = (0..width).filter(|&x| {
+        image
+            .pixels
+            .chunks_exact(4 * width)
+            .any(|row| row[4 * x + 3] > 0)
+    });
+    match (columns.next(), columns.next_back()) {
+        (Some(first), last) => [first as u32, (last.unwrap_or(first) - first + 1) as u32],
+        (None, _) => [0, image.width],
+    }
 }
 
 fn named_rects(icons: &[(String, Image)], rects: &[[u16; 4]]) -> HashMap<String, [u16; 4]> {
