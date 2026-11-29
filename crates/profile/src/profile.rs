@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DatasetId, GeomKind, OvertureType, TERRARIUM_MAX_ZOOM};
+use kiln_core::{DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 
 use crate::source::{
@@ -707,15 +707,15 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
         return Err("spacing_px and path are only for label layers from line datasets".to_owned());
     }
     let views = if l.labels {
-        DatasetId::new(OvertureType::Division, GeomKind::Point)
+        DatasetId::new(DataType::Division, GeomKind::Point)
     } else {
-        DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line)
+        DatasetId::new(DataType::DivisionBoundary, GeomKind::Line)
     };
     if l.views && ((!line && !l.labels) || l.from.iter().any(|&d| d != views)) {
         return Err(format!(
             "views = true is only for line layers from {} and label layers from {}",
-            DatasetId::new(OvertureType::DivisionBoundary, GeomKind::Line),
-            DatasetId::new(OvertureType::Division, GeomKind::Point)
+            DatasetId::new(DataType::DivisionBoundary, GeomKind::Line),
+            DatasetId::new(DataType::Division, GeomKind::Point)
         ));
     }
     let mut attributes = vec![(

@@ -15,9 +15,9 @@ pub enum ParseError {
     Zooms(String),
 }
 
-// No Connector: connectors are never ingested.
+// Overture's types, no Connector (connectors are never ingested), and Daylight's land cover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum OvertureType {
+pub enum DataType {
     Address,
     Bathymetry,
     Building,
@@ -32,63 +32,69 @@ pub enum OvertureType {
     Place,
     Segment,
     Water,
+    DaylightLandcover,
 }
 
-impl OvertureType {
-    pub const ALL: [OvertureType; 14] = [
-        OvertureType::Address,
-        OvertureType::Bathymetry,
-        OvertureType::Building,
-        OvertureType::BuildingPart,
-        OvertureType::Division,
-        OvertureType::DivisionArea,
-        OvertureType::DivisionBoundary,
-        OvertureType::Infrastructure,
-        OvertureType::Land,
-        OvertureType::LandCover,
-        OvertureType::LandUse,
-        OvertureType::Place,
-        OvertureType::Segment,
-        OvertureType::Water,
+impl DataType {
+    pub const ALL: [DataType; 15] = [
+        DataType::Address,
+        DataType::Bathymetry,
+        DataType::Building,
+        DataType::BuildingPart,
+        DataType::Division,
+        DataType::DivisionArea,
+        DataType::DivisionBoundary,
+        DataType::Infrastructure,
+        DataType::Land,
+        DataType::LandCover,
+        DataType::LandUse,
+        DataType::Place,
+        DataType::Segment,
+        DataType::Water,
+        DataType::DaylightLandcover,
     ];
 
-    // The Overture `type=` partition name.
+    // The Overture `type=` partition name; Daylight's own name for its land cover.
     pub fn name(self) -> &'static str {
         match self {
-            OvertureType::Address => "address",
-            OvertureType::Bathymetry => "bathymetry",
-            OvertureType::Building => "building",
-            OvertureType::BuildingPart => "building_part",
-            OvertureType::Division => "division",
-            OvertureType::DivisionArea => "division_area",
-            OvertureType::DivisionBoundary => "division_boundary",
-            OvertureType::Infrastructure => "infrastructure",
-            OvertureType::Land => "land",
-            OvertureType::LandCover => "land_cover",
-            OvertureType::LandUse => "land_use",
-            OvertureType::Place => "place",
-            OvertureType::Segment => "segment",
-            OvertureType::Water => "water",
+            DataType::Address => "address",
+            DataType::Bathymetry => "bathymetry",
+            DataType::Building => "building",
+            DataType::BuildingPart => "building_part",
+            DataType::Division => "division",
+            DataType::DivisionArea => "division_area",
+            DataType::DivisionBoundary => "division_boundary",
+            DataType::Infrastructure => "infrastructure",
+            DataType::Land => "land",
+            DataType::LandCover => "land_cover",
+            DataType::LandUse => "land_use",
+            DataType::Place => "place",
+            DataType::Segment => "segment",
+            DataType::Water => "water",
+            DataType::DaylightLandcover => "daylight_landcover",
         }
     }
 
-    // The Overture `theme=` partition name.
+    // The Overture `theme=` partition name; `daylight` for Daylight's land cover.
     pub fn theme(self) -> &'static str {
         match self {
-            OvertureType::Address => "addresses",
-            OvertureType::Building | OvertureType::BuildingPart => "buildings",
-            OvertureType::Division
-            | OvertureType::DivisionArea
-            | OvertureType::DivisionBoundary => "divisions",
-            OvertureType::Place => "places",
-            OvertureType::Segment => "transportation",
-            OvertureType::Bathymetry
-            | OvertureType::Infrastructure
-            | OvertureType::Land
-            | OvertureType::LandCover
-            | OvertureType::LandUse
-            | OvertureType::Water => "base",
+            DataType::Address => "addresses",
+            DataType::Building | DataType::BuildingPart => "buildings",
+            DataType::Division | DataType::DivisionArea | DataType::DivisionBoundary => "divisions",
+            DataType::Place => "places",
+            DataType::Segment => "transportation",
+            DataType::Bathymetry
+            | DataType::Infrastructure
+            | DataType::Land
+            | DataType::LandCover
+            | DataType::LandUse
+            | DataType::Water => "base",
+            DataType::DaylightLandcover => "daylight",
         }
+    }
+
+    pub fn is_overture(self) -> bool {
+        self != DataType::DaylightLandcover
     }
 }
 
@@ -143,13 +149,13 @@ pub const MERCATOR_SCALE: &str = "mercator_scale";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct DatasetId {
-    pub ty: OvertureType,
+    pub ty: DataType,
     pub kind: GeomKind,
     pub role: Role,
 }
 
 impl DatasetId {
-    pub const fn new(ty: OvertureType, kind: GeomKind) -> DatasetId {
+    pub const fn new(ty: DataType, kind: GeomKind) -> DatasetId {
         DatasetId {
             ty,
             kind,
@@ -215,7 +221,7 @@ impl FromStr for DatasetId {
         if names.next().is_some() {
             return Err(err());
         }
-        let ty = OvertureType::ALL
+        let ty = DataType::ALL
             .into_iter()
             .find(|t| Some(t.name()) == ty)
             .ok_or_else(err)?;

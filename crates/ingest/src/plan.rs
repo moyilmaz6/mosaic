@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use kiln_core::report::Run;
-use kiln_core::{DatasetId, GeomKind, OvertureType, Simplify};
+use kiln_core::{DataType, DatasetId, GeomKind, Simplify};
 use kiln_settings::{AttrKind, CentreSettings};
 use parquet::arrow::ProjectionMask;
 use rayon::prelude::*;
@@ -21,8 +21,10 @@ pub(crate) struct IngestPlan {
     // Per dataset, the listed attribute paths no file has.
     pub absent: BTreeMap<DatasetId, Vec<String>>,
     // Per type, the columns read as the subtype and the class.
-    pub keys: BTreeMap<OvertureType, [&'static str; 2]>,
+    pub keys: BTreeMap<DataType, [&'static str; 2]>,
     pub countries: Need,
+    // The land cover dataset when the settings hold it; written from its own files, not from the source.
+    pub landcover: Option<MappedDataset>,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -111,10 +113,11 @@ const HIERARCHY: [&str; 4] = [
 
 // Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
-    let types: BTreeSet<OvertureType> = ctx.opts.settings.datasets.keys().map(|ds| ds.ty).collect();
+    let types: BTreeSet<DataType> = ctx.opts.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
     let mut absent = BTreeMap::new();
     let mut keys = BTreeMap::new();
+    let mut landcover = None;
     for ty in types {
         let datasets: Vec<DatasetId> = ctx
             .opts
@@ -227,6 +230,11 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             .map_err(IngestError::Source)?
             .key();
         keys.insert(ty, key);
+        if !ty.is_overture() {
+            absent.extend(datasets.iter().map(|&id| (id, Vec::new())));
+            landcover = mains.into_iter().next();
+            continue;
+        }
         let key_paths = key.map(|p| AttrPath::new(p, AttrKind::String));
         let matched = centre.map(|c| {
             [
@@ -239,7 +247,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             ]
             .map(AttrPath::dotted)
         });
-        let hierarchies = ty == OvertureType::Division
+        let hierarchies = ty == DataType::Division
             && datasets
                 .iter()
                 .any(|id| !ctx.opts.settings.datasets[id].ancestors.is_empty());
@@ -311,7 +319,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         .iter()
         .filter(|(_, ds)| !ds.ancestors.is_empty());
     let countries = listing.fold(Need::None, |need, (id, _)| match id.ty {
-        OvertureType::Division => need.max(Need::Codes),
+        DataType::Division => need.max(Need::Codes),
         _ => Need::Areas,
     });
     Ok(IngestPlan {
@@ -321,6 +329,7 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
         absent,
         keys,
         countries,
+        landcover,
     })
 }
 

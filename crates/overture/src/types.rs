@@ -3,7 +3,7 @@ use kiln_expr::Type::{self, Bool, Float, Int, Str, StrList, StrMap};
 
 use crate::enums::*;
 use crate::taxonomy::{BASIC_CATEGORIES, TAXONOMY_PRIMARY};
-use crate::{ClassSet, Column, Divided, TypeSpec};
+use crate::{ClassSet, Column, Divided, LANDCOVER_CLASSES, TypeSpec};
 
 const fn col(path: &'static str, ty: Type) -> Column {
     Column {
@@ -273,7 +273,7 @@ const VERSION_ONLY: &[Column] = &[col("version", Int)];
 
 const ALL_GEOMETRIES: &[GeomKind] = &[Point, Line, Polygon];
 
-pub(crate) static TYPES: [TypeSpec; 15] = [
+pub(crate) static TYPES: [TypeSpec; 16] = [
     spec("addresses", "address", &[Point], &[], &[], ADDRESS_COLUMNS),
     spec(
         "base",
@@ -392,5 +392,14 @@ pub(crate) static TYPES: [TypeSpec; 15] = [
         WATER_SUBTYPES,
         &[any(WATER_CLASSES)],
         WATER_COLUMNS,
+    ),
+    // Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+    spec(
+        "daylight",
+        "daylight_landcover",
+        &[Polygon],
+        &[],
+        &[any(LANDCOVER_CLASSES)],
+        &[],
     ),
 ];

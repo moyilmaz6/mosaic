@@ -30,6 +30,30 @@ impl Default for Wkb {
 impl Wkb {
     // None for anything but finite (Multi)Point, (Multi)LineString and (Multi)Polygon.
     pub fn decode(&mut self, mut wkb: &[u8]) -> Option<GeomKind> {
+        self.clear();
+        self.geometry(&mut wkb, None)?;
+        if wkb.is_empty() { self.kind } else { None }
+    }
+
+    // One polygon of rings of finite (lon, lat), the first its outer ring; longitude is held to the world's edges.
+    pub fn polygon<R>(&mut self, rings: impl Iterator<Item = R>)
+    where
+        R: Iterator<Item = (f64, f64)>,
+    {
+        self.clear();
+        for ring in rings {
+            let start = self.xy.len();
+            for (lon, lat) in ring {
+                self.coords += 1;
+                self.point(start, lon.clamp(-180.0, 180.0), lat);
+            }
+            self.rings.push(self.xy.len() as u32);
+        }
+        self.polygons.push(self.rings.len() as u32);
+        self.kind = Some(GeomKind::Polygon);
+    }
+
+    fn clear(&mut self) {
         self.xy.clear();
         self.rings.clear();
         self.polygons.clear();
@@ -37,8 +61,16 @@ impl Wkb {
         self.lon = [f64::MAX, f64::MIN];
         self.lat = [f64::MAX, f64::MIN];
         self.kind = None;
-        self.geometry(&mut wkb, None)?;
-        if wkb.is_empty() { self.kind } else { None }
+    }
+
+    #[inline]
+    fn point(&mut self, ring: usize, x: f64, y: f64) {
+        self.lon = [self.lon[0].min(x), self.lon[1].max(x)];
+        self.lat = [self.lat[0].min(y), self.lat[1].max(y)];
+        let p = project_pos(x, y);
+        if self.xy.len() == ring || self.xy.last() != Some(&p) {
+            self.xy.push(p);
+        }
     }
 
     // The kind a WKB geometry claims in its header, read without decoding it.
@@ -148,12 +180,7 @@ impl Wkb {
             if !x.is_finite() || !y.is_finite() {
                 return None;
             }
-            self.lon = [self.lon[0].min(x), self.lon[1].max(x)];
-            self.lat = [self.lat[0].min(y), self.lat[1].max(y)];
-            let p = project_pos(x, y);
-            if self.xy.len() == ring || self.xy.last() != Some(&p) {
-                self.xy.push(p);
-            }
+            self.point(ring, x, y);
         }
         Some(())
     }

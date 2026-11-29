@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use bytes::Bytes;
-use kiln_core::{Bbox, OvertureType};
+use kiln_core::{Bbox, DataType};
 use rayon::prelude::*;
 use serde_json::Value;
 use ureq::http::Response;
@@ -94,7 +94,7 @@ impl Remote {
 pub(crate) fn list_files(
     remote: &Remote,
     base_url: &str,
-    ty: OvertureType,
+    ty: DataType,
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let url = format!("{base_url}/{}/{}/collection.json", ty.theme(), ty.name());
@@ -135,7 +135,7 @@ pub(crate) fn list_files(
         .collect()
 }
 
-fn item_file(remote: &Remote, ty: OvertureType, href: &str) -> Result<SourceFile> {
+fn item_file(remote: &Remote, ty: DataType, href: &str) -> Result<SourceFile> {
     let bad = |what: &str| IngestError::Source(format!("{href}: {what}"));
     let item = remote.json(href)?.ok_or_else(|| bad("not found"))?;
     let asset = item.pointer("/assets/aws").ok_or_else(|| bad("no asset"))?;

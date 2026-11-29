@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, Fields, Schema};
 use bytes::{Buf, Bytes};
-use kiln_core::{Bbox, OvertureType};
+use kiln_core::Bbox;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReader,
@@ -27,7 +27,7 @@ pub(crate) const BATCH_ROWS: usize = 8192;
 // One Parquet file of the source, read through `Handle`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SourceFile {
-    pub ty: OvertureType,
+    pub ty: kiln_core::DataType,
     pub location: Location,
     pub bytes: u64,
 }
@@ -51,7 +51,7 @@ impl Location {
 pub(crate) fn list_files(
     remote: &Remote,
     source: &Source,
-    ty: OvertureType,
+    ty: kiln_core::DataType,
     bbox: Option<Bbox>,
 ) -> Result<Vec<SourceFile>> {
     let dir = match source {

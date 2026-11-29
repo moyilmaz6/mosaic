@@ -40,6 +40,9 @@ pub struct JobIngest {
     pub columns: IngestColumns,
     // The base URL of a terrarium tile set, read for a profile's [relief]; a file is `{base}/{z}/{x}/{y}.png`.
     pub elevation: Option<String>,
+    // The base URL of Daylight's land cover, read when the settings hold `daylight_landcover.polygon`; a file is
+    // `{base}/low.shp` or `{base}/low.dbf`.
+    pub landcover: Option<String>,
 }
 
 // Which of the settings' datasets and columns ingest reads: those the profile can read, or all.
@@ -169,12 +172,20 @@ fn validate(job: &Job) -> Result<(), String> {
     if job.resources.memory_mb == Some(0) {
         return Err("resources.memory_mb must be at least 1".to_owned());
     }
-    if let Some(base) = job.ingest.as_ref().and_then(|i| i.elevation.as_ref())
-        && !(base.starts_with("https://") || base.starts_with("http://"))
-    {
-        return Err(format!(
-            "ingest.elevation = {base:?} must be an http or https base URL"
-        ));
+    if let Some(ingest) = &job.ingest {
+        let urls = [
+            ("elevation", &ingest.elevation),
+            ("landcover", &ingest.landcover),
+        ];
+        for (key, base) in urls {
+            if let Some(base) = base
+                && !(base.starts_with("https://") || base.starts_with("http://"))
+            {
+                return Err(format!(
+                    "ingest.{key} = {base:?} must be an http or https base URL"
+                ));
+            }
+        }
     }
     Ok(())
 }

@@ -160,6 +160,10 @@ attributes = [
   { path = "cartography.sort_key", kind = "int" },
 ]
 
+# Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+[dataset."daylight_landcover.polygon"]
+attributes = []
+
 [dataset."bathymetry.polygon"]          # nested deeper-than tiers; sort_key grows with depth
 attributes = [
   { path = "depth", kind = "int" },

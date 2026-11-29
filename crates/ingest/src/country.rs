@@ -5,7 +5,7 @@ use arrow_array::types::{Float32Type, Float64Type};
 use arrow_array::{Array, ArrayRef, RecordBatch};
 use kiln_core::report::Run;
 use kiln_core::{
-    Bbox, Budget, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, Node, OvertureType, Pos, project_pos,
+    Bbox, Budget, DataType, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, Node, Pos, project_pos,
 };
 use kiln_geom::{InteriorScratch, interior_nodes, walk};
 use parquet::arrow::ProjectionMask;
@@ -84,15 +84,11 @@ impl Countries {
     // Codes always, the territorial areas' geometry only when `areas`.
     pub fn load(ctx: &IngestCtx, run: &Run, areas: bool) -> Result<Countries> {
         let bbox = ctx.opts.bbox;
-        let files: Vec<OpenFile> = list_files(
-            &ctx.remote,
-            &ctx.opts.source,
-            OvertureType::DivisionArea,
-            bbox,
-        )?
-        .into_par_iter()
-        .map(|file| OpenFile::open(file, &[], &ctx.remote))
-        .collect::<Result<_>>()?;
+        let files: Vec<OpenFile> =
+            list_files(&ctx.remote, &ctx.opts.source, DataType::DivisionArea, bbox)?
+                .into_par_iter()
+                .map(|file| OpenFile::open(file, &[], &ctx.remote))
+                .collect::<Result<_>>()?;
         let memory = ctx.opts.resources.memory_mb() << 20;
         let cap = prefetch_bytes(memory, files.iter());
         let reads = Reads {

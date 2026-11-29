@@ -9,8 +9,8 @@ use arrow_array::{
 };
 use bytemuck::Zeroable;
 use kiln_core::{
-    BASE_LEVEL, Counter, Counts, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId, KeepZoom,
-    Node, OvertureType, Pos, Role, Simplify, along_steps, project_pos, thread_cpu_s, tiebreak,
+    BASE_LEVEL, Counter, Counts, DataType, DatasetId, GRID_SHIFT, GRID_STEPS, GeomKind, GersId,
+    KeepZoom, Node, Pos, Role, Simplify, along_steps, project_pos, thread_cpu_s, tiebreak,
     unproject,
 };
 use kiln_geom::{
@@ -89,9 +89,9 @@ pub(crate) struct Mapped {
 
 #[derive(Default)]
 pub(crate) struct Scratch {
-    wkb: Wkb,
-    rings: Vec<Ring>,
-    polygons: Vec<Polygon>,
+    pub wkb: Wkb,
+    pub rings: Vec<Ring>,
+    pub polygons: Vec<Polygon>,
     rows: [Vec<u32>; 3],
     points: [Vec<Option<Pos>>; 3],
     classes: [Vec<u16>; 3],
@@ -536,7 +536,7 @@ pub(crate) fn map_row_group(
     let natives = file.mains.iter().filter(|ds| ds.id.role == Role::Native);
     let mut represent = [false; 3];
     for ds in natives.chain(file.line.as_ref().map(|l| &l.ds)) {
-        represent[ds.id.kind as usize] = file.open.file.ty != OvertureType::Division
+        represent[ds.id.kind as usize] = file.open.file.ty != DataType::Division
             && ds.attrs.iter().any(|a| a.ancestor.is_some());
     }
     let mut m = Mapper {
@@ -800,7 +800,7 @@ impl Mapper<'_> {
             if let Some(countries) = &self.ctx.countries {
                 let (paths, chunk) = (&main.ds.attrs, &mut main.chunk);
                 let (cols, counts) = (&mut chunk.attrs, &mut chunk.counts);
-                if file.open.file.ty == OvertureType::Division {
+                if file.open.file.ty == DataType::Division {
                     attrs::gather_hierarchy(batch, paths, rows, first, countries, cols, counts);
                 } else {
                     let points = &self.s.points[k];
@@ -978,104 +978,119 @@ impl Mapper<'_> {
 
     fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
         let limits = &self.ctx.opts.settings.limits;
-        let Mapper {
-            mains,
-            s,
-            raw,
-            label,
-            ..
-        } = self;
-        let rule = keep_rule(limits, mains[main].ds.simplify);
-        let chunk = &mut mains[main].chunk;
-        let Scratch {
-            wkb,
-            rings: all,
-            polygons,
-            shape,
-            label: labeler,
-            ..
-        } = &mut **s;
-        labeler.areas.clear();
-        let first_part = chunk.parts.len() as u32;
-        let first_piece = chunk.pieces.len();
-        let tiebreak = tiebreak(wkb.xy[all[0].start as usize]);
-        let mut area = 0.0;
-        for polygon in polygons.iter() {
-            let rings = &all[polygon.rings.clone()];
-            let polygon_m2 = polygon_area(&wkb.xy, rings, polygon);
-            area += polygon_m2;
-            labeler.areas.push(polygon_m2);
-            let outer_part = chunk.parts.len() as u32 - first_part;
-            for ring in rings {
-                let part = chunk.parts.len() as u32 - first_part;
-                let xy = &wkb.xy[ring.start as usize..ring.end as usize];
-                let world_edge = match raw {
-                    Some(raw) => {
-                        raw.xy.extend_from_slice(xy);
-                        raw.xy.push(xy[0]);
-                        raw.ends.push(raw.xy.len() as u32);
-                        false
-                    }
-                    None => shape.ring(chunk, rule, xy, &[], [local, part, u32::from(class)]),
-                };
-                chunk.parts.push(PartDesc {
-                    size: ring.size,
-                    polygon: outer_part,
-                    keep: if world_edge {
-                        KeepZoom::MIN
-                    } else {
-                        KeepZoom::from_area(ring.size, limits.size_floor_px)
-                    },
-                    role: if ring.outer {
-                        PartRole::Outer
-                    } else {
-                        PartRole::Inner
-                    } as u8,
-                    _0: 0,
-                });
+        let simplify = self.mains[main].ds.simplify;
+        let (chunk, label) = match self.label {
+            Some(l) => {
+                let [m, l] = self
+                    .mains
+                    .get_disjoint_mut([main, l])
+                    .expect("the label main is another main");
+                (&mut m.chunk, Some(&mut l.chunk))
             }
-        }
-        if raw.is_none() {
-            finish_pieces(chunk, first_piece);
-            record_wide(chunk, chunk.features.len(), first_piece);
-        }
-        let parts = chunk.parts.len() as u32 - first_part;
-        let counts = &mut chunk.counts;
-        counts[Counter::FeaturesMapped] += 1;
-        counts[Counter::PartsMapped] += u64::from(parts);
-        counts[Counter::PolygonsMapped] += polygons.len() as u64;
-        counts[Counter::VerticesRead] += wkb.coords;
-        chunk.features.push(FeatDesc {
-            id: [id.0 as u64, (id.0 >> 64) as u64],
-            tiebreak,
-            fact: area.max(0.0),
-            local,
-            part: first_part,
-            parts,
-            range: 0,
-            ranges: 0,
-            source_part: 0,
-            class,
-            _0: 0,
-            piece: 0,
-        });
-        if let Some(l) = *label {
-            let anchor = labeler.anchor(&wkb.xy, all, polygons);
-            push_points(
-                &mut mains[l].chunk,
-                &[anchor],
-                local,
-                id,
-                class,
-                area.max(0.0),
-            );
-        }
+            None => (&mut self.mains[main].chunk, None),
+        };
+        let raw = self.raw.as_mut();
+        polygon_feature(
+            limits, simplify, chunk, self.s, raw, label, local, id, class,
+        );
     }
 
     fn point_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
         let chunk = &mut self.mains[main].chunk;
         push_points(chunk, &self.s.wkb.xy, local, id, class, 0.0);
         chunk.counts[Counter::VerticesRead] += self.s.wkb.coords;
+    }
+}
+
+// Shapes the cleaned rings in `s` into `chunk` as one feature, or leaves them in `raw` when given; `label` gets its anchor.
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn polygon_feature(
+    limits: &Limits,
+    simplify: Simplify,
+    chunk: &mut Chunk,
+    s: &mut Scratch,
+    mut raw: Option<&mut Raw>,
+    label: Option<&mut Chunk>,
+    local: u32,
+    id: GersId,
+    class: u16,
+) {
+    let rule = keep_rule(limits, simplify);
+    let Scratch {
+        wkb,
+        rings: all,
+        polygons,
+        shape,
+        label: labeler,
+        ..
+    } = s;
+    labeler.areas.clear();
+    let first_part = chunk.parts.len() as u32;
+    let first_piece = chunk.pieces.len();
+    let tiebreak = tiebreak(wkb.xy[all[0].start as usize]);
+    let mut area = 0.0;
+    for polygon in polygons.iter() {
+        let rings = &all[polygon.rings.clone()];
+        let polygon_m2 = polygon_area(&wkb.xy, rings, polygon);
+        area += polygon_m2;
+        labeler.areas.push(polygon_m2);
+        let outer_part = chunk.parts.len() as u32 - first_part;
+        for ring in rings {
+            let part = chunk.parts.len() as u32 - first_part;
+            let xy = &wkb.xy[ring.start as usize..ring.end as usize];
+            let world_edge = match raw.as_deref_mut() {
+                Some(raw) => {
+                    raw.xy.extend_from_slice(xy);
+                    raw.xy.push(xy[0]);
+                    raw.ends.push(raw.xy.len() as u32);
+                    false
+                }
+                None => shape.ring(chunk, rule, xy, &[], [local, part, u32::from(class)]),
+            };
+            chunk.parts.push(PartDesc {
+                size: ring.size,
+                polygon: outer_part,
+                keep: if world_edge {
+                    KeepZoom::MIN
+                } else {
+                    KeepZoom::from_area(ring.size, limits.size_floor_px)
+                },
+                role: if ring.outer {
+                    PartRole::Outer
+                } else {
+                    PartRole::Inner
+                } as u8,
+                _0: 0,
+            });
+        }
+    }
+    if raw.is_none() {
+        finish_pieces(chunk, first_piece);
+        record_wide(chunk, chunk.features.len(), first_piece);
+    }
+    let parts = chunk.parts.len() as u32 - first_part;
+    let counts = &mut chunk.counts;
+    counts[Counter::FeaturesMapped] += 1;
+    counts[Counter::PartsMapped] += u64::from(parts);
+    counts[Counter::PolygonsMapped] += polygons.len() as u64;
+    counts[Counter::VerticesRead] += wkb.coords;
+    chunk.features.push(FeatDesc {
+        id: [id.0 as u64, (id.0 >> 64) as u64],
+        tiebreak,
+        fact: area.max(0.0),
+        local,
+        part: first_part,
+        parts,
+        range: 0,
+        ranges: 0,
+        source_part: 0,
+        class,
+        _0: 0,
+        piece: 0,
+    });
+    if let Some(label) = label {
+        let anchor = labeler.anchor(&wkb.xy, all, polygons);
+        push_points(label, &[anchor], local, id, class, area.max(0.0));
     }
 }
 

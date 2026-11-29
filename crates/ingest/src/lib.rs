@@ -8,10 +8,12 @@ mod chunk;
 mod country;
 mod elevation;
 mod filter;
+mod landcover;
 mod map;
 mod plan;
 mod rejoin;
 mod remote;
+mod shapefile;
 mod shared;
 mod source;
 mod spill;
@@ -30,8 +32,8 @@ use std::time::Instant;
 
 use kiln_core::report::{DatasetReport, Run, StageReport};
 use kiln_core::{
-    BASE_LEVEL, Bbox, Budget, Counter, Counts, DatasetId, GAP_M, GeomKind, OvertureType,
-    RemoveOnExit, Resources, Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
+    BASE_LEVEL, Bbox, Budget, Counter, Counts, DataType, DatasetId, GAP_M, GeomKind, RemoveOnExit,
+    Resources, Role, SPLIT_ZOOM, WorldXY, thread_cpu_s, unproject, usage,
 };
 use kiln_expr::Type;
 use kiln_overture::LogicalSchema;
@@ -55,6 +57,7 @@ use crate::strokes::LineShard;
 use rayon::prelude::*;
 
 pub use elevation::fetch_elevation;
+pub use landcover::fetch_landcover;
 pub use remote::{Release, latest_release};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +72,8 @@ pub struct IngestOptions {
     // Read the store back and compare its checksum with the chunks'.
     pub verify: bool,
     pub resources: Resources,
+    // The folder of the land cover files, read when the settings hold `daylight_landcover.polygon`.
+    pub landcover: PathBuf,
 }
 
 // A local hive directory (theme=*/type=*/*.parquet) or a release base URL.
@@ -109,6 +114,8 @@ pub enum IngestError {
     Http { url: String, message: String },
     #[error("elevation {url}: {message}")]
     Elevation { url: String, message: String },
+    #[error("landcover {at}: {message}")]
+    Landcover { at: String, message: String },
     #[error("{0}")]
     Source(String),
 }
@@ -168,6 +175,12 @@ pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsErro
                     .map_err(|e| format!("dataset.\"{id}\": {e}"))?;
             }
             check_ancestors(id, ds, schema)?;
+            if ds.label && !id.ty.is_overture() {
+                return Err(format!(
+                    "dataset.\"{id}\".label: {} has no label points",
+                    id.ty.name()
+                ));
+            }
         }
         Ok(())
     })
@@ -254,7 +267,15 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     }
     let datasets: Vec<DatasetId> = plan.absent.keys().copied().collect();
     let builder = StoreBuilder::create(&opts.store, &datasets)?;
-    let (shards, times) = write_store(&ctx, &plan, &builder, run)?;
+    let (mut shards, mut times) = write_store(&ctx, &plan, &builder, run)?;
+    let mut landcover_sources = Vec::new();
+    if let Some(ds) = &plan.landcover {
+        let _stage = run.stage("ingest.landcover");
+        let w = landcover::write(&ctx, ds, &builder)?;
+        shards.push((ds.id, w.shard));
+        times.extend(w.times);
+        landcover_sources = w.sources;
+    }
     let remote = &ctx.remote;
     if let (Some(cache), Some(dir)) = (&remote.cache, &opts.resources.cache_dir) {
         if let Some(e) = cache.failed() {
@@ -295,6 +316,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                     path: f.open.file.location.name(),
                     bytes: f.open.file.bytes,
                 })
+                .chain(landcover_sources)
                 .collect(),
             datasets: plan
                 .absent
@@ -577,14 +599,7 @@ fn write_store(
     builder: &StoreBuilder,
     run: &Run,
 ) -> Result<(Vec<(DatasetId, Shard)>, StageTimes)> {
-    let clock = Clock {
-        start: Instant::now(),
-        map_cpu_ns: AtomicU64::new(0),
-        left: AtomicUsize::new(plan.files.iter().map(|f| f.row_groups.len()).sum()),
-        map_end: OnceLock::new(),
-        write_start: OnceLock::new(),
-        per: Mutex::new(BTreeMap::new()),
-    };
+    let clock = Clock::new(plan.files.iter().map(|f| f.row_groups.len()).sum());
     let cpu_start = usage().cpu_s();
     let memory = ctx.opts.resources.memory_mb() << 20;
     let spill = ctx
@@ -650,10 +665,7 @@ fn write_store(
         write_cpu,
         peak,
     ));
-    let times = clock
-        .per
-        .into_inner()
-        .unwrap_or_else(PoisonError::into_inner);
+    let times = clock.into_times();
     Ok((done.into_iter().map(|(ds, _, r)| (ds, r)).collect(), times))
 }
 
@@ -919,7 +931,7 @@ fn held_groups<'p>(
             .iter()
             .position(|d| d.id.kind == GeomKind::Polygon && limits.shared_stretches.contains(&d.id))
     };
-    let mut groups = BTreeMap::<OvertureType, Vec<usize>>::new();
+    let mut groups = BTreeMap::<DataType, Vec<usize>>::new();
     let mut is_held = vec![false; plan.files.len()];
     for (f, file) in plan.files.iter().enumerate() {
         if file.line.is_some() || shared_main(file).is_some() {
@@ -1243,6 +1255,23 @@ pub(crate) struct Clock {
 }
 
 impl Clock {
+    fn new(row_groups: usize) -> Clock {
+        Clock {
+            start: Instant::now(),
+            map_cpu_ns: AtomicU64::new(0),
+            left: AtomicUsize::new(row_groups),
+            map_end: OnceLock::new(),
+            write_start: OnceLock::new(),
+            per: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn into_times(self) -> StageTimes {
+        self.per
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn add(&self, ds: DatasetId, stage: Stage, seconds: f64, bytes: u64) {
         let mut per = self.per.lock().unwrap_or_else(PoisonError::into_inner);
         let t = per.entry((ds, stage)).or_default();

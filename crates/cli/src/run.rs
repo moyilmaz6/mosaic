@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use kiln_bake::BakeOptions;
 use kiln_core::Pool;
 use kiln_core::report::Run;
-use kiln_core::{DatasetId, GAP_M, Role, SPLIT_ZOOM, elevation_file};
+use kiln_core::{DataType, DatasetId, GAP_M, Role, SPLIT_ZOOM, elevation_file};
 use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
 use kiln_profile::{Keys, Profile};
@@ -94,11 +94,15 @@ pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     Ok(out)
 }
 
-fn bake_options(job: &Job) -> Result<BakeOptions> {
-    let home = kiln_home().map_err(|message| Error::Invalid {
+fn home() -> Result<PathBuf> {
+    kiln_home().map_err(|message| Error::Invalid {
         origin: "kiln home".to_owned(),
         message,
-    })?;
+    })
+}
+
+fn bake_options(job: &Job) -> Result<BakeOptions> {
+    let home = home()?;
     Ok(BakeOptions {
         store: job.store.clone(),
         out: job.bake.out.clone(),
@@ -238,28 +242,34 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
     let settings = settings(job)?;
     let profile = resolve(job, settings.as_ref(), registry)?;
     let mut ingest_report = None;
-    if let (Some(ingest), Some(loaded)) = (&job.ingest, &settings) {
+    if let (Some(job_ingest), Some(loaded)) = (&job.ingest, &settings) {
         let reads = profile.reads(registry, &keys_of(loaded))?;
-        let settings = effective(ingest, loaded, &reads);
-        let source = if ingest.is_latest() {
+        let settings = effective(job_ingest, loaded, &reads);
+        let source = if job_ingest.is_latest() {
             Source::Url(kiln_ingest::latest_release()?.base_url)
         } else {
-            match ingest.source.parse() {
+            match job_ingest.source.parse() {
                 Ok(source) => source,
                 Err(never) => match never {},
             }
         };
+        let reads_landcover = settings
+            .datasets
+            .keys()
+            .any(|id| id.ty == DataType::DaylightLandcover);
+        let landcover = job_ingest.landcover.as_deref().filter(|_| reads_landcover);
         let ingest = IngestOptions {
             source,
             store: job.store.clone(),
-            bbox: ingest.bbox,
+            bbox: job_ingest.bbox,
             settings,
-            cache: ingest.cache,
-            verify: ingest.verify,
+            cache: job_ingest.cache,
+            verify: job_ingest.verify,
             resources: job.resources.clone(),
+            landcover: home()?.join("landcover"),
         };
         let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest)?;
+        let fingerprint = ingest_fingerprint(&ingest, landcover)?;
         if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
             eprintln!("ingest skipped: {} is current", ingest.store.display());
         } else {
@@ -269,6 +279,9 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
                 return Err(io(&stamp, e));
             }
             ingest_report = Some(with_report(&ingest.store, |run| {
+                if let Some(base) = landcover {
+                    kiln_ingest::fetch_landcover(base, &ingest.landcover, run)?;
+                }
                 Ok(kiln_ingest::run(&ingest, run)?)
             })?);
             fs::write(&stamp, fingerprint.as_bytes()).map_err(|e| io(&stamp, e))?;
@@ -298,7 +311,7 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     }
 }
 
-fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
+fn ingest_fingerprint(opts: &IngestOptions, landcover: Option<&str>) -> Result<blake3::Hash> {
     // Local directory sources are assumed immutable: identified by canonical path, not content.
     let source = match &opts.source {
         Source::Url(url) => url.clone(),
@@ -309,12 +322,14 @@ fn ingest_fingerprint(opts: &IngestOptions) -> Result<blake3::Hash> {
     };
     let settings = opts.settings.canonical();
     let mut h = blake3::Hasher::new();
-    for part in [
+    let bbox = format!("{:?}", opts.bbox);
+    let parts = [
         &kiln_store::FORMAT.to_le_bytes()[..],
         settings.as_bytes(),
         source.as_bytes(),
-        format!("{:?}", opts.bbox).as_bytes(),
-    ] {
+        bbox.as_bytes(),
+    ];
+    for part in parts.into_iter().chain(landcover.map(str::as_bytes)) {
         h.update(&(part.len() as u64).to_le_bytes());
         h.update(part);
     }

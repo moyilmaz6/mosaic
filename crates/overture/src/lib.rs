@@ -4,7 +4,7 @@ mod schema;
 mod taxonomy;
 mod types;
 
-use kiln_core::{GeomKind, OvertureType};
+use kiln_core::{DataType, GeomKind};
 use kiln_expr::Type;
 
 pub use check::{check_column, rejected_literals};
@@ -66,9 +66,13 @@ pub fn find(theme: &str, name: &str) -> Option<&'static TypeSpec> {
     types().iter().find(|t| t.theme == theme && t.name == name)
 }
 
-pub fn of(ty: OvertureType) -> &'static TypeSpec {
-    find(ty.theme(), ty.name()).expect("every OvertureType has a spec")
+pub fn of(ty: DataType) -> &'static TypeSpec {
+    find(ty.theme(), ty.name()).expect("every DataType has a spec")
 }
+
+// Daylight's land cover classes, in the order of its `label`, 1 to 7.
+pub const LANDCOVER_CLASSES: &[&str] =
+    &["trees", "shrub", "grass", "crop", "urban", "barren", "snow"];
 
 // The columns ingest may derive from a feature's country and, on divisions, from its chosen hierarchy.
 pub const ANCESTORS: [&str; 9] = [
@@ -87,7 +91,7 @@ pub const ANCESTORS: [&str; 9] = [
 pub fn ancestors(spec: &TypeSpec) -> &'static [&'static str] {
     match spec.name {
         "division" => &ANCESTORS,
-        "division_area" | "division_boundary" | "address" => &[],
+        "division_area" | "division_boundary" | "address" | "daylight_landcover" => &[],
         _ => &ANCESTORS[..1],
     }
 }
