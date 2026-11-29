@@ -391,3 +391,26 @@ viewer load of "Verification" item 5 has not run.
   stores `floor(metres)` so a roof never occludes itself; the cover pass runs whenever occlusion is above 0 and a
   shadowed call exists.
 - `R8Unorm` with `Max` blending is renderable and blendable on WebGL2 (wgpu-hal 30.0.2 `gles/adapter.rs`).
+
+## The values after tuning
+
+On 29 November 2026 a tuning pass set the values against Apple's tones (a20 by day, a10 by night), measured on
+fixed patches of Rome's centre at zoom 16 tilt 60. These are the main session's values; MOY has not seen them yet.
+
+| Value | Start | Now |
+| --- | --- | --- |
+| `elevation` | 50 | 45 |
+| `shadow` | 0.35 | 0.25 |
+| `occlusion` | 0.6 | 0.4 |
+| Shader `CONTACT` | 0.5 | 0.2 |
+| Day `sunlight`, `skylight` | `#fff7ec`, `#e9f0fb` | `#ffe4b8`, `#f0f3f9` |
+| Day `building_roof`, `building_wall` | `#eceef1`, `#e3e5e9` | `#e4e5e7`, `#e4e5e7` |
+| Day `religious_roof`, `religious_wall` | `#e6dccd`, `#ded3c3` | `#e3d9ca`, `#ddd2c3` |
+| Night `building_roof`, `building_wall` | `#56667f`, `#48576e` | `#566a8d`, `#5d7490` |
+
+- By day: roofs 228 to 231 (Apple 224 to 230), shaded walls about 181 (172 to 180), lit walls about 207 (205). By
+  night: roofs `#566a8d`, shaded walls 68 86 109 (Apple 70 87 107).
+- Not reached: Apple's lit facades are warm (205 200 196) and ours neutral (207 209 208). The normalisation keeps
+  the sun a small share of a lit wall, so a warmer `sunlight` turns the shade blue instead; a warm lit wall would
+  need the model changed. Shade leans cool (blue about 190 against 183).
+- Stills and the two comparisons with Apple's captures: `work/step6/light-tune/`.
