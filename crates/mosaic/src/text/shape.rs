@@ -1,4 +1,6 @@
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -325,13 +327,64 @@ fn break_lines(text: &str, width_of: &dyn Fn(Range<usize>) -> f32, wrap: f32) ->
     lines
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq)]
 struct Key {
     text: String,
     language: Option<String>,
     face: usize,
     spacing: Spacing,
+    upper: bool,
 }
+
+type Borrowed<'a> = (&'a str, Option<&'a str>, usize, Spacing, bool);
+
+trait Lookup {
+    fn borrowed(&self) -> Borrowed<'_>;
+}
+
+impl Lookup for Key {
+    fn borrowed(&self) -> Borrowed<'_> {
+        (
+            &self.text,
+            self.language.as_deref(),
+            self.face,
+            self.spacing,
+            self.upper,
+        )
+    }
+}
+
+impl Lookup for Borrowed<'_> {
+    fn borrowed(&self) -> Borrowed<'_> {
+        *self
+    }
+}
+
+impl<'a> Borrow<dyn Lookup + 'a> for Key {
+    fn borrow(&self) -> &(dyn Lookup + 'a) {
+        self
+    }
+}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.borrowed().hash(h);
+    }
+}
+
+impl Hash for dyn Lookup + '_ {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.borrowed().hash(h);
+    }
+}
+
+impl PartialEq for dyn Lookup + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.borrowed() == other.borrowed()
+    }
+}
+
+impl Eq for dyn Lookup + '_ {}
 
 #[derive(Default)]
 pub(crate) struct Cache {
@@ -341,28 +394,18 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    fn key(text: &str, language: Option<&str>, face: usize, spacing: Spacing) -> Key {
-        Key {
-            text: text.to_owned(),
-            language: language.map(str::to_owned),
-            face,
-            spacing,
-        }
-    }
-
     pub fn get(
         &mut self,
         text: &str,
         language: Option<&str>,
         face: usize,
         spacing: Spacing,
+        upper: bool,
     ) -> Option<Arc<Shaped>> {
-        let key = Self::key(text, language, face, spacing);
-        let (shaped, used) = self.map.get_mut(&key)?;
+        let key: Borrowed = (text, language, face, spacing, upper);
+        let (shaped, used) = self.map.get_mut(&key as &dyn Lookup)?;
         self.tick += 1;
-        self.order.remove(used);
         *used = self.tick;
-        self.order.insert(self.tick, key);
         Some(Arc::clone(shaped))
     }
 
@@ -372,19 +415,31 @@ impl Cache {
         language: Option<&str>,
         face: usize,
         spacing: Spacing,
+        upper: bool,
         shaped: Arc<Shaped>,
     ) {
-        let key = Self::key(text, language, face, spacing);
+        let key = Key {
+            text: text.to_owned(),
+            language: language.map(str::to_owned),
+            face,
+            spacing,
+            upper,
+        };
         self.tick += 1;
-        if let Some((_, used)) = self.map.insert(key.clone(), (shaped, self.tick)) {
-            self.order.remove(&used);
-        }
+        self.map.insert(key.clone(), (shaped, self.tick));
         self.order.insert(self.tick, key);
         while self.map.len() > CAPACITY {
-            let Some((_, oldest)) = self.order.pop_first() else {
+            let Some((tick, oldest)) = self.order.pop_first() else {
                 break;
             };
-            self.map.remove(&oldest);
+            match self.map.get(&oldest).map(|&(_, used)| used) {
+                Some(used) if used != tick => {
+                    self.order.insert(used, oldest);
+                }
+                _ => {
+                    self.map.remove(&oldest);
+                }
+            }
         }
     }
 

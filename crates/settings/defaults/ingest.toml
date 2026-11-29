@@ -42,9 +42,9 @@ shared_stretches = [
 # Each paired stretch gets one centre line with the class, the tuple fields of the side with the lower id, `length_m`,
 # `split_zoom` and `gap_m`; both sides' stretches carry `split_zoom`, the first zoom at which the mean gap is 1.5 px.
 # One-way rules, routes and ramps are read for matching only. A change re-ingests.
-# `label = true` (polygon datasets only) also stores dataset `<type>.polygon.label`: one point per feature inside its
-# largest polygon, with the feature's id, class, attributes and `area_m2`. Set where features are named areas a minimal
-# visual map labels; a change re-ingests.
+# `label = true` (polygon datasets only) also stores dataset `<type>.polygon.label`: one point per feature with a
+# `names.primary`, inside its largest polygon, with the feature's id, class, attributes and `area_m2`. Set where
+# features are named areas a minimal visual map labels; a change re-ingests.
 # `ancestors` are columns derived at ingest: `country` (ISO code) at a point of the feature inside the extent, and on
 # division.point the chosen hierarchy's names and ids; `[disputes] prefer = [...]` picks a side where claims overlap.
 

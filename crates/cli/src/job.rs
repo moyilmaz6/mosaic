@@ -40,8 +40,7 @@ pub struct JobIngest {
     pub columns: IngestColumns,
     // The base URL of a terrarium tile set, read for a profile's [relief]; a file is `{base}/{z}/{x}/{y}.png`.
     pub elevation: Option<String>,
-    // The base URL of Daylight's land cover, read when the settings hold `daylight_landcover.polygon`; a file is
-    // `{base}/low.shp` or `{base}/low.dbf`.
+    // The base URL of Daylight's land cover, read for `daylight_landcover.polygon`: `{base}/low.shp` and `{base}/low.dbf`.
     pub landcover: Option<String>,
 }
 

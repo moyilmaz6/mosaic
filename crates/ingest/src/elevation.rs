@@ -73,7 +73,7 @@ fn fetch_one(base: &str, dir: &Path, tile: Node) -> Result<u64> {
         .limit(TILE_LIMIT)
         .read_to_vec()
         .map_err(|e| refused(e.to_string()))?;
-    let (width, height, _) = kiln_png::decode(&body).map_err(refused)?;
+    let (width, height, _) = kiln_png::decode(&body, 256).map_err(refused)?;
     if (width, height) != (256, 256) {
         return Err(refused(format!(
             "{width} by {height} pixels, not 256 by 256"
@@ -88,7 +88,7 @@ fn fetch_one(base: &str, dir: &Path, tile: Node) -> Result<u64> {
         fs::create_dir_all(parent).map_err(io)?;
     }
     let mut part = path.clone().into_os_string();
-    part.push(".part");
+    part.push(format!(".{}.part", std::process::id()));
     fs::write(&part, &body).map_err(io)?;
     fs::rename(&part, &path).map_err(io)?;
     Ok(body.len() as u64)

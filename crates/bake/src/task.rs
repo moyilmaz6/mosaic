@@ -39,14 +39,12 @@ pub(crate) struct TaskResult {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ReliefStats {
     pub tiles: u64,
-    pub raw: u64,
     pub decodes: u64,
 }
 
 impl ReliefStats {
     pub fn merge(&mut self, o: ReliefStats) {
         self.tiles += o.tiles;
-        self.raw += o.raw;
         self.decodes += o.decodes;
     }
 }
@@ -336,7 +334,6 @@ struct Walk<'a, 's> {
     window: &'a Window<'s>,
     manifest: &'a Manifest,
     seams: bool,
-    // At a relief zoom every tile is written on its own, with its heights.
     relief: Option<ReliefRule>,
     elevation: &'a Path,
 }
@@ -470,10 +467,8 @@ impl Walk<'_, '_> {
         if let Some(rule) = self.relief {
             let layer = relief::unit(self.elevation, rule, tile, heights, &mut res.relief.decodes)?;
             let layer = Layer::Relief(layer);
-            let len = packed_len(&layer) as u64;
-            res.sizes[usize::from(rule.layer)].add(len);
+            res.sizes[usize::from(rule.layer)].add(packed_len(&layer) as u64);
             res.relief.tiles += 1;
-            res.relief.raw += len;
             res.counts[Counter::UnitsComputed] += 1;
             shapes.layers.push(layer);
             any = true;

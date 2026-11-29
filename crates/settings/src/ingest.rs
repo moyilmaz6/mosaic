@@ -136,7 +136,7 @@ pub struct DatasetSettings {
     // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
-    // Polygon datasets only: also store one label point per feature, as dataset `<type>.polygon.label`.
+    // Polygon datasets only: also store one label point per feature with a primary name, as dataset `<type>.polygon.label`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
     // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.

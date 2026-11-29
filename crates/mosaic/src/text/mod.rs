@@ -4,6 +4,7 @@ mod gpu;
 mod sdf;
 mod shape;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
@@ -152,15 +153,20 @@ impl Text {
         language: Option<&str>,
         face: usize,
         spacing: Spacing,
+        upper: bool,
     ) -> Shape {
         if text.is_empty() || face >= self.fonts.faces() {
             return Shape::Missing;
         }
-        if let Some(shaped) = self.cache.get(text, language, face, spacing) {
+        if let Some(shaped) = self.cache.get(text, language, face, spacing, upper) {
             return Shape::Ready(shaped);
         }
-        let bidi = ParagraphBidiInfo::new(text, None);
-        let items = match shape::itemize(&mut self.fonts, text, &bidi.levels, language, face) {
+        let cased = match upper {
+            true => Cow::Owned(upper_case(text, language)),
+            false => Cow::Borrowed(text),
+        };
+        let bidi = ParagraphBidiInfo::new(&cased, None);
+        let items = match shape::itemize(&mut self.fonts, &cased, &bidi.levels, language, face) {
             Itemized::Ready(items) => items,
             Itemized::Waiting => return Shape::Waiting,
             Itemized::Missing(script) => {
@@ -174,23 +180,23 @@ impl Text {
         if self.budget <= 0.0 {
             return Shape::Later;
         }
-        self.budget -= SHAPE_PER_RUN * items.len() as f32 + SHAPE_PER_BYTE * text.len() as f32;
+        self.budget -= SHAPE_PER_RUN * items.len() as f32 + SHAPE_PER_BYTE * cased.len() as f32;
         let Some(shaped) = shape::layout(
             &self.fonts,
             &mut self.buffer,
-            text,
+            &cased,
             &bidi,
             language,
             &items,
             spacing,
         ) else {
             self.fonts
-                .report(format!("text {text:?}: could not be shaped"));
+                .report(format!("text {cased:?}: could not be shaped"));
             return Shape::Missing;
         };
         let shaped = Arc::new(shaped);
         self.cache
-            .insert(text, language, face, spacing, Arc::clone(&shaped));
+            .insert(text, language, face, spacing, upper, Arc::clone(&shaped));
         Shape::Ready(shaped)
     }
 
@@ -283,5 +289,29 @@ impl Text {
     // Every outline, then every fill, inside the map's pass.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
         self.glyphs.draw(pass, frame);
+    }
+}
+
+fn upper_case(text: &str, language: Option<&str>) -> String {
+    match language.and_then(|l| l.split(['-', '_']).next()) {
+        Some("tr" | "az") => text.replace('i', "İ").to_uppercase(),
+        Some("el") => text
+            .chars()
+            .filter(|&c| c != '\u{301}')
+            .map(|c| match c {
+                'ά' | 'Ά' => 'α',
+                'έ' | 'Έ' => 'ε',
+                'ή' | 'Ή' => 'η',
+                'ί' | 'Ί' => 'ι',
+                'ό' | 'Ό' => 'ο',
+                'ύ' | 'Ύ' => 'υ',
+                'ώ' | 'Ώ' => 'ω',
+                'ΐ' => 'ϊ',
+                'ΰ' => 'ϋ',
+                c => c,
+            })
+            .collect::<String>()
+            .to_uppercase(),
+        _ => text.to_uppercase(),
     }
 }

@@ -100,7 +100,6 @@ struct Excuse {
 pub(crate) struct Edges {
     tile: Tile,
     on: Vec<OnEdge>,
-    // Compared over the whole edge, never excused: posts are exact everywhere.
     relief: Option<ReliefEdges>,
 }
 

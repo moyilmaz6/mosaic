@@ -61,7 +61,7 @@ pub fn fetch_landcover(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
         for (name, body) in &bodies {
             let path = dir.join(name);
             let mut part = path.clone().into_os_string();
-            part.push(".part");
+            part.push(format!(".{}.part", std::process::id()));
             fs::write(&part, body).map_err(io_error(&path))?;
             fs::rename(&part, &path).map_err(io_error(&path))?;
         }

@@ -16,6 +16,7 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 }
 
 // The boxes placed so far, in square cells over an area of the screen; a box outside it lands in the edge cells.
+#[derive(Default)]
 pub(crate) struct Grid {
     origin: [f64; 2],
     cell: f64,
@@ -27,17 +28,19 @@ pub(crate) struct Grid {
 
 impl Grid {
     pub(crate) fn new(area: Rect, cell: f64) -> Grid {
-        let cell = cell.max(1.0);
-        let cols = ((area[2] - area[0]) / cell).ceil().max(1.0) as usize;
-        let rows = ((area[3] - area[1]) / cell).ceil().max(1.0) as usize;
-        Grid {
-            origin: [area[0], area[1]],
-            cell,
-            cols,
-            rows,
-            cells: vec![Vec::new(); cols * rows],
-            boxes: Vec::new(),
-        }
+        let mut grid = Grid::default();
+        grid.reset(area, cell);
+        grid
+    }
+
+    pub(crate) fn reset(&mut self, area: Rect, cell: f64) {
+        self.cell = cell.max(1.0);
+        self.cols = ((area[2] - area[0]) / self.cell).ceil().max(1.0) as usize;
+        self.rows = ((area[3] - area[1]) / self.cell).ceil().max(1.0) as usize;
+        self.origin = [area[0], area[1]];
+        self.cells.iter_mut().for_each(Vec::clear);
+        self.cells.resize_with(self.cols * self.rows, Vec::new);
+        self.boxes.clear();
     }
 
     fn span(&self, r: Rect) -> ([usize; 2], [usize; 2]) {

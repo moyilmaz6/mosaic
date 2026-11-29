@@ -472,8 +472,8 @@ fn relief_notes(
         .iter()
         .map(|(zoom, s)| {
             format!(
-                "layer {name}, zoom {zoom}: {} tiles, {} relief bytes, {} source decodes",
-                s.tiles, s.raw, s.decodes
+                "layer {name}, zoom {zoom}: {} tiles, {} source decodes",
+                s.tiles, s.decodes
             )
         })
         .collect()

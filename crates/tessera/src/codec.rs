@@ -1061,4 +1061,57 @@ mod tests {
             "a row count past the end",
         );
     }
+
+    // The relief byte layout is the contract between Kiln and Mosaic.
+    #[test]
+    fn relief_round_trips_at_the_extremes_and_refuses_a_short_body() {
+        let m = Manifest::new(
+            7,
+            vec![LayerInfo {
+                name: "relief".to_owned(),
+                kind: Kind::Relief,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes: Vec::new(),
+                disputed: Default::default(),
+                spacing_px: None,
+                cells: Some(4),
+            }],
+        );
+        let side = relief_side(4);
+        let fields: [Vec<i16>; 3] = [
+            (0..side * side)
+                .map(|k| {
+                    if (k / side + k % side).is_multiple_of(2) {
+                        i16::MIN
+                    } else {
+                        i16::MAX
+                    }
+                })
+                .collect(),
+            vec![i16::MIN; side * side],
+            vec![i16::MAX; side * side],
+        ];
+        let mut d = Decoder::default();
+        let mut out = Tile::default();
+        for heights in fields {
+            let t = Tile {
+                layers: vec![Layer::Relief(ReliefLayer { layer: 0, heights })],
+            };
+            let mut bytes = Vec::new();
+            encode(&m, &t, &mut bytes).unwrap();
+            d.decode(&bytes, &m, &mut out).unwrap();
+            assert_eq!(out, t);
+        }
+        let mut short = body(&[Layer::Relief(ReliefLayer {
+            layer: 0,
+            heights: vec![0; side * side],
+        })]);
+        short.pop();
+        let bytes = raw(&MARK, VERSION, m.stamp, short.len() as u32, &short);
+        assert!(matches!(
+            d.decode(&bytes, &m, &mut out),
+            Err(Error::Truncated)
+        ));
+    }
 }

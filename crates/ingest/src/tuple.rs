@@ -99,6 +99,29 @@ pub(crate) fn encode_rows(
     }
 }
 
+// Rows `keep`, ascending, of columns over `rows` rows, as new columns.
+pub(crate) fn select_rows(
+    kinds: &[AttrKind],
+    cols: &[AttrColumn],
+    rows: usize,
+    keep: &[u32],
+) -> Vec<AttrColumn> {
+    let (mut bytes, mut ends) = (Vec::new(), Vec::new());
+    encode_rows(kinds, cols, rows, &mut bytes, &mut ends);
+    let mut out: Vec<AttrColumn> = kinds
+        .iter()
+        .map(|&kind| AttrColumn::new(kind, keep.len()))
+        .collect();
+    for (row, &r) in keep.iter().enumerate() {
+        let start = r.checked_sub(1).map_or(0, |p| ends[p as usize] as usize);
+        let mut b = &bytes[start..ends[r as usize] as usize];
+        for (col, &kind) in out.iter_mut().zip(kinds) {
+            push_field(col, kind, row, &mut b);
+        }
+    }
+    out
+}
+
 // Per non-null row of one column, `f(row, value bytes)` with the untagged bytes in `scratch`.
 pub(crate) fn each_value(
     col: &AttrColumn,

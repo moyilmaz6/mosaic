@@ -8,8 +8,7 @@ pub(crate) struct Shapefile<'a> {
     field: (usize, usize),
 }
 
-// One record: its number (1 to len), the field's value with the padding trimmed, and its rings in file order,
-// the first the outer ring, each a closed run of (lon, lat).
+// One record: its number from 1, its trimmed field value, and its closed (lon, lat) rings, the outer one first.
 pub(crate) struct Record<'a> {
     pub number: u32,
     pub value: &'a str,
@@ -70,6 +69,11 @@ impl<'a> Shapefile<'a> {
         }
         let header = usize::from(u16::from_le_bytes([dbf[8], dbf[9]]));
         let record = usize::from(u16::from_le_bytes([dbf[10], dbf[11]]));
+        if header < 33 {
+            return Err(format!(
+                ".dbf: a {header} byte header, too short for a field"
+            ));
+        }
         if header > dbf.len() || record == 0 || dbf.len() - header < count * record {
             return Err(format!(
                 ".dbf: {count} records of {record} bytes after a {header} byte header do not fit in {} bytes",
@@ -249,4 +253,76 @@ fn be(b: &[u8], at: usize) -> i32 {
 
 fn le(b: &[u8], at: usize) -> i32 {
     i32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shapefile;
+
+    fn files() -> (Vec<u8>, Vec<u8>) {
+        let ring = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+        let mut content = Vec::new();
+        content.extend_from_slice(&5i32.to_le_bytes());
+        content.extend_from_slice(&[0; 32]);
+        content.extend_from_slice(&1i32.to_le_bytes());
+        content.extend_from_slice(&(ring.len() as i32).to_le_bytes());
+        content.extend_from_slice(&0i32.to_le_bytes());
+        for (x, y) in ring {
+            content.extend_from_slice(&f64::to_le_bytes(x));
+            content.extend_from_slice(&f64::to_le_bytes(y));
+        }
+        let mut shp = vec![0; 100];
+        shp[..4].copy_from_slice(&9994i32.to_be_bytes());
+        shp[28..32].copy_from_slice(&1000i32.to_le_bytes());
+        shp[32..36].copy_from_slice(&5i32.to_le_bytes());
+        shp.extend_from_slice(&1i32.to_be_bytes());
+        shp.extend_from_slice(&(content.len() as i32 / 2).to_be_bytes());
+        shp.extend_from_slice(&content);
+        let words = shp.len() as i32 / 2;
+        shp[24..28].copy_from_slice(&words.to_be_bytes());
+
+        let mut dbf = vec![0; 32];
+        dbf[0] = 3;
+        dbf[4..8].copy_from_slice(&1u32.to_le_bytes());
+        dbf[8..10].copy_from_slice(&65u16.to_le_bytes());
+        dbf[10..12].copy_from_slice(&5u16.to_le_bytes());
+        let mut field = [0; 32];
+        field[..4].copy_from_slice(b"NAME");
+        field[11] = b'C';
+        field[16] = 4;
+        dbf.extend_from_slice(&field);
+        dbf.push(0x0D);
+        dbf.extend_from_slice(b" Rome");
+        (shp, dbf)
+    }
+
+    fn read(shp: &[u8], dbf: &[u8]) -> Result<Vec<String>, String> {
+        let file = Shapefile::open(shp, dbf, "NAME")?;
+        file.records()
+            .map(|r| r.map(|r| r.value.to_owned()))
+            .collect()
+    }
+
+    // The Shapefile reader reads bytes from outside: a broken file is an error, never a panic.
+    #[test]
+    fn broken_files_are_errors() {
+        let (shp, dbf) = files();
+        assert_eq!(read(&shp, &dbf), Ok(vec!["Rome".to_owned()]));
+
+        let mut no_header = dbf.clone();
+        no_header[8..10].copy_from_slice(&0u16.to_le_bytes());
+        assert!(read(&shp, &no_header).is_err());
+
+        let mut part_past = shp.clone();
+        part_past[152..156].copy_from_slice(&99i32.to_le_bytes());
+        assert!(read(&part_past, &dbf).is_err());
+
+        let mut too_many = shp.clone();
+        too_many[148..152].copy_from_slice(&i32::MAX.to_le_bytes());
+        assert!(read(&too_many, &dbf).is_err());
+
+        let mut past_end = shp.clone();
+        past_end[104..108].copy_from_slice(&1000i32.to_be_bytes());
+        assert!(read(&past_end, &dbf).is_err());
+    }
 }

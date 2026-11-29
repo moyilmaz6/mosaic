@@ -6,7 +6,6 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 
 const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-const MOST: u32 = 16_384;
 
 pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     let mut out = SIGNATURE.to_vec();
@@ -25,8 +24,8 @@ pub fn encode(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
-// 8-bit RGBA or RGB, not interlaced, to RGBA rows top first.
-pub fn decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+// 8-bit RGBA or RGB, not interlaced, at most `most` pixels a side, to RGBA rows top first.
+pub fn decode(bytes: &[u8], most: u32) -> Result<(u32, u32, Vec<u8>), String> {
     let mut rest = bytes.strip_prefix(SIGNATURE).ok_or("not a PNG file")?;
     let mut head = None;
     let mut packed = Vec::new();
@@ -50,16 +49,21 @@ pub fn decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         [8, 2, 0, 0, 0] => 3,
         _ => return Err("only 8-bit RGBA or RGB, not interlaced, is read".into()),
     };
-    if width == 0 || height == 0 || width > MOST || height > MOST {
+    if width == 0 || height == 0 || width > most || height > most {
         return Err(format!("{width} by {height} is not a size read here"));
     }
     let stride = width as usize * channels;
-    let mut raw = Vec::with_capacity((stride + 1) * height as usize);
+    let expected = (stride + 1) * height as usize;
+    let mut raw = Vec::new();
     ZlibDecoder::new(&packed[..])
+        .take(expected as u64 + 1)
         .read_to_end(&mut raw)
         .map_err(|e| format!("image data: {e}"))?;
-    if raw.len() < (stride + 1) * height as usize {
+    if raw.len() < expected {
         return Err("the image data ends early".into());
+    }
+    if raw.len() > expected {
+        return Err("the image data runs past its size".into());
     }
     let mut pixels = vec![0u8; stride * height as usize];
     for y in 0..height as usize {

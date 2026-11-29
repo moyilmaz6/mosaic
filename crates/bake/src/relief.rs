@@ -15,7 +15,6 @@ const TERRARIUM_ZERO: i32 = 8_388_608;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReliefRule {
-    // Index into the manifest's layer list: after every other layer.
     pub layer: u16,
     pub min_zoom: u8,
     pub max_zoom: u8,
@@ -28,8 +27,7 @@ impl ReliefRule {
     }
 }
 
-// What a relief tile's posts read: source zoom `zs`, `w` source pixels across the world, posts
-// `m` pixels apart, each the mean of a `b` by `b` box; the boxes span `span` pixels from (x0, y0).
+// What a relief tile's posts read: source zoom `zs`, `w` pixels across, posts `m` apart, `b`-box means spanning `span` from (x0, y0).
 struct Reach {
     zs: u8,
     w: i64,
@@ -79,8 +77,7 @@ pub(crate) fn sources(tile: Node, cells: u16) -> Vec<Node> {
         .collect()
 }
 
-// The decoded source tiles, least recently used first out, and the window of source pixels one
-// relief tile reads.
+// The decoded source tiles, least recently used first out, and the window of source pixels one relief tile reads.
 #[derive(Default)]
 pub(crate) struct ReliefScratch {
     held: Vec<Held>,
@@ -91,7 +88,6 @@ pub(crate) struct ReliefScratch {
 struct Held {
     tile: Node,
     used: u64,
-    // Heights in 1/256 m, row by row.
     pixels: Vec<i32>,
 }
 
@@ -108,7 +104,7 @@ impl ReliefScratch {
             message,
         };
         let bytes = fs::read(&path).map_err(|e| refused(e.to_string()))?;
-        let (width, height, rgba) = kiln_png::decode(&bytes).map_err(refused)?;
+        let (width, height, rgba) = kiln_png::decode(&bytes, 256).map_err(refused)?;
         if (width, height) != (256, 256) {
             return Err(refused(format!(
                 "{width} by {height} pixels, not 256 by 256"

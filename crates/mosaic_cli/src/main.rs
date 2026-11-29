@@ -457,7 +457,7 @@ impl DeviceFonts {
 
 fn read_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    kiln_png::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    kiln_png::decode(&bytes, 16_384).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {

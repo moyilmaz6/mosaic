@@ -597,10 +597,18 @@ pub(crate) fn map_row_group(
         m.batch(&batch, local)?;
         local += batch.num_rows() as u32;
     }
-    // A label row is its polygon's row: the same features in order, so the same columns and class codes.
+    // A label row is its named polygon's row: those features in order, so their columns and the same class codes.
     if let (Some(l), Some(p)) = (m.label, m.main(GeomKind::Polygon)) {
-        let polygon = &m.mains[p].chunk;
-        let (attrs, classes) = (polygon.attrs.clone(), polygon.classes.clone());
+        let Main { ds, chunk: polygon } = &m.mains[p];
+        let mut labelled = m.mains[l].chunk.features.iter().map(|f| f.local).peekable();
+        let keep: Vec<u32> = (0u32..)
+            .zip(&polygon.features)
+            .filter_map(|(i, f)| labelled.next_if_eq(&f.local).map(|_| i))
+            .collect();
+        let kinds: Vec<AttrKind> = ds.attrs.iter().map(|a| a.kind).collect();
+        let rows = polygon.features.len();
+        let attrs = tuple::select_rows(&kinds, &polygon.attrs, rows, &keep);
+        let classes = polygon.classes.clone();
         let label = &mut m.mains[l].chunk;
         (label.attrs, label.classes) = (attrs, classes);
     }
@@ -683,7 +691,7 @@ struct Mapper<'a> {
     ctx: &'a IngestCtx,
     file: &'a PlannedFile,
     mains: Vec<Main<'a>>,
-    // The main of the polygon's label dataset, whose chunk gets one point per polygon feature.
+    // The main of the polygon's label dataset, whose chunk gets one point per polygon feature with a primary name.
     label: Option<usize>,
     extent: Option<[Pos; 2]>,
     represent: [bool; 3],
@@ -734,6 +742,15 @@ impl Mapper<'_> {
             );
         }
         let too_many = || IngestError::Source("more than 65535 classes in a row group".into());
+        let primary = AttrPath::new("names.primary", AttrKind::String);
+        let names = self
+            .label
+            .and_then(|_| attrs::descend(batch.column_by_name(&primary.root)?, &primary.tail));
+        let named = |row: usize| {
+            names.as_ref().is_some_and(|(leaf, valid)| {
+                valid.as_ref().is_none_or(|v| v.is_valid(row)) && attrs::text(leaf, row).is_some()
+            })
+        };
         self.s.rows.iter_mut().for_each(Vec::clear);
         self.s.points.iter_mut().for_each(Vec::clear);
         for row in 0..batch.num_rows() {
@@ -765,7 +782,7 @@ impl Mapper<'_> {
                                 .ok_or_else(too_many)?;
                             match kind {
                                 GeomKind::Point => self.point_feature(m, local, id, class),
-                                _ => self.polygon_feature(m, local, id, class),
+                                _ => self.polygon_feature(m, local, id, class, named(row)),
                             }
                         }
                     }
@@ -976,10 +993,10 @@ impl Mapper<'_> {
         clean(&mut s.wkb, &mut s.rings, &mut s.polygons)
     }
 
-    fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
+    fn polygon_feature(&mut self, main: usize, local: u32, id: GersId, class: u16, named: bool) {
         let limits = &self.ctx.opts.settings.limits;
         let simplify = self.mains[main].ds.simplify;
-        let (chunk, label) = match self.label {
+        let (chunk, label) = match self.label.filter(|_| named) {
             Some(l) => {
                 let [m, l] = self
                     .mains

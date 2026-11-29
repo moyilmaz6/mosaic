@@ -27,7 +27,6 @@ pub(crate) struct LayerLook {
     pub edges: bool,
     // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
-    // A relief layer whose strength is 0 at the camera's zoom.
     pub hidden: bool,
     pub table: Table,
 }

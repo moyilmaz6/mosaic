@@ -52,6 +52,7 @@ pub struct Map {
     scale: f32,
     pins: Pins,
     tiles: HashMap<TileKey, Held>,
+    relief_bytes: u64,
     frame: u64,
     reports: Vec<Report>,
     grids: Vec<Mesh>,
@@ -132,6 +133,7 @@ impl Map {
             scale: 1.0,
             pins: Pins::new(),
             tiles: HashMap::new(),
+            relief_bytes: 0,
             frame: 0,
             reports: Vec::new(),
             grids,
@@ -331,6 +333,7 @@ impl Map {
         self.source = Source::default();
         self.manifest = None;
         self.tiles.clear();
+        self.relief_bytes = 0;
         if let Some(look) = &mut self.look {
             look.layers.clear();
             look.labels.clear();
@@ -782,18 +785,18 @@ impl Map {
                 Slot::Bad
             }
         };
-        self.tiles.insert(
-            key,
-            Held {
-                slot,
-                used: self.frame,
-            },
-        );
+        let held = Held {
+            slot,
+            used: self.frame,
+        };
+        self.relief_bytes += held.relief_bytes();
+        if let Some(old) = self.tiles.insert(key, held) {
+            self.relief_bytes -= old.relief_bytes();
+        }
     }
 
     fn evict(&mut self) {
-        let mut bytes: u64 = self.tiles.values().map(Held::relief_bytes).sum();
-        if self.tiles.len() <= HELD && bytes <= RELIEF_HELD {
+        if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
             return;
         }
         let mut old: Vec<(u64, TileKey)> = self
@@ -804,11 +807,11 @@ impl Map {
             .collect();
         old.sort_unstable_by_key(|&(used, _)| used);
         for (_, key) in old {
-            if self.tiles.len() <= HELD && bytes <= RELIEF_HELD {
+            if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
                 break;
             }
             if let Some(held) = self.tiles.remove(&key) {
-                bytes -= held.relief_bytes();
+                self.relief_bytes -= held.relief_bytes();
             }
         }
     }
