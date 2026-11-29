@@ -639,7 +639,7 @@ name = "places"
 
 [layer.label.country]
 font = "bold"
-size = [[0, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
+size = [[2.4, 0.0], [2.5, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
 colour = "label_country"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
@@ -696,12 +696,12 @@ icon = { name = "dot_2", tint = "label_city", until = 11 }
 
 [layer.label.city_3]
 font = "regular"
-size = [[5.9, 0.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
+size = [[4.4, 0.0], [4.5, 9.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
 colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
 priority = 76
-padding = [[6, 12.0], [9, 4.0]]
+padding = [[4.5, 16.0], [6, 12.0], [9, 4.0]]
 repeat = 0.0
 icon = { name = "dot_3", tint = "label_town", until = 12 }
 
@@ -752,7 +752,7 @@ repeat = 0.0
 
 [layer.label.country_disputed]
 font = "bold"
-size = [[0, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
+size = [[2.4, 0.0], [2.5, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
 colour = "label_country"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
@@ -809,12 +809,12 @@ icon = { name = "dot_2", tint = "label_city", until = 11 }
 
 [layer.label.city_3_disputed]
 font = "regular"
-size = [[5.9, 0.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
+size = [[4.4, 0.0], [4.5, 9.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
 colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
 priority = 76
-padding = [[6, 12.0], [9, 4.0]]
+padding = [[4.5, 16.0], [6, 12.0], [9, 4.0]]
 repeat = 0.0
 icon = { name = "dot_3", tint = "label_town", until = 12 }
 
@@ -1052,6 +1052,136 @@ text = ["name"]
 priority = 35
 padding = 4.0
 repeat = 300.0
+
+[[layer]]
+name = "physical_names"
+
+[layer.label.continent]
+font = "bold"
+size = [[0, 11.0], [2.4, 12.0], [2.5, 0.0]]
+colour = "label_country"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.2
+wrap = 6
+priority = 99
+padding = 8.0
+repeat = 600.0
+
+[layer.label.ocean]
+font = "italic"
+size = [[0, 11.0], [5, 12.0], [8, 11.0], [8.9, 11.0], [9, 0.0]]
+colour = "label_water"
+outline = { width = 1.5, colour = "halo_water" }
+text = ["name"]
+tracking = 0.05
+wrap = 5
+priority = 97
+padding = 8.0
+repeat = 600.0
+
+[layer.label.sea]
+font = "italic"
+size = [[0, 9.0], [3, 10.0], [6, 12.0], [8.9, 12.0], [9, 0.0]]
+colour = "label_water"
+outline = { width = 1.5, colour = "halo_water" }
+text = ["name"]
+tracking = 0.05
+wrap = 6
+priority = 80
+padding = 4.0
+repeat = 600.0
+
+[layer.label.bay]
+font = "italic"
+size = [[0, 9.0], [6, 10.0], [8.9, 11.0], [9, 0.0]]
+colour = "label_water"
+outline = { width = 1.5, colour = "halo_water" }
+text = ["name"]
+tracking = 0.03
+wrap = 6
+priority = 60
+padding = 4.0
+repeat = 600.0
+
+[layer.label.range]
+font = "regular"
+size = [[0, 9.0], [4, 10.0], [7, 11.0], [8.9, 11.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.3
+wrap = 12
+priority = 66
+padding = 4.0
+repeat = 600.0
+
+[layer.label.desert]
+font = "regular"
+size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.2
+wrap = 10
+priority = 54
+padding = 4.0
+repeat = 600.0
+
+[layer.label.landform]
+font = "regular"
+size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.2
+wrap = 10
+priority = 52
+padding = 4.0
+repeat = 600.0
+
+[layer.label.peninsula]
+font = "regular"
+size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.2
+wrap = 10
+priority = 52
+padding = 4.0
+repeat = 600.0
+
+[layer.label.island_group]
+font = "italic"
+size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.15
+wrap = 8
+priority = 55
+padding = 4.0
+repeat = 600.0
+
+[layer.label.island]
+font = "italic"
+size = [[2.9, 0.0], [3, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
+colour = "label_peak"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.1
+wrap = 8
+priority = 35
+padding = 4.0
+repeat = 600.0
 
 [[layer]]
 name = "landmarks"
