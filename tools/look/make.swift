@@ -100,11 +100,11 @@ let shieldW = 28.0, shieldH = 20.0
 func shieldPath(_ c: CGContext, pointed: Bool, radius: Double) {
     let l = 1.0, r = shieldW - 1, t = 1.0, b = shieldH - 1, mid = shieldH / 2
     if pointed {
-        c.move(to: CGPoint(x: l + 7, y: t))
-        c.addLine(to: CGPoint(x: r - 7, y: t))
+        c.move(to: CGPoint(x: l + 3.5, y: t))
+        c.addLine(to: CGPoint(x: r - 3.5, y: t))
         c.addLine(to: CGPoint(x: r, y: mid))
-        c.addLine(to: CGPoint(x: r - 7, y: b))
-        c.addLine(to: CGPoint(x: l + 7, y: b))
+        c.addLine(to: CGPoint(x: r - 3.5, y: b))
+        c.addLine(to: CGPoint(x: l + 3.5, y: b))
         c.addLine(to: CGPoint(x: l, y: mid))
         c.closePath()
     } else {
@@ -154,16 +154,6 @@ func glyphTree(_ c: CGContext) {
         c.fillPath()
     }
     c.fill(CGRect(x: -0.8, y: 2.6, width: 1.6, height: 2.2))
-}
-
-func glyphPeak(_ c: CGContext) {
-    c.move(to: CGPoint(x: -5, y: 3.5))
-    c.addLine(to: CGPoint(x: -1.2, y: -3.8))
-    c.addLine(to: CGPoint(x: 1.2, y: 0))
-    c.addLine(to: CGPoint(x: 2.4, y: -1.6))
-    c.addLine(to: CGPoint(x: 5, y: 3.5))
-    c.closePath()
-    c.fillPath()
 }
 
 func glyphTemple(_ c: CGContext) {
@@ -277,7 +267,7 @@ let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
     ("dot_2", 8, 8, { drawTintRing($0, diameter: 5.5, stroke: 1.35) }),
     ("dot_3", 7, 7, { drawTintRing($0, diameter: 4.6, stroke: 1.2) }),
     ("park", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x4E9A5A), glyph: glyphTree) }),
-    ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x8A7158), glyph: glyphPeak) }),
+    ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x8A7158), glyph: { _ in }) }),
     ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: hex(0x535A6B), ring: 1.5, glyph: glyphTemple) }),
     ("poi_sight", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x8F7B69), glyph: glyphCamera) }),
     ("poi_museum", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0xC9468A), glyph: glyphFrame) }),

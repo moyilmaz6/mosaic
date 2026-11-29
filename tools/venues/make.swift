@@ -1,3 +1,4 @@
+import CoreText
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -253,20 +254,31 @@ func drawBubble(_ c: CGContext) {
     c.drawPath(using: .fillStroke)
 }
 
-let segments: [[Int]] = [
-    [0, 1, 2, 4, 5, 6], [2, 5], [0, 2, 3, 4, 6], [0, 2, 3, 5, 6], [1, 2, 3, 5],
-    [0, 1, 3, 5, 6], [0, 1, 3, 4, 5, 6], [0, 2, 5], [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 5, 6],
-]
+let digitFont: CTFont = {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("examples/look/fonts/NotoSans-Bold.ttf")
+    guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+        let descriptor = descriptors.first
+    else { fail("cannot load \(url.path)") }
+    return CTFontCreateWithFontDescriptor(descriptor, 18, nil)
+}()
 
+// Centred on the cell: across by the digit's advance, so every digit sits alike; down by its ink.
 func drawDigit(_ c: CGContext, _ d: Int) {
-    let l = 3.5, r = 10.5, t = 3.5, m = 10.0, b = 16.5
-    let table: [(Double, Double, Double, Double)] = [
-        (l, t, r, t), (l, t, l, m), (r, t, r, m), (l, m, r, m), (l, m, l, b), (r, m, r, b), (l, b, r, b),
-    ]
-    for s in segments[d] {
-        let seg = table[s]
-        line(c, seg.0, seg.1, seg.2, seg.3, 2.6, white)
-    }
+    var glyph = CGGlyph()
+    var unit = UniChar(48 + d)
+    guard CTFontGetGlyphsForCharacters(digitFont, &unit, &glyph, 1) else { fail("no digit glyph") }
+    var advance = CGSize.zero
+    CTFontGetAdvancesForGlyphs(digitFont, .horizontal, &glyph, &advance, 1)
+    let ink = CTFontGetBoundingRectsForGlyphs(digitFont, .horizontal, &glyph, nil, 1)
+    let origin = CGPoint(x: (Double(digitW) - advance.width) / 2, y: Double(digitH) / 2 + (ink.minY + ink.maxY) / 2)
+    c.saveGState()
+    c.translateBy(x: origin.x, y: origin.y)
+    c.scaleBy(x: 1, y: -1)
+    c.setFillColor(white)
+    var at = CGPoint.zero
+    CTFontDrawGlyphs(digitFont, &glyph, &at, 1, c)
+    c.restoreGState()
 }
 
 // MARK: Images

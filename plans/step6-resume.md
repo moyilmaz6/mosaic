@@ -1,6 +1,6 @@
 # Step 6: where it stands, for the next session
 
-Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 November 2026. It is a note, not a plan: the plans it names decide. Read
+Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 November 2026, after the polish round. It is a note, not a plan: the plans it names decide. Read
 `AGENTS.md`, `plans/mosaic.md`, then `plans/step6.md` "Settled with MOY" (items 1 to 11), then this.
 
 ## Where
@@ -15,10 +15,10 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   `kiln` at a time (`pgrep -x kiln`); never on the Mac.
 - Kept outside git, in the ignored folder `work/step6/`: Apple's captures (`apple/a01` to `a21`), the light
   baseline stills (`light-before/`), the view list of the picture checks (`views.sh`), the latest pictures
-  (`pictures/`), and a tile label dump program (`dump/`, built outside the repository against the workspace
+  (`final/`, shot at the commit that holds this note), and a tile label dump program (`dump/`, built outside the repository against the workspace
   crates). The session scratchpad the plans name may be gone; use these copies.
-- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 217,554,205 bytes, `rome-region.pmtiles`
-  138,522,141, `rome.pmtiles` 23,204,067, baked at `ba1b033`.
+- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 217,337,279 bytes, `rome-region.pmtiles`
+  139,324,368, `rome.pmtiles` 23,218,604, baked at `f0635ca`.
 
 ## Built, checked and committed
 
@@ -30,6 +30,10 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
 - Light on buildings, L1 and L2, tuned against Apple's tones, and loaded once on WebGL2 (`plans/step6-light.md`
   "What the build showed", "The values after tuning").
 - Natural Earth, pieces K, S, E, V and the fix round (`plans/step6-names.md` "What the fix round showed").
+- The polish round MOY asked for (`plans/step6-finish.md`): the palette, type and icons reworked against Apple's
+  captures (`plans/step6-theme.md`); the line gap between moved names; disputed areas, capitals, maritime borders,
+  rivers and main roads at regional zooms; road joins without beads, bubble digits, sunlit walls, pins clear of
+  bubbles in a flat view.
 
 Each: static checks (format, clippy on the workspace and the wasm target, 40 tests), server bakes with tile and
 seam checks, `mosaic shot` pictures. Not run for any of step 6: the iOS simulator and the Android emulators; the
@@ -38,14 +42,7 @@ web viewer ran once, on WebGL2, for the light.
 ## Left, in order
 
 1. **MOY's answers** to the questions under "To tell or ask MOY".
-2. **Lakes, rivers and major roads at country zooms**, from Overture only, proven on Rome's region
-   (`examples/green-menu.toml` at zooms 4 to 8). Not planned yet. No second source: "Settled with MOY" item 11.
-3. **Capitals under their country's name** at zoom 4 in crowded Europe (Vienna, Prague, Warsaw, Brussels,
-   Amsterdam, Bern), and the other items of `plans/step6-names.md` "Still wrong". Not planned.
-4. **Small audit items**, not started: pins overlapping each other and uneven digits in count bubbles; beads where
-   motorways join; a dashed line along the Tiber; the maritime border class split by level; the dome icon reads as
-   a bell; `poi_sight` and `landmark` share a glyph.
-5. **Closing the step**: the device round of `plans/step6.md` "Verification"; one Review of everything built after
+2. **Closing the step**: the device round of `plans/step6.md` "Verification"; one Review of everything built after
    `2a7f84f` and one Follow-up; then the sign-off, which updates `plans/tessera.md`, `plans/look.md` and
    `plans/mosaic.md` as each plan's "For the sign-off" list says.
 
@@ -58,13 +55,19 @@ One at a time, briefly; ask for attention first.
   within 25 km, or leave them on Overture's own population.
 - **Ask: Natural Earth question 3**, small cities at the continent (`work/step6/names/final/cont.jpg`): every
   matched city from Natural Earth's zoom, as built, or only the larger ones.
-- **Show: the light's look** (`work/step6/light-tune/vs-apple-day.jpg`, `vs-apple-night.jpg`). Lit walls are
-  neutral where Apple's are warm; warm walls need the model changed. The frame costs 1.6 ms more in Rome's centre.
+- **Ask, from the polish round** (`plans/step6-finish.md` holds each one's measurements): a SemiBold face, a
+  pinned font download, to close the type-weight gap; the world's rivers and lakes, about 27 GB to read from
+  Overture; streams at zooms 12 to 15, 6.9 MB more in a region's archive; capitals placed before their country's
+  name (16 to 22 more capitals, 11 to 28 fewer country names in a continent view); pins that pile up when tilted
+  (regroup with tilt, or leave); Apple's warm walls (out of reach while a roof is exactly its colour); an icon's
+  tint multiplying rather than replacing; Rome's municipi named as districts; Oklahoma City drawn as a first city.
 - **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
   so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
 - **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the
   0.9 confidence floor for points of interest; the tuned light values; small countries and capitals waiting; the
-  `label_only` settings flag; land cover at 0.5 px; and the earlier list (the palette's values; relief to zoom 10 in
+  `label_only` settings flag; land cover at 0.5 px; every value of the theme pass; Antarctica and the disputed areas
+  at tile zoom 6, a label cell of 32 up to zoom 3, the subtler ferry; a pin near a bubble joining it; a code on an icon drawn without an outline in the outline's colour; and the
+  earlier list (the palette's values; relief to zoom 10 in
   `green-menu`; the depth tint follows height; dependencies named as countries; tinted light; `OvertureType` renamed
   `DataType`; no coast clip; the three tests chosen under "choose minimal").
 - **Relief sharpness.** Ours is 2 to 3 times coarser than Apple's; finer relief costs archive bytes; measure before
@@ -78,6 +81,6 @@ One at a time, briefly; ask for attention first.
 
 - The tree is clean at the commit that holds this note. No agent, bake or background command is running; nothing
   runs on the server. The in-app preview server `viewer` (port 8765) may be up; it holds no work.
-- The server's tree `~/Projects/.worktrees/map-baker/step6` matches `ba1b033`; its stores are current for the three
+- The server's tree `~/Projects/.worktrees/map-baker/step6` matches `f0635ca` in its profiles; its stores are current for the three
   jobs. The server restarted on 29 November around 11:35 (not by this work).
-- The single next step: MOY's two answers, then plan item 2.
+- The single next step: MOY's answers, then closing the step.

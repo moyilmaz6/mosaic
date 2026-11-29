@@ -1158,6 +1158,15 @@ impl Labels {
                                 (f64::from(code.width) * px, f64::from(code.height) * px);
                             let left = (corner[0] + (r[2] - r[0] - cw) / 2.0).round();
                             let top = (corner[1] + (r[3] - r[1] - ch) / 2.0).round();
+                            let plain = Paint {
+                                fill: if paint.halo_width > 0.0 {
+                                    paint.halo
+                                } else {
+                                    paint.fill
+                                },
+                                halo_width: 0.0,
+                                ..paint
+                            };
                             whole &= upright(
                                 &mut out,
                                 text,
@@ -1167,7 +1176,7 @@ impl Labels {
                                 cw,
                                 Align::Centre,
                                 px,
-                                &paint,
+                                &plain,
                             );
                         }
                     }

@@ -178,3 +178,19 @@ In at `40536d1`. Pictures: `work/step6/t2/beads.jpg`, `digits.jpg`, `walls.jpg`,
 - **Pins over pins, tilted.** Not built: groups are made for a flat camera, and perspective piles far pins up.
   Choosing each group's level by its local zoom would fix it and make groups split and merge with tilt; hiding a
   covered pin breaks "every venue is counted". The owner's.
+
+## The last look, and what it changed
+
+All 64 stills of `work/step6/views.sh` were read once after the tracks (`work/step6/final/`, four sheets there).
+The round's checks hold: no beads, even digits, no bubble over a pin in a flat view, rivers and motorways at
+regional zooms, capitals beside country names, no disputed-area names at low zoom. Three faults it found are fixed:
+
+- **Road shields.** A code is given 0.3 em clear of the icon's sides, but the trunk hexagon's slanted ends reached
+  further in than that at the text's corners, so "SS578" was cut. The slant is 3.5 pt, was 7.
+- **Peak heights.** The height is drawn on the peak's icon, which carried a mountain glyph, in the label's brown
+  with its halo. The icon is a plain plate now, and a code on an icon is drawn without an outline, in the outline's
+  colour where the label has one. A main-session rule: `plans/look.md` "Labels" gains it at the sign-off, if MOY agrees.
+- **Bubble digits** in the demo venue art were seven-segment strokes; they are drawn from the look's own bold face.
+
+Seen and left: pins pile up in tilted views (above); a long bilingual name of a point of interest wraps to eight
+lines; Overture names Bogotá "Bogotá ciudad"; `v_lc_rome8`'s strip at the left edge is the edge of Rome's archive.
