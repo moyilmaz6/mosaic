@@ -716,3 +716,57 @@ Built on 29 November 2026. Format, clippy on the workspace and 40 tests pass; `C
   - `fetch_held` keeps the `<name>.<pid>.part` name of the follow-up pass.
   - `label = true` is refused only for `daylight_landcover`.
 - Stages `ingest.natural_earth.fetch`, `.places` and `ingest.natural_earth`; counter `natural_earth.matched`.
+
+## What the first bakes showed
+
+Pieces S, E and V are in. On 29 November 2026 the world and both Rome jobs ran on the server, every tile and seam
+check passing. Pictures: `work/step6/names/` (five views and three comparisons with Apple's captures).
+
+- **Fetched**: 3 archives, 5,790,270 bytes; nothing from Overture (cache).
+- **Join**: 6,592 of 7,183 ids matched, 6,738 rows filled. Unmatched at scalerank 2 or less: Santiago, Lima,
+  Monterrey, Kinshasa, Auckland, Guadalajara, Brasília, Perth. Question 2 stands, with these numbers.
+- **Costs against the estimates**: world store 6,613,548,930 bytes, 166.8 MB more (estimate 30 to 60 MB):
+  `natural_earth.polygon` holds 3,401,658 points for 250,936 read, 164,145,440 bytes. World archive 217,582,899
+  bytes, 1.66 MB more (estimate 1 to 3). World `bake.tasks` 73.6 s against 57.3 s (estimate under 2 s more).
+  Rome's region store 23.0 MB more; its archives under 6 KB more each.
+- **Candidates, world, zooms 0 to 6**: `places` 100, 203, 449, 1,679, 5,433, 10,451, 17,740 (were 92, 179, 445,
+  1,685, 2,737, 6,419, 15,462); `physical_names` 54, 127, 303, 841, 1,150, 1,253, 1,253. No other label layer
+  changed.
+- **Seen**: the globe names NORTH AMERICA, Pacific Ocean, Arctic Ocean, Baffin Bay and Labrador Sea, with San
+  Francisco among five cities and no country name. At the continent San Francisco, Seattle and San Diego show and
+  San Jose and Tijuana do not; Jacksonville and Columbus are small. In California San Francisco and San Jose lead,
+  Sacramento, Stockton, Modesto, Fresno and Reno follow.
+- **Wrong or worse than Apple's**:
+  1. Europe at zoom 4: Rome, Madrid, Vienna, Prague, Brussels, Warsaw and Budapest are hidden. Each is a candidate
+     in its tile; the country's own name, placed first, covers it. Not caused by Natural Earth: no earlier picture
+     looked at Europe.
+  2. Monaco, San Marino, Andorra, Jersey and Malta are named as large as Italy and from the same zoom.
+  3. ALPS, the Apennines, the Adriatic, Ligurian and Mediterranean Seas, Hudson Bay, Beaufort Sea and ROCKY
+     MOUNTAINS do not show where they should: country names and cities take their places.
+  4. The continent is busier than Apple's: the small cities Natural Earth brings to tile zoom 4 (Saskatoon, Regina,
+     Boise, Mexicali, Heroica Nogales, Laredo). This is question 3, now with a picture.
+  5. The store and bake costs above.
+
+## The fix round
+
+Built after the first bakes, by the main session's order. Shared names are below each item.
+
+- **F1, Mosaic: a label without an icon may sit one block above or below its point.** Today it has one place,
+  centred. When that place is taken it tries its own box moved down by its height plus its padding, then up by the
+  same, under the rules the three sides of a label with an icon already follow (`plans/step6-polish.md` "What the
+  pictures showed, and piece M5"): a place that leaves the screen or covers a later offer's icon is tried last, and a
+  held place is kept while it is free. Every label without an icon follows it; no style entry. `Side` gains
+  `Centre`, `Above`; `Below` is shared.
+- **F2, style: a capital is placed before its country.** `capital` and `capital_disputed` take a priority just
+  above `country`, below `continent`. With F1 the country's name then moves off its capital.
+- **F3, profiles: small countries wait.** In both profiles' `places`: a country whose population is known shows
+  from zoom 0 at score 20 or more (a million people), from 3 at 18 or more, else from 6 (Monaco, San Marino,
+  Andorra, Liechtenstein); a country without a population keeps zoom 0 (Overture gives none for Greece, Algeria,
+  Bulgaria, Mongolia and about 40 more, so the population cannot hide a country). A dependency shows from 0 at score
+  20 or more, else from 4 (was 15: Jersey no longer shows on the continent). Greenland, a dependency of 56,000, is
+  named on the globe by `physical_names`.
+- **F4, Kiln: `natural_earth.polygon` is not written when no layer reads it.** The label points are made from the
+  polygons at ingest and need no stored polygon. `IngestPlan::natural_earth` becomes
+  `Option<(Option<MappedDataset>, Option<MappedDataset>)>`, the polygon then the label dataset, at least one held.
+- **F5, Kiln: where the bake's 16 s went**, read from the two world reports' phases; fixed when the cause costs
+  none of the four trade-offs, else brought back with numbers.
