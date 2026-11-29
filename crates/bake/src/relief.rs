@@ -86,8 +86,6 @@ pub(crate) struct ReliefScratch {
     held: Vec<Held>,
     clock: u64,
     window: Vec<i32>,
-    pub alone: tessera::Tile,
-    pub bytes: Vec<u8>,
 }
 
 struct Held {

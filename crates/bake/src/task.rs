@@ -6,7 +6,7 @@ use std::time::Instant;
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, TaskOut};
 use kiln_profile::Raised;
-use tessera::{HEADER_LEN, LabelLayer, Layer, Manifest, Tile, encode};
+use tessera::{LabelLayer, Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
@@ -35,13 +35,11 @@ pub(crate) struct TaskResult {
     pub relief: ReliefStats,
 }
 
-// What the relief layer of one zoom holds, summed over tiles; `deflated` is each layer deflated alone.
+// What the relief layer of one zoom holds, summed over tiles.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ReliefStats {
     pub tiles: u64,
     pub raw: u64,
-    pub deflated: u64,
-    pub largest: u64,
     pub decodes: u64,
 }
 
@@ -49,8 +47,6 @@ impl ReliefStats {
     pub fn merge(&mut self, o: ReliefStats) {
         self.tiles += o.tiles;
         self.raw += o.raw;
-        self.deflated += o.deflated;
-        self.largest = self.largest.max(o.largest);
         self.decodes += o.decodes;
     }
 }
@@ -490,21 +486,6 @@ impl Walk<'_, '_> {
             res.counts[Counter::NsEncode] += t0.elapsed().as_nanos() as u64;
             out.bytes.extend_from_slice(bytes);
             res.counts[Counter::TilesOut] += run;
-        }
-        if self.relief.is_some() {
-            let deflated = if shapes.layers.len() == 1 {
-                bytes.len() - HEADER_LEN
-            } else {
-                let alone = &mut heights.alone.layers;
-                alone.clear();
-                alone.extend(shapes.layers.pop());
-                encode(self.manifest, &heights.alone, &mut heights.bytes)
-                    .map_err(|source| BakeError::Tile { tile, source })?;
-                shapes.layers.extend(heights.alone.layers.pop());
-                heights.bytes.len() - HEADER_LEN
-            } as u64;
-            res.relief.deflated += deflated;
-            res.relief.largest = res.relief.largest.max(deflated);
         }
         out.push(tile.tile_id(), run, start, any && fill);
         Ok(())
