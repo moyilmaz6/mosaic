@@ -385,6 +385,22 @@ impl View {
         })
     }
 
+    // The least, over the screen's corners, of 1 − ρ, with ρ the globe centre's distance to the corner's ray in Earth radii; a ray heading away counts −1.
+    pub(crate) fn edge_depth(&self) -> f64 {
+        let (w, h) = (self.width, self.height);
+        let to_centre = -self.eye();
+        [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]]
+            .into_iter()
+            .map(|at| {
+                let along = to_centre.dot(self.ray(at));
+                match along > 0.0 {
+                    true => 1.0 - (to_centre.dot(to_centre) - along * along).max(0.0).sqrt(),
+                    false => -1.0,
+                }
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
     // Eye to the tile's middle, in Earth radii.
     pub(crate) fn distance(&self, key: TileKey) -> f64 {
         (bounds(key).0 - self.eye()).length()

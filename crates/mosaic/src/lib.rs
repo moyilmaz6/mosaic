@@ -11,6 +11,7 @@ mod map;
 mod model;
 mod pictures;
 mod pins;
+mod relief;
 mod source;
 mod style;
 mod text;

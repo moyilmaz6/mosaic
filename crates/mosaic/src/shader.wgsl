@@ -34,13 +34,28 @@ struct Tints {
     walls: array<vec4<f32>, 256>,
 }
 
+struct Shading {
+    depth: vec4<f32>,
+    shape: vec4<f32>,
+}
+
+struct Sky {
+    stars: vec4<f32>,
+    glow: vec4<f32>,
+    world: vec4<f32>,
+}
+
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<uniform> draw: Draw;
 @group(1) @binding(0) var<uniform> palette: Palette;
 @group(1) @binding(1) var<uniform> paints: Paints;
 @group(1) @binding(5) var<uniform> tints: Tints;
+@group(1) @binding(6) var<uniform> shading: Shading;
+@group(1) @binding(7) var<uniform> space: Sky;
 @group(2) @binding(0) var shadow_map: texture_depth_2d;
 @group(2) @binding(1) var shadow_test: sampler_comparison;
+@group(2) @binding(2) var heights: texture_2d<f32>;
+@group(2) @binding(3) var heights_linear: sampler;
 
 struct Corner {
     @location(0) at: vec2<u32>,
@@ -82,6 +97,11 @@ const SHADOW_OFFSET: f32 = 1.5;
 const SHADOW_FADE: f32 = 0.1;
 const TURN_STEP: f32 = 9.587379924285257e-5;
 const SIZE_ONE: f32 = 64.0;
+const GRID: f32 = 8192.0;
+const FOUR_PI: f32 = 12.566370614359172;
+const QUARTER_PI: f32 = 0.7853981633974483;
+const STAR_CELLS: f32 = 64.0;
+const STAR_CHANCE: u32 = 32u;
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -110,12 +130,16 @@ fn local(cos_d: f32, sin_d: f32, cos_lat: f32, dl: f32) -> vec3<f32> {
     return vec3<f32>(east, cc * sin_d - sc * x, cc * x + sc * sin_d);
 }
 
+fn north_m(at: vec2<u32>) -> f32 {
+    let wy = draw.origin.y + (at.y << draw.origin.w);
+    return -f32(bitcast<i32>(wy - globals.centre.y)) * Y_STEP;
+}
+
 fn ground(at: vec2<u32>) -> vec3<f32> {
     let o = draw.origin;
     let wx = o.x + (at.x << o.z);
-    let wy = o.y + (at.y << o.w);
     let dl = f32(bitcast<i32>(wx - globals.centre.x)) * X_STEP;
-    let dm = -f32(bitcast<i32>(wy - globals.centre.y)) * Y_STEP;
+    let dm = north_m(at);
     let mc = globals.frame.x;
     let sech_m = 1.0 / cosh(mc + dm);
     let k = sech_m * globals.frame.z;
@@ -485,4 +509,153 @@ fn shade(corner: Corner) -> Shaded {
 @fragment
 fn darken(in: Shaded) -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, globals.sun.w * (1.0 - visibility(in.shadow)));
+}
+
+struct Lit {
+    @builtin(position) position: vec4<f32>,
+    @location(0) t: vec2<f32>,
+    @location(1) per_post: f32,
+}
+
+@vertex
+fn relief(corner: Corner) -> Lit {
+    let cos_lat = 1.0 / cosh(globals.frame.x + north_m(corner.at));
+    var out: Lit;
+    out.position = clip(ground(corner.at));
+    out.t = vec2<f32>(corner.at) / GRID;
+    out.per_post = globals.tilt.w * exp2(f32(19u - draw.origin.z)) / (FOUR_PI * cos_lat);
+    return out;
+}
+
+fn height_at(c: vec2<f32>) -> f32 {
+    return textureSampleLevel(heights, heights_linear, c, 0.0).r;
+}
+
+@fragment
+fn relief_light(in: Lit) -> @location(0) vec4<f32> {
+    let side = f32(textureDimensions(heights).x);
+    let cells = side - 3.0;
+    let c = (in.t * cells + 1.5) / side;
+    let step = 1.0 / side;
+    let h = height_at(c);
+    let gx = (height_at(c + vec2<f32>(step, 0.0)) - height_at(c - vec2<f32>(step, 0.0))) * in.per_post * cells;
+    let gy = (height_at(c - vec2<f32>(0.0, step)) - height_at(c + vec2<f32>(0.0, step))) * in.per_post * cells;
+    let e = shading.shape.x;
+    let n = normalize(vec3<f32>(-e * gx, -e * gy, 1.0));
+    let sun = globals.sun.xyz;
+    let shade = clamp(dot(n, sun) / sun.z - 1.0, -1.0, 1.0);
+    let f = 1.0 + shading.depth.w * shade;
+    let deep = clamp(-(h + draw.cap.x) * shading.shape.y, 0.0, 1.0);
+    let m = f * mix(vec3<f32>(1.0), shading.depth.rgb, deep);
+    return vec4<f32>(pow(m, vec3<f32>(shading.shape.z)) / 2.0, 1.0);
+}
+
+struct SkyOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+}
+
+@vertex
+fn sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let ndc = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var out: SkyOut;
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.ndc = ndc;
+    return out;
+}
+
+fn forward() -> vec3<f32> {
+    let s = globals.screen;
+    let t = globals.tilt;
+    return vec3<f32>(t.y * s.y, t.y * s.x, -t.x);
+}
+
+fn view_ray(ndc: vec2<f32>) -> vec3<f32> {
+    let s = globals.screen;
+    let t = globals.tilt;
+    let right = vec3<f32>(s.x, -s.y, 0.0);
+    let up = vec3<f32>(t.x * s.y, t.x * s.x, t.y);
+    return ndc.x / s.z * right + ndc.y / s.w * up + forward();
+}
+
+// The distance from the globe's centre to a ray from the eye, in Earth radii.
+fn rim(d: vec3<f32>) -> f32 {
+    let to_centre = vec3<f32>(0.0, 0.0, -1.0) + globals.frame.w * forward();
+    let across = length(cross(to_centre, d)) / length(d);
+    return select(length(to_centre), across, dot(to_centre, d) > 0.0);
+}
+
+fn pcg(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn on_screen(g: vec3<f32>, east: vec3<f32>, north: vec3<f32>, up: vec3<f32>) -> vec3<f32> {
+    let p = vec3<f32>(dot(g, east), dot(g, north), dot(g, up));
+    let s = globals.screen;
+    let t = globals.tilt;
+    let right = vec3<f32>(s.x, -s.y, 0.0);
+    let above = vec3<f32>(t.x * s.y, t.x * s.x, t.y);
+    let depth = dot(p, forward());
+    return vec3<f32>(vec2<f32>(dot(p, right) * s.z, dot(p, above) * s.w) / depth * globals.pixels.xy, depth);
+}
+
+@fragment
+fn stars(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = view_ray(in.ndc);
+    if rim(d) < 1.0 {
+        discard;
+    }
+    let w = space.world;
+    let east = vec3<f32>(-w.y, w.x, 0.0);
+    let north = vec3<f32>(-w.z * w.x, -w.z * w.y, w.w);
+    let up = vec3<f32>(w.w * w.x, w.w * w.y, w.z);
+    let g = d.x * east + d.y * north + d.z * up;
+    let a = abs(g);
+    var axis = 2u;
+    var major = g.z;
+    var st = g.xy;
+    if a.x >= a.y && a.x >= a.z {
+        axis = 0u;
+        major = g.x;
+        st = g.yz;
+    } else if a.y >= a.z {
+        axis = 1u;
+        major = g.y;
+        st = g.zx;
+    }
+    let u = atan(st / abs(major)) / QUARTER_PI;
+    let cell = vec2<u32>(clamp(floor((u + 1.0) * 0.5 * STAR_CELLS), vec2<f32>(0.0), vec2<f32>(STAR_CELLS - 1.0)));
+    let face = axis * 2u + select(0u, 1u, major < 0.0);
+    let h = pcg((face * u32(STAR_CELLS) + cell.y) * u32(STAR_CELLS) + cell.x);
+    if (h & 0xffu) >= STAR_CHANCE {
+        discard;
+    }
+    let inside = vec2<f32>(f32((h >> 8u) & 0xffu), f32((h >> 16u) & 0xffu)) / 255.0;
+    let at = tan(((vec2<f32>(cell) + 0.25 + 0.5 * inside) / STAR_CELLS * 2.0 - 1.0) * QUARTER_PI);
+    let one = sign(major);
+    var star = vec3<f32>(at.x, at.y, one);
+    if axis == 0u {
+        star = vec3<f32>(one, at.x, at.y);
+    } else if axis == 1u {
+        star = vec3<f32>(at.y, one, at.x);
+    }
+    let seen = on_screen(star, east, north, up);
+    let r = f32(h >> 24u) / 255.0;
+    let brightness = 0.15 + 0.85 * r * r * r;
+    let off = seen.xy - in.ndc * globals.pixels.xy;
+    let sigma = space.stars.w;
+    let alpha = select(0.0, brightness * exp(-dot(off, off) / (2.0 * sigma * sigma)), seen.z > 0.0);
+    return vec4<f32>(space.stars.rgb, alpha);
+}
+
+@fragment
+fn glow(in: SkyOut) -> @location(0) vec4<f32> {
+    let rho = rim(view_ray(in.ndc));
+    let width = space.glow.w;
+    let t = (rho - (1.0 - width)) / width;
+    let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
+    let band = clamp(t, 0.0, 1.0);
+    return vec4<f32>(space.glow.rgb, select(0.0, band * band * edge, t >= 0.0));
 }

@@ -2,24 +2,26 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 
-use tessera::{Decoder, GRID, Layer, Manifest, Tile};
+use tessera::{Decoder, GRID, Layer, Manifest, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, View, points};
 use crate::globe::{MAX_LAT, TileKey};
 use crate::gpu::{
-    DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, ModelMesh, Overlay, Pipe, Rows, Sprite,
-    Volumes, grid,
+    self, DrawCall, DrawUniform, Geometry, Gpu, Lines, Mesh, ModelMesh, Overlay, Pipe, Rows,
+    SkyPass, Sprite, Volumes, grid,
 };
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::{LayerLook, Look};
 use crate::model;
 use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
+use crate::relief;
 use crate::source::{Got, Lookup, Range, Source};
 use crate::style::{Style, StyleError};
 use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, Text};
 
 const HELD: usize = 768;
+const RELIEF_HELD: u64 = 32 << 20;
 const CAP_COLS: u16 = 64;
 const CAP_ROWS: u16 = 4;
 const CAP_OVERLAP: f64 = 0.25;
@@ -86,6 +88,7 @@ enum Drawn {
     Labels(TileLabels),
     Volumes(Volumes),
     Models(Rows),
+    Relief(gpu::Relief),
 }
 
 struct Plan {
@@ -425,7 +428,7 @@ impl Map {
         icons.extend(sprites);
         self.gather();
         let look = self.look.as_mut().expect("checked above");
-        let space = look.paint(&self.gpu, self.camera.zoom, self.light, self.scale);
+        let space = look.paint(&self.gpu, self.camera, self.light, self.scale);
         let light = look.light(self.camera.zoom);
         let look = self.look.as_ref().expect("checked above");
         let mut found = raised_tiles(look, &chosen, &self.tiles);
@@ -456,6 +459,16 @@ impl Map {
             [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
         }
         let mut calls = Vec::new();
+        let edge_depth = view.edge_depth();
+        let sky = |pass| DrawCall {
+            pipe: Pipe::Sky(pass),
+            paint: Some(look.sky()),
+            geometry: Geometry::Screen,
+            uniform: DrawUniform::default(),
+        };
+        if look.stars() && edge_depth < 0.0 {
+            calls.push(sky(SkyPass::Stars));
+        }
         let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
         let rows = f32::from(CAP_ROWS);
         for (mesh, cap) in self
@@ -482,7 +495,7 @@ impl Map {
             });
         }
         for (layer, keys) in look.layers.iter().zip(&chosen) {
-            if layer.raised {
+            if layer.raised || layer.hidden {
                 continue;
             }
             let paint = Some(&layer.table.group);
@@ -509,6 +522,18 @@ impl Map {
                         uniform: tile_uniform(*key),
                     }),
                     Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
+                    Drawn::Relief(relief) => calls.push(DrawCall {
+                        pipe: Pipe::Relief,
+                        paint,
+                        geometry: Geometry::Relief(
+                            &self.grids[usize::from(key.z / 2).min(6)],
+                            relief,
+                        ),
+                        uniform: DrawUniform {
+                            origin: key.origin(),
+                            cap: [relief.base, 0.0, 0.0, 0.0],
+                        },
+                    }),
                     Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(_) => {}
                 }
             }
@@ -567,6 +592,10 @@ impl Map {
                     }
                 }
             }
+        }
+        let width = look.glow_width(self.camera.zoom);
+        if width > 0.0 && edge_depth < f64::from(width) {
+            calls.push(sky(SkyPass::Glow));
         }
         let overlay = Overlay {
             sprites: &icons,
@@ -715,6 +744,7 @@ impl Map {
         let Some(manifest) = &self.manifest else {
             return;
         };
+        let cells = |layer: u16| manifest.layers[usize::from(layer)].cells;
         let slot = match self.decoder.decode(bytes, manifest, &mut self.scratch) {
             Ok(()) => Slot::Ready(
                 self.scratch
@@ -739,6 +769,11 @@ impl Map {
                         Layer::Models(l) if !l.rows.is_empty() => {
                             Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
                         }
+                        Layer::Relief(l) => cells(l.layer).map(|cells| {
+                            let (texels, base) = relief::texels(&l.heights);
+                            let side = relief_side(cells) as u32;
+                            (l.layer, Drawn::Relief(self.gpu.relief(&texels, side, base)))
+                        }),
                         _ => None,
                     })
                     .collect(),
@@ -758,7 +793,8 @@ impl Map {
     }
 
     fn evict(&mut self) {
-        if self.tiles.len() <= HELD {
+        let mut bytes: u64 = self.tiles.values().map(Held::relief_bytes).sum();
+        if self.tiles.len() <= HELD && bytes <= RELIEF_HELD {
             return;
         }
         let mut old: Vec<(u64, TileKey)> = self
@@ -768,8 +804,28 @@ impl Map {
             .map(|(k, h)| (h.used, *k))
             .collect();
         old.sort_unstable_by_key(|&(used, _)| used);
-        for (_, key) in old.into_iter().take(self.tiles.len() - HELD) {
-            self.tiles.remove(&key);
+        for (_, key) in old {
+            if self.tiles.len() <= HELD && bytes <= RELIEF_HELD {
+                break;
+            }
+            if let Some(held) = self.tiles.remove(&key) {
+                bytes -= held.relief_bytes();
+            }
+        }
+    }
+}
+
+impl Held {
+    fn relief_bytes(&self) -> u64 {
+        match &self.slot {
+            Slot::Ready(drawn) => drawn
+                .iter()
+                .map(|(_, d)| match d {
+                    Drawn::Relief(r) => r.bytes,
+                    _ => 0,
+                })
+                .sum(),
+            _ => 0,
         }
     }
 }

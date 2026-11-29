@@ -50,6 +50,21 @@ pub(crate) struct DrawUniform {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct Shading {
+    pub depth: [f32; 4], // the depth tint in linear rgb; the strength
+    pub shape: [f32; 4], // exaggeration E; 1 / DEPTH_FULL_M; gamma; 0
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+pub(crate) struct Sky {
+    pub stars: [f32; 4], // star colour in the target's space; σ in device pixels
+    pub glow: [f32; 4],  // glow colour in the target's space; width, a fraction of the radius
+    pub world: [f32; 4], // cos lon, sin lon, sin lat, cos lat of the view's centre
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct Sprite {
     pub at: [f32; 2],
@@ -114,6 +129,20 @@ pub(crate) struct ModelMesh {
     count: u32,
 }
 
+// A tile's heights over `base`, sampled by the relief pass; `bytes` is what the texture holds.
+pub(crate) struct Relief {
+    group: wgpu::BindGroup,
+    texture: wgpu::Texture,
+    pub base: f32,
+    pub bytes: u64,
+}
+
+impl Drop for Relief {
+    fn drop(&mut self) {
+        self.texture.destroy();
+    }
+}
+
 impl ModelMesh {
     pub(crate) fn triangles(&self) -> u64 {
         u64::from(self.count / 3)
@@ -130,6 +159,14 @@ pub(crate) enum Pipe {
     Roof,
     Wall,
     Model,
+    Relief,
+    Sky(SkyPass),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SkyPass {
+    Stars,
+    Glow,
 }
 
 impl Pipe {
@@ -148,11 +185,13 @@ pub(crate) enum Geometry<'a> {
     Roofs(&'a Volumes),
     Walls(&'a Volumes),
     Model(&'a ModelMesh, &'a Rows, ModelRun),
+    Relief(&'a Mesh, &'a Relief),
+    Screen,
 }
 
 pub(crate) struct DrawCall<'a> {
     pub pipe: Pipe,
-    // `None` for the ground shade, which reads no table.
+    // `None` for the ground shade, which reads no table; the shading for relief, the sky for the sky.
     pub paint: Option<&'a wgpu::BindGroup>,
     pub geometry: Geometry<'a>,
     pub uniform: DrawUniform,
@@ -168,6 +207,8 @@ pub(crate) enum TableKind {
     Palette,
     Paints,
     Tints,
+    Shading,
+    Sky,
 }
 
 struct Targets {
@@ -196,6 +237,9 @@ pub(crate) struct Gpu {
     roof_cast: wgpu::RenderPipeline,
     wall_cast: wgpu::RenderPipeline,
     model_cast: wgpu::RenderPipeline,
+    relief: wgpu::RenderPipeline,
+    stars: wgpu::RenderPipeline,
+    glow: wgpu::RenderPipeline,
     template: wgpu::Buffer,
     wall_template: wgpu::Buffer,
     globals: wgpu::Buffer,
@@ -206,6 +250,10 @@ pub(crate) struct Gpu {
     palette_layout: wgpu::BindGroupLayout,
     paints_layout: wgpu::BindGroupLayout,
     tints_layout: wgpu::BindGroupLayout,
+    shading_layout: wgpu::BindGroupLayout,
+    sky_layout: wgpu::BindGroupLayout,
+    relief_layout: wgpu::BindGroupLayout,
+    relief_sampler: wgpu::Sampler,
     nothing: wgpu::BindGroup,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
@@ -263,6 +311,7 @@ impl Gpu {
             };
         let both = wgpu::ShaderStages::VERTEX_FRAGMENT;
         let vertex = wgpu::ShaderStages::VERTEX;
+        let fragment = wgpu::ShaderStages::FRAGMENT;
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic frame"),
             entries: &[
@@ -270,15 +319,17 @@ impl Gpu {
                 uniform(1, size_of::<DrawUniform>(), true, both),
             ],
         });
-        let table_layout = |binding: u32, size: usize| {
+        let table_layout = |binding: u32, size: usize, visibility| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("mosaic table"),
-                entries: &[uniform(binding, size, false, vertex)],
+                entries: &[uniform(binding, size, false, visibility)],
             })
         };
-        let palette_layout = table_layout(0, size_of::<Palette>());
-        let paints_layout = table_layout(1, size_of::<Paints>());
-        let tints_layout = table_layout(5, size_of::<Tints>());
+        let palette_layout = table_layout(0, size_of::<Palette>(), vertex);
+        let paints_layout = table_layout(1, size_of::<Paints>(), vertex);
+        let tints_layout = table_layout(5, size_of::<Tints>(), vertex);
+        let shading_layout = table_layout(6, size_of::<Shading>(), fragment);
+        let sky_layout = table_layout(7, size_of::<Sky>(), fragment);
         let nothing_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic nothing"),
             entries: &[],
@@ -326,6 +377,28 @@ impl Gpu {
         let shaded_volumes = layout(&[&tints_layout, &shadow_layout]);
         let shaded_models = layout(&[&palette_layout, &shadow_layout]);
         let shaded_ground = layout(&[&nothing_layout, &shadow_layout]);
+        let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let filtering = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: fragment,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let relief_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic relief"),
+            entries: &[picture(2), filtering(3)],
+        });
+        let lit_ground = layout(&[&shading_layout, &relief_layout]);
+        let sky = layout(&[&sky_layout]);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mosaic"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -562,28 +635,73 @@ impl Gpu {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let picture = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
+        let relief_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mosaic heights"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let multiply = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Dst,
+                dst_factor: wgpu::BlendFactor::Src,
+                operation: wgpu::BlendOperation::Add,
             },
-            count: None,
+            alpha: blend.alpha,
         };
+        let blended = |label: &str,
+                       layout: &wgpu::PipelineLayout,
+                       vertex: &str,
+                       buffers: &[Option<wgpu::VertexBufferLayout>],
+                       fragment: &str,
+                       blend: wgpu::BlendState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: wgpu::FrontFace::Cw,
+                    cull_mode: (!buffers.is_empty()).then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: depth(false),
+                multisample: wgpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let relief = blended(
+            "relief",
+            &lit_ground,
+            "relief",
+            &corner,
+            "relief_light",
+            multiply,
+        );
+        let stars = blended("stars", &sky, "sky", &[], "stars", blend);
+        let glow = blended("glow", &sky, "sky", &[], "glow", blend);
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
-            entries: &[
-                picture(2),
-                picture(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
+            entries: &[picture(2), picture(3), filtering(4)],
         });
         let sprite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"),
@@ -719,6 +837,9 @@ impl Gpu {
             roof_cast,
             wall_cast,
             model_cast,
+            relief,
+            stars,
+            glow,
             template,
             wall_template,
             globals,
@@ -729,6 +850,10 @@ impl Gpu {
             palette_layout,
             paints_layout,
             tints_layout,
+            shading_layout,
+            sky_layout,
+            relief_layout,
+            relief_sampler,
             nothing,
             shadow_layout,
             shadow_sampler,
@@ -890,6 +1015,8 @@ impl Gpu {
             TableKind::Palette => (size_of::<Palette>(), &self.palette_layout, 0),
             TableKind::Paints => (size_of::<Paints>(), &self.paints_layout, 1),
             TableKind::Tints => (size_of::<Tints>(), &self.tints_layout, 5),
+            TableKind::Shading => (size_of::<Shading>(), &self.shading_layout, 6),
+            TableKind::Sky => (size_of::<Sky>(), &self.sky_layout, 7),
         };
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("mosaic table"),
@@ -908,19 +1035,69 @@ impl Gpu {
         Table { buffer, group }
     }
 
-    pub(crate) fn write(&self, table: &Table, rows: &[[f32; 4]]) {
+    pub(crate) fn write<T: Pod>(&self, table: &Table, rows: &[T]) {
         self.queue
             .write_buffer(&table.buffer, 0, bytemuck::cast_slice(rows));
     }
 
     // An authored colour as the target format stores it.
     pub(crate) fn colour(&self, rgb: Rgb) -> [f32; 4] {
-        let channel = |c: f32| match self.format.is_srgb() {
-            false => c,
-            true if c <= 0.04045 => c / 12.92,
-            true => ((c + 0.055) / 1.055).powf(2.4),
+        let [r, g, b] = match self.format.is_srgb() {
+            true => linear(rgb),
+            false => rgb,
         };
-        [channel(rgb[0]), channel(rgb[1]), channel(rgb[2]), 1.0]
+        [r, g, b, 1.0]
+    }
+
+    // A tile's relief texture, `side` texels square, with the height its texels stand on.
+    pub(crate) fn relief(&self, texels: &[u16], side: u32, base: f32) -> Relief {
+        let size = wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mosaic heights"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            bytemuck::cast_slice(texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(side * 2),
+                rows_per_image: Some(side),
+            },
+            size,
+        );
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic heights"),
+            layout: &self.relief_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(
+                        &texture.create_view(&Default::default()),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.relief_sampler),
+                },
+            ],
+        });
+        Relief {
+            group,
+            texture,
+            base,
+            bytes: u64::from(side) * u64::from(side) * 2,
+        }
     }
 
     // With a shadow strength in `globals.sun`, the raised calls are drawn into the shadow map first, for the main pass to read.
@@ -1046,6 +1223,9 @@ impl Gpu {
                         Pipe::Roof => &self.roof,
                         Pipe::Wall => &self.wall,
                         Pipe::Model => &self.model,
+                        Pipe::Relief => &self.relief,
+                        Pipe::Sky(SkyPass::Stars) => &self.stars,
+                        Pipe::Sky(SkyPass::Glow) => &self.glow,
                     });
                     if call.pipe.shadowed()
                         && let Some(shadow) = &self.shadow
@@ -1069,12 +1249,7 @@ impl Gpu {
         pass.set_bind_group(0, &self.frame_group, &[(slot as u64 * self.stride) as u32]);
         pass.set_bind_group(1, call.paint.unwrap_or(&self.nothing), &[]);
         match call.geometry {
-            Geometry::Mesh(mesh) => {
-                pass.set_vertex_buffer(0, mesh.corners.slice(..));
-                pass.set_vertex_buffer(1, mesh.classes.slice(..));
-                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..mesh.count, 0, 0..1);
-            }
+            Geometry::Mesh(mesh) => draw_mesh(pass, mesh),
             Geometry::Run(lines, run) => {
                 let (first, last) = (u64::from(run.first), u64::from(run.first + run.count));
                 pass.set_vertex_buffer(0, self.template.slice(..));
@@ -1105,6 +1280,11 @@ impl Gpu {
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..mesh.count, 0, 0..run.count);
             }
+            Geometry::Relief(mesh, relief) => {
+                pass.set_bind_group(2, &relief.group, &[]);
+                draw_mesh(pass, mesh);
+            }
+            Geometry::Screen => pass.draw(0..3, 0..1),
         }
     }
 
@@ -1259,6 +1439,21 @@ pub(crate) fn grid(cols: u16, rows: u16, step: [u16; 2], paint: u32) -> Grid {
     }
     let classes = vec![paint; corners.len()];
     (corners, classes, indices)
+}
+
+fn draw_mesh(pass: &mut wgpu::RenderPass<'_>, mesh: &Mesh) {
+    pass.set_vertex_buffer(0, mesh.corners.slice(..));
+    pass.set_vertex_buffer(1, mesh.classes.slice(..));
+    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+    pass.draw_indexed(0..mesh.count, 0, 0..1);
+}
+
+// An authored sRGB colour in linear light.
+pub(crate) fn linear(rgb: Rgb) -> Rgb {
+    rgb.map(|c| match c <= 0.04045 {
+        true => c / 12.92,
+        false => ((c + 0.055) / 1.055).powf(2.4),
+    })
 }
 
 fn picture_texture(device: &wgpu::Device, format: wgpu::TextureFormat, side: u32) -> wgpu::Texture {

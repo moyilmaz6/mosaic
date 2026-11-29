@@ -134,21 +134,18 @@ pub(crate) enum Paint {
     Fill(Vec<Stops<usize>>),
     Line(Vec<Line>),
     Label(Vec<Arc<LabelStyle>>),
-    #[expect(dead_code, reason = "read by the drawing piece")]
     Relief(ReliefLook),
     Volume(Vec<VolumeLook>),
     Model(Vec<ModelLook>),
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by the drawing piece")]
 pub(crate) struct ReliefLook {
     pub strength: Stops<f32>,
     pub depth: Stops<usize>,
 }
 
 #[derive(Debug)]
-#[expect(dead_code, reason = "read by the drawing piece")]
 pub(crate) struct AtmosphereLook {
     pub colour: Stops<usize>,
     pub width: Stops<f32>,
@@ -186,9 +183,7 @@ pub(crate) struct Style {
     day: Vec<Rgb>,
     night: Vec<Rgb>,
     pub space: Stops<usize>,
-    #[expect(dead_code, reason = "read by the drawing piece")]
     pub stars: Option<Stops<usize>>,
-    #[expect(dead_code, reason = "read by the drawing piece")]
     pub atmosphere: AtmosphereLook,
     pub globe: Stops<usize>,
     pub north_cap: Stops<usize>,

@@ -2,14 +2,17 @@ use std::sync::Arc;
 
 use tessera::{LayerInfo, Manifest};
 
-use crate::gpu::{CLASSES, Gpu, Table, TableKind};
+use crate::camera::Camera;
+use crate::gpu::{CLASSES, Gpu, Shading, Sky, Table, TableKind, linear};
 use crate::light::Light;
+use crate::relief::{DEPTH_FULL_M, exaggeration};
 use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
 use crate::text::FaceSpec;
 
 pub(crate) struct Look {
     style: Style,
     base: Table,
+    sky: Table,
     pub layers: Vec<LayerLook>,
     pub labels: Vec<LabelLook>,
 }
@@ -22,6 +25,8 @@ pub(crate) struct LayerLook {
     pub edges: bool,
     // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
+    // A relief layer whose strength is 0 at the camera's zoom.
+    pub hidden: bool,
     pub table: Table,
 }
 
@@ -46,6 +51,7 @@ impl Look {
         Look {
             style,
             base: gpu.table(TableKind::Palette),
+            sky: gpu.table(TableKind::Sky),
             layers: Vec::new(),
             labels: Vec::new(),
         }
@@ -53,6 +59,18 @@ impl Look {
 
     pub(crate) fn base(&self) -> &wgpu::BindGroup {
         &self.base.group
+    }
+
+    pub(crate) fn sky(&self) -> &wgpu::BindGroup {
+        &self.sky.group
+    }
+
+    pub(crate) fn stars(&self) -> bool {
+        self.style.stars.is_some()
+    }
+
+    pub(crate) fn glow_width(&self, zoom: f64) -> f32 {
+        self.style.atmosphere.width.at(zoom as f32)
     }
 
     pub(crate) fn faces(&self) -> &[FaceSpec] {
@@ -86,7 +104,6 @@ impl Look {
         self.labels.clear();
         for b in self.style.bind(manifest)? {
             match &self.style.layers[b.style].paint {
-                Paint::Relief(_) => {}
                 Paint::Label(entries) => self.labels.push(LabelLook {
                     layer: b.layer,
                     spacing_px: manifest.layers[b.layer].spacing_px,
@@ -98,6 +115,7 @@ impl Look {
                     let kind = match paint {
                         Paint::Line(_) => TableKind::Paints,
                         Paint::Volume(_) => TableKind::Tints,
+                        Paint::Relief(_) => TableKind::Shading,
                         _ => TableKind::Palette,
                     };
                     self.layers.push(LayerLook {
@@ -107,6 +125,7 @@ impl Look {
                         plain: b.classes,
                         edges: false,
                         raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
+                        hidden: false,
                         table: gpu.table(kind),
                     });
                 }
@@ -145,8 +164,9 @@ impl Look {
         }
     }
 
-    // Evaluates every table at the camera's zoom and the light, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
-    pub(crate) fn paint(&mut self, gpu: &Gpu, zoom: f64, light: f32, scale: f32) -> [f32; 4] {
+    // Evaluates every table and the sky at the camera and the light, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
+    pub(crate) fn paint(&mut self, gpu: &Gpu, camera: Camera, light: f32, scale: f32) -> [f32; 4] {
+        let zoom = camera.zoom;
         let z = zoom as f32;
         let colours = self.style.blend(light);
         let s = &self.style;
@@ -227,9 +247,41 @@ impl Look {
                     }
                     gpu.write(&l.table, &rows);
                 }
-                Paint::Label(_) | Paint::Relief(_) => {}
+                Paint::Relief(relief) => {
+                    let strength = relief.strength.at(z);
+                    let [r, g, b] = linear(relief.depth.colour(z, &colours));
+                    let gamma = if gpu.format().is_srgb() {
+                        1.0
+                    } else {
+                        1.0 / 2.2
+                    };
+                    l.hidden = strength <= 0.0;
+                    let shading = Shading {
+                        depth: [r, g, b, strength],
+                        shape: [exaggeration(z), 1.0 / DEPTH_FULL_M, gamma, 0.0],
+                    };
+                    gpu.write(&l.table, &[shading]);
+                }
+                Paint::Label(_) => {}
             }
         }
+        let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
+        let glow = gpu.colour(s.atmosphere.colour.colour(z, &colours));
+        let star = s
+            .stars
+            .as_ref()
+            .map_or([0.0; 4], |stars| gpu.colour(stars.colour(z, &colours)));
+        let sky = Sky {
+            stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
+            glow: [glow[0], glow[1], glow[2], s.atmosphere.width.at(z)],
+            world: [
+                lon.cos() as f32,
+                lon.sin() as f32,
+                lat.sin() as f32,
+                lat.cos() as f32,
+            ],
+        };
+        gpu.write(&self.sky, &[sky]);
         gpu.colour(s.space.colour(z, &colours))
     }
 }
