@@ -120,15 +120,24 @@ func drawShield(_ c: CGContext, fill: CGColor, pointed: Bool, radius: Double) {
     c.drawPath(using: .fillStroke)
 }
 
-func drawTintDot(_ c: CGContext, diameter: Double) {
-    c.setFillColor(white)
-    c.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter, height: diameter))
+// A ring, drawn white so the style's tint gives its colour; the map shows through its middle.
+func drawTintRing(_ c: CGContext, diameter: Double, stroke: Double) {
+    c.setStrokeColor(white)
+    c.setLineWidth(CGFloat(stroke))
+    let inset = 1 + stroke / 2
+    c.strokeEllipse(in: CGRect(x: inset, y: inset, width: diameter - stroke, height: diameter - stroke))
 }
 
 // A coloured disc of the given diameter with a 1 point margin; the glyph is drawn white around the centre.
-func drawBadge(_ c: CGContext, diameter: Double, fill: CGColor, glyph: (CGContext) -> Void) {
+func drawBadge(_ c: CGContext, diameter: Double, fill: CGColor, ring: Double = 0, glyph: (CGContext) -> Void) {
     c.setFillColor(fill)
     c.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter, height: diameter))
+    if ring > 0 {
+        c.setStrokeColor(white)
+        c.setLineWidth(CGFloat(ring))
+        let inset = 1 + ring / 2
+        c.strokeEllipse(in: CGRect(x: inset, y: inset, width: diameter - ring, height: diameter - ring))
+    }
     c.saveGState()
     c.translateBy(x: 1 + diameter / 2, y: 1 + diameter / 2)
     c.setFillColor(white)
@@ -157,11 +166,23 @@ func glyphPeak(_ c: CGContext) {
     c.fillPath()
 }
 
-func glyphColumn(_ c: CGContext) {
-    c.fill(CGRect(x: -4.2, y: -5, width: 8.4, height: 1.6))
-    c.fill(CGRect(x: -2.6, y: -3.4, width: 5.2, height: 0.9))
-    c.fill(CGRect(x: -1.6, y: -2.5, width: 3.2, height: 6.3))
-    c.fill(CGRect(x: -4.2, y: 3.4, width: 8.4, height: 1.6))
+func glyphTemple(_ c: CGContext) {
+    c.move(to: CGPoint(x: -5, y: -2.2))
+    c.addLine(to: CGPoint(x: 0, y: -5))
+    c.addLine(to: CGPoint(x: 5, y: -2.2))
+    c.closePath()
+    c.fillPath()
+    c.fill(CGRect(x: -4.6, y: -1.7, width: 9.2, height: 0.9))
+    for x in [-3.9, -1.7, 0.5, 2.7] { c.fill(CGRect(x: x, y: -0.4, width: 1.2, height: 3.6)) }
+    c.fill(CGRect(x: -5, y: 3.5, width: 10, height: 1.3))
+}
+
+func glyphCamera(_ c: CGContext) {
+    c.addPath(CGPath(roundedRect: CGRect(x: -5, y: -2.6, width: 10, height: 7), cornerWidth: 1.4, cornerHeight: 1.4, transform: nil))
+    c.addEllipse(in: CGRect(x: -2.5, y: -1.4, width: 5, height: 5))
+    c.fillPath(using: .evenOdd)
+    c.fill(CGRect(x: -2, y: -4.2, width: 4, height: 1.8))
+    c.fillEllipse(in: CGRect(x: -1.2, y: -0.1, width: 2.4, height: 2.4))
 }
 
 func glyphFrame(_ c: CGContext) {
@@ -184,14 +205,22 @@ func glyphMask(_ c: CGContext) {
     c.fillPath(using: .evenOdd)
 }
 
+// A domed church: cross, dome on a drum, and a wide body with an arched door.
 func glyphDome(_ c: CGContext) {
-    c.move(to: CGPoint(x: -4, y: 1))
-    c.addCurve(to: CGPoint(x: 4, y: 1), control1: CGPoint(x: -4, y: -5.4), control2: CGPoint(x: 4, y: -5.4))
+    c.fill(CGRect(x: -0.45, y: -5.6, width: 0.9, height: 2.2))
+    c.fill(CGRect(x: -1.2, y: -5, width: 2.4, height: 0.8))
+    c.move(to: CGPoint(x: -3, y: -0.6))
+    c.addArc(center: CGPoint(x: 0, y: -0.6), radius: 3, startAngle: .pi, endAngle: 0, clockwise: false)
     c.closePath()
     c.fillPath()
-    c.fill(CGRect(x: -0.5, y: -5.4, width: 1, height: 1.6))
-    c.fill(CGRect(x: -4.6, y: 1.8, width: 9.2, height: 0.9))
-    c.fill(CGRect(x: -3.6, y: 3, width: 7.2, height: 1.8))
+    c.fill(CGRect(x: -3.4, y: -0.4, width: 6.8, height: 0.9))
+    c.addRect(CGRect(x: -4.8, y: 0.8, width: 9.6, height: 4))
+    c.move(to: CGPoint(x: -1, y: 4.8))
+    c.addLine(to: CGPoint(x: -1, y: 3))
+    c.addArc(center: CGPoint(x: 0, y: 3), radius: 1, startAngle: .pi, endAngle: 0, clockwise: false)
+    c.addLine(to: CGPoint(x: 1, y: 4.8))
+    c.closePath()
+    c.fillPath(using: .evenOdd)
 }
 
 func glyphTrain(_ c: CGContext) {
@@ -234,35 +263,31 @@ func glyphCap(_ c: CGContext) {
     c.fillPath()
 }
 
+// A ring with a dot in its middle, drawn white for the style's tint.
 func drawCapital(_ c: CGContext) {
-    let cx = 8.0, cy = 8.0, outer = 7.5, inner = 3.2
-    for i in 0..<10 {
-        let a = -Double.pi / 2 + Double(i) * Double.pi / 5
-        let r = i % 2 == 0 ? outer : inner
-        let p = CGPoint(x: cx + r * cos(a), y: cy + r * sin(a))
-        if i == 0 { c.move(to: p) } else { c.addLine(to: p) }
-    }
-    c.closePath()
+    drawTintRing(c, diameter: 8, stroke: 1.4)
     c.setFillColor(white)
-    c.fillPath()
+    c.fillEllipse(in: CGRect(x: 3.6, y: 3.6, width: 2.8, height: 2.8))
 }
 
+func hex(_ v: Int) -> CGColor { color(Double(v >> 16 & 0xFF) / 255, Double(v >> 8 & 0xFF) / 255, Double(v & 0xFF) / 255) }
+
 let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
-    ("dot_1", 9, 9, { drawTintDot($0, diameter: 7) }),
-    ("dot_2", 8, 8, { drawTintDot($0, diameter: 6) }),
-    ("dot_3", 7, 7, { drawTintDot($0, diameter: 5) }),
-    ("park", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x4a / 255, 0x7a / 255, 0x40 / 255), glyph: glyphTree) }),
-    ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x73 / 255, 0x60 / 255, 0x4c / 255), glyph: glyphPeak) }),
-    ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: color(0x45 / 255, 0x43 / 255, 0x4d / 255), glyph: glyphColumn) }),
-    ("poi_sight", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphColumn) }),
-    ("poi_museum", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphFrame) }),
-    ("poi_theatre", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphMask) }),
-    ("poi_worship", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x6c / 255, 0x6a / 255, 0x75 / 255), glyph: glyphDome) }),
-    ("poi_transit", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x2c / 255, 0x6e / 255, 0xd5 / 255), glyph: glyphTrain) }),
-    ("poi_airport", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x2c / 255, 0x6e / 255, 0xd5 / 255), glyph: glyphPlane) }),
-    ("poi_hospital", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xd1 / 255, 0x44 / 255, 0x3c / 255), glyph: glyphCross) }),
-    ("poi_university", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x8b / 255, 0x6a / 255, 0x49 / 255), glyph: glyphCap) }),
-    ("capital", 16, 16, drawCapital),
+    ("dot_1", 9, 9, { drawTintRing($0, diameter: 6.5, stroke: 1.5) }),
+    ("dot_2", 8, 8, { drawTintRing($0, diameter: 5.5, stroke: 1.35) }),
+    ("dot_3", 7, 7, { drawTintRing($0, diameter: 4.6, stroke: 1.2) }),
+    ("park", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x4E9A5A), glyph: glyphTree) }),
+    ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x8A7158), glyph: glyphPeak) }),
+    ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: hex(0x535A6B), ring: 1.5, glyph: glyphTemple) }),
+    ("poi_sight", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x8F7B69), glyph: glyphCamera) }),
+    ("poi_museum", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0xC9468A), glyph: glyphFrame) }),
+    ("poi_theatre", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0xC9468A), glyph: glyphMask) }),
+    ("poi_worship", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x7A7884), glyph: glyphDome) }),
+    ("poi_transit", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x2F74DD), glyph: glyphTrain) }),
+    ("poi_airport", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0x2F74DD), glyph: glyphPlane) }),
+    ("poi_hospital", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0xD9473F), glyph: glyphCross) }),
+    ("poi_university", 16, 16, { drawBadge($0, diameter: 14, fill: hex(0xA87342), glyph: glyphCap) }),
+    ("capital", 10, 10, drawCapital),
     ("shield_motorway", 28, 20, { drawShield($0, fill: color(0.07, 0.48, 0.29), pointed: false, radius: 7) }),
     ("shield_trunk", 28, 20, { drawShield($0, fill: color(0.12, 0.36, 0.72), pointed: true, radius: 0) }),
     ("shield_primary", 28, 20, { drawShield($0, fill: color(0.20, 0.45, 0.62), pointed: false, radius: 4) }),

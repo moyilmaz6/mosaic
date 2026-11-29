@@ -1,6 +1,6 @@
 space = "space"
 stars = "star"
-globe = "ocean"
+globe = [[8, "ocean_low"], [11, "ocean"]]
 north_cap = "abyss"
 south_cap = "cover_snow"
 
@@ -20,31 +20,33 @@ width = 0.06
 space = "#020306"
 star = "#e8ecf4"
 atmosphere = "#dcebfa"
-abyss = "#4795e0"
+abyss = "#4597e9"
 ground = "#e9ece6"
 clear = "#ffffff"
-deep = "#81b8eb"
-land = "#c3dba5"
-forest = "#b2d39a"
-grass = "#c4dfa6"
-wetland = "#b8d9c0"
-sand = "#ebe5c9"
-shrub = "#c9dba6"
-park = "#bfe0a2"
-cemetery = "#cfe0c4"
-recreation = "#c6e3b0"
-golf = "#bfe2a8"
+deep = "#cde6fe"
+land = "#c4e2a8"
+land_far = "#a9c98a"
+forest = "#b7da9e"
+grass = "#c4e2a8"
+wetland = "#bcddc6"
+sand = "#e8e7c6"
+shrub = "#c8dfa9"
+park = "#c0e1a4"
+cemetery = "#cfe2c6"
+recreation = "#c6e4b2"
+golf = "#bfe3aa"
 plaza = "#e3e5e8"
-protected = "#c7e2b0"
-ocean = "#92cff3"
-river = "#8fcbf0"
-lake = "#92cef2"
-motorway = "#f6c96e"
-motorway_edge = "#d9a54f"
-motorway_tunnel = "#f9e2b4"
-trunk = "#f9d98c"
-trunk_edge = "#ddb565"
-trunk_tunnel = "#fbe8c2"
+protected = "#c7e3b2"
+ocean = "#8ecdf4"
+ocean_low = "#58a8ea"
+river = "#8ecdf4"
+lake = "#8ecdf4"
+motorway = "#fadfa0"
+motorway_edge = "#e3ba6e"
+motorway_tunnel = "#fbebc9"
+trunk = "#fcebc4"
+trunk_edge = "#e6cc95"
+trunk_tunnel = "#fdf2da"
 road = "#ffffff"
 road_edge = "#d2d6dd"
 road_tunnel = "#f2f3f5"
@@ -52,7 +54,7 @@ road_tunnel_edge = "#dde0e5"
 minor = "#ffffff"
 minor_edge = "#d9dce2"
 pedestrian = "#f3f4f6"
-path = "#aab0b8"
+path = "#bcc1c8"
 path_tunnel = "#cfd3d9"
 rail = "#a3a8b0"
 rail_dash = "#f7f8fa"
@@ -62,78 +64,87 @@ ferry = "#4f8fcf"
 border = "#9a8fb0"
 region = "#b8afc6"
 maritime = "#6fa9d6"
-label_country = "#8b4f8a"
-label_region = "#8f7896"
-label_city = "#1f1f24"
-label_town = "#3e3e46"
-label_district = "#6a6670"
-label_hood = "#85818b"
-label_water = "#4f7fa8"
-label_park = "#4a7a40"
-label_peak = "#73604c"
+label_country = "#8a6a88"
+label_region = "#9a8a9e"
+label_city = "#222327"
+label_town = "#3f4047"
+label_district = "#75737a"
+label_hood = "#8a8790"
+label_water = "#1a5594"
+label_park = "#4a7f45"
+label_peak = "#7e6b58"
 label_landmark = "#45434d"
 poi_culture = "#c2417d"
+poi_sight = "#7a6a5c"
 poi_worship = "#6c6a75"
 poi_transit = "#2c6ed5"
 poi_health = "#d1443c"
-poi_education = "#8b6a49"
-label_road = "#55575c"
+poi_education = "#9a6a3a"
+label_road = "#66686d"
 halo = "#f7f8f8"
-halo_water = "#c4e6f9"
+halo_water = "#b4def8"
 shield_text = "#ffffff"
 venue = "#26262a"
 building_roof = "#e4e5e7"
 building_wall = "#e4e5e7"
-religious_roof = "#e3d9ca"
-religious_wall = "#ddd2c3"
+religious_roof = "#e2dcd3"
+religious_wall = "#dad3c9"
 sunlight = "#ffe4b8"
 skylight = "#f0f3f9"
 tree = "#ffffff"
-cover_trees = "#a8cf8e"
-cover_shrub = "#cbd8a2"
-cover_grass = "#c4dfa6"
-cover_crop = "#d5e4a5"
-cover_urban = "#cfdcc4"
-cover_barren = "#d8cfb1"
-cover_snow = "#f2f6f9"
+cover_trees = "#bcdda0"
+cover_shrub = "#c9e0aa"
+cover_grass = "#c6e4ab"
+cover_crop = "#d0e7b0"
+cover_urban = "#d3ded3"
+cover_barren = "#e2e6bc"
+cover_snow = "#f4f7fa"
+cover_trees_far = "#98be84"
+cover_shrub_far = "#adc68e"
+cover_grass_far = "#a9c985"
+cover_crop_far = "#b3cf8c"
+cover_urban_far = "#b9c4b4"
+cover_barren_far = "#dcdba9"
 
 [colours.night]
 space = "#010204"
 star = "#d6dbe6"
 atmosphere = "#4a6aa8"
 abyss = "#07122f"
-ground = "#364559"
+ground = "#3c4a61"
 clear = "#ffffff"
-deep = "#77867d"
-land = "#2f6062"
-forest = "#2b4a45"
-grass = "#30504a"
-wetland = "#2b4a50"
-sand = "#4a4a48"
-shrub = "#33514a"
-park = "#2d5448"
-cemetery = "#34504a"
-recreation = "#30554a"
-golf = "#2f5649"
-plaza = "#3e4b5e"
-protected = "#2e5248"
+deep = "#628988"
+land = "#3b665b"
+land_far = "#406a5c"
+forest = "#2a5752"
+grass = "#33594f"
+wetland = "#2c5357"
+sand = "#565a54"
+shrub = "#36574f"
+park = "#28554f"
+cemetery = "#33534f"
+recreation = "#2c584f"
+golf = "#2b5a4f"
+plaza = "#46536a"
+protected = "#2b564f"
 ocean = "#1c2c68"
-river = "#1e2f6c"
-lake = "#1d2e6a"
-motorway = "#8a6a3c"
-motorway_edge = "#5a4426"
-motorway_tunnel = "#5a4a33"
-trunk = "#7a6443"
-trunk_edge = "#4f412c"
-trunk_tunnel = "#4c4234"
-road = "#56627a"
-road_edge = "#2c3546"
+ocean_low = "#15245a"
+river = "#1c2c68"
+lake = "#1c2c68"
+motorway = "#8b8577"
+motorway_edge = "#3b3d46"
+motorway_tunnel = "#5f5c57"
+trunk = "#75736e"
+trunk_edge = "#353842"
+trunk_tunnel = "#55544f"
+road = "#5c6782"
+road_edge = "#2e374a"
 road_tunnel = "#465166"
 road_tunnel_edge = "#2f394a"
-minor = "#4b566c"
+minor = "#535d76"
 minor_edge = "#2f3848"
 pedestrian = "#45506a"
-path = "#6a7489"
+path = "#65708a"
 path_tunnel = "#4e586c"
 rail = "#68728a"
 rail_dash = "#323b4d"
@@ -143,40 +154,47 @@ ferry = "#4f6fb0"
 border = "#6c6484"
 region = "#4f4a5f"
 maritime = "#3a5590"
-label_country = "#d7a6d6"
-label_region = "#b3a0b8"
-label_city = "#f4f3f0"
-label_town = "#d9d8d4"
-label_district = "#b9b5be"
-label_hood = "#a39fa8"
-label_water = "#7da5c6"
-label_park = "#8bb581"
-label_peak = "#bda993"
+label_country = "#c9afcb"
+label_region = "#a99db0"
+label_city = "#eef1f8"
+label_town = "#d6dae3"
+label_district = "#bac1cf"
+label_hood = "#9da3b1"
+label_water = "#8ea6d6"
+label_park = "#8dbf8a"
+label_peak = "#bfae9a"
 label_landmark = "#e2e0e8"
-poi_culture = "#f08fbe"
-poi_worship = "#bdbbc6"
-poi_transit = "#82b4ff"
-poi_health = "#ff928a"
-poi_education = "#cfae8a"
-label_road = "#b9bbc0"
-halo = "#232d3d"
+poi_culture = "#e9a2c8"
+poi_sight = "#d2c3b4"
+poi_worship = "#c3c1cc"
+poi_transit = "#8cb4f5"
+poi_health = "#ff9a92"
+poi_education = "#ddb58a"
+label_road = "#b3b7c2"
+halo = "#121b2c"
 halo_water = "#1c2c68"
 shield_text = "#f2f2f2"
 venue = "#f1efea"
-building_roof = "#566a8d"
-building_wall = "#5d7490"
-religious_roof = "#625c70"
-religious_wall = "#544e62"
+building_roof = "#46556f"
+building_wall = "#44536c"
+religious_roof = "#4f5470"
+religious_wall = "#4a4f69"
 sunlight = "#dfe6f4"
 skylight = "#c6d2ea"
 tree = "#7d8494"
-cover_trees = "#28504a"
-cover_shrub = "#41563f"
-cover_grass = "#2f5b55"
-cover_crop = "#3b5c46"
-cover_urban = "#375255"
-cover_barren = "#544e41"
-cover_snow = "#8e9bab"
+cover_trees = "#2f6462"
+cover_shrub = "#3e675c"
+cover_grass = "#3d6a5e"
+cover_crop = "#446d5d"
+cover_urban = "#3b4b5e"
+cover_barren = "#66705e"
+cover_snow = "#5f6f8a"
+cover_trees_far = "#34695f"
+cover_shrub_far = "#436b5d"
+cover_grass_far = "#436e5e"
+cover_crop_far = "#4a705d"
+cover_urban_far = "#404f5f"
+cover_barren_far = "#6a735f"
 
 [fonts.regular]
 weight = 400
@@ -275,24 +293,24 @@ Yiii = ["NotoSansYi-Regular.ttf"]
 font = "bold"
 size = [[14.9, 0.0], [15.0, 11.0], [18.0, 13.0]]
 colour = "venue"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 padding = 2.0
 
 [[layer]]
 name = "earth"
 [layer.fill]
-land = [[9, "land"], [11, "ground"]]
+land = [[3, "land_far"], [6, "land"], [9, "land"], [11, "ground"]]
 ice = [[9, "cover_snow"], [11, "ground"]]
 
 [[layer]]
 name = "cover"
 [layer.fill]
-trees = [[7, "cover_trees"], [9, "land"], [11, "ground"]]
-shrub = [[7, "cover_shrub"], [9, "land"], [11, "ground"]]
-grass = [[7, "cover_grass"], [9, "land"], [11, "ground"]]
-crop = [[7, "cover_crop"], [9, "land"], [11, "ground"]]
-urban = [[7, "cover_urban"], [9, "land"], [11, "ground"]]
-barren = [[7, "cover_barren"], [9, "land"], [11, "ground"]]
+trees = [[3, "cover_trees_far"], [6, "cover_trees"], [7, "cover_trees"], [9, "land"], [11, "ground"]]
+shrub = [[3, "cover_shrub_far"], [6, "cover_shrub"], [7, "cover_shrub"], [9, "land"], [11, "ground"]]
+grass = [[3, "cover_grass_far"], [6, "cover_grass"], [7, "cover_grass"], [9, "land"], [11, "ground"]]
+crop = [[3, "cover_crop_far"], [6, "cover_crop"], [7, "cover_crop"], [9, "land"], [11, "ground"]]
+urban = [[3, "cover_urban_far"], [6, "cover_urban"], [7, "cover_urban"], [9, "land"], [11, "ground"]]
+barren = [[3, "cover_barren_far"], [6, "cover_barren"], [7, "cover_barren"], [9, "land"], [11, "ground"]]
 snow = [[9, "cover_snow"], [11, "ground"]]
 
 [[layer]]
@@ -317,19 +335,19 @@ protected = "protected"
 [[layer]]
 name = "water"
 [layer.fill]
-ocean = "ocean"
-river = "river"
-stream = "river"
-lake = "lake"
-reservoir = "lake"
-canal = "river"
-pond = "lake"
-water = "lake"
+ocean = [[8, "ocean_low"], [11, "ocean"]]
+river = [[8, "ocean_low"], [11, "ocean"]]
+stream = [[8, "ocean_low"], [11, "ocean"]]
+lake = [[8, "ocean_low"], [11, "ocean"]]
+reservoir = [[8, "ocean_low"], [11, "ocean"]]
+canal = [[8, "ocean_low"], [11, "ocean"]]
+pond = [[8, "ocean_low"], [11, "ocean"]]
+water = [[8, "ocean_low"], [11, "ocean"]]
 
 [[layer]]
 name = "relief"
 [layer.relief]
-strength = [[0, 0.55], [4, 0.5], [6, 0.42], [9, 0.2], [12, 0.0]]
+strength = [[0, 0.55], [4, 0.45], [6, 0.32], [9, 0.15], [12, 0.0]]
 depth = [[10, "deep"], [12, "clear"]]
 
 [[layer]]
@@ -639,9 +657,9 @@ name = "places"
 
 [layer.label.country]
 font = "bold"
-size = [[2.4, 0.0], [2.5, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
+size = [[2.4, 0.0], [2.5, 8.5], [3, 9.0], [5, 10.5], [7, 12.0], [7.9, 12.0], [8, 0.0]]
 colour = "label_country"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.12
@@ -651,9 +669,9 @@ repeat = 0.0
 
 [layer.label.capital]
 font = "bold"
-size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 16.0], [11, 20.0], [13.9, 22.0], [14, 0.0]]
+size = [[1.9, 0.0], [2, 10.5], [5, 12.0], [8, 15.0], [11, 19.0], [13.9, 21.0], [14, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 95
 padding = 4.0
@@ -662,9 +680,9 @@ icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1]
 font = "bold"
-size = [[0.9, 0.0], [1, 10.0], [3, 11.0], [5, 12.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+size = [[0.9, 0.0], [1, 9.5], [3, 10.5], [5, 11.5], [8, 14.5], [11, 18.5], [14, 21.0], [15, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 92
 padding = 1.0
@@ -675,7 +693,7 @@ icon = { name = "dot_1", tint = "label_city", until = 10 }
 font = "bold"
 size = [[4.9, 0.0], [5, 9.0], [7, 10.0], [9, 12.0], [9.9, 12.0], [10, 0.0]]
 colour = "label_region"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.14
@@ -685,9 +703,9 @@ repeat = 0.0
 
 [layer.label.city_2]
 font = "bold"
-size = [[2.9, 0.0], [3, 9.5], [5, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+size = [[2.9, 0.0], [3, 9.0], [5, 9.5], [7, 11.5], [10, 13.5], [13, 15.5], [15, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 84
 padding = 1.0
@@ -698,7 +716,7 @@ icon = { name = "dot_2", tint = "label_city", until = 11 }
 font = "regular"
 size = [[4.4, 0.0], [4.5, 9.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 76
 padding = [[4.5, 16.0], [6, 12.0], [9, 4.0]]
@@ -709,7 +727,7 @@ icon = { name = "dot_3", tint = "label_town", until = 12 }
 font = "regular"
 size = [[7.9, 0.0], [8, 10.0], [12, 12.0], [15, 13.0], [16, 0.0]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 70
 padding = 4.0
@@ -720,7 +738,7 @@ icon = { name = "dot_3", tint = "label_town", until = 12 }
 font = "bold"
 size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
 colour = "label_district"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.1
@@ -732,7 +750,7 @@ repeat = 400.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
 colour = "label_hood"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.1
@@ -744,7 +762,7 @@ repeat = 300.0
 font = "regular"
 size = [[10.9, 0.0], [11, 9.5], [14, 11.5]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 20
 padding = 4.0
@@ -752,9 +770,9 @@ repeat = 0.0
 
 [layer.label.country_disputed]
 font = "bold"
-size = [[2.4, 0.0], [2.5, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
+size = [[2.4, 0.0], [2.5, 8.5], [3, 9.0], [5, 10.5], [7, 12.0], [7.9, 12.0], [8, 0.0]]
 colour = "label_country"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.12
@@ -764,9 +782,9 @@ repeat = 0.0
 
 [layer.label.capital_disputed]
 font = "bold"
-size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 16.0], [11, 20.0], [13.9, 22.0], [14, 0.0]]
+size = [[1.9, 0.0], [2, 10.5], [5, 12.0], [8, 15.0], [11, 19.0], [13.9, 21.0], [14, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 95
 padding = 4.0
@@ -775,9 +793,9 @@ icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1_disputed]
 font = "bold"
-size = [[0.9, 0.0], [1, 10.0], [3, 11.0], [5, 12.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+size = [[0.9, 0.0], [1, 9.5], [3, 10.5], [5, 11.5], [8, 14.5], [11, 18.5], [14, 21.0], [15, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 92
 padding = 1.0
@@ -788,7 +806,7 @@ icon = { name = "dot_1", tint = "label_city", until = 10 }
 font = "bold"
 size = [[4.9, 0.0], [5, 9.0], [7, 10.0], [9, 12.0], [9.9, 12.0], [10, 0.0]]
 colour = "label_region"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.14
@@ -798,9 +816,9 @@ repeat = 0.0
 
 [layer.label.city_2_disputed]
 font = "bold"
-size = [[2.9, 0.0], [3, 9.5], [5, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+size = [[2.9, 0.0], [3, 9.0], [5, 9.5], [7, 11.5], [10, 13.5], [13, 15.5], [15, 0.0]]
 colour = "label_city"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 84
 padding = 1.0
@@ -811,7 +829,7 @@ icon = { name = "dot_2", tint = "label_city", until = 11 }
 font = "regular"
 size = [[4.4, 0.0], [4.5, 9.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 76
 padding = [[4.5, 16.0], [6, 12.0], [9, 4.0]]
@@ -822,7 +840,7 @@ icon = { name = "dot_3", tint = "label_town", until = 12 }
 font = "regular"
 size = [[7.9, 0.0], [8, 10.0], [12, 12.0], [15, 13.0], [16, 0.0]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 70
 padding = 4.0
@@ -833,7 +851,7 @@ icon = { name = "dot_3", tint = "label_town", until = 12 }
 font = "bold"
 size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
 colour = "label_district"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.1
@@ -845,7 +863,7 @@ repeat = 0.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
 colour = "label_hood"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.1
@@ -857,7 +875,7 @@ repeat = 0.0
 font = "regular"
 size = [[10.9, 0.0], [11, 9.5], [14, 11.5]]
 colour = "label_town"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 20
 padding = 4.0
@@ -870,7 +888,7 @@ name = "region_codes"
 font = "bold"
 size = [[3.4, 0.0], [3.5, 8.0], [5.4, 9.0], [5.5, 0.0]]
 colour = "label_region"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["code"]
 case = "upper"
 tracking = 0.04
@@ -885,7 +903,7 @@ name = "water_names"
 font = "italic"
 size = [[4.9, 0.0], [5, 11.0], [8, 14.0], [10, 16.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 wrap = 6
@@ -897,7 +915,7 @@ repeat = 300.0
 font = "italic"
 size = [[8.9, 0.0], [9, 10.0], [14, 13.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 priority = 60
 padding = 4.0
@@ -907,7 +925,7 @@ repeat = 300.0
 font = "italic"
 size = [[6.9, 0.0], [7, 10.0], [14, 13.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 priority = 58
 padding = 4.0
@@ -917,7 +935,7 @@ repeat = 300.0
 font = "italic"
 size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 priority = 18
 padding = 4.0
@@ -927,7 +945,7 @@ repeat = 300.0
 font = "italic"
 size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 priority = 16
 padding = 4.0
@@ -940,7 +958,7 @@ name = "waterway_names"
 font = "italic"
 size = [[10, 11.0], [16, 14.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 priority = 44
@@ -951,7 +969,7 @@ repeat = 400.0
 font = "italic"
 size = [[12, 10.0], [16, 13.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 priority = 17
@@ -962,7 +980,7 @@ repeat = 400.0
 font = "italic"
 size = [[14, 10.0], [16, 12.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 priority = 8
@@ -976,7 +994,7 @@ name = "park_names"
 font = "regular"
 size = [[8.9, 0.0], [9, 10.0], [16, 12.0]]
 colour = "label_park"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 36
@@ -988,7 +1006,7 @@ icon = { name = "park" }
 font = "regular"
 size = [[12.9, 0.0], [13, 10.0], [16, 12.0]]
 colour = "label_park"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 24
@@ -999,7 +1017,7 @@ repeat = 300.0
 font = "regular"
 size = [[12.9, 0.0], [13, 10.0], [16, 12.0]]
 colour = "label_park"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 24
@@ -1010,7 +1028,7 @@ repeat = 300.0
 font = "regular"
 size = [[8.9, 0.0], [9, 10.0], [16, 12.0]]
 colour = "label_park"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 34
@@ -1025,7 +1043,7 @@ name = "peak_names"
 font = "regular"
 size = [[7.9, 0.0], [8, 9.5], [16, 11.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name", "code"]
 priority = 50
 padding = 4.0
@@ -1036,7 +1054,7 @@ icon = { name = "peak" }
 font = "regular"
 size = [[7.9, 0.0], [8, 9.5], [16, 11.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name", "code"]
 priority = 50
 padding = 4.0
@@ -1047,7 +1065,7 @@ icon = { name = "peak" }
 font = "italic"
 size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 priority = 35
 padding = 4.0
@@ -1060,7 +1078,7 @@ name = "physical_names"
 font = "bold"
 size = [[0, 11.0], [2.4, 12.0], [2.5, 0.0]]
 colour = "label_country"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.2
@@ -1073,7 +1091,7 @@ repeat = 600.0
 font = "italic"
 size = [[0, 11.0], [5, 12.0], [8, 11.0], [8.9, 11.0], [9, 0.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 wrap = 5
@@ -1085,7 +1103,7 @@ repeat = 600.0
 font = "italic"
 size = [[0, 9.0], [3, 10.0], [6, 12.0], [8.9, 12.0], [9, 0.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.05
 wrap = 6
@@ -1097,7 +1115,7 @@ repeat = 600.0
 font = "italic"
 size = [[0, 9.0], [6, 10.0], [8.9, 11.0], [9, 0.0]]
 colour = "label_water"
-outline = { width = 1.5, colour = "halo_water" }
+outline = { width = 1.25, colour = [[8, "ocean_low"], [11, "halo_water"]] }
 text = ["name"]
 tracking = 0.03
 wrap = 6
@@ -1109,7 +1127,7 @@ repeat = 600.0
 font = "regular"
 size = [[0, 9.0], [4, 10.0], [7, 11.0], [8.9, 11.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.3
@@ -1122,7 +1140,7 @@ repeat = 600.0
 font = "regular"
 size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.2
@@ -1135,7 +1153,7 @@ repeat = 600.0
 font = "regular"
 size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.2
@@ -1148,7 +1166,7 @@ repeat = 600.0
 font = "regular"
 size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.2
@@ -1161,7 +1179,7 @@ repeat = 600.0
 font = "italic"
 size = [[1.9, 0.0], [2, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.15
@@ -1174,7 +1192,7 @@ repeat = 600.0
 font = "italic"
 size = [[2.9, 0.0], [3, 9.0], [7, 10.0], [8.9, 10.0], [9, 0.0]]
 colour = "label_peak"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.1
@@ -1188,13 +1206,13 @@ name = "landmarks"
 
 [layer.label.landmark]
 font = "bold"
-size = [[13.9, 0.0], [14, 9.0], [17, 11.0]]
+size = [[13.9, 0.0], [14, 8.5], [17, 10.0]]
 colour = "label_landmark"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
-wrap = 8
+wrap = 12
 priority = 48
 padding = 4.0
 repeat = 300.0
@@ -1205,9 +1223,9 @@ name = "pois"
 
 [layer.label.poi_transit]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_transit"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 32
@@ -1217,9 +1235,9 @@ icon = { name = "poi_transit" }
 
 [layer.label.poi_airport]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_transit"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1229,9 +1247,9 @@ icon = { name = "poi_airport" }
 
 [layer.label.poi_sight]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
-colour = "poi_culture"
-outline = { width = 1.5, colour = "halo" }
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
+colour = "poi_sight"
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1241,9 +1259,9 @@ icon = { name = "poi_sight" }
 
 [layer.label.poi_museum]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_culture"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1253,9 +1271,9 @@ icon = { name = "poi_museum" }
 
 [layer.label.poi_theatre]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_culture"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1265,9 +1283,9 @@ icon = { name = "poi_theatre" }
 
 [layer.label.poi_hospital]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_health"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1277,9 +1295,9 @@ icon = { name = "poi_hospital" }
 
 [layer.label.poi_university]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_education"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1289,9 +1307,9 @@ icon = { name = "poi_university" }
 
 [layer.label.poi_worship]
 font = "bold"
-size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_worship"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 wrap = 7
 priority = 30
@@ -1311,7 +1329,7 @@ ferry = "hidden"
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1323,7 +1341,7 @@ repeat = 250.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1335,7 +1353,7 @@ repeat = 250.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1347,7 +1365,7 @@ repeat = 250.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1359,7 +1377,7 @@ repeat = 250.0
 font = "bold"
 size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1371,7 +1389,7 @@ repeat = 250.0
 font = "bold"
 size = [[13.9, 0.0], [14, 8.0], [17, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1383,7 +1401,7 @@ repeat = 250.0
 font = "bold"
 size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1395,7 +1413,7 @@ repeat = 250.0
 font = "bold"
 size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1407,7 +1425,7 @@ repeat = 250.0
 font = "bold"
 size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1419,7 +1437,7 @@ repeat = 250.0
 font = "bold"
 size = [[15.9, 0.0], [16, 8.0], [18, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
@@ -1431,7 +1449,7 @@ repeat = 250.0
 font = "bold"
 size = [[15.9, 0.0], [16, 8.0], [18, 10.5]]
 colour = "label_road"
-outline = { width = 1.5, colour = "halo" }
+outline = { width = 1.25, colour = "halo" }
 text = ["name"]
 case = "upper"
 tracking = 0.06
