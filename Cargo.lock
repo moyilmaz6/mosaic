@@ -939,6 +939,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiln_png"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "kiln_profile"
 version = "0.1.0"
 dependencies = [
@@ -1076,8 +1083,8 @@ name = "mosaic_cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "flate2",
  "kiln_pmtiles",
+ "kiln_png",
  "mosaic",
  "serde_json",
  "wgpu",

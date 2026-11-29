@@ -1,5 +1,6 @@
 use crate::{
-    END_CUT, GRID, Kind, Layer, LineLayer, Manifest, SeamError, ShapeLayer, Tile, VolumeLayer,
+    END_CUT, GRID, Kind, Layer, LineLayer, Manifest, ReliefEdges, ReliefLayer, SeamError,
+    ShapeLayer, Tile, VolumeLayer,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,21 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
                     });
                 }
             }
+            Kind::Relief => {
+                let cells = info.cells.unwrap_or_default();
+                match (relief(a, index), relief(b, index)) {
+                    (Some(la), Some(lb)) => {
+                        check_relief_seam(manifest, &la.edges(cells), side, &lb.edges(cells))?;
+                    }
+                    (None, None) => {}
+                    _ => {
+                        return Err(SeamError::Relief {
+                            layer: index,
+                            at: 0,
+                        });
+                    }
+                }
+            }
             Kind::Lines => {
                 let cuts_a = edge_cuts(lines(a, index), a_fixed, along_x);
                 let cuts_b = edge_cuts(lines(b, index), b_fixed, along_x);
@@ -67,6 +83,40 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
         }
     }
     Ok(())
+}
+
+// `b` is the neighbour of `a` on `side`: the three lines of posts they share must agree post for post.
+pub fn check_relief_seam(
+    manifest: &Manifest,
+    a: &ReliefEdges,
+    side: Side,
+    b: &ReliefEdges,
+) -> Result<(), SeamError> {
+    let layer = a.layer;
+    let is_relief = |l: u16| {
+        manifest
+            .layers
+            .get(usize::from(l))
+            .is_some_and(|i| i.kind == Kind::Relief)
+    };
+    if a.layer != b.layer || !is_relief(layer) {
+        return Err(SeamError::Relief { layer, at: 0 });
+    }
+    let (mine, theirs) = match side {
+        Side::North => (0, 2),
+        Side::East => (1, 3),
+        Side::South => (2, 0),
+        Side::West => (3, 1),
+    };
+    let (x, y) = (&a.lines[mine], &b.lines[theirs]);
+    match x.iter().zip(y).position(|(p, q)| p != q) {
+        Some(at) => Err(SeamError::Relief { layer, at }),
+        None if x.len() != y.len() => Err(SeamError::Relief {
+            layer,
+            at: x.len().min(y.len()),
+        }),
+        None => Ok(()),
+    }
 }
 
 // `tiles` are decoded tiles meeting at one corner: north-west, north-east, south-west, south-east.
@@ -123,6 +173,13 @@ fn shapes(tile: &Tile, index: u16) -> Option<&ShapeLayer> {
 fn volumes(tile: &Tile, index: u16) -> Option<&VolumeLayer> {
     tile.layers.iter().find_map(|l| match l {
         Layer::Volumes(l) if l.layer == index => Some(l),
+        _ => None,
+    })
+}
+
+fn relief(tile: &Tile, index: u16) -> Option<&ReliefLayer> {
+    tile.layers.iter().find_map(|l| match l {
+        Layer::Relief(l) if l.layer == index => Some(l),
         _ => None,
     })
 }

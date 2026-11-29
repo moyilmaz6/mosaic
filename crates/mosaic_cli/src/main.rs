@@ -1,5 +1,3 @@
-mod png;
-
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
@@ -272,7 +270,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         .flat_map(|r| &r[..row as usize])
         .copied()
         .collect();
-    fs::write(out, png::encode(size.width, size.height, &pixels))
+    fs::write(out, kiln_png::encode(size.width, size.height, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(())
 }
@@ -440,7 +438,7 @@ impl DeviceFonts {
 
 fn read_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    png::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    kiln_png::decode(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {

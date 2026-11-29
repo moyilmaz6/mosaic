@@ -571,7 +571,7 @@ fn strip(
                 }
                 out.layers.push(Layer::Volumes(kept));
             }
-            Layer::Labels(_) | Layer::Models(_) => {}
+            Layer::Labels(_) | Layer::Models(_) | Layer::Relief(_) => {}
         }
     }
     for e in others() {
@@ -605,6 +605,7 @@ fn strip(
         Layer::Labels(l) => !l.candidates.is_empty(),
         Layer::Volumes(l) => !l.indices.is_empty(),
         Layer::Models(l) => !l.rows.is_empty(),
+        Layer::Relief(_) => false,
     });
     out
 }
@@ -703,7 +704,7 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
                     out.layers.push(Layer::Volumes(kept));
                 }
             }
-            Layer::Labels(_) | Layer::Models(_) => {}
+            Layer::Labels(_) | Layer::Models(_) | Layer::Relief(_) => {}
         }
     }
     Edges {
@@ -793,6 +794,7 @@ mod tests {
                 classes: vec!["land".to_owned()],
                 disputed: Default::default(),
                 spacing_px: None,
+                cells: None,
             }],
         );
         let (east, west) = (2, 1);

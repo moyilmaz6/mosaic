@@ -422,6 +422,7 @@ mod tests {
                 classes: l.classes.clone(),
                 disputed: l.disputed.clone(),
                 spacing_px: None,
+                cells: None,
             }],
         );
         manifest.views = views;

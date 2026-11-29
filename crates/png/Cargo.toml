@@ -1,0 +1,12 @@
+[package]
+name = "kiln_png"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+flate2.workspace = true
+
+[lints]
+workspace = true

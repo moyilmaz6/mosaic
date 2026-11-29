@@ -6,7 +6,8 @@ use flate2::write::DeflateEncoder;
 
 use crate::{
     Candidate, Error, Kind, LabelLayer, Layer, LineLayer, LinePoint, Manifest, ModelLayer,
-    ModelRow, ShapeLayer, Texts, Tile, VERSION, VolumeCorner, VolumeLayer, check_tile,
+    ModelRow, ReliefLayer, ShapeLayer, Texts, Tile, VERSION, VolumeCorner, VolumeLayer, check_tile,
+    relief_side,
 };
 
 pub const MARK: [u8; 4] = *b"TSRA";
@@ -43,12 +44,39 @@ pub fn encode(manifest: &Manifest, tile: &Tile, out: &mut Vec<u8>) -> Result<(),
 
 fn write_layer(body: &mut Vec<u8>, layer: &Layer) -> Result<(), Error> {
     match layer {
+        Layer::Relief(l) => {
+            write_relief(body, l);
+            Ok(())
+        }
         Layer::Shapes(l) => write_shapes(body, l),
         Layer::Lines(l) => write_lines(body, l),
         Layer::Labels(l) => write_labels(body, l),
         Layer::Volumes(l) => write_volumes(body, l),
         Layer::Models(l) => write_models(body, l),
     }
+}
+
+// Planar prediction, zigzag, then every low byte and every high byte.
+fn write_relief(body: &mut Vec<u8>, layer: &ReliefLayer) {
+    body.extend_from_slice(&layer.layer.to_le_bytes());
+    let h = &layer.heights;
+    let side = h.len().isqrt().max(1);
+    let zigzag: Vec<u16> = (0..h.len())
+        .map(|k| {
+            let (row, col) = (k / side, k % side);
+            let left = if col > 0 { h[k - 1] } else { 0 };
+            let up = if row > 0 { h[k - side] } else { 0 };
+            let upleft = if row > 0 && col > 0 {
+                h[k - side - 1]
+            } else {
+                0
+            };
+            let r = h[k].wrapping_sub(left.wrapping_add(up).wrapping_sub(upleft));
+            ((r << 1) ^ (r >> 15)) as u16
+        })
+        .collect();
+    body.extend(zigzag.iter().map(|z| *z as u8));
+    body.extend(zigzag.iter().map(|z| (*z >> 8) as u8));
 }
 
 fn write_volumes(body: &mut Vec<u8>, layer: &VolumeLayer) -> Result<(), Error> {
@@ -230,11 +258,11 @@ impl Decoder {
         tile.layers.truncate(layer_count);
         for i in 0..layer_count {
             let index = cursor.u16()?;
-            let kind = manifest
+            let info = manifest
                 .layers
                 .get(usize::from(index))
-                .ok_or(Error::LayerIndex { index })?
-                .kind;
+                .ok_or(Error::LayerIndex { index })?;
+            let kind = info.kind;
             if i == tile.layers.len() {
                 tile.layers.push(empty(kind));
             } else if tile.layers[i].kind() != kind {
@@ -246,6 +274,7 @@ impl Decoder {
                 Layer::Labels(l) => read_labels(&mut cursor, index, manifest.languages.len(), l)?,
                 Layer::Volumes(l) => read_volumes(&mut cursor, index, l)?,
                 Layer::Models(l) => read_models(&mut cursor, index, l)?,
+                Layer::Relief(l) => read_relief(&mut cursor, index, info.relief_cells()?, l)?,
             }
         }
         if !cursor.0.is_empty() {
@@ -262,7 +291,38 @@ fn empty(kind: Kind) -> Layer {
         Kind::Labels => Layer::Labels(LabelLayer::default()),
         Kind::Volumes => Layer::Volumes(VolumeLayer::default()),
         Kind::Models => Layer::Models(ModelLayer::default()),
+        Kind::Relief => Layer::Relief(ReliefLayer::default()),
     }
+}
+
+fn read_relief(
+    cursor: &mut Cursor,
+    index: u16,
+    cells: u16,
+    layer: &mut ReliefLayer,
+) -> Result<(), Error> {
+    layer.layer = index;
+    let side = relief_side(cells);
+    let count = side * side;
+    let (low, high) = cursor.take(count, 2)?.split_at(count);
+    layer.heights.clear();
+    layer.heights.reserve(count);
+    for k in 0..count {
+        let (row, col) = (k / side, k % side);
+        let left = if col > 0 { layer.heights[k - 1] } else { 0 };
+        let up = if row > 0 { layer.heights[k - side] } else { 0 };
+        let upleft = if row > 0 && col > 0 {
+            layer.heights[k - side - 1]
+        } else {
+            0
+        };
+        let z = u16::from_le_bytes([low[k], high[k]]);
+        let r = ((z >> 1) ^ (z & 1).wrapping_neg()) as i16;
+        layer
+            .heights
+            .push(r.wrapping_add(left.wrapping_add(up).wrapping_sub(upleft)));
+    }
+    Ok(())
 }
 
 fn read_volumes(cursor: &mut Cursor, index: u16, layer: &mut VolumeLayer) -> Result<(), Error> {
@@ -520,6 +580,7 @@ mod tests {
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
             disputed: Default::default(),
             spacing_px: None,
+            cells: None,
         };
         let mut m = Manifest::new(
             0x0102_0304_0506_0708,
@@ -731,7 +792,7 @@ mod tests {
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &4u32.to_le_bytes(),
+            &5u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]

@@ -1969,6 +1969,7 @@ mod tests {
                 classes: vec!["land".to_owned()],
                 disputed: Default::default(),
                 spacing_px: None,
+                cells: None,
             }],
         );
         let t = KeepZoom(50);
@@ -2045,6 +2046,7 @@ mod tests {
                 classes: vec!["road".to_owned(), "rail".to_owned()],
                 disputed: Default::default(),
                 spacing_px: None,
+                cells: None,
             }],
         );
         let (edge, hairpin) = (2 * size, 4 * 12000);

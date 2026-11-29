@@ -294,6 +294,7 @@ fn manifest(
             classes: l.classes.clone(),
             disputed: l.disputed.clone(),
             spacing_px: l.spacing_px,
+            cells: None,
         })
         .collect();
     let mut manifest = Manifest::new(stamp, layers);

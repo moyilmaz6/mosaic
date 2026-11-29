@@ -496,6 +496,7 @@ impl Style {
                     Kind::Labels => ("labels", "label"),
                     Kind::Volumes => ("volumes", "volume"),
                     Kind::Models => ("models", "model"),
+                    Kind::Relief => ("relief", "relief"),
                 };
                 return Err(StyleError::Kind {
                     layer: info.name.clone(),
@@ -1077,6 +1078,7 @@ end = "butt"
             classes: classes.iter().map(|c| (*c).to_owned()).collect(),
             disputed: BTreeMap::new(),
             spacing_px: None,
+            cells: None,
         };
         let mut borders = layer(
             "borders",

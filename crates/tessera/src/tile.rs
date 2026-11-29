@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::Kind;
+use crate::{Kind, relief_side};
 
 pub const END_FIRST: u8 = 1;
 pub const END_LAST: u8 = 2;
@@ -121,6 +121,44 @@ pub struct ModelLayer {
     pub rows: Vec<ModelRow>,
 }
 
+// The heights in whole metres of the `(cells + 3)²` posts, row by row from the north-west apron post.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReliefLayer {
+    // Index into the manifest's layer list.
+    pub layer: u16,
+    pub heights: Vec<i16>,
+}
+
+// The three lines of posts along each side, in `Side` order north, east, south, west; each line runs west to east or north to south.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReliefEdges {
+    pub layer: u16,
+    pub lines: [Vec<i16>; 4],
+}
+
+impl ReliefLayer {
+    // Empty lines when the heights are not a `cells` grid.
+    pub fn edges(&self, cells: u16) -> ReliefEdges {
+        let side = relief_side(cells);
+        let mut edges = ReliefEdges {
+            layer: self.layer,
+            lines: Default::default(),
+        };
+        if self.heights.len() != side * side {
+            return edges;
+        }
+        let h = &self.heights;
+        let rows = |from: usize| h[from * side..(from + 3) * side].to_vec();
+        let columns = |from: usize| {
+            (from..from + 3)
+                .flat_map(|c| h.iter().skip(c).step_by(side).copied())
+                .collect()
+        };
+        edges.lines = [rows(0), columns(side - 3), rows(side - 3), columns(0)];
+        edges
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layer {
     Shapes(ShapeLayer),
@@ -128,6 +166,7 @@ pub enum Layer {
     Labels(LabelLayer),
     Volumes(VolumeLayer),
     Models(ModelLayer),
+    Relief(ReliefLayer),
 }
 
 impl Layer {
@@ -138,6 +177,7 @@ impl Layer {
             Layer::Labels(l) => l.layer,
             Layer::Volumes(l) => l.layer,
             Layer::Models(l) => l.layer,
+            Layer::Relief(l) => l.layer,
         }
     }
 
@@ -148,6 +188,7 @@ impl Layer {
             Layer::Labels(_) => Kind::Labels,
             Layer::Volumes(_) => Kind::Volumes,
             Layer::Models(_) => Kind::Models,
+            Layer::Relief(_) => Kind::Relief,
         }
     }
 }

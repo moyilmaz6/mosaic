@@ -46,6 +46,10 @@ pub enum Error {
         "manifest layer {layer}: spacing_px {spacing_px} is only for label layers, from 1 to 768"
     )]
     ManifestSpacing { layer: String, spacing_px: u16 },
+    #[error(
+        "manifest layer {layer}: cells {cells:?}, which a relief layer needs as a power of two up to 256, with no classes, and no other layer has"
+    )]
+    ManifestCells { layer: String, cells: Option<u16> },
     #[error("manifest has {found} languages (at most 255)")]
     ManifestLanguages { found: usize },
     #[error("bad tile mark")]
@@ -268,4 +272,8 @@ pub enum SeamError {
         class: String,
         at: u16,
     },
+    #[error(
+        "layer {layer}: relief posts on the seam differ at {at}, or only one tile holds the layer"
+    )]
+    Relief { layer: u16, at: usize },
 }

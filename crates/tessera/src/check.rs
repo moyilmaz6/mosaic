@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use crate::{
     END_CUT, END_FIRST, END_LAST, Error, GRID, LabelFault, LabelLayer, Layer, LineFault, LineLayer,
-    MAX_CANDIDATES, Manifest, ModelFault, ModelLayer, NO_LANGUAGE, ShapeLayer, Texts, Tile,
-    VolumeFault, VolumeLayer,
+    MAX_CANDIDATES, Manifest, ModelFault, ModelLayer, NO_LANGUAGE, ReliefLayer, ShapeLayer, Texts,
+    Tile, VolumeFault, VolumeLayer, relief_side,
 };
 
 const LABEL_GRID: i16 = GRID as i16;
@@ -42,6 +42,7 @@ pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
                 },
             )?,
             Layer::Volumes(l) => check_volumes(&info.name, &info.classes, l)?,
+            Layer::Relief(l) => check_relief(&info.name, info.relief_cells()?, l)?,
             Layer::Models(l) => {
                 check_models(&info.classes, l).map_err(|(row, fault)| Error::Model {
                     layer: info.name.clone(),
@@ -50,6 +51,16 @@ pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
                 })?
             }
         }
+    }
+    Ok(())
+}
+
+fn check_relief(name: &str, cells: u16, layer: &ReliefLayer) -> Result<(), Error> {
+    let side = relief_side(cells);
+    if layer.heights.len() != side * side {
+        return Err(Error::Counts {
+            layer: name.to_owned(),
+        });
     }
     Ok(())
 }

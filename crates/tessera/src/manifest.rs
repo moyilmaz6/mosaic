@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 // A height step of a volume, in metres.
 pub const HEIGHT_STEP_M: f32 = 0.1;
 // The `size` of a model drawn as it is.
@@ -12,6 +12,8 @@ pub const SIZE_ONE: u8 = 64;
 pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
 pub const MAX_CLASSES: usize = 256;
+// The most cells a relief tile's edge has.
+pub const MAX_CELLS: u16 = 256;
 // A path reaches `spacing_px` past its anchor, which lies in the tile, and its points are `i16`.
 pub const MAX_SPACING_PX: u16 = (i16::MAX as u16 + 1 - GRID) / (GRID / 256);
 
@@ -23,6 +25,7 @@ pub enum Kind {
     Labels,
     Volumes,
     Models,
+    Relief,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +40,14 @@ pub struct LayerInfo {
     // Label layers with path candidates: the anchor spacing in pixels of a 256-pixel tile, at every zoom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing_px: Option<u16>,
+    // Relief layers only: the cells along a tile's edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<u16>,
+}
+
+// The posts along a relief grid's side: the cells, a post at each end, and one apron post beyond each.
+pub fn relief_side(cells: u16) -> usize {
+    usize::from(cells) + 3
 }
 
 // Along units between a path layer's anchors at zoom `z`: `spacing_px` at the equator, halving at each zoom so that every anchor of a zoom is one of the next zoom's.
@@ -128,6 +139,20 @@ impl Manifest {
                     spacing_px: px,
                 });
             }
+            let cells_ok = match l.kind {
+                Kind::Relief => {
+                    l.classes.is_empty()
+                        && l.cells
+                            .is_some_and(|c| c.is_power_of_two() && c <= MAX_CELLS)
+                }
+                _ => l.cells.is_none(),
+            };
+            if !cells_ok {
+                return Err(Error::ManifestCells {
+                    layer: l.name.clone(),
+                    cells: l.cells,
+                });
+            }
             for (view, target) in &l.disputed {
                 if !l.classes.contains(view) {
                     return Err(Error::ViewClass {
@@ -166,6 +191,17 @@ impl Manifest {
 }
 
 impl LayerInfo {
+    // The layer's cells, refused unless this is a relief layer with a valid count.
+    pub(crate) fn relief_cells(&self) -> Result<u16, Error> {
+        match self.cells {
+            Some(c) if self.kind == Kind::Relief && c.is_power_of_two() && c <= MAX_CELLS => Ok(c),
+            cells => Err(Error::ManifestCells {
+                layer: self.name.clone(),
+                cells,
+            }),
+        }
+    }
+
     fn is_plain(&self, class: &String) -> bool {
         self.classes.contains(class) && !self.disputed.contains_key(class)
     }
@@ -223,6 +259,7 @@ mod tests {
                     .into(),
                 disputed: [(VIEW.to_owned(), "country_disputed".to_owned())].into(),
                 spacing_px: None,
+                cells: None,
             }],
         );
         let table = [(VIEW.to_owned(), Some("country".to_owned()))].into();

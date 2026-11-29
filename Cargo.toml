@@ -24,6 +24,7 @@ kiln_pmtiles = { path = "crates/pmtiles" }
 kiln_bake = { path = "crates/bake" }
 kiln_expr = { path = "crates/expr" }
 kiln_overture = { path = "crates/overture" }
+kiln_png = { path = "crates/png" }
 kiln_profile = { path = "crates/profile" }
 tessera = { path = "crates/tessera" }
 mosaic = { path = "crates/mosaic" }
