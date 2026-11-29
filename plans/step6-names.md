@@ -634,7 +634,10 @@ polygon record of two outer rings and a hole, the one shape the land cover never
 Question 1 is asked before wave 1. Questions 2 and 3 are asked with the numbers and pictures of "Verification";
 the build carries the first column of each until then.
 
-1. **How Kiln fetches Natural Earth.** MOY was told about 4 MB.
+1. **How Kiln fetches Natural Earth.** MOY was told about 4 MB. **Not asked: the main session chose the ZIP
+   archives on 29 November 2026.** MOY allowed a download of a few MB and has said "I never decide on
+   implementation"; the unzipped files would be 61.9 MB, ten times what was allowed. It is told at the sign-off.
+   The downloaded archives are kept in `work/step6/ne/data/`, not the scratchpad.
 
    | | The ZIP archives, Natural Earth's own CDN, path `5.1.2` (proposed) | The unzipped files from the GitHub tag `v5.1.2` |
    | --- | --- | --- |

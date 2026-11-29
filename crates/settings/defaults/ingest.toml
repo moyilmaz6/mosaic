@@ -305,6 +305,7 @@ attributes = [
 [dataset."place.point"]
 # Places have no subtype or class column: their key is these two, read by either name at the class level.
 key = { subtype = "basic_category", class = "taxonomy.primary" }
+where = "subtype in ['historic_site', 'monument', 'castle', 'museum', 'art_gallery', 'theatre_venue', 'stadium_arena', 'christian_place_of_worship', 'muslim_place_of_worship', 'train_station', 'public_transit_facility_or_service', 'airport', 'hospital', 'college_university'] || class in ['metro_station']"
 ancestors = ["country"]
 attributes = [
   { path = "names.primary", kind = "string" },

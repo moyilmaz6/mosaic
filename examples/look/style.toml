@@ -69,6 +69,11 @@ label_water = "#4f7fa8"
 label_park = "#4a7a40"
 label_peak = "#73604c"
 label_landmark = "#45434d"
+poi_culture = "#c2417d"
+poi_worship = "#6c6a75"
+poi_transit = "#2c6ed5"
+poi_health = "#d1443c"
+poi_education = "#8b6a49"
 label_road = "#55575c"
 halo = "#f7f8f8"
 halo_water = "#c4e6f9"
@@ -143,6 +148,11 @@ label_water = "#7da5c6"
 label_park = "#8bb581"
 label_peak = "#bda993"
 label_landmark = "#e2e0e8"
+poi_culture = "#f08fbe"
+poi_worship = "#bdbbc6"
+poi_transit = "#82b4ff"
+poi_health = "#ff928a"
+poi_education = "#cfae8a"
 label_road = "#b9bbc0"
 halo = "#232d3d"
 halo_water = "#1c2c68"
@@ -1052,6 +1062,105 @@ priority = 48
 padding = 4.0
 repeat = 300.0
 icon = { name = "landmark" }
+
+[[layer]]
+name = "pois"
+
+[layer.label.poi_transit]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_transit"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 32
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_transit" }
+
+[layer.label.poi_airport]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_transit"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_airport" }
+
+[layer.label.poi_sight]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_culture"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_sight" }
+
+[layer.label.poi_museum]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_culture"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_museum" }
+
+[layer.label.poi_theatre]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_culture"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_theatre" }
+
+[layer.label.poi_hospital]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_health"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_hospital" }
+
+[layer.label.poi_university]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_education"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_university" }
+
+[layer.label.poi_worship]
+font = "bold"
+size = [[13.9, 0.0], [14, 10.0], [17, 11.5]]
+colour = "poi_worship"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+wrap = 7
+priority = 30
+padding = 4.0
+repeat = 300.0
+icon = { name = "poi_worship" }
 
 [[layer]]
 name = "road_names"

@@ -175,6 +175,34 @@ Circonvallazione = 1
 Arco = 1
 Fontana = 1
 
+# Overture place categories that are points of interest, and the class each becomes.
+[tables.poi_class]
+historic_site = "poi_sight"
+monument = "poi_sight"
+castle = "poi_sight"
+museum = "poi_museum"
+art_gallery = "poi_museum"
+theatre_venue = "poi_theatre"
+stadium_arena = "poi_theatre"
+christian_place_of_worship = "poi_worship"
+muslim_place_of_worship = "poi_worship"
+train_station = "poi_transit"
+public_transit_facility_or_service = "poi_transit"
+airport = "poi_airport"
+hospital = "poi_hospital"
+college_university = "poi_university"
+
+# Label rank by point-of-interest class, smaller first.
+[tables.poi_order]
+poi_transit = 0
+poi_airport = 0
+poi_sight = 1
+poi_museum = 2
+poi_theatre = 3
+poi_hospital = 4
+poi_university = 5
+poi_worship = 6
+
 # Label rank by class, smaller first.
 [tables.class_rank]
 motorway = 0
@@ -571,3 +599,24 @@ local_name = "squash_spaces(names.primary)"
 language = "local_language[country]"
 rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
 label_grid = { size_px = 64, limit = 4 }
+
+# Orientation points of interest from Overture places: stations, sights, museums, theatres, hospitals, universities, worship.
+[[layer]]
+name = "pois"
+from = "place.point"
+min_zoom = 14
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && (confidence ?? 0.0) >= (kind == 'poi_transit' ? 0.7 : 0.9) && (operating_status ?? 'open') == 'open'"
+feature_min_zoom = "kind == 'poi_worship' || (confidence ?? 0.0) < 0.9 ? 15 : 14"
+class = "kind"
+classes = ["poi_transit", "poi_airport", "poi_sight", "poi_museum", "poi_theatre", "poi_hospital", "poi_university", "poi_worship"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "poi_order[kind] * 1000 + clamp(round(1000.0 * (1.0 - (confidence ?? 0.0))), 0, 999)"
+label_grid = { size_px = 64, limit = 4 }
+
+  [layer.let]
+  kind = "class == 'metro_station' ? 'poi_transit' : poi_class[subtype]"

@@ -164,6 +164,76 @@ func glyphColumn(_ c: CGContext) {
     c.fill(CGRect(x: -4.2, y: 3.4, width: 8.4, height: 1.6))
 }
 
+func glyphFrame(_ c: CGContext) {
+    c.addRect(CGRect(x: -4.6, y: -3.8, width: 9.2, height: 7.6))
+    c.addRect(CGRect(x: -3.2, y: -2.4, width: 6.4, height: 4.8))
+    c.fillPath(using: .evenOdd)
+    c.fill(CGRect(x: -1.6, y: -0.8, width: 3.2, height: 1.6))
+}
+
+func glyphMask(_ c: CGContext) {
+    c.move(to: CGPoint(x: -4.6, y: -4))
+    c.addLine(to: CGPoint(x: 4.6, y: -4))
+    c.addLine(to: CGPoint(x: 4.6, y: 0.5))
+    c.addQuadCurve(to: CGPoint(x: 0, y: 4.6), control: CGPoint(x: 4.6, y: 4.6))
+    c.addQuadCurve(to: CGPoint(x: -4.6, y: 0.5), control: CGPoint(x: -4.6, y: 4.6))
+    c.closePath()
+    c.addEllipse(in: CGRect(x: -3.1, y: -2.1, width: 2.3, height: 1.5))
+    c.addEllipse(in: CGRect(x: 0.8, y: -2.1, width: 2.3, height: 1.5))
+    c.addEllipse(in: CGRect(x: -1.9, y: 1.2, width: 3.8, height: 1.5))
+    c.fillPath(using: .evenOdd)
+}
+
+func glyphDome(_ c: CGContext) {
+    c.move(to: CGPoint(x: -4, y: 1))
+    c.addCurve(to: CGPoint(x: 4, y: 1), control1: CGPoint(x: -4, y: -5.4), control2: CGPoint(x: 4, y: -5.4))
+    c.closePath()
+    c.fillPath()
+    c.fill(CGRect(x: -0.5, y: -5.4, width: 1, height: 1.6))
+    c.fill(CGRect(x: -4.6, y: 1.8, width: 9.2, height: 0.9))
+    c.fill(CGRect(x: -3.6, y: 3, width: 7.2, height: 1.8))
+}
+
+func glyphTrain(_ c: CGContext) {
+    c.addPath(CGPath(roundedRect: CGRect(x: -3.4, y: -4.8, width: 6.8, height: 8.2), cornerWidth: 1.6, cornerHeight: 1.6, transform: nil))
+    c.addRect(CGRect(x: -2.4, y: -3.6, width: 4.8, height: 3))
+    c.addEllipse(in: CGRect(x: -2.3, y: 0.9, width: 1.4, height: 1.4))
+    c.addEllipse(in: CGRect(x: 0.9, y: 0.9, width: 1.4, height: 1.4))
+    c.fillPath(using: .evenOdd)
+    c.fill(CGRect(x: -3.6, y: 3.6, width: 1.2, height: 1.4))
+    c.fill(CGRect(x: 2.4, y: 3.6, width: 1.2, height: 1.4))
+}
+
+func glyphPlane(_ c: CGContext) {
+    let points: [(Double, Double)] = [(0, -5.2), (0.9, -4.2), (0.9, -1.2), (5, 1.4), (5, 2.6), (0.9, 1.2), (0.7, 3.4), (2, 4.4), (2, 5), (0, 4.6), (-2, 5), (-2, 4.4), (-0.7, 3.4), (-0.9, 1.2), (-5, 2.6), (-5, 1.4), (-0.9, -1.2), (-0.9, -4.2)]
+    for (i, p) in points.enumerated() {
+        if i == 0 { c.move(to: CGPoint(x: p.0, y: p.1)) } else { c.addLine(to: CGPoint(x: p.0, y: p.1)) }
+    }
+    c.closePath()
+    c.fillPath()
+}
+
+func glyphCross(_ c: CGContext) {
+    c.fill(CGRect(x: -1.5, y: -4.8, width: 3, height: 9.6))
+    c.fill(CGRect(x: -4.8, y: -1.5, width: 9.6, height: 3))
+}
+
+func glyphCap(_ c: CGContext) {
+    c.move(to: CGPoint(x: 0, y: -4.4))
+    c.addLine(to: CGPoint(x: 5.6, y: -1.4))
+    c.addLine(to: CGPoint(x: 0, y: 1.6))
+    c.addLine(to: CGPoint(x: -5.6, y: -1.4))
+    c.closePath()
+    c.fillPath()
+    c.move(to: CGPoint(x: -3.2, y: 0.4))
+    c.addLine(to: CGPoint(x: -3.2, y: 3))
+    c.addQuadCurve(to: CGPoint(x: 3.2, y: 3), control: CGPoint(x: 0, y: 5.2))
+    c.addLine(to: CGPoint(x: 3.2, y: 0.4))
+    c.addLine(to: CGPoint(x: 0, y: 2.2))
+    c.closePath()
+    c.fillPath()
+}
+
 func drawCapital(_ c: CGContext) {
     let cx = 8.0, cy = 8.0, outer = 7.5, inner = 3.2
     for i in 0..<10 {
@@ -184,6 +254,14 @@ let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
     ("park", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x4a / 255, 0x7a / 255, 0x40 / 255), glyph: glyphTree) }),
     ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x73 / 255, 0x60 / 255, 0x4c / 255), glyph: glyphPeak) }),
     ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: color(0x45 / 255, 0x43 / 255, 0x4d / 255), glyph: glyphColumn) }),
+    ("poi_sight", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphColumn) }),
+    ("poi_museum", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphFrame) }),
+    ("poi_theatre", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xc2 / 255, 0x41 / 255, 0x7d / 255), glyph: glyphMask) }),
+    ("poi_worship", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x6c / 255, 0x6a / 255, 0x75 / 255), glyph: glyphDome) }),
+    ("poi_transit", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x2c / 255, 0x6e / 255, 0xd5 / 255), glyph: glyphTrain) }),
+    ("poi_airport", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x2c / 255, 0x6e / 255, 0xd5 / 255), glyph: glyphPlane) }),
+    ("poi_hospital", 16, 16, { drawBadge($0, diameter: 14, fill: color(0xd1 / 255, 0x44 / 255, 0x3c / 255), glyph: glyphCross) }),
+    ("poi_university", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x8b / 255, 0x6a / 255, 0x49 / 255), glyph: glyphCap) }),
     ("capital", 16, 16, drawCapital),
     ("shield_motorway", 28, 20, { drawShield($0, fill: color(0.07, 0.48, 0.29), pointed: false, radius: 7) }),
     ("shield_trunk", 28, 20, { drawShield($0, fill: color(0.12, 0.36, 0.72), pointed: true, radius: 0) }),
