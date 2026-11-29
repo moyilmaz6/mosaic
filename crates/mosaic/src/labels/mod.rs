@@ -18,13 +18,14 @@ use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
 use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Spacing, Text};
 use crate::vec::Vec3;
 use path::Laid;
-use place::{Grid, NO_OWNER, Rect, contains, grow};
+use place::{Grid, MOVED, NO_OWNER, Rect, contains, grow, widen};
 
 const FADE: f64 = 0.25;
 const EVERY: f64 = 0.25;
 const MARGIN: f64 = 0.125;
 const CELL: f64 = 64.0;
 const GAP: f64 = 0.25;
+const LINE_GAP: f64 = 1.0;
 const SHIELD_SIDE: f64 = 0.3;
 const VENUE_SPACING: Spacing = Spacing {
     tracking: 0,
@@ -442,6 +443,7 @@ struct Fit<'f> {
     side: Option<Side>,
     order: u32,
     priorities: &'f [f32],
+    kinds: &'f [u32],
 }
 
 // `Waiting` for a font or icon the host was asked for; `Later` for this frame's budget, holding the boxes it would take.
@@ -486,7 +488,9 @@ pub(crate) struct Labels {
     icons: HashMap<String, IconAsk>,
     icon_asks: Vec<String>,
     points: Grid,
+    lines: Grid,
     priorities: Vec<f32>,
+    kinds: Vec<u32>,
     stats: Stats,
 }
 
@@ -729,9 +733,17 @@ impl Labels {
         });
         let mut points = std::mem::take(&mut self.points);
         points.reset(area, CELL * scale);
+        let mut lines = std::mem::take(&mut self.lines);
+        lines.reset(area, CELL * scale);
         let mut priorities = std::mem::take(&mut self.priorities);
         priorities.clear();
         priorities.extend(offers.iter().map(|o| o.priority));
+        let mut kinds = std::mem::take(&mut self.kinds);
+        kinds.clear();
+        kinds.extend(offers.iter().map(|o| {
+            let layer = scene.sources[o.source].look.layer as u32;
+            layer << 8 | u32::from(o.tile.layer.candidates[o.i].class)
+        }));
         for (k, o) in offers.iter().enumerate() {
             let Some(icon) = icon_at(o.look, zoom) else {
                 continue;
@@ -796,9 +808,12 @@ impl Labels {
                 side,
                 order: k as u32,
                 priorities: &priorities,
+                kinds: &kinds,
             };
             let placing = match o.tile.layer.candidates[o.i].path {
-                0 => self.point_label(text, queue, scene.pins, view, &mut grid, &points, &o, &fit),
+                0 => self.point_label(
+                    text, queue, scene.pins, view, &mut grid, &points, &mut lines, &o, &fit,
+                ),
                 _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
             };
             let form = match placing {
@@ -850,7 +865,9 @@ impl Labels {
         }
         self.later = later;
         self.points = points;
+        self.lines = lines;
         self.priorities = priorities;
+        self.kinds = kinds;
         let work = self.stats.shaping_ms + self.stats.glyphs_ms - spent;
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
@@ -919,6 +936,7 @@ impl Labels {
         view: &View,
         grid: &mut Grid,
         points: &Grid,
+        lines: &mut Grid,
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
@@ -976,6 +994,8 @@ impl Labels {
         let mut order = [0, 1, 2];
         let order = &mut order[..sides.len()];
         order.sort_unstable_by(|&a, &b| worth[b].total_cmp(&worth[a]).then(a.cmp(&b)));
+        let kind = fit.kinds[fit.order as usize];
+        let apart = LINE_GAP * fit.px;
         let chosen = held
             .into_iter()
             .chain(
@@ -987,12 +1007,15 @@ impl Labels {
             .find_map(|side| {
                 let drawn = point_boxes(o.at, fit.px, fit.pad, size, icon, side);
                 let drawn = [drawn.0, drawn.1];
+                let boxes = drawn.map(|r| r.map(|r| grow(r, fit.pad)));
+                let moved = side != Side::Centre;
+                let beside =
+                    |b: u32| fit.kinds[(b & !MOVED) as usize] == kind && (moved || b & MOVED != 0);
                 let free = drawn.iter().flatten().all(|r| view.on_globe(*r))
-                    && !drawn
-                        .iter()
-                        .flatten()
-                        .any(|r| grid.hits(grow(*r, fit.pad), NO_OWNER));
-                free.then_some((side, drawn.map(|r| r.map(|r| grow(r, fit.pad)))))
+                    && !boxes.iter().flatten().any(|r| grid.hits(*r, NO_OWNER))
+                    && (icon.is_some()
+                        || !boxes[0].is_some_and(|r| lines.hits_owned(widen(r, apart), beside)));
+                free.then_some((side, boxes))
             });
         let Some((side, boxes)) = chosen else {
             return Placing::Skipped;
@@ -1005,6 +1028,12 @@ impl Labels {
             .chain(on_icon.into_iter().flat_map(glyphs_of));
         if !self.ready(text, queue, glyphs) {
             return Placing::Later(boxes.into_iter().flatten().collect());
+        }
+        if icon.is_none()
+            && let Some(r) = boxes[0]
+        {
+            let moved = if side == Side::Centre { 0 } else { MOVED };
+            lines.insert(r, fit.order | moved);
         }
         for r in boxes.into_iter().flatten() {
             grid.insert(r, NO_OWNER);

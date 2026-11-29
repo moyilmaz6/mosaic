@@ -2,9 +2,15 @@
 pub(crate) type Rect = [f64; 4];
 
 pub(crate) const NO_OWNER: u32 = u32::MAX;
+// Marks the owner of a name's box when the name sits off its point.
+pub(crate) const MOVED: u32 = 1 << 31;
 
 pub(crate) fn grow(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1] - by, r[2] + by, r[3] + by]
+}
+
+pub(crate) fn widen(r: Rect, by: f64) -> Rect {
+    [r[0] - by, r[1], r[2] + by, r[3]]
 }
 
 pub(crate) fn contains(r: Rect, at: [f64; 2]) -> bool {

@@ -76,3 +76,25 @@ by the agent, with side-by-sides against Apple's for the main session. At the en
 format, clippy on the workspace and the wasm target, the workspace tests; one bake of the three jobs on the server
 with every check on; the views of `work/step6/views.sh`. Then the step's device round and review, as
 `plans/step6-resume.md` "Left".
+
+## T1, what was built
+
+`plans/step6-theme.md` holds the diagnosis and every value. In at `8f10263`. Brought back, outside the style: a
+SemiBold face would close most of the type-weight gap (a pinned font download, MOY's call); an icon's tint replaces
+its whole colour, so a two-colour badge cannot change by night; the atmosphere's width cannot differ by night;
+natural ground turns grey from zoom 11 where Apple keeps hills green (the profile carries no land cover there).
+
+## T3, what was built
+
+Neither lever is in. Measured on ten views (`work/step6/t3/table.txt`):
+
+- More places (half a width left and right) gained Prague and Athens in Europe and lost seven capitals in Asia;
+  wide names moved half their width read as another country's (BOSNIA AND HERZEGOVINA across the Adriatic). Two
+  blocks up or down always landed on a neighbour.
+- Capitals placed first showed 16 to 22 more capitals in each continent view and lost 11 to 28 country names,
+  large ones among them (Spain, Turkey, Poland, Saudi Arabia).
+- With T1's smaller type, Europe at zoom 4 shows 19 capitals and 35 country names as it is.
+- What would show both is in the data: a country's label point placed clear of its capital. Not built.
+- **In: the line gap.** A name moved off its point keeps 1 em beyond both paddings from a name of its own class on
+  its line, both ways. AURELIO no longer reads as one name with VATICAN CITY; at zoom 2.6 the runs "IRELAND
+  NETHERLANDS POLAND" and "SUDAN KENYA" are gone. Placing time is flat.
