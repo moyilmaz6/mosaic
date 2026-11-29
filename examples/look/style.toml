@@ -83,7 +83,7 @@ cover_trees = "#a8cf8e"
 cover_shrub = "#cbd8a2"
 cover_grass = "#c4dfa6"
 cover_crop = "#d5e4a5"
-cover_urban = "#d6dad6"
+cover_urban = "#cfdcc4"
 cover_barren = "#d8cfb1"
 cover_snow = "#f2f6f9"
 
@@ -157,7 +157,7 @@ cover_trees = "#28504a"
 cover_shrub = "#41563f"
 cover_grass = "#2f5b55"
 cover_crop = "#3b5c46"
-cover_urban = "#3f4855"
+cover_urban = "#375255"
 cover_barren = "#544e41"
 cover_snow = "#8e9bab"
 
@@ -645,7 +645,7 @@ icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1]
 font = "bold"
-size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+size = [[0.9, 0.0], [1, 10.0], [3, 11.0], [5, 12.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
@@ -668,7 +668,7 @@ repeat = 0.0
 
 [layer.label.city_2]
 font = "bold"
-size = [[3.9, 0.0], [4, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+size = [[2.9, 0.0], [3, 9.5], [5, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
@@ -758,7 +758,7 @@ icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1_disputed]
 font = "bold"
-size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+size = [[0.9, 0.0], [1, 10.0], [3, 11.0], [5, 12.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
@@ -781,7 +781,7 @@ repeat = 0.0
 
 [layer.label.city_2_disputed]
 font = "bold"
-size = [[3.9, 0.0], [4, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+size = [[2.9, 0.0], [3, 9.5], [5, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]

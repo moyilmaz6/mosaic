@@ -37,7 +37,7 @@ country = 0
 capital = 2
 city_1 = 2
 region = 5
-city_2 = 4
+city_2 = 3
 city_3 = 6
 town = 8
 district = 10
@@ -146,7 +146,7 @@ min_size_px = 1.0
 labels = true
 views = true
 where = "has(kind) && !claim"
-feature_min_zoom = "subtype == 'dependency' ? (score >= 15.0 ? 0 : 4) : kind == 'region' && has(code_country[country]) ? 6 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 15.0 ? 0 : 4) : kind == 'region' && has(code_country[country]) ? 6 : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
 class = "kind"
 classes = [
   "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",

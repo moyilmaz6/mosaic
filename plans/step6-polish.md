@@ -699,3 +699,33 @@ On 28 November 2026. Pieces K, M, A, P and S are in. Piece Q waits for question 
 - Seen in first stills: three city sizes with San Francisco and San Jose largest; CALIFORNIA and NEVADA; state codes;
   Rome's districts in spaced capitals; streets named in capitals; Palace of Justice, Quirinal Palace and the
   Vittoriano named with the landmark icon; no fountain, dog area or piazza.
+
+## What the pictures showed, and piece M5
+
+On 28 November 2026, from 62 stills against the earlier audit's and Apple's captures.
+
+- Better everywhere: no fountain, dog area or piazza names; districts, streets and landmarks named; three city
+  sizes; state names and codes; Antarctica white to the pole.
+- **Cities hidden by a bigger neighbour's name.** At camera zoom 6 San Francisco's name, set right of its dot,
+  covers the dots of Oakland and Stockton, and Modesto finds no free side. All three are in the tile (5/5/12, 29
+  `places` rows; the cell limit of 16 never bites). Apple sets San Francisco, Los Angeles, Seattle and Portland left
+  of their dots, over the sea (`a16`).
+- **San Francisco missing at zoom 3.5.** Its dot is 5 pixels from San Jose's, and San Jose has more people in its
+  city limits. Population inside city limits also puts Jacksonville, Columbus and Oklahoma City above Miami,
+  Atlanta and Seattle. This needs a measure of a city's importance that Overture does not have: a question for MOY.
+- **Too heavy at continental zooms.** Apple's cities there are 10 to 12 points with 4-point dots. Changed by the
+  main session: dots of 7, 6 and 5 points; `city_1` 10 to 12 points up to zoom 5; `city_2` from tile zoom 3 at 9.5
+  points; a `city_1` of 4 million people and more from tile zoom 1, so the globe has its largest cities.
+- The grey of built-up land read as a smudge behind city names; `cover_urban` moved halfway to grass.
+
+**M5. A name takes the side that hides least.** In `crates/mosaic/src/labels/`:
+
+- Before a pass places anything, the points of every point-label offer that draws an icon are gathered.
+- A label with an icon that has no side yet tries its sides in today's order (right, left, below), but a side whose
+  text box covers the point of an offer not yet placed is tried after the sides that cover none.
+- A label that holds a side keeps it while it is free, as today, so names do not jump while the map moves.
+- No style entry. Frame cost: one lookup per side tried (estimate: nothing measurable); the placing time is
+  measured before and after.
+
+The same piece finds why, at `rome-region` `12.48,41.895,12.5`, a street name runs through the lines of "Parco
+Regionale Urbano del Pineto", and fixes it if the cause is in `labels/` or `text/`.

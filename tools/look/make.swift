@@ -178,9 +178,9 @@ func drawCapital(_ c: CGContext) {
 }
 
 let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
-    ("dot_1", 11, 11, { drawTintDot($0, diameter: 9) }),
-    ("dot_2", 9, 9, { drawTintDot($0, diameter: 7) }),
-    ("dot_3", 8, 8, { drawTintDot($0, diameter: 6) }),
+    ("dot_1", 9, 9, { drawTintDot($0, diameter: 7) }),
+    ("dot_2", 8, 8, { drawTintDot($0, diameter: 6) }),
+    ("dot_3", 7, 7, { drawTintDot($0, diameter: 5) }),
     ("park", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x4a / 255, 0x7a / 255, 0x40 / 255), glyph: glyphTree) }),
     ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x73 / 255, 0x60 / 255, 0x4c / 255), glyph: glyphPeak) }),
     ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: color(0x45 / 255, 0x43 / 255, 0x4d / 255), glyph: glyphColumn) }),
