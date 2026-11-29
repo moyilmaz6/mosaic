@@ -322,9 +322,9 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         landcover_sources = w.sources;
     }
     let mut natural_earth_sources = Vec::new();
-    if let Some((polygon, label)) = &plan.natural_earth {
+    if let Some(ne) = &plan.natural_earth {
         let _stage = run.stage("ingest.natural_earth");
-        let w = natural_earth::write(&ctx, polygon.as_ref(), label.as_ref(), &builder)?;
+        let w = natural_earth::write(&ctx, ne, &builder, run)?;
         shards.extend(w.shards);
         times.extend(w.times);
         natural_earth_sources = w.sources;

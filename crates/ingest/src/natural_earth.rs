@@ -6,32 +6,43 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kiln_core::report::Run;
-use kiln_core::{Bbox, Counter, DatasetId, GersId, thread_cpu_s};
+use kiln_core::{Bbox, Counter, Counts, DatasetId, GersId, thread_cpu_s};
 use kiln_expr::Type;
 use kiln_overture::{NATURAL_EARTH_CLASSES, NE_PLACE};
 use kiln_settings::AttrKind;
 use kiln_store::{SourceFile, StoreBuilder};
 use rayon::prelude::*;
 
-use crate::chunk::Chunk;
-use crate::map::{self, Scratch};
-use crate::plan::MappedDataset;
+use crate::chunk::{AttrColumn, Chunk, LineChunk};
+use crate::map::{self, LineState, Scratch};
+use crate::plan::{LineDataset, MappedDataset, NaturalEarthPlan};
+use crate::rejoin::{self, CutEnd};
 use crate::remote::fetch_held;
 use crate::shapefile::{Record, Shape, Shapefile};
-use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, write_plain, zip};
+use crate::{
+    Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, strokes, write_plain, zip,
+};
 
 const KEY: &str = "natural_earth";
 const PLACES: &str = "10m/cultural/ne_10m_populated_places.zip";
 const MARINE: &str = "10m/physical/ne_10m_geography_marine_polys.zip";
 const REGIONS: &str = "10m/physical/ne_10m_geography_regions_polys.zip";
-const FILES: [&str; 3] = [PLACES, MARINE, REGIONS];
+const LAKES: &str = "10m/physical/ne_10m_lakes.zip";
+const RIVERS: &str = "10m/physical/ne_10m_rivers_lake_centerlines.zip";
+const FILES: [&str; 5] = [PLACES, MARINE, REGIONS, LAKES, RIVERS];
+// The polygon files by their number in a feature's id; only the lakes' polygons are stored.
+const POLYGON_FILES: [(u32, &str); 3] = [(1, MARINE), (2, REGIONS), (3, LAKES)];
+const LAKES_FILE: u32 = 3;
+const RIVERS_FILE: u32 = 4;
 const FILE_LIMIT: u64 = 16 << 20;
 const RUN: usize = 256;
 const SHARD: &str = "0000-0000";
 
 const PLACE_FIELDS: [&str; 5] = ["WIKIDATAID", "MIN_ZOOM", "POP_MAX", "SCALERANK", "NAME"];
-// The label polygons' fields read before the names: the class, the name, `scalerank`, `min_label`.
+// The fields read before the names: the class, the name, `scalerank`, `min_label`; the lakes and rivers have
+// `min_zoom` after the names.
 const LABEL_FIELDS: [&str; 4] = ["featurecla", "name", "scalerank", "min_label"];
+const MIN_ZOOM: &str = "min_zoom";
 // Each `name_xx` field and the language tag its value is stored under in `names.common`.
 const LANGUAGES: [(&str, &str); 26] = [
     ("name_ar", "ar"),
@@ -64,7 +75,7 @@ const LANGUAGES: [(&str, &str); 26] = [
 // The scalerank at or under which a place no row took is named in the note.
 const NOTED_SCALERANK: f64 = 2.0;
 
-// Fetches the three archives not yet held in `dir`, checking that each opens.
+// Fetches the five archives not yet held in `dir`, checking that each opens.
 pub fn fetch_natural_earth(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.natural_earth.fetch");
     let fetched = fetch_held(KEY, base, &FILES, dir, FILE_LIMIT, |files| {
@@ -72,7 +83,8 @@ pub fn fetch_natural_earth(base: &str, dir: &Path, run: &mut Run) -> Result<()> 
             let archive = Archive::read(path, bytes)?;
             match path {
                 PLACES => archive.open(Shape::Point, &PLACE_FIELDS),
-                _ => archive.open(Shape::Polygon, &label_fields()),
+                RIVERS => archive.open(Shape::Line, &fields(true)),
+                _ => archive.open(Shape::Polygon, &fields(path == LAKES)),
             }
             .map_err(|e| format!("{}: {e}", file_name(path)))?;
         }
@@ -213,47 +225,66 @@ pub(crate) struct Written {
     pub sources: Vec<SourceFile>,
 }
 
-// What a stored attribute of `natural_earth.polygon` is read from.
+// What a stored attribute of a Natural Earth dataset is read from.
 #[derive(Clone, Copy)]
 enum Column {
     Primary,
     Common,
     Scalerank,
     MinLabel,
+    MinZoom,
 }
 
-// Marine then regions polygons as one shard of `polygon` and of `label`, each when held; else their counts go to `label`.
+// The polygons as one shard of `polygon` (the lakes) and of `label` (every named polygon), each when held; the
+// rivers as the line shards of `line`, when held.
 pub(crate) fn write(
     ctx: &IngestCtx,
-    polygon: Option<&MappedDataset>,
-    label: Option<&MappedDataset>,
+    plan: &NaturalEarthPlan,
     builder: &StoreBuilder,
+    run: &Run,
 ) -> Result<Written> {
+    let clock = Clock::new(0);
+    let mut written = Written {
+        shards: Vec::new(),
+        times: StageTimes::new(),
+        sources: Vec::new(),
+    };
+    if plan.polygon.is_some() || plan.label.is_some() {
+        write_polygons(ctx, plan, builder, &clock, &mut written)?;
+    }
+    if let Some(line) = &plan.line {
+        write_lines(ctx, line, builder, &clock, run, &mut written)?;
+    }
+    written.times = clock.into_times();
+    Ok(written)
+}
+
+fn write_polygons(
+    ctx: &IngestCtx,
+    plan: &NaturalEarthPlan,
+    builder: &StoreBuilder,
+    clock: &Clock,
+    out: &mut Written,
+) -> Result<()> {
     let dir = &ctx.opts.natural_earth;
-    let fields = label_fields();
+    let (polygon, label) = (plan.polygon.as_ref(), plan.label.as_ref());
     let ds = polygon
         .or(label)
         .expect("Natural Earth is written for its polygons or its labels");
-    let columns: Vec<Option<Column>> = ds
-        .attrs
-        .iter()
-        .map(|a| match a.dotted().as_str() {
-            "names.primary" => Some(Column::Primary),
-            "names.common" => Some(Column::Common),
-            "scalerank" => Some(Column::Scalerank),
-            "min_label" => Some(Column::MinLabel),
-            _ => None,
-        })
-        .collect();
-    let clock = Clock::new(0);
+    let columns = columns(ds);
     let (mut polygons, mut labels) = (Vec::new(), Vec::new());
-    let mut sources = Vec::new();
-    for (file, path) in [(1u32, MARINE), (2, REGIONS)] {
+    for (file, path) in POLYGON_FILES {
+        let stored = file == LAKES_FILE && polygon.is_some();
+        if !stored && label.is_none() {
+            continue;
+        }
         let (zip, source) = read(dir, path)?;
-        sources.push(source);
+        out.sources.push(source);
         let refused = refused(dir, path);
         let archive = Archive::read(path, &zip).map_err(&refused)?;
-        let shapes = archive.open(Shape::Polygon, &fields).map_err(&refused)?;
+        let shapes = archive
+            .open(Shape::Polygon, &fields(file == LAKES_FILE))
+            .map_err(&refused)?;
         let records = shapes
             .records()
             .collect::<Result<Vec<_>, String>>()
@@ -262,14 +293,14 @@ pub(crate) fn write(
             .par_chunks(RUN)
             .map_init(Scratch::default, |s, run| {
                 let cpu = thread_cpu_s();
-                let chunks = map_run(ctx, ds, label.is_some(), &columns, file, run, s);
+                let chunks = map_polygons(ctx, ds, label.is_some(), &columns, file, run, s);
                 clock.cpu(ds.id, Stage::Map, thread_cpu_s() - cpu);
                 chunks
             })
             .collect::<Result<Vec<_>, String>>()
             .map_err(&refused)?;
         for (mut p, mut l) in mapped {
-            if polygon.is_some() {
+            if stored {
                 polygons.push(p);
             } else {
                 p.counts[Counter::ChunkBytes] = 0;
@@ -278,28 +309,136 @@ pub(crate) fn write(
             labels.push(l);
         }
     }
-    let mut shards = Vec::new();
     if let Some(polygon) = polygon {
-        shards.push((
-            polygon.id,
-            write_plain(ctx, builder, &clock, polygon, SHARD, &polygons)?,
-        ));
+        let shard = write_plain(ctx, builder, clock, polygon, SHARD, &polygons)?;
+        out.shards.push((polygon.id, shard));
     }
     if let Some(label) = label {
-        shards.push((
-            label.id,
-            write_plain(ctx, builder, &clock, label, SHARD, &labels)?,
-        ));
+        let shard = write_plain(ctx, builder, clock, label, SHARD, &labels)?;
+        out.shards.push((label.id, shard));
     }
-    Ok(Written {
-        shards,
-        times: clock.into_times(),
-        sources,
-    })
+    Ok(())
 }
 
-// One run of records: the polygon chunk and the label chunk, empty when labels are off.
-fn map_run(
+// The rivers joined into strokes as Overture's lines are: line shards of whole join cells, then strokes rejoined
+// across them.
+fn write_lines(
+    ctx: &IngestCtx,
+    line: &LineDataset,
+    builder: &StoreBuilder,
+    clock: &Clock,
+    run: &Run,
+    out: &mut Written,
+) -> Result<()> {
+    let dir = &ctx.opts.natural_earth;
+    let id = line.ds.id;
+    let (zip, source) = read(dir, RIVERS)?;
+    out.sources.push(source);
+    let refused = refused(dir, RIVERS);
+    let archive = Archive::read(RIVERS, &zip).map_err(&refused)?;
+    let shapes = archive.open(Shape::Line, &fields(true)).map_err(&refused)?;
+    let records = shapes
+        .records()
+        .collect::<Result<Vec<_>, String>>()
+        .map_err(&refused)?;
+    let columns = columns(&line.ds);
+    let chunks = records
+        .par_chunks(RUN)
+        .map_init(Scratch::default, |s, run| {
+            let cpu = thread_cpu_s();
+            let chunk = map_lines(ctx, line, &columns, run, s);
+            clock.cpu(id, Stage::Map, thread_cpu_s() - cpu);
+            chunk
+        })
+        .collect::<Result<Vec<LineChunk>, String>>()
+        .map_err(&refused)?;
+    let mut counts = Counts::default();
+    chunks.iter().for_each(|c| counts += &c.counts);
+    let hists: Vec<Vec<(u32, u64)>> = chunks.iter().map(strokes::histogram).collect();
+    let hists: Vec<&[(u32, u64)]> = hists.iter().map(Vec::as_slice).collect();
+    let cuts = strokes::cut(&hists, ctx.opts.settings.store.shard_bytes);
+    let (mut shards, mut ends) = (Vec::with_capacity(cuts.len()), Vec::new());
+    for (k, cut) in (0u32..).zip(&cuts) {
+        let mine = cut.rgs.iter().map(|&i| chunks[i].clone()).collect();
+        let w = strokes::run(
+            ctx,
+            line,
+            mine,
+            cut.joins.clone(),
+            &cut.name,
+            builder,
+            clock,
+        )?;
+        let (_, shard) = w
+            .shards
+            .into_iter()
+            .find(|(d, _)| *d == id)
+            .expect("strokes write the line dataset's shard");
+        shards.push(shard);
+        let cut_ends = w.cut_ends.into_iter().filter(|(d, _)| *d == id);
+        ends.extend(
+            cut_ends
+                .flat_map(|(_, e)| e)
+                .map(|e| CutEnd { shard: k, ..e }),
+        );
+    }
+    let limits = &ctx.opts.settings.limits;
+    let r = rejoin::rejoin(
+        &mut ends,
+        kiln_math::cos(limits.stroke_max_deflection_deg.to_radians()),
+    );
+    for (shard, base, delta) in rejoin::patch(builder, id, &cuts, &r)? {
+        let (_, entry, check) = &mut shards[shard as usize];
+        entry.as_mut().expect("a patched shard was written").base = base;
+        *check = check.wrapping_add(delta);
+    }
+    counts[Counter::StrokesRejoined] += r.rejoined;
+    counts[Counter::LineBorderEnds] += r.unpaired;
+    run.add_note(format!(
+        "{id}: {} join-cell cuts, {} strokes rejoined, {} border ends unpaired",
+        counts[Counter::LineCuts],
+        r.rejoined,
+        r.unpaired
+    ));
+    out.shards.extend(shards.into_iter().map(|s| (id, s)));
+    out.shards.push((id, (counts, None, 0)));
+    Ok(())
+}
+
+// The stored attributes of `ds` by what each is read from.
+fn columns(ds: &MappedDataset) -> Vec<Option<Column>> {
+    ds.attrs
+        .iter()
+        .map(|a| match a.dotted().as_str() {
+            "names.primary" => Some(Column::Primary),
+            "names.common" => Some(Column::Common),
+            "scalerank" => Some(Column::Scalerank),
+            "min_label" => Some(Column::MinLabel),
+            "min_zoom" => Some(Column::MinZoom),
+            _ => None,
+        })
+        .collect()
+}
+
+// The class of a record's `featurecla`, refused when unknown; None when the dataset's `where` drops it.
+fn class_kept(ds: &MappedDataset, record: &Record) -> Result<Option<&'static str>, String> {
+    let featurecla = record.text(0).unwrap_or_default();
+    let class = class_of(featurecla).ok_or_else(|| {
+        format!(
+            ".dbf record {}: featurecla {featurecla:?} is not one of {}",
+            record.number,
+            NATURAL_EARTH_CLASSES.join(", ")
+        )
+    })?;
+    let dropped = ds
+        .filter
+        .as_ref()
+        .is_some_and(|f| !f.keep(Some(class.as_bytes()), None));
+    Ok((!dropped).then_some(class))
+}
+
+// One run of polygon records: the polygon chunk and the label chunk, empty when labels are off.
+fn map_polygons(
     ctx: &IngestCtx,
     ds: &MappedDataset,
     labelled: bool,
@@ -313,22 +452,10 @@ fn map_run(
     let mut label = Chunk::new(&ds.attrs, 0, 0);
     for (local, record) in (0u32..).zip(records) {
         chunk.counts[Counter::FeaturesRead] += 1;
-        let featurecla = record.text(0).unwrap_or_default();
-        let class = class_of(featurecla).ok_or_else(|| {
-            format!(
-                ".dbf record {}: featurecla {featurecla:?} is not one of {}",
-                record.number,
-                NATURAL_EARTH_CLASSES.join(", ")
-            )
-        })?;
-        if ds
-            .filter
-            .as_ref()
-            .is_some_and(|f| !f.keep(Some(class.as_bytes()), None))
-        {
+        let Some(class) = class_kept(ds, record)? else {
             chunk.counts[Counter::DroppedFiltered] += 1;
             continue;
-        }
+        };
         s.wkb.polygons(record.polygons());
         if ctx.opts.bbox.is_some_and(|b| !s.wkb.intersects(&b)) {
             chunk.counts[Counter::DroppedOutsideExtent] += 1;
@@ -355,9 +482,11 @@ fn map_run(
             id,
             code,
         );
-        put_attrs(&mut chunk, columns, record);
+        let i = chunk.features.len() - 1;
+        put_attrs(&mut chunk.attrs, i, columns, record, file);
         if named {
-            put_attrs(&mut label, columns, record);
+            let i = label.features.len() - 1;
+            put_attrs(&mut label.attrs, i, columns, record, file);
         }
     }
     label.classes = chunk.classes.clone();
@@ -369,17 +498,61 @@ fn map_run(
     Ok((chunk, label))
 }
 
-// The record's values as the chunk's last feature's attributes.
-fn put_attrs(chunk: &mut Chunk, columns: &[Option<Column>], record: &Record) {
-    let i = chunk.features.len() - 1;
-    for (column, col) in columns.iter().zip(&mut chunk.attrs) {
+// One run of river records as line rows, each record's parts its lines.
+fn map_lines(
+    ctx: &IngestCtx,
+    line: &LineDataset,
+    columns: &[Option<Column>],
+    records: &[Record],
+    s: &mut Scratch,
+) -> Result<LineChunk, String> {
+    let join = ctx.opts.settings.limits.stroke_join_level;
+    let mut state = LineState::new(line, records.len());
+    for record in records {
+        state.chunk.counts[Counter::FeaturesRead] += 1;
+        let Some(class) = class_kept(&line.ds, record)? else {
+            state.chunk.counts[Counter::DroppedFiltered] += 1;
+            continue;
+        };
+        s.wkb.lines(record.lines());
+        if ctx.opts.bbox.is_some_and(|b| !s.wkb.intersects(&b)) {
+            state.chunk.counts[Counter::DroppedOutsideExtent] += 1;
+            continue;
+        }
+        if (0..s.wkb.rings.len()).all(|k| s.wkb.part(k).len() < 2) {
+            state.chunk.counts[Counter::DroppedDegenerate] += 1;
+            continue;
+        }
+        let code = state
+            .chunk
+            .classes
+            .code([None, Some(class.as_bytes())])
+            .ok_or("more than 65535 classes in a run")?;
+        let id = GersId(u128::from(RIVERS_FILE) << 32 | u128::from(record.number));
+        state.push(s, id, code, join);
+        let row = state.rows as usize - 1;
+        put_attrs(&mut state.attrs, row, columns, record, RIVERS_FILE);
+    }
+    Ok(state.finish(s))
+}
+
+// The record's values as row `i` of the columns. Only the lakes and rivers have `min_zoom`; a
+// lake is named by `name` alone, as its `name_xx` values drop the word for lake.
+fn put_attrs(
+    cols: &mut [AttrColumn],
+    i: usize,
+    columns: &[Option<Column>],
+    record: &Record,
+    file: u32,
+) {
+    for (column, col) in columns.iter().zip(cols) {
         match column {
             Some(Column::Primary) => {
                 if let Some(name) = record.text(1) {
                     col.put_str(i, name.as_bytes());
                 }
             }
-            Some(Column::Common) => {
+            Some(Column::Common) if file != LAKES_FILE => {
                 let names = LANGUAGES.iter().enumerate().filter_map(|(k, &(_, tag))| {
                     Some((
                         tag.as_bytes(),
@@ -400,29 +573,40 @@ fn put_attrs(chunk: &mut Chunk, columns: &[Option<Column>], record: &Record) {
                     col.put_float(i, n);
                 }
             }
-            None => {}
+            Some(Column::MinZoom) => {
+                let at = LABEL_FIELDS.len() + LANGUAGES.len();
+                if matches!(file, LAKES_FILE | RIVERS_FILE)
+                    && let Some(n) = record.number(at)
+                {
+                    col.put_float(i, n);
+                }
+            }
+            Some(Column::Common) | None => {}
         }
     }
 }
 
-// The class of a `featurecla`: lower case, with `/`, space and `-` as `_`.
+// The class of a `featurecla`: lower case, with `/`, space and `-` as `_`, parentheses dropped.
 fn class_of(featurecla: &str) -> Option<&'static str> {
-    let normal = |b: u8| match b {
-        b'/' | b' ' | b'-' => b'_',
-        b => b.to_ascii_lowercase(),
-    };
-    NATURAL_EARTH_CLASSES.iter().copied().find(|c| {
-        c.len() == featurecla.len()
-            && c.bytes()
-                .zip(featurecla.bytes())
-                .all(|(c, f)| c == normal(f))
-    })
+    let normal: Vec<u8> = (featurecla.bytes())
+        .filter_map(|b| match b {
+            b'(' | b')' => None,
+            b'/' | b' ' | b'-' => Some(b'_'),
+            b => Some(b.to_ascii_lowercase()),
+        })
+        .collect();
+    NATURAL_EARTH_CLASSES
+        .iter()
+        .copied()
+        .find(|c| c.as_bytes() == normal)
 }
 
-fn label_fields() -> Vec<&'static str> {
+// The fields read of a label or line file, `min_zoom` last where the file has it.
+fn fields(min_zoom: bool) -> Vec<&'static str> {
     LABEL_FIELDS
         .into_iter()
         .chain(LANGUAGES.iter().map(|&(field, _)| field))
+        .chain(min_zoom.then_some(MIN_ZOOM))
         .collect()
 }
 

@@ -304,3 +304,31 @@ it: "Yes, go for Apple's warmth".
 MOY, 29 November 2026, told that the default level baked the world 31% faster for an archive 0.8% larger (measured
 before land cover) and asked whether to switch: "Yes, switch to the default level". Built after T7, which owns the
 Kiln crates until then, and measured again on the three jobs, cool.
+
+## T7, streams and the Deflate level: what was built
+
+- **Natural Earth water.** `ne_10m_lakes.zip` and `ne_10m_rivers_lake_centerlines.zip` (4,429,192 bytes fetched).
+  The shapefile reader has the line shape; rivers go through the path Overture's lines take (cut, rejoined, 0
+  border ends unpaired); only lake polygons are stored as geometry. `examples/land.toml` gains `water`,
+  `waterways` and `water_names` at zooms 0 to 6; `examples/green-menu.toml` reads Natural Earth to tile zoom 4 and
+  Overture from 5 (`has(min_zoom)` tells them apart). A river or lake shows one zoom before its `min_zoom`; a
+  lake's name at its `min_label`.
+- **Lake names.** Natural Earth's language columns hold stems for lakes ("Superior", "Chad", "Nyanza" for
+  Victoria) in en, es, fr, it, pt, tr and more, 428 of 745. A lake is named as Natural Earth prints it, by `name`
+  only. Cost, chosen by the main session: below tile zoom 5 a reader of Chinese or Russian sees "Lake Baikal".
+- **Measured.** World store 6,451,852,359 to 6,509,740,348 bytes (+57.9 MB, 44.7 MB of it the rivers once cut for
+  the store's cells; accepted as the one path for lines). World archive at the old level 217,337,279 to
+  221,165,813. The Nile, Amazon, Mississippi and Danube are in tiles from zoom 1, the Volga from 2; the Great
+  Lakes, Victoria, Tanganyika, Baikal from 0. The Caspian is a hole in Overture's land, as before.
+- **Streams.** Class `stream`, tile zooms 12 to 15. Rome's region archive +2.6 MB (the waterways layer's raw
+  bytes 1.8 to 7.3 MB), Rome's +0.13 MB.
+- **Deflate.** The tile encoder uses the default level (`crates/tessera/src/codec.rs`). World, cool, twice each:
+  bake 53.2 s to 36.1 s (−32%), CPU 356 s to 228 s, archive 221,165,824 to 223,328,220 (+0.98%). Rome's region
+  +1.66%, Rome +1.78%.
+- **Final archives:** world 223,328,189, rome-region 144,257,242, rome 23,767,249, baked at this commit.
+- The style: `stream`; rivers 0.7 pt from zoom 3; lake names from zoom 3 at priority 78 (was 58), above towns, so
+  Victoria, Albert, Turkana and Tanganyika show at zoom 4.5. Chosen by the main session.
+- **Found, not from this work:** the world ingest with `verify = true` fails on the code before T7 as well:
+  `division_area.polygon: 351199775 twin segments, 4452 keep-zoom mismatches`. Rome's region passes. The world was
+  never ingested with `verify` before. Open.
+- **Open:** the Great Lakes' names are candidates in the tiles and are not placed at zoom 3.5.

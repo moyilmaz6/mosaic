@@ -165,12 +165,12 @@ struct Main<'a> {
 }
 
 // A row group's line records being mapped: columns of `attributes` and of whole-value range attributes, by line row.
-struct LineState<'a> {
+pub(crate) struct LineState<'a> {
     ds: &'a LineDataset,
-    chunk: LineChunk,
-    attrs: Vec<AttrColumn>,
+    pub chunk: LineChunk,
+    pub attrs: Vec<AttrColumn>,
     whole: Vec<Option<AttrColumn>>,
-    rows: u32,
+    pub rows: u32,
 }
 
 // Cleaned, oriented rings of a chunk's parts in part order, each closed by repeating its first vertex.
@@ -571,22 +571,7 @@ pub(crate) fn map_row_group(
             xy: Vec::with_capacity(vertices),
             ..Raw::default()
         }),
-        line: file.line.as_ref().map(|ds| LineState {
-            ds,
-            chunk: LineChunk::default(),
-            attrs: ds
-                .ds
-                .attrs
-                .iter()
-                .map(|a| AttrColumn::new(a.kind, rows))
-                .collect(),
-            whole: ds
-                .ranged
-                .iter()
-                .map(|a| (!ruled(a.kind)).then(|| AttrColumn::new(a.kind, rows)))
-                .collect(),
-            rows: 0,
-        }),
+        line: file.line.as_ref().map(|ds| LineState::new(ds, rows)),
         s,
     };
     m.s.dicts = Default::default();
@@ -612,7 +597,7 @@ pub(crate) fn map_row_group(
         let label = &mut m.mains[l].chunk;
         (label.attrs, label.classes) = (attrs, classes);
     }
-    let lines = m.line.map(|l| l.finish(&mut m.s.value));
+    let lines = m.line.map(|l| l.finish(m.s));
     let chunks = m
         .mains
         .into_iter()
@@ -635,9 +620,34 @@ fn ruled(kind: AttrKind) -> bool {
     )
 }
 
-impl LineState<'_> {
+impl<'a> LineState<'a> {
+    pub fn new(ds: &'a LineDataset, rows: usize) -> LineState<'a> {
+        LineState {
+            ds,
+            chunk: LineChunk::default(),
+            attrs: ds
+                .ds
+                .attrs
+                .iter()
+                .map(|a| AttrColumn::new(a.kind, rows))
+                .collect(),
+            whole: ds
+                .ranged
+                .iter()
+                .map(|a| (!ruled(a.kind)).then(|| AttrColumn::new(a.kind, rows)))
+                .collect(),
+            rows: 0,
+        }
+    }
+
+    // The lines in `s.wkb` as the next line row.
+    pub fn push(&mut self, s: &mut Scratch, id: GersId, class: u16, join_level: u8) {
+        self.feature(&s.wkb, &mut s.join, &mut s.pieces, id, class, join_level);
+    }
+
     // Tuple heads and ranged values per line row.
-    fn finish(mut self, scratch: &mut Vec<u8>) -> LineChunk {
+    pub fn finish(mut self, s: &mut Scratch) -> LineChunk {
+        let scratch = &mut s.value;
         let rows = self.rows as usize;
         let c = &mut self.chunk;
         let kinds: Vec<AttrKind> = self.ds.ds.attrs.iter().map(|a| a.kind).collect();

@@ -274,6 +274,7 @@ const NATURAL_EARTH_COLUMNS: &[Column] = &[
     col("names.common", StrMap),
     col("scalerank", Int),
     col("min_label", Float),
+    col("min_zoom", Float),
 ];
 
 const VERSION_ONLY: &[Column] = &[col("version", Int)];
@@ -413,7 +414,7 @@ pub(crate) static TYPES: [TypeSpec; 17] = [
     spec(
         "natural_earth",
         "natural_earth",
-        &[Polygon],
+        &[Line, Polygon],
         &[],
         &[any(NATURAL_EARTH_CLASSES)],
         NATURAL_EARTH_COLUMNS,

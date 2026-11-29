@@ -279,30 +279,38 @@ merge = true
 class = "class"
 classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
 
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's lakes and reservoirs, from its zoom less 1 (the rows with `min_zoom`); from 5 Overture's
+# water.
 [[layer]]
 name = "water"
-from = "water.polygon"
-min_zoom = 4
+from = ["water.polygon", "natural_earth.polygon"]
+min_zoom = 0
 max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
-where = "has(water_class[subtype])"
-class = "water_class[subtype]"
+where = "has(min_zoom) || has(water_class[subtype])"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : 5"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
+class = "has(min_zoom) ? (class == 'reservoir' ? 'reservoir' : 'lake') : water_class[subtype]"
 classes = ["ocean", "river", "stream", "lake", "reservoir", "canal", "pond", "water"]
 
-# Rivers from zoom 5, a stroke from where it is 8 px long, from zoom 7 where it is 4; canals from 10.
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's rivers, with their centre lines through lakes, from its zoom less 1. From 5 Overture's:
+# rivers from 5, a stroke from where it is 8 px long, from zoom 7 where it is 4; canals from 10; streams from 12.
 [[layer]]
 name = "waterways"
-from = "water.line"
-min_zoom = 5
+from = ["water.line", "natural_earth.line"]
+min_zoom = 0
 max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
-min_size_px = "zoom >= 15 ? 0.25 : class == 'river' && zoom <= 6 ? 8.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
-where = "class in ['river', 'canal']"
-feature_min_zoom = "class == 'river' ? 5 : 10"
-class = "class"
-classes = ["canal", "river"]
+min_size_px = "zoom >= 15 ? 0.25 : zoom <= 4 ? 1.0 : class == 'river' && zoom <= 6 ? 8.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
+where = "has(min_zoom) ? class != 'canal' : class in ['river', 'canal', 'stream']"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : class == 'river' ? 5 : class == 'canal' ? 10 : 12"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
+class = "has(min_zoom) ? 'river' : class"
+classes = ["stream", "canal", "river"]
 
 [[layer]]
 name = "landcover"
@@ -518,18 +526,21 @@ label_grid = { size_px = 64, limit = 8 }
   [layer.let]
   kind = "physical_class[class]"
 
-# Seas and bays from their points, lakes and reservoirs from their label points of at least 20,000 m², the larger
-# from lower zooms; larger first, and other points after every area. No basin, so no fountain.
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's lake names, from its label zoom. From 5 Overture's: seas and bays from their points,
+# lakes and reservoirs from their label points of at least 20,000 m², the larger from lower zooms; larger first, and
+# other points after every area. No basin, so no fountain.
 [[layer]]
 name = "water_names"
-from = ["water.point", "water.polygon.label"]
-min_zoom = 5
+from = ["water.point", "water.polygon.label", "natural_earth.polygon.label"]
+min_zoom = 0
 max_zoom = 15
 tolerance_px = 0.1
 min_size_px = 1.0
 labels = true
 where = "has(kind) && (kind in ['sea', 'bay'] || (area_m2 ?? 0.0) >= 20000.0)"
-feature_min_zoom = "kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
+feature_min_zoom = "has(min_zoom) ? floor(min_label) : kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
 class = "kind"
 classes = ["sea", "bay", "lake", "reservoir", "water"]
 local_name = "squash_spaces(names.primary)"
@@ -538,7 +549,8 @@ rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000) ?? 100
 label_grid = { size_px = 64, limit = 8 }
 
   [layer.let]
-  kind = "subtype == 'ocean' || class in ['ocean', 'sea'] ? 'sea' : class in ['bay', 'strait'] ? 'bay' : subtype == 'lake' ? 'lake' : subtype == 'reservoir' && (class ?? '') != 'basin' ? 'reservoir' : subtype in ['pond', 'water'] ? 'water' : null"
+  # Natural Earth's lakes are its rows with `min_zoom`; its marine and region names are `physical_names`.
+  kind = "has(min_label) ? (has(min_zoom) ? 'lake' : null) : subtype == 'ocean' || class in ['ocean', 'sea'] ? 'sea' : class in ['bay', 'strait'] ? 'bay' : subtype == 'lake' ? 'lake' : subtype == 'reservoir' && (class ?? '') != 'basin' ? 'reservoir' : subtype in ['pond', 'water'] ? 'water' : null"
 
 [[layer]]
 name = "waterway_names"

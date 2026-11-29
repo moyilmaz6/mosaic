@@ -26,8 +26,15 @@ pub(crate) struct IngestPlan {
     pub countries: Need,
     // The land cover dataset when the settings hold it; written from its own files, not from the source.
     pub landcover: Option<MappedDataset>,
-    // Natural Earth's polygon dataset then its label dataset, each when written, at least one; from its own files.
-    pub natural_earth: Option<(Option<MappedDataset>, Option<MappedDataset>)>,
+    // Natural Earth's datasets when the settings hold any; from its own files.
+    pub natural_earth: Option<NaturalEarthPlan>,
+}
+
+// Natural Earth's polygon, label and line datasets, each when written, at least one.
+pub(crate) struct NaturalEarthPlan {
+    pub polygon: Option<MappedDataset>,
+    pub label: Option<MappedDataset>,
+    pub line: Option<LineDataset>,
 }
 
 // A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
@@ -252,9 +259,17 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                     let settings = &ctx.opts.settings.datasets;
                     let polygon = mains.next().filter(|p| !settings[&p.id].label_only);
                     let label = mains.next();
-                    absent.extend(polygon.iter().chain(&label).map(|ds| (ds.id, Vec::new())));
-                    natural_earth =
-                        (polygon.is_some() || label.is_some()).then_some((polygon, label));
+                    let ids = polygon
+                        .iter()
+                        .chain(&label)
+                        .chain(line.as_ref().map(|l| &l.ds));
+                    absent.extend(ids.map(|ds| (ds.id, Vec::new())));
+                    natural_earth = (polygon.is_some() || label.is_some() || line.is_some())
+                        .then_some(NaturalEarthPlan {
+                            polygon,
+                            label,
+                            line,
+                        });
                 }
                 _ => {
                     landcover = mains.next();

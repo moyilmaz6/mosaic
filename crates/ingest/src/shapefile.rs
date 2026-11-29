@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Point,
+    Line,
     Polygon,
 }
 
@@ -8,6 +9,7 @@ impl Shape {
     fn code(self) -> i32 {
         match self {
             Shape::Point => 1,
+            Shape::Line => 3,
             Shape::Polygon => 5,
         }
     }
@@ -15,6 +17,7 @@ impl Shape {
     fn name(self) -> &'static str {
         match self {
             Shape::Point => "Point",
+            Shape::Line => "PolyLine",
             Shape::Polygon => "Polygon",
         }
     }
@@ -42,7 +45,7 @@ struct Field {
 pub(crate) struct Record<'a> {
     pub number: u32,
     values: Vec<Value<'a>>,
-    // A Point record's (lon, lat), or a Polygon record's part starts and point bytes.
+    // A Point record's (lon, lat), or a PolyLine or Polygon record's part starts and point bytes.
     point: (f64, f64),
     parts: &'a [u8],
     points: &'a [u8],
@@ -241,6 +244,7 @@ impl<'a> Shapefile<'a> {
                 }
                 record.point = (x, y);
             }
+            Shape::Line => parts(c, &mut record).map_err(bad)?,
             Shape::Polygon => polygon(c, &mut record).map_err(bad)?,
         }
         let row = &self.dbf[self.header + (number - 1) * self.record..][..self.record];
@@ -265,11 +269,56 @@ impl<'a> Shapefile<'a> {
     }
 }
 
+// Checks a PolyLine record's parts into `record`: each at least 2 finite points.
+fn parts<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
+    spans(c, record)?;
+    for k in 0..record.parts.len() / 4 {
+        let mut line = record.ring(k);
+        let n = line.len();
+        if n < 2 {
+            return Err(format!("part {k} has {n} points, under 2"));
+        }
+        if let Some((x, y)) = line.find(|(x, y)| !x.is_finite() || !y.is_finite()) {
+            return Err(format!("part {k} has a point at ({x}, {y})"));
+        }
+    }
+    Ok(())
+}
+
 // Checks a Polygon record's parts and rings into `record`: a later clockwise ring starts a polygon, any other is a
 // hole of the polygon before it.
 fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
+    let parts = spans(c, record)?;
+    for k in 0..parts {
+        let ring = record.ring(k);
+        let n = ring.len();
+        if n < 4 {
+            return Err(format!("ring {k} has {n} points, under 4"));
+        }
+        let mut ring = ring.peekable();
+        let first = *ring.peek().expect("a part has a point");
+        let (mut last, mut twice) = (first, 0.0);
+        for (x, y) in ring {
+            if !x.is_finite() || !y.is_finite() {
+                return Err(format!("ring {k} has a point at ({x}, {y})"));
+            }
+            twice += (last.0 - first.0) * (y - first.1) - (x - first.0) * (last.1 - first.1);
+            last = (x, y);
+        }
+        if last != first {
+            return Err(format!("ring {k} is not closed"));
+        }
+        if k == 0 || twice < 0.0 {
+            record.starts.push(k as u32);
+        }
+    }
+    Ok(())
+}
+
+// Checks the part starts and point count of a PolyLine or Polygon record into `record`; returns the part count.
+fn spans<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<usize, String> {
     if c.len() < POLYGON_HEAD {
-        return Err(format!("{} bytes, shorter than a polygon", c.len()));
+        return Err(format!("{} bytes, shorter than its header", c.len()));
     }
     let (parts, points) = (le(c, 36), le(c, 40));
     if parts <= 0 {
@@ -295,30 +344,7 @@ fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
         }
         end = start as usize;
     }
-    for k in 0..parts {
-        let ring = record.ring(k);
-        let n = ring.len();
-        if n < 4 {
-            return Err(format!("ring {k} has {n} points, under 4"));
-        }
-        let mut ring = ring.peekable();
-        let first = *ring.peek().expect("a part has a point");
-        let (mut last, mut twice) = (first, 0.0);
-        for (x, y) in ring {
-            if !x.is_finite() || !y.is_finite() {
-                return Err(format!("ring {k} has a point at ({x}, {y})"));
-            }
-            twice += (last.0 - first.0) * (y - first.1) - (x - first.0) * (last.1 - first.1);
-            last = (x, y);
-        }
-        if last != first {
-            return Err(format!("ring {k} is not closed"));
-        }
-        if k == 0 || twice < 0.0 {
-            record.starts.push(k as u32);
-        }
-    }
-    Ok(())
+    Ok(parts)
 }
 
 impl Record<'_> {
@@ -355,6 +381,11 @@ impl Record<'_> {
             let end = self.starts.get(p + 1).map_or(rings, |&s| s as usize);
             (start..end).map(|k| self.ring(k))
         })
+    }
+
+    // A PolyLine record's parts in file order, each a run of (lon, lat).
+    pub fn lines(&self) -> impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>> + '_ {
+        (0..self.parts.len() / 4).map(|k| self.ring(k))
     }
 
     fn ring(&self, k: usize) -> impl ExactSizeIterator<Item = (f64, f64)> + '_ {

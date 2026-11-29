@@ -74,7 +74,8 @@ pub fn of(ty: DataType) -> &'static TypeSpec {
 pub const LANDCOVER_CLASSES: &[&str] =
     &["trees", "shrub", "grass", "crop", "urban", "barren", "snow"];
 
-// Natural Earth's `featurecla` in lower case, `/`, space and `-` as `_`: the marine polygons' then the regions'.
+// Natural Earth's `featurecla` in lower case, `/`, space and `-` as `_`, parentheses dropped: the marine polygons',
+// the regions', the lakes', then the rivers'.
 pub const NATURAL_EARTH_CLASSES: &[&str] = &[
     "ocean",
     "sea",
@@ -112,6 +113,11 @@ pub const NATURAL_EARTH_CLASSES: &[&str] = &[
     "coast",
     "lake",
     "dragons_be_here",
+    "reservoir",
+    "alkaline_lake",
+    "river_intermittent",
+    "lake_centerline",
+    "canal",
 ];
 
 // The columns ingest derives on divisions from Natural Earth's populated places, after the ancestors.

@@ -1,4 +1,5 @@
-# The whole world at low zoom: country outlines unioned into land, and every country and region border.
+# The whole world at low zoom: country outlines unioned into land, Natural Earth's lakes and rivers, and every
+# country and region border.
 
 name = "World land"
 attribution = "© Overture Maps Foundation"
@@ -114,6 +115,34 @@ min_size_px = 1.0
 merge = true
 class = "class"
 classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Lakes and reservoirs, from Natural Earth's zoom less 1.
+[[layer]]
+name = "water"
+from = "natural_earth.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+feature_min_zoom = "max(floor(min_zoom) - 1, 0)"
+class = "class == 'reservoir' ? 'reservoir' : 'lake'"
+classes = ["lake", "reservoir"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Rivers, with their centre lines through lakes, from Natural Earth's zoom less 1.
+[[layer]]
+name = "waterways"
+from = "natural_earth.line"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+where = "class != 'canal'"
+feature_min_zoom = "max(floor(min_zoom) - 1, 0)"
+class = "'river'"
+classes = ["river"]
 
 # Country and region borders, on land and at sea, with each country's view of disputed borders.
 [[layer]]
@@ -233,3 +262,21 @@ label_grid = { size_px = 64, limit = 8 }
 
   [layer.let]
   kind = "physical_class[class]"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Lake names from Natural Earth's label zoom, smaller scalerank then larger area first.
+[[layer]]
+name = "water_names"
+from = "natural_earth.polygon.label"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(min_zoom) && has(names.primary)"
+feature_min_zoom = "floor(min_label)"
+class = "'lake'"
+classes = ["lake"]
+local_name = "squash_spaces(names.primary)"
+rank = "scalerank * 100000 + clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }

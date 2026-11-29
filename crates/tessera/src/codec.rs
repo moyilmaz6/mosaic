@@ -36,7 +36,7 @@ pub fn encode(manifest: &Manifest, tile: &Tile, out: &mut Vec<u8>) -> Result<(),
     out.extend_from_slice(&VERSION.to_le_bytes());
     out.extend_from_slice(&manifest.stamp.to_le_bytes());
     out.extend_from_slice(&unpacked.to_le_bytes());
-    let mut deflate = DeflateEncoder::new(&mut *out, Compression::best());
+    let mut deflate = DeflateEncoder::new(&mut *out, Compression::default());
     deflate.write_all(&body)?;
     deflate.finish()?;
     Ok(())

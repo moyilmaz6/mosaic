@@ -168,12 +168,24 @@ attributes = []
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
 [dataset."natural_earth.polygon"]
-label = true                            # ocean, sea, range, continent and island names
+# The lakes' polygons are stored; the marine and region polygons give their label points alone.
+label = true                           # ocean, sea, range, continent, island and lake names
 attributes = [
   { path = "names.primary", kind = "string" },
   { path = "names.common", kind = "string_map" },
   { path = "scalerank", kind = "int" },
   { path = "min_label", kind = "float" },
+  { path = "min_zoom", kind = "float" },
+]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+[dataset."natural_earth.line"]          # rivers and lake centre lines
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "scalerank", kind = "int" },
+  { path = "min_label", kind = "float" },
+  { path = "min_zoom", kind = "float" },
 ]
 
 [dataset."bathymetry.polygon"]          # nested deeper-than tiers; sort_key grows with depth

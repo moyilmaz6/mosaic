@@ -56,6 +56,23 @@ impl Wkb {
         self.kind = Some(GeomKind::Polygon);
     }
 
+    // Lines of finite (lon, lat); longitude is held to the world's edges.
+    pub fn lines<L>(&mut self, lines: impl Iterator<Item = L>)
+    where
+        L: Iterator<Item = (f64, f64)>,
+    {
+        self.clear();
+        for line in lines {
+            let start = self.xy.len();
+            for (lon, lat) in line {
+                self.coords += 1;
+                self.point(start, lon.clamp(-180.0, 180.0), lat);
+            }
+            self.rings.push(self.xy.len() as u32);
+        }
+        self.kind = Some(GeomKind::Line);
+    }
+
     fn clear(&mut self) {
         self.xy.clear();
         self.rings.clear();

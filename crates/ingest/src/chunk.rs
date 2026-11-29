@@ -370,7 +370,7 @@ pub(crate) struct Way {
 
 // One row group's lines for one line dataset, flat; per source row the tuple head (its `attributes` field bytes) and its ranged values,
 // and with centre lines its way.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct LineChunk {
     pub lines: Vec<LineRec>,
     pub cuts: Vec<LineCut>,
