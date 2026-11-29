@@ -7,6 +7,7 @@ use rayon::prelude::*;
 
 use crate::BakeOptions;
 use crate::bind::BoundProfile;
+use crate::relief::RELIEF_SOURCES;
 use crate::rule::{Rule, ShardRule};
 use crate::window::{WinCell, WinInterior};
 
@@ -16,6 +17,9 @@ const INTERIOR_BYTES: u64 = size_of::<WinInterior>() as u64;
 const PIECE_BYTES: u64 = 256; // ph
 const OUT_BYTES_PER_PIECE: u64 = 24;
 const TASK_BYTES: u64 = TASK_PIECES * (PIECE_BYTES + OUT_BYTES_PER_PIECE);
+// At a relief zoom a task is at most this many zooms above its tiles, so it holds at most 64.
+const RELIEF_TASK_DEPTH: u8 = 3;
+const RELIEF_TASK_BYTES: u64 = RELIEF_SOURCES as u64 * (256 << 10);
 
 // Every tile of zoom `zoom` under `node`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,31 +41,40 @@ pub(crate) fn plan(
     let mut tasks = Vec::new();
     for zoom in zooms.min..=zooms.max {
         let zr = rules.at(zoom);
-        if !zr.is_empty() {
+        let relief = rules.relief_at(zoom).is_some();
+        if !zr.is_empty() || relief {
             let index = PieceIndex::new(zr, zoom);
-            split(&index, bound, Node::root(), zoom, &mut tasks);
+            split(&index, bound, Node::root(), zoom, relief, &mut tasks);
         }
     }
     tasks
 }
 
-fn split(index: &PieceIndex, bound: Option<WorldRect>, node: Node, zoom: u8, out: &mut Vec<Task>) {
+fn split(
+    index: &PieceIndex,
+    bound: Option<WorldRect>,
+    node: Node,
+    zoom: u8,
+    relief: bool,
+    out: &mut Vec<Task>,
+) {
     if bound.is_some_and(|b| !overlaps(node.rect(), b)) {
         return;
     }
     let bytes = index.bytes(node);
-    if node.z == zoom || bytes <= TASK_BYTES {
+    let shallow = !relief || zoom - node.z <= RELIEF_TASK_DEPTH;
+    if node.z == zoom || (bytes <= TASK_BYTES && shallow) {
         out.push(Task {
             zoom,
             node,
             index: out.len(),
-            bytes,
+            bytes: bytes + if relief { RELIEF_TASK_BYTES } else { 0 },
             pieces: index.pieces(node),
         });
         return;
     }
     for child in node.children() {
-        split(index, bound, child, zoom, out);
+        split(index, bound, child, zoom, relief, out);
     }
 }
 
@@ -204,21 +217,28 @@ fn gathered(rule: &Rule<'_>, shard: &ShardRule<'_>, cell: &CellView<'_>) -> u64 
     n as u64
 }
 
-// The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at.
+// The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at, relief included.
 pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRange {
-    opts.zooms.unwrap_or_else(|| ZoomRange {
-        min: 0,
-        max: (0..rules.zooms.len())
+    opts.zooms.unwrap_or_else(|| {
+        let rules_max = (0..rules.zooms.len())
             .rev()
             .find(|&z| !rules.zooms[z].is_empty())
-            .unwrap_or(0) as u8,
+            .unwrap_or(0) as u8;
+        ZoomRange {
+            min: 0,
+            max: rules_max.max(rules.relief.map_or(0, |r| r.max_zoom)),
+        }
     })
 }
 
 // The world rectangle the bake covers: the option, else the store's extent; None = everything.
 pub(crate) fn bake_bound(opts: &BakeOptions, store: &Store) -> Option<WorldRect> {
-    let bbox = opts.bbox.or(match store.manifest().extent {
-        Extent::Bbox(b) => Some(b),
+    bound_of(opts.bbox, &store.manifest().extent)
+}
+
+pub(crate) fn bound_of(bbox: Option<Bbox>, extent: &Extent) -> Option<WorldRect> {
+    let bbox = bbox.or(match extent {
+        Extent::Bbox(b) => Some(*b),
         Extent::Planet => None,
     })?;
     let r = world_box(bbox);
@@ -252,6 +272,33 @@ fn world_box(bbox: Bbox) -> WorldRect {
         max_x: x(bbox.max_lon),
         max_y: i64::from(bottom_right.y),
     }
+}
+
+// The tiles of zoom `z` the bake writes within `bound`.
+pub(crate) fn tiles_in(z: u8, bound: Option<WorldRect>) -> impl Iterator<Item = Node> {
+    let (shift, last) = (32 - u32::from(z), (1i64 << z) - 1);
+    let (x, y) = match bound {
+        None => ((0, last), (0, last)),
+        Some(b) => (
+            (
+                (b.min_x >> shift).clamp(0, last),
+                ((b.max_x - 1) >> shift).clamp(0, last),
+            ),
+            (
+                (b.min_y >> shift).clamp(0, last),
+                ((b.max_y - 1) >> shift).clamp(0, last),
+            ),
+        ),
+    };
+    (y.0..=y.1)
+        .flat_map(move |ty| {
+            (x.0..=x.1).map(move |tx| Node {
+                z,
+                x: tx as u32,
+                y: ty as u32,
+            })
+        })
+        .filter(move |t| bound.is_none_or(|b| overlaps(t.rect(), b)))
 }
 
 pub(crate) fn overlaps(a: WorldRect, b: WorldRect) -> bool {

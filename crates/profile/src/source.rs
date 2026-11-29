@@ -36,6 +36,9 @@ pub struct ProfileSource {
     pub lets: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transliteration: Option<TransliterationSource>,
+    // Shaded relief from the elevation source: one more layer, after every `[[layer]]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relief: Option<ReliefSource>,
     // Array order = layer order in every tile.
     #[serde(rename = "layer")]
     pub layers: Vec<LayerSource>,
@@ -46,6 +49,16 @@ impl ProfileSource {
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string(self)
     }
+}
+
+// `cells` is the posts per tile edge less one: a power of two from 1 to 256.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReliefSource {
+    pub name: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub cells: u16,
 }
 
 // `include` is a file of this shape, relative to the profile.

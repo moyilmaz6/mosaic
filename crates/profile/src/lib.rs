@@ -11,10 +11,10 @@ use std::path::PathBuf;
 
 pub use builder::Builder;
 pub use gate::Check;
-pub use profile::{Keys, Labels, Layer, Profile, Raised, Table};
+pub use profile::{Keys, Labels, Layer, Profile, Raised, Relief, Table};
 pub use source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
-    TransliterationSource, TransliterationTable, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource,
+    ReliefSource, Scalar, TransliterationSource, TransliterationTable, ZoomValue,
 };
 pub use zoom::{ClassSchema, ZoomSchema};
 

@@ -176,6 +176,13 @@ protected = "protected"
 # Building id to the model that replaces it; a building listed here is left out of `buildings`.
 [tables.landmark]
 
+# Shaded relief from AWS Terrain Tiles, terrarium. Credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+[relief]
+name = "relief"
+min_zoom = 0
+max_zoom = 10
+cells = 128
+
 # Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
 [[layer]]
 name = "earth"

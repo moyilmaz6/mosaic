@@ -6,6 +6,7 @@ mod centre;
 mod check;
 mod chunk;
 mod country;
+mod elevation;
 mod filter;
 mod map;
 mod plan;
@@ -53,6 +54,7 @@ use crate::spill::{BUCKETS, Buckets, Frame, Frames};
 use crate::strokes::LineShard;
 use rayon::prelude::*;
 
+pub use elevation::fetch_elevation;
 pub use remote::{Release, latest_release};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +107,8 @@ pub enum IngestError {
     },
     #[error("{url}: {message}")]
     Http { url: String, message: String },
+    #[error("elevation {url}: {message}")]
+    Elevation { url: String, message: String },
     #[error("{0}")]
     Source(String),
 }

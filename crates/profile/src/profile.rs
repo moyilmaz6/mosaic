@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DatasetId, GeomKind, OvertureType};
+use kiln_core::{DatasetId, GeomKind, OvertureType, TERRARIUM_MAX_ZOOM};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 
 use crate::source::{
-    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
+    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, ReliefSource, Scalar,
     TransliterationSource, ZoomValue,
 };
 use crate::{ProfileError, example, names, typed};
@@ -34,6 +34,16 @@ pub struct Profile {
     pub lets: Vec<(String, String)>,
     pub transliteration: Option<Arc<Transliteration>>,
     pub layers: Vec<Layer>,
+    pub relief: Option<Relief>,
+}
+
+// The relief layer: heights at the corners of `cells` by `cells` cells per tile, at zooms `min_zoom..=max_zoom`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Relief {
+    pub name: String,
+    pub min_zoom: u8,
+    pub max_zoom: u8,
+    pub cells: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,6 +236,11 @@ impl Profile {
                 "layer {name:?} is defined twice; a tile has one layer of a name"
             )));
         }
+        let relief = source
+            .relief
+            .map(|r| relief(r, source.max_zoom, &source.layers))
+            .transpose()
+            .map_err(invalid)?;
         let layers = source
             .layers
             .into_iter()
@@ -259,6 +274,7 @@ impl Profile {
             lets: shared,
             transliteration: translit,
             layers,
+            relief,
         })
     }
 
@@ -476,6 +492,52 @@ fn transliteration(t: &TransliterationSource) -> Result<Arc<Transliteration>, St
     Transliteration::new(rules, countries)
         .map(Arc::new)
         .map_err(|e| format!("transliteration.{e}"))
+}
+
+fn relief(r: ReliefSource, max_zoom: u8, layers: &[LayerSource]) -> Result<Relief, String> {
+    if r.name.is_empty() {
+        return Err("relief.name is empty".to_owned());
+    }
+    if layers.iter().any(|l| l.name == r.name) {
+        return Err(format!(
+            "relief.name = {:?} is also a layer's name; a tile has one layer of a name",
+            r.name
+        ));
+    }
+    if r.min_zoom > r.max_zoom {
+        return Err(format!(
+            "relief.min_zoom = {} is above relief.max_zoom = {}",
+            r.min_zoom, r.max_zoom
+        ));
+    }
+    if r.max_zoom > max_zoom {
+        return Err(format!(
+            "relief.max_zoom = {} is above the profile's max_zoom = {max_zoom}",
+            r.max_zoom
+        ));
+    }
+    if !r.cells.is_power_of_two() || r.cells > tessera::MAX_CELLS {
+        return Err(format!(
+            "relief.cells = {} must be a power of two from 1 to {}",
+            r.cells,
+            tessera::MAX_CELLS
+        ));
+    }
+    let source = u32::from(r.max_zoom) + r.cells.trailing_zeros();
+    if source > u32::from(TERRARIUM_MAX_ZOOM) + 8 {
+        return Err(format!(
+            "relief.max_zoom = {} with relief.cells = {} needs elevation at zoom {}, finer than the source's last zoom {TERRARIUM_MAX_ZOOM}",
+            r.max_zoom,
+            r.cells,
+            source - 8
+        ));
+    }
+    Ok(Relief {
+        name: r.name,
+        min_zoom: r.min_zoom,
+        max_zoom: r.max_zoom,
+        cells: r.cells,
+    })
 }
 
 // The shape checks of one layer; expressions are checked by `typed::compile`.

@@ -38,6 +38,8 @@ pub struct JobIngest {
     pub cache: bool,
     #[serde(default)]
     pub columns: IngestColumns,
+    // The base URL of a terrarium tile set, read for a profile's [relief]; a file is `{base}/{z}/{x}/{y}.png`.
+    pub elevation: Option<String>,
 }
 
 // Which of the settings' datasets and columns ingest reads: those the profile can read, or all.
@@ -167,10 +169,17 @@ fn validate(job: &Job) -> Result<(), String> {
     if job.resources.memory_mb == Some(0) {
         return Err("resources.memory_mb must be at least 1".to_owned());
     }
+    if let Some(base) = job.ingest.as_ref().and_then(|i| i.elevation.as_ref())
+        && !(base.starts_with("https://") || base.starts_with("http://"))
+    {
+        return Err(format!(
+            "ingest.elevation = {base:?} must be an http or https base URL"
+        ));
+    }
     Ok(())
 }
 
-fn kiln_home() -> Result<PathBuf, String> {
+pub(crate) fn kiln_home() -> Result<PathBuf, String> {
     if let Some(home) = std::env::var_os("KILN_HOME") {
         return std::path::absolute(home).map_err(|e| format!("KILN_HOME: {e}"));
     }

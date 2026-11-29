@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_core::{Counter, Counts, Node, WorldRect};
 use tessera::{
-    END_CUT, GRID, Kind, Layer, LineLayer, LinePoint, Manifest, SeamError, ShapeLayer, Side, Tile,
-    VolumeCorner, VolumeLayer, check_corner, check_seam,
+    END_CUT, GRID, Kind, Layer, LineLayer, LinePoint, Manifest, ReliefEdges, SeamError, ShapeLayer,
+    Side, Tile, VolumeCorner, VolumeLayer, check_corner, check_relief_seam, check_seam,
 };
 
 use crate::BakeError;
@@ -100,6 +100,8 @@ struct Excuse {
 pub(crate) struct Edges {
     tile: Tile,
     on: Vec<OnEdge>,
+    // Compared over the whole edge, never excused: posts are exact everywhere.
+    relief: Option<ReliefEdges>,
 }
 
 struct Open {
@@ -393,6 +395,16 @@ fn compare(
     } else {
         (Counter::SeamsExcused, Counter::SeamExcusedSteps)
     };
+    match (&a.relief, &b.relief) {
+        (Some(ra), Some(rb)) => check_relief_seam(manifest, ra, side, rb)?,
+        (Some(r), None) | (None, Some(r)) => {
+            return Err(SeamError::Relief {
+                layer: r.layer,
+                at: 0,
+            });
+        }
+        (None, None) => {}
+    }
     counts[Counter::SeamsCompared] += 1;
     counts[Counter::SeamSteps] += u64::from(hi - lo);
     counts[stretches] += excused.len() as u64;
@@ -649,10 +661,11 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
-// What the seam and corner checks read of a tile: the triangles touching its border and the cut points of its lines.
-pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
+// What the seam and corner checks read of a tile: the triangles touching its border, the cut points of its lines and the relief posts along its sides.
+pub(crate) fn edges(manifest: &Manifest, tile: &Tile, on: &[OnEdge]) -> Edges {
     let mut out = Tile::default();
     let mut new = Vec::new();
+    let mut relief = None;
     for layer in &tile.layers {
         match layer {
             Layer::Lines(l) => {
@@ -704,12 +717,17 @@ pub(crate) fn edges(tile: &Tile, on: &[OnEdge]) -> Edges {
                     out.layers.push(Layer::Volumes(kept));
                 }
             }
-            Layer::Labels(_) | Layer::Models(_) | Layer::Relief(_) => {}
+            Layer::Relief(l) => {
+                let cells = manifest.layers[usize::from(l.layer)].cells;
+                relief = Some(l.edges(cells.unwrap_or_default()));
+            }
+            Layer::Labels(_) | Layer::Models(_) => {}
         }
     }
     Edges {
         tile: out,
         on: on.to_vec(),
+        relief,
     }
 }
 
@@ -778,6 +796,7 @@ mod tests {
                     inward,
                 })
                 .collect(),
+            relief: None,
         }
     }
 

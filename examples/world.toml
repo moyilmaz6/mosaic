@@ -5,6 +5,8 @@ store = "world-land"
 [ingest]
 source = "https://stac.overturemaps.org/2026-11-18.0"
 cache = true
+# Elevation: AWS Terrain Tiles, terrarium. Credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+elevation = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium"
 
 [bake]
 out = "../tools/viewer/tiles/world.pmtiles"

@@ -10,6 +10,7 @@ kiln_core.workspace = true
 kiln_expr.workspace = true
 kiln_overture.workspace = true
 serde.workspace = true
+tessera.workspace = true
 thiserror.workspace = true
 toml = { workspace = true, features = ["preserve_order"] }
 

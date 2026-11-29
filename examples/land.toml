@@ -41,6 +41,13 @@ village = 10
 district = 10
 neighbourhood = 13
 
+# Shaded relief from AWS Terrain Tiles, terrarium. Credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+[relief]
+name = "relief"
+min_zoom = 0
+max_zoom = 6
+cells = 128
+
 [[layer]]
 name = "earth"
 from = "division_area.polygon"

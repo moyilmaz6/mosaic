@@ -17,6 +17,7 @@ kiln_expr.workspace = true
 kiln_geom.workspace = true
 kiln_math.workspace = true
 kiln_overture.workspace = true
+kiln_png.workspace = true
 kiln_settings.workspace = true
 kiln_store.workspace = true
 parquet.workspace = true

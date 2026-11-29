@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use kiln_bake::BakeOptions;
 use kiln_core::Pool;
 use kiln_core::report::Run;
-use kiln_core::{DatasetId, GAP_M, Role, SPLIT_ZOOM};
+use kiln_core::{DatasetId, GAP_M, Role, SPLIT_ZOOM, elevation_file};
 use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
 use kiln_profile::{Keys, Profile};
 use kiln_settings::{IngestSettings, KeyColumns};
 use kiln_store::{DatasetManifest, Manifest, Store, StoreError};
 
-use crate::job::{BakeProfile, IngestColumns, Job, JobIngest};
+use crate::job::{BakeProfile, IngestColumns, Job, JobIngest, kiln_home};
 use crate::{Error, Result};
 
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
@@ -74,7 +74,41 @@ pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     }
     let store = Store::open(&job.store)?;
     out += &kiln_bake::explain(&profile, &store, registry)?;
+    if let Some(r) = &profile.relief {
+        let bake = bake_options(job)?;
+        let files = kiln_bake::elevation_tiles(&bake, &profile)?;
+        let held = files
+            .iter()
+            .filter(|&&t| elevation_file(&bake.elevation, t).is_file())
+            .count();
+        out += &format!(
+            "\n{} (relief), zooms {}..={}, {} cells\n  elevation: reads {} source files, {held} held in {}\n",
+            r.name,
+            r.min_zoom,
+            r.max_zoom,
+            r.cells,
+            files.len(),
+            bake.elevation.display()
+        );
+    }
     Ok(out)
+}
+
+fn bake_options(job: &Job) -> Result<BakeOptions> {
+    let home = kiln_home().map_err(|message| Error::Invalid {
+        origin: "kiln home".to_owned(),
+        message,
+    })?;
+    Ok(BakeOptions {
+        store: job.store.clone(),
+        out: job.bake.out.clone(),
+        zooms: job.bake.zooms,
+        bbox: job.bake.bbox,
+        resources: job.resources.clone(),
+        check_union: job.bake.check_union,
+        check_seams: job.bake.check_seams,
+        elevation: home.join("elevation"),
+    })
 }
 
 fn effective(ingest: &JobIngest, loaded: &IngestSettings, reads: &Reads) -> IngestSettings {
@@ -240,16 +274,13 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
             fs::write(&stamp, fingerprint.as_bytes()).map_err(|e| io(&stamp, e))?;
         }
     }
-    let bake = BakeOptions {
-        store: job.store.clone(),
-        out: job.bake.out.clone(),
-        zooms: job.bake.zooms,
-        bbox: job.bake.bbox,
-        resources: job.resources.clone(),
-        check_union: job.bake.check_union,
-        check_seams: job.bake.check_seams,
-    };
+    let bake = bake_options(job)?;
+    let elevation = job.ingest.as_ref().and_then(|i| i.elevation.as_deref());
     let bake_report = with_report(&bake.out, |run| {
+        if let Some(base) = elevation.filter(|_| profile.relief.is_some()) {
+            let tiles = kiln_bake::elevation_tiles(&bake, &profile)?;
+            kiln_ingest::fetch_elevation(base, &bake.elevation, &tiles, run)?;
+        }
         Ok(kiln_bake::bake(&bake, &profile, registry, run)?)
     })?;
     Ok(Outcome {

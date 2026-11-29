@@ -10,6 +10,7 @@ use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
+use crate::relief::ReliefRule;
 use crate::row::{CLASS_LEVEL, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
     Anchors, ClassProgram, Cut, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE, OutType,
@@ -28,11 +29,21 @@ pub struct BoundProfile<'s> {
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
     // Per layer, what `explain` prints; empty unless bound for it.
     pub(crate) notes: Vec<LayerNote>,
+    pub(crate) relief: Option<ReliefRule>,
 }
 
 impl<'s> BoundProfile<'s> {
     pub(crate) fn at(&self, z: u8) -> &[Rule<'s>] {
         self.zooms.get(usize::from(z)).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn relief_at(&self, z: u8) -> Option<ReliefRule> {
+        self.relief.filter(|r| r.at(z))
+    }
+
+    // The manifest's layers: every layer, then relief.
+    pub(crate) fn layer_count(&self) -> usize {
+        self.layers.len() + usize::from(self.relief.is_some())
     }
 
     pub(crate) fn check_union(&mut self, on: bool) {
@@ -73,6 +84,16 @@ impl<'s> BoundProfile<'s> {
             let mut keep = listed.iter().copied();
             self.notes.retain(|_| keep.next() == Some(true));
         }
+        let layer = self.layers.len() as u16;
+        self.relief = self
+            .relief
+            .filter(|r| r.min_zoom <= zooms.max && r.max_zoom >= zooms.min)
+            .map(|r| ReliefRule {
+                layer,
+                min_zoom: r.min_zoom.max(zooms.min),
+                max_zoom: r.max_zoom.min(zooms.max),
+                cells: r.cells,
+            });
     }
 }
 
@@ -185,11 +206,18 @@ fn bind_with<'s>(
                 .map(|px| u16::try_from(px).expect("spacing_px is at most 512")),
         });
     }
+    let relief = profile.relief.as_ref().map(|r| ReliefRule {
+        layer: layers.len() as u16,
+        min_zoom: r.min_zoom,
+        max_zoom: r.max_zoom,
+        cells: r.cells,
+    });
     Ok(BoundProfile {
         layers,
         languages: profile.languages.clone(),
         zooms,
         notes,
+        relief,
     })
 }
 

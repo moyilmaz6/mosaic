@@ -23,7 +23,7 @@ const JSON_LIMIT: u64 = 64 << 20;
 const READ_BLOCK: u64 = 64 << 10;
 // Ranges at most this far apart are read in one request: about what a request's latency would have read.
 const COALESCE_GAP: u64 = 1 << 20;
-const IO_THREADS: usize = 16;
+pub(crate) const IO_THREADS: usize = 16;
 
 static AGENT: LazyLock<Agent> = LazyLock::new(|| {
     let config = Agent::config_builder()
@@ -197,7 +197,7 @@ fn parse_json(url: &str, bytes: &[u8]) -> Result<Value> {
 }
 
 // Retries transport errors and 5xx; a 4xx is final.
-fn fetch(url: &str, range: Option<&str>) -> Result<Response<Body>, ureq::Error> {
+pub(crate) fn fetch(url: &str, range: Option<&str>) -> Result<Response<Body>, ureq::Error> {
     let mut attempt = 0;
     loop {
         let mut request = AGENT.get(url);

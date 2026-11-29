@@ -2,8 +2,8 @@ use kiln_core::DatasetId;
 use kiln_expr::Registry;
 
 use crate::source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource, Scalar,
-    TransliterationSource, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource,
+    ReliefSource, Scalar, TransliterationSource, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -20,6 +20,7 @@ impl Profile {
                 tables: Default::default(),
                 lets: Vec::new(),
                 transliteration: None,
+                relief: None,
                 layers: Vec::new(),
             },
         }
@@ -73,6 +74,11 @@ impl Builder {
 
     pub fn transliteration(mut self, transliteration: TransliterationSource) -> Self {
         self.source.transliteration = Some(transliteration);
+        self
+    }
+
+    pub fn relief(mut self, relief: ReliefSource) -> Self {
+        self.source.relief = Some(relief);
         self
     }
 

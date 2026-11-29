@@ -1,20 +1,22 @@
 use std::cell::RefCell;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
 use kiln_core::{Counter, Counts, GeomKind, Node, WorldRect};
 use kiln_pmtiles::{ArchiveWriter, TaskOut};
 use kiln_profile::Raised;
-use tessera::{LabelLayer, Layer, Manifest, Tile, encode};
+use tessera::{HEADER_LEN, LabelLayer, Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
 use crate::plan::{Task, contains, overlaps};
+use crate::relief::{ReliefRule, ReliefScratch};
 use crate::rule::Rule;
 use crate::seams::{Block, Edges, Seams, edges};
 use crate::unit::{Unit, UnitScratch, grow, unit};
 use crate::window::{CellBox, Interiors, Window};
-use crate::{BakeError, line, paths, points};
+use crate::{BakeError, line, paths, points, relief};
 
 const WORLD: i64 = 1 << 32;
 
@@ -30,6 +32,27 @@ pub(crate) struct TaskResult {
     pub raised: Vec<RaisedStats>,
     // Every label candidate written, as (layer, id, the tile's Hilbert index).
     pub sightings: Vec<(u16, u64, u64)>,
+    pub relief: ReliefStats,
+}
+
+// What the relief layer of one zoom holds, summed over tiles; `deflated` is each layer deflated alone.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ReliefStats {
+    pub tiles: u64,
+    pub raw: u64,
+    pub deflated: u64,
+    pub largest: u64,
+    pub decodes: u64,
+}
+
+impl ReliefStats {
+    pub fn merge(&mut self, o: ReliefStats) {
+        self.tiles += o.tiles;
+        self.raw += o.raw;
+        self.deflated += o.deflated;
+        self.largest = self.largest.max(o.largest);
+        self.decodes += o.decodes;
+    }
 }
 
 // What one label layer holds, summed over tiles.
@@ -204,12 +227,14 @@ struct TileScratch {
     unit: UnitScratch,
     tile: Tile,
     bytes: Vec<u8>,
+    relief: ReliefScratch,
 }
 
 const SCRATCH_KEEP: u64 = 64 << 20;
 
 // The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
 // node with no piece in it and its margin is one run computed from its first tile.
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn run_task(
     rules: &BoundProfile<'_>,
     interiors: &Interiors,
@@ -218,6 +243,7 @@ pub(crate) fn run_task(
     manifest: &Manifest,
     seams: Option<&Seams<'_>>,
     writer: &ArchiveWriter,
+    elevation: &Path,
 ) -> Result<TaskResult, BakeError> {
     let t0 = Instant::now();
     let zr = rules.at(task.zoom);
@@ -227,15 +253,17 @@ pub(crate) fn run_task(
         .max()
         .unwrap_or(0);
     let window = Window::new(zr, reach_of(task.node, reach), interiors);
+    let layers = rules.layer_count();
     let mut res = TaskResult {
         zoom: task.zoom,
         counts: Counts::default(),
-        sizes: vec![SizeStats::default(); rules.layers.len()],
-        timed: vec![Timed::default(); rules.layers.len()],
-        drops: vec![Drops::default(); rules.layers.len()],
-        labels: vec![LabelStats::default(); rules.layers.len()],
-        raised: vec![RaisedStats::default(); rules.layers.len()],
+        sizes: vec![SizeStats::default(); layers],
+        timed: vec![Timed::default(); layers],
+        drops: vec![Drops::default(); layers],
+        labels: vec![LabelStats::default(); layers],
+        raised: vec![RaisedStats::default(); layers],
         sightings: Vec::new(),
+        relief: ReliefStats::default(),
     };
     res.counts[Counter::Tasks] = 1;
     res.counts[Counter::TaskPieces] = task.pieces;
@@ -251,6 +279,8 @@ pub(crate) fn run_task(
         window: &window,
         manifest,
         seams: seams.is_some(),
+        relief: rules.relief_at(task.zoom),
+        elevation,
     };
     let mut out = TaskOut::default();
     let mut blocks = Vec::new();
@@ -310,6 +340,9 @@ struct Walk<'a, 's> {
     window: &'a Window<'s>,
     manifest: &'a Manifest,
     seams: bool,
+    // At a relief zoom every tile is written on its own, with its heights.
+    relief: Option<ReliefRule>,
+    elevation: &'a Path,
 }
 
 impl Walk<'_, '_> {
@@ -331,7 +364,7 @@ impl Walk<'_, '_> {
             }
         };
         let quiet = || !self.window.busy(CellBox::of(reach_of(node, self.reach)));
-        if node.z == self.zoom || (whole && quiet()) {
+        if node.z == self.zoom || (whole && self.relief.is_none() && quiet()) {
             let up = 2 * u32::from(self.zoom - node.z);
             let first = Node::from_hilbert(self.zoom, node.hilbert() << up);
             self.tile(first, 1 << up, s, out, res)?;
@@ -339,7 +372,7 @@ impl Walk<'_, '_> {
                 let t0 = Instant::now();
                 blocks.push((
                     Block::of(node, self.zoom),
-                    Arc::new(edges(&s.tile, &s.unit.on_edge)),
+                    Arc::new(edges(self.manifest, &s.tile, &s.unit.on_edge)),
                 ));
                 res.counts[Counter::NsSeams] += t0.elapsed().as_nanos() as u64;
             }
@@ -367,6 +400,7 @@ impl Walk<'_, '_> {
             unit: s,
             tile: shapes,
             bytes,
+            relief: heights,
         } = s;
         shapes.layers.clear();
         s.on_edge.clear();
@@ -437,6 +471,18 @@ impl Walk<'_, '_> {
                 res.raised[usize::from(rule.layer)].merge(raised);
             }
         }
+        if let Some(rule) = self.relief {
+            let layer = relief::unit(self.elevation, rule, tile, heights, &mut res.relief.decodes)?;
+            let layer = Layer::Relief(layer);
+            let len = packed_len(&layer) as u64;
+            res.sizes[usize::from(rule.layer)].add(len);
+            res.relief.tiles += 1;
+            res.relief.raw += len;
+            res.counts[Counter::UnitsComputed] += 1;
+            shapes.layers.push(layer);
+            any = true;
+            fill = false;
+        }
         if !shapes.layers.is_empty() {
             let t0 = Instant::now();
             encode(self.manifest, shapes, bytes)
@@ -444,6 +490,21 @@ impl Walk<'_, '_> {
             res.counts[Counter::NsEncode] += t0.elapsed().as_nanos() as u64;
             out.bytes.extend_from_slice(bytes);
             res.counts[Counter::TilesOut] += run;
+        }
+        if self.relief.is_some() {
+            let deflated = if shapes.layers.len() == 1 {
+                bytes.len() - HEADER_LEN
+            } else {
+                let alone = &mut heights.alone.layers;
+                alone.clear();
+                alone.extend(shapes.layers.pop());
+                encode(self.manifest, &heights.alone, &mut heights.bytes)
+                    .map_err(|source| BakeError::Tile { tile, source })?;
+                shapes.layers.extend(heights.alone.layers.pop());
+                heights.bytes.len() - HEADER_LEN
+            } as u64;
+            res.relief.deflated += deflated;
+            res.relief.largest = res.relief.largest.max(deflated);
         }
         out.push(tile.tile_id(), run, start, any && fill);
         Ok(())

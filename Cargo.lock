@@ -852,6 +852,7 @@ dependencies = [
  "kiln_geom",
  "kiln_math",
  "kiln_pmtiles",
+ "kiln_png",
  "kiln_profile",
  "kiln_settings",
  "kiln_store",
@@ -905,6 +906,7 @@ dependencies = [
  "kiln_geom",
  "kiln_math",
  "kiln_overture",
+ "kiln_png",
  "kiln_settings",
  "kiln_store",
  "parquet",
@@ -953,6 +955,7 @@ dependencies = [
  "kiln_expr",
  "kiln_overture",
  "serde",
+ "tessera",
  "thiserror",
  "toml",
 ]

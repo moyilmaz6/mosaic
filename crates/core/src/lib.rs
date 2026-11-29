@@ -2,6 +2,7 @@ mod budget;
 mod cleanup;
 mod counts;
 mod dataset;
+mod elevation;
 mod extent;
 mod keep;
 mod node;
@@ -16,6 +17,7 @@ pub use counts::{Counter, Counts};
 pub use dataset::{
     DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, OvertureType, ParseError, Role, SPLIT_ZOOM,
 };
+pub use elevation::{TERRARIUM_MAX_ZOOM, elevation_file};
 pub use extent::{Bbox, ZoomRange};
 pub use keep::{KeepZoom, Simplify};
 pub use node::{BASE_LEVEL, Node};

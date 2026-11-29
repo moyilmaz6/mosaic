@@ -9,6 +9,7 @@ mod order;
 mod paths;
 mod plan;
 mod points;
+mod relief;
 mod row;
 mod rule;
 mod seams;
@@ -34,9 +35,9 @@ use tessera::{Kind, LayerInfo, Manifest, SeamError, Side};
 pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
-use crate::plan::{bake_bound, plan, run_order, store_extent, zoom_range};
+use crate::plan::{bake_bound, bound_of, plan, run_order, store_extent, tiles_in, zoom_range};
 use crate::seams::Seams;
-use crate::task::{Drops, LabelStats, RaisedStats, SizeStats, TaskResult, run_task};
+use crate::task::{Drops, LabelStats, RaisedStats, ReliefStats, SizeStats, TaskResult, run_task};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +51,8 @@ pub struct BakeOptions {
     pub resources: Resources,
     pub check_union: bool,
     pub check_seams: bool,
+    // The folder of elevation files, `<kiln home>/elevation`; the bake reads them and never fetches.
+    pub elevation: PathBuf,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -125,6 +128,8 @@ pub enum BakeError {
         a: Node,
         b: Node,
     },
+    #[error("{path}: {message}; a job's [ingest] elevation fetches the elevation files")]
+    Elevation { path: PathBuf, message: String },
     #[error("layer {layer}: {count} classes with its view classes; a layer holds at most 256")]
     Classes { layer: String, count: usize },
     #[error(
@@ -188,7 +193,7 @@ pub fn bake(
     let budget = Budget::new(memory);
     let alone = tasks.iter().filter(|t| t.bytes >= memory).count();
     let totals = Mutex::new(Totals {
-        drops: vec![Drops::default(); rules.layers.len()],
+        drops: vec![Drops::default(); rules.layer_count()],
         ..Totals::default()
     });
     {
@@ -205,6 +210,7 @@ pub fn bake(
                     &manifest,
                     seams.as_ref(),
                     &writer,
+                    &opts.elevation,
                 )?;
                 totals
                     .lock()
@@ -227,10 +233,14 @@ pub fn bake(
         labels,
         raised,
         mut sightings,
+        relief,
     } = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
     once_per_zoom(&rules, &mut sightings)?;
     run.add_counts(&counts);
-    run.add_layers(layer_reports(&rules, sizes));
+    run.add_layers(layer_reports(&manifest, sizes));
+    for note in relief_notes(&manifest, &rules, &relief) {
+        run.add_note(note);
+    }
     run.add_labels(label_reports(&rules, labels));
     for note in raised_notes(&rules, &raised) {
         run.add_note(note);
@@ -298,8 +308,39 @@ fn manifest(
         })
         .collect();
     let mut manifest = Manifest::new(stamp, layers);
+    if let (Some(r), Some(source)) = (rules.relief, &profile.relief) {
+        manifest.layers.push(LayerInfo {
+            name: source.name.clone(),
+            kind: Kind::Relief,
+            min_zoom: r.min_zoom,
+            max_zoom: r.max_zoom,
+            classes: Vec::new(),
+            disputed: Default::default(),
+            spacing_px: None,
+            cells: Some(r.cells),
+        });
+    }
     manifest.languages = rules.languages.clone();
     manifest
+}
+
+// The elevation files the bake of `profile` reads: for every relief tile in the bake's box and zooms, the source tiles its posts read; sorted by z, x, y.
+pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node>> {
+    let Some(r) = &profile.relief else {
+        return Ok(Vec::new());
+    };
+    let (min, max) = match opts.zooms {
+        Some(z) => (r.min_zoom.max(z.min), r.max_zoom.min(z.max)),
+        None => (r.min_zoom, r.max_zoom),
+    };
+    let bound = bound_of(opts.bbox, &kiln_store::Manifest::read(&opts.store)?.extent);
+    let mut out: Vec<Node> = (min..=max)
+        .flat_map(|z| tiles_in(z, bound))
+        .flat_map(|t| relief::sources(t, r.cells))
+        .collect();
+    out.sort_unstable_by_key(|t| (t.z, t.x, t.y));
+    out.dedup();
+    Ok(out)
 }
 
 // Every task's measurements, summed as tasks finish; sums only, so the order they finish in is invisible.
@@ -314,6 +355,7 @@ struct Totals {
     raised: BTreeMap<(u16, u8), RaisedStats>,
     // (layer, zoom, candidate id, tile Hilbert index).
     sightings: Vec<(u16, u8, u64, u64)>,
+    relief: BTreeMap<u8, ReliefStats>,
 }
 
 impl Totals {
@@ -343,6 +385,9 @@ impl Totals {
                 .iter()
                 .map(|&(layer, id, tile)| (layer, r.zoom, id, tile)),
         );
+        if r.relief.tiles > 0 {
+            self.relief.entry(r.zoom).or_default().merge(r.relief);
+        }
     }
 }
 
@@ -409,6 +454,32 @@ fn raised_notes(
                 _ => format!("{} rows, {} sizes clamped", s.rows, s.clamped),
             };
             format!("layer {}, zoom {zoom}: {what}, {} bytes", l.name, s.bytes)
+        })
+        .collect()
+}
+
+// What the relief layer holds per zoom, one note each.
+fn relief_notes(
+    manifest: &Manifest,
+    rules: &BoundProfile<'_>,
+    relief: &BTreeMap<u8, ReliefStats>,
+) -> Vec<String> {
+    let Some(r) = rules.relief else {
+        return Vec::new();
+    };
+    let name = &manifest.layers[usize::from(r.layer)].name;
+    relief
+        .iter()
+        .map(|(zoom, s)| {
+            format!(
+                "layer {name}, zoom {zoom}: {} tiles, {} relief bytes ({} deflated alone, {} per tile, at most {}), {} source decodes",
+                s.tiles,
+                s.raw,
+                s.deflated,
+                s.deflated / s.tiles.max(1),
+                s.largest,
+                s.decodes
+            )
         })
         .collect()
 }
@@ -542,14 +613,11 @@ fn phase_reports(rules: &BoundProfile<'_>, timed: &BTreeMap<(u8, u16), Timed>) -
 }
 
 // Data unit sizes per (layer, zoom).
-fn layer_reports(
-    rules: &BoundProfile<'_>,
-    sizes: BTreeMap<(u16, u8), SizeStats>,
-) -> Vec<LayerReport> {
+fn layer_reports(manifest: &Manifest, sizes: BTreeMap<(u16, u8), SizeStats>) -> Vec<LayerReport> {
     sizes
         .into_iter()
         .map(|((layer, zoom), s)| LayerReport {
-            layer: rules.layers[usize::from(layer)].name.clone(),
+            layer: manifest.layers[usize::from(layer)].name.clone(),
             zoom,
             units: s.units,
             bytes_total: s.total,
