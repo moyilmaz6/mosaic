@@ -579,3 +579,17 @@ On 28 November 2026. Pieces K, S and E are in; the profiles and bakes ran with t
   times; question 2's coarser tolerance would cut it.
 - Every tile and seam check passes: 10,795 seams for the world.
 - Not yet looked at: the pictures of "Verification" 3.
+
+## Question 2, closed by measurement
+
+On 29 November 2026 the world was baked once more with `cover` at `tolerance_px = 0.5`, nothing else changed.
+
+- Archive: 215,918,753 bytes against 228,374,326, 12.5 MB less. The `cover` layer before Deflate: 57.3 MB against
+  120.4 MB.
+- `bake.tasks`: 57.3 s against 54.6 s for the 0.1 archive's last bake; no gain, within the run's noise.
+- Five stills at both tolerances (California 6.5, Norway 7, Greece 7, the globe 1.5, the continent 3.5; 1440 by 900
+  at scale 2): PSNR 41.6 to 49.1 dB; in the Norway and California pairs side by side the only change found is a
+  slightly more angular glacier edge.
+- It costs none of the four trade-offs that a picture shows, so it is built without a question:
+  `examples/land.toml`'s `cover` is at 0.5. `examples/green-menu.toml`'s `cover` stays at 0.1; it was not compared.
+- The Mac's `world.pmtiles` is that bake.
