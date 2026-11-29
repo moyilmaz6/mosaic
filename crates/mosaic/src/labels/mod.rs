@@ -272,13 +272,18 @@ impl Styled {
     }
 }
 
-// Where a point label's text sits beside its icon.
+// Where a point label's text sits beside its icon, or, without one, on its point or a block below or above it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Right,
     Left,
     Below,
+    Centre,
+    Above,
 }
+
+const ICON_SIDES: [Side; 3] = [Side::Right, Side::Left, Side::Below];
+const TEXT_SIDES: [Side; 3] = [Side::Centre, Side::Below, Side::Above];
 
 #[derive(Clone, Copy)]
 enum Align {
@@ -436,6 +441,7 @@ struct Fit<'f> {
     pad: f64,
     side: Option<Side>,
     order: u32,
+    priorities: &'f [f32],
 }
 
 // `Waiting` for a font or icon the host was asked for; `Later` for this frame's budget, holding the boxes it would take.
@@ -480,6 +486,7 @@ pub(crate) struct Labels {
     icons: HashMap<String, IconAsk>,
     icon_asks: Vec<String>,
     points: Grid,
+    priorities: Vec<f32>,
     stats: Stats,
 }
 
@@ -722,6 +729,9 @@ impl Labels {
         });
         let mut points = std::mem::take(&mut self.points);
         points.reset(area, CELL * scale);
+        let mut priorities = std::mem::take(&mut self.priorities);
+        priorities.clear();
+        priorities.extend(offers.iter().map(|o| o.priority));
         for (k, o) in offers.iter().enumerate() {
             let Some(icon) = icon_at(o.look, zoom) else {
                 continue;
@@ -785,6 +795,7 @@ impl Labels {
                 pad,
                 side,
                 order: k as u32,
+                priorities: &priorities,
             };
             let placing = match o.tile.layer.candidates[o.i].path {
                 0 => self.point_label(text, queue, scene.pins, view, &mut grid, &points, &o, &fit),
@@ -839,6 +850,7 @@ impl Labels {
         }
         self.later = later;
         self.points = points;
+        self.priorities = priorities;
         let work = self.stats.shaping_ms + self.stats.glyphs_ms - spent;
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
@@ -940,32 +952,48 @@ impl Labels {
         let badge = art.map(|(icon, size)| Badge { icon, size, code });
         let icon = badge.as_ref().map(|b| b.size(fit.px));
         let size = block.size(fit.px);
-        let sides = match (icon, block.parts.is_empty()) {
-            (Some(_), false) => {
-                let [w, h] = view.size();
-                let (clear, hiding): (Vec<Side>, Vec<Side>) =
-                    [Side::Right, Side::Left, Side::Below]
-                        .into_iter()
-                        .filter(|&side| fit.side != Some(side))
-                        .partition(|&side| {
-                            let (t, _) = point_boxes(o.at, fit.px, size, icon, side);
-                            !t.is_some_and(|t| {
-                                let cut = t[0] < 0.0 || t[1] < 0.0 || t[2] > w || t[3] > h;
-                                cut || points.hits_owned(grow(t, fit.pad), |k| k > fit.order)
-                            })
-                        });
-                fit.side.into_iter().chain(clear).chain(hiding).collect()
-            }
-            _ => vec![Side::Right],
+        let sides: &[Side] = match (icon, block.parts.is_empty()) {
+            (_, true) => &[Side::Right],
+            (Some(_), false) => &ICON_SIDES,
+            (None, false) => &TEXT_SIDES,
         };
-        let chosen = sides.into_iter().find_map(|side| {
-            let (t, i) = point_boxes(o.at, fit.px, size, icon, side);
-            let drawn: Vec<Rect> = [t, i].into_iter().flatten().collect();
-            let boxes: Vec<Rect> = drawn.iter().map(|r| grow(*r, fit.pad)).collect();
-            let free = drawn.iter().all(|r| view.on_globe(*r))
-                && !boxes.iter().any(|r| grid.hits(*r, NO_OWNER));
-            free.then_some((side, boxes))
+        let held = fit.side.filter(|s| sides.contains(s));
+        let [w, h] = view.size();
+        let worth: [f32; 3] = std::array::from_fn(|k| {
+            sides.get(k).map_or(f32::NEG_INFINITY, |&side| {
+                let (t, _) = point_boxes(o.at, fit.px, fit.pad, size, icon, side);
+                t.map_or(f32::INFINITY, |t| {
+                    let cut = t[0] < 0.0 || t[1] < 0.0 || t[2] > w || t[3] > h;
+                    match cut {
+                        true => f32::NEG_INFINITY,
+                        false => points
+                            .first_after(grow(t, fit.pad), fit.order)
+                            .map_or(f32::INFINITY, |k| -fit.priorities[k as usize]),
+                    }
+                })
+            })
         });
+        let mut order = [0, 1, 2];
+        let order = &mut order[..sides.len()];
+        order.sort_unstable_by(|&a, &b| worth[b].total_cmp(&worth[a]).then(a.cmp(&b)));
+        let chosen = held
+            .into_iter()
+            .chain(
+                order
+                    .iter()
+                    .filter(|&&k| held != Some(sides[k]))
+                    .map(|&k| sides[k]),
+            )
+            .find_map(|side| {
+                let drawn = point_boxes(o.at, fit.px, fit.pad, size, icon, side);
+                let drawn = [drawn.0, drawn.1];
+                let free = drawn.iter().flatten().all(|r| view.on_globe(*r))
+                    && !drawn
+                        .iter()
+                        .flatten()
+                        .any(|r| grid.hits(grow(*r, fit.pad), NO_OWNER));
+                free.then_some((side, drawn.map(|r| r.map(|r| grow(r, fit.pad)))))
+            });
         let Some((side, boxes)) = chosen else {
             return Placing::Skipped;
         };
@@ -976,9 +1004,9 @@ impl Labels {
             .flat_map(|p| glyphs_of(p))
             .chain(on_icon.into_iter().flat_map(glyphs_of));
         if !self.ready(text, queue, glyphs) {
-            return Placing::Later(boxes);
+            return Placing::Later(boxes.into_iter().flatten().collect());
         }
-        for r in boxes {
+        for r in boxes.into_iter().flatten() {
             grid.insert(r, NO_OWNER);
         }
         Placing::Placed(Form::Point { block, badge, side })
@@ -1075,7 +1103,8 @@ impl Labels {
                 }
                 Form::Point { block, badge, side } => {
                     let size = badge.as_ref().map(|b| b.size(px));
-                    let (t, i) = point_boxes(at, px, block.size(px), size, *side);
+                    let pad = f64::from(s.padding().at(zoom)) * scale;
+                    let (t, i) = point_boxes(at, px, pad, block.size(px), size, *side);
                     let mut whole = true;
                     let rect = badge.as_ref().map(|b| scene.pins.icon(&b.icon));
                     if rect == Some(None) {
@@ -1115,7 +1144,9 @@ impl Labels {
                     }
                     if let Some(r) = t {
                         let align = match (badge, side) {
-                            (None, _) | (Some(_), Side::Below) => Align::Centre,
+                            (None, _) | (Some(_), Side::Below | Side::Centre | Side::Above) => {
+                                Align::Centre
+                            }
                             (Some(_), Side::Right) => Align::Start,
                             (Some(_), Side::Left) => Align::End,
                         };
@@ -1189,10 +1220,11 @@ fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {
     shaped.lines.iter().flat_map(|l| &l.glyphs)
 }
 
-// Where a point label's text block and icon fall around its point on screen, in device pixels; the text alone is centred on it.
+// Where a point label's text block and icon fall around its point on screen, in device pixels; text alone is centred on it, or a block and its padding below or above.
 fn point_boxes(
     at: [f64; 2],
     px: f64,
+    pad: f64,
     block: [f64; 2],
     icon: Option<[f64; 2]>,
     side: Side,
@@ -1201,7 +1233,12 @@ fn point_boxes(
     let [bw, bh] = block;
     let text = |left: f64, top: f64| (bw > 0.0).then_some([left, top, left + bw, top + bh]);
     let Some([iw, ih]) = icon else {
-        return (text(x - bw / 2.0, y - bh / 2.0), None);
+        let shift = match side {
+            Side::Below => bh + pad,
+            Side::Above => -(bh + pad),
+            Side::Centre | Side::Right | Side::Left => 0.0,
+        };
+        return (text(x - bw / 2.0, y - bh / 2.0 + shift), None);
     };
     let icon = [x - iw / 2.0, y - ih / 2.0, x + iw / 2.0, y + ih / 2.0];
     let gap = GAP * px;
@@ -1209,6 +1246,8 @@ fn point_boxes(
         Side::Right => text(icon[2] + gap, y - bh / 2.0),
         Side::Left => text(icon[0] - gap - bw, y - bh / 2.0),
         Side::Below => text(x - bw / 2.0, icon[3] + gap),
+        Side::Above => text(x - bw / 2.0, icon[1] - gap - bh),
+        Side::Centre => text(x - bw / 2.0, y - bh / 2.0),
     };
     (text, Some(icon))
 }

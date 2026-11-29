@@ -760,13 +760,48 @@ Built after the first bakes, by the main session's order. Shared names are below
 - **F2, style: a capital is placed before its country.** `capital` and `capital_disputed` take a priority just
   above `country`, below `continent`. With F1 the country's name then moves off its capital.
 - **F3, profiles: small countries wait.** In both profiles' `places`: a country whose population is known shows
-  from zoom 0 at score 20 or more (a million people), from 3 at 18 or more, else from 6 (Monaco, San Marino,
-  Andorra, Liechtenstein); a country without a population keeps zoom 0 (Overture gives none for Greece, Algeria,
+  from zoom 0 at score 20 or more (a million people), from 4 at 18 or more (Luxembourg at 3 covered Paris), else from 6 (Monaco, San Marino,
+  Andorra, Liechtenstein); a country with a prominence and no population follows the same rule on its prominence score (the Vatican, which covered Rome); a country with neither keeps zoom 0 (Overture gives none for Greece, Algeria,
   Bulgaria, Mongolia and about 40 more, so the population cannot hide a country). A dependency shows from 0 at score
   20 or more, else from 4 (was 15: Jersey no longer shows on the continent). Greenland, a dependency of 56,000, is
   named on the globe by `physical_names`.
+  A capital of score under 17 (130,000 people: Monaco, Vaduz, San Marino) shows from 5.
 - **F4, Kiln: `natural_earth.polygon` is not written when no layer reads it.** The label points are made from the
   polygons at ingest and need no stored polygon. `IngestPlan::natural_earth` becomes
   `Option<(Option<MappedDataset>, Option<MappedDataset>)>`, the polygon then the label dataset, at least one held.
 - **F5, Kiln: where the bake's 16 s went**, read from the two world reports' phases; fixed when the cause costs
   none of the four trade-offs, else brought back with numbers.
+
+## What the fix round showed
+
+On 29 November 2026. Format, clippy on the workspace and the wasm target, and 40 tests pass. The three jobs were
+baked again, every check passing; pictures in `work/step6/names/final/`.
+
+- **F1 is in, changed in the build.** A label without an icon tries centred, below, above. Each place carries the
+  priority of the most important later icon it covers; places are tried from the least important covered icon to
+  the most, a place off the screen last, the held place first. That replaces M5's yes or no for labels with an icon
+  too (`Grid::first_after`). Placing time is flat (0.2 to 0.5 ms in the ten views).
+- **F2 is not in.** Capitals placed before countries cost GERMANY, POLAND, CZECHIA and BELGIUM at Europe zoom 4 and
+  18 country names at zoom 2.6. `country` stays 100 and `capital` 95.
+- **F3 is in**, with the Vatican's clause, the middle tier at 4 and small capitals at 5.
+- **F4 is in**: the world store is 6,449,402,531 bytes, 2.6 MB over the store before Natural Earth; Rome's region
+  389,779,794. It is the settings flag `label_only`, set by `for_profile` when no layer reads a dataset that is not
+  Overture's; it can be written by hand and is refused on Overture's types. The polygons are still shaped at ingest
+  (0.3 s) and dropped.
+- **F5: the 16 s was the server's heat, not the work.** Baked alone after five idle minutes the world takes 49.0 s
+  of `bake.tasks`, 326.9 CPU seconds; the 57.3 s "before" and the 72 to 75 s "after" ran straight after other runs.
+  One real cost was found and removed: the Natural Earth branches of `places` tested a per-row column for every
+  subtype, so the bake could not skip runs by subtype (`class_runs` 0); they are guarded by `subtype == 'locality'`
+  (`class_runs` 2,043,615 again).
+- **Archives**: world 217,554,205 bytes (1.6 MB over the 215,918,753 before Natural Earth), `rome-region`
+  138,522,141, `rome` 23,204,067.
+- **Seen**: Europe at zoom 4 shows every large country's name with London, Paris, Madrid, Rome, Lisbon, Berlin,
+  Belgrade, Bucharest, Kyiv and Athens, ALPS, MASSIF CENTRAL, BALKANS, and the Adriatic, Tyrrhenian and Ionian Seas.
+  The globe at 1.5 shows NORTH AMERICA, the Pacific, Arctic and Atlantic Oceans, the Gulf of Alaska, the Gulf of
+  Mexico, the Caribbean Sea and five cities.
+- **Still wrong**: at Europe zoom 4 Vienna, Prague, Warsaw, Brussels, Amsterdam and Bern do not show: every place of
+  their country's name covers them, or neighbours' names take their sides. They show at zoom 5. At zoom 2.6 the
+  country names of Europe hide London, Paris and Rome. ROCKY MOUNTAINS shows in no view. "ABU MUSA" shows as a
+  country beside Iran. In Rome at zoom 12 AURELIO, moved up, sits on VATICAN CITY's line. Budapest and Bratislava
+  are not in the zoom 3 tiles a camera at zoom 4 reads.
+- **Questions 2 and 3 are still MOY's**, now with pictures: `final/cont.jpg` is "every matched city".

@@ -146,7 +146,7 @@ min_size_px = 1.0
 labels = true
 views = true
 where = "has(kind) && !claim"
-feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && (population ?? 0) > 0 && score < 20.0 ? (score >= 18.0 ? 3 : 6) : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - 2, 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && ((population ?? 0) > 0 || has(cartography.prominence)) && score < 20.0 ? (score >= 18.0 ? 4 : 6) : capital && score < 17.0 ? 5 : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - 2, 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
 class = "kind"
 classes = [
   "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",

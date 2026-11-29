@@ -76,6 +76,19 @@ impl Grid {
         })
     }
 
+    // The least owner above `after` among the placed boxes `r` overlaps.
+    pub(crate) fn first_after(&self, r: Rect, after: u32) -> Option<u32> {
+        let ([x0, x1], [y0, y1]) = self.span(r);
+        (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| y * self.cols + x))
+            .flat_map(|c| &self.cells[c])
+            .filter_map(|&b| {
+                let (placed, owner) = self.boxes[b as usize];
+                (owner > after && overlaps(placed, r)).then_some(owner)
+            })
+            .min()
+    }
+
     pub(crate) fn insert(&mut self, r: Rect, owner: u32) {
         let index = self.boxes.len() as u32;
         self.boxes.push((r, owner));
