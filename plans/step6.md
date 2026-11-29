@@ -58,6 +58,16 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
     and metro stations, airports, hospitals, universities) with restaurants, bars, cafés, hotels and shops left
     out so the partner venues stay the only businesses on the map, and asked "May I download it and build that
     set?", MOY: "sure". It is piece Q of `plans/step6-polish.md`, whose question 1 this answers.
+11. **A second source only where Overture lacks the data.** Asked whether Natural Earth may also give the world
+    map its lakes and rivers, MOY: "eventually I will actually build up the whole world and use that… In the end,
+    remember, like we will use overture. So if we use overture, would it just work? Like why do we need all these
+    things right now?… When I use this in production, I will have all of the overture." Told which things Overture
+    has but is large to read today (lakes and rivers, major roads at country zooms, sea and range names, points
+    of interest everywhere) and which it lacks whatever is downloaded (city importance, ocean and continent names,
+    land colour at world zooms, elevation), that the lakes question is withdrawn, that Natural Earth's sea and
+    range names would still serve the globe because they carry a curated zoom rank, and asked whether the rule is
+    "a second source only where Overture lacks the data, never just because Overture is expensive to read right
+    now", MOY: "yes". World lakes, rivers and roads are designed on Overture and proven on Rome's region.
 
 ## Facts
 
