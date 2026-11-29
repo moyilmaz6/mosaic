@@ -331,4 +331,9 @@ Kiln crates until then, and measured again on the three jobs, cool.
 - **Found, not from this work:** the world ingest with `verify = true` fails on the code before T7 as well:
   `division_area.polygon: 351199775 twin segments, 4452 keep-zoom mismatches`. Rome's region passes. The world was
   never ingested with `verify` before. Open.
-- **Open:** the Great Lakes' names are candidates in the tiles and are not placed at zoom 3.5.
+- **The Great Lakes' names.** Not placement: a view reads tiles of zoom `floor(zoom + log2(cos lat))`, so at
+  latitude 46 a view at 3.5 reads zoom-2 tiles, and a lake's name entered the tiles at its label zoom, 3. Lake
+  names now enter one zoom earlier (`max(floor(min_label) - 1, 0)`); the style still shows them from view zoom 3.
+  Simulated in the renderer before the rebake: ten more lake names in that view (Superior, Huron, Winnipeg, Great
+  Salt Lake among them), Rocky Mountains lost; Michigan, Erie and Ontario stay behind Chicago, Detroit and Toronto,
+  which is the priority order as meant.
