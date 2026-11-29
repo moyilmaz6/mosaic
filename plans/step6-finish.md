@@ -194,3 +194,18 @@ regional zooms, capitals beside country names, no disputed-area names at low zoo
 
 Seen and left: pins pile up in tilted views (above); a long bilingual name of a point of interest wraps to eight
 lines; Overture names Bogotá "Bogotá ciudad"; `v_lc_rome8`'s strip at the left edge is the edge of Rome's archive.
+
+## T6, pins regroup with tilt
+
+MOY, 29 November 2026, asked whether groups should follow how crowded pins are on screen, splitting and merging
+with tilt as Apple's do: "Yes, build it the way Apple does".
+
+- Today a group's level comes from the camera's whole zoom, as if looking straight down, so far pins in a tilted
+  view pile up while their pictures keep their size.
+- Built: each group's level is chosen by its local zoom, the camera's zoom plus log2 of the ground's scale on
+  screen at the group's place, walking down the existing tree of levels. A flat view is unchanged. A group that
+  splits or merges as the tilt or bearing changes moves as it does when the zoom changes.
+- Owns `crates/mosaic/src/pins.rs` and `groups.rs`. No style, profile or SDK surface changes.
+- Checked by: scoped clippy (and the wasm target), `cargo test -p mosaic`, the flat views `o05` to `o08`
+  unchanged in their groups, the tilted views `o09` to `o12` before and after with no pin's picture covering
+  another's, and the frame time of `o12`.
