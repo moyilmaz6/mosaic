@@ -428,7 +428,8 @@ impl Map {
         icons.extend(sprites);
         self.gather();
         let look = self.look.as_mut().expect("checked above");
-        let space = look.paint(&self.gpu, self.camera, self.light, self.scale);
+        let edge_depth = view.edge_depth();
+        let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
         let light = look.light(self.camera.zoom);
         let look = self.look.as_ref().expect("checked above");
         let mut found = raised_tiles(look, &chosen, &self.tiles);
@@ -459,7 +460,6 @@ impl Map {
             [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
         }
         let mut calls = Vec::new();
-        let edge_depth = view.edge_depth();
         let sky = |pass| DrawCall {
             pipe: Pipe::Sky(pass),
             paint: Some(look.sky()),
@@ -593,8 +593,7 @@ impl Map {
                 }
             }
         }
-        let width = look.glow_width(self.camera.zoom);
-        if width > 0.0 && edge_depth < f64::from(width) {
+        if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
             calls.push(sky(SkyPass::Glow));
         }
         let overlay = Overlay {

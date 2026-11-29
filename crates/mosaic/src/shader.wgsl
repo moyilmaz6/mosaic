@@ -43,6 +43,7 @@ struct Sky {
     stars: vec4<f32>,
     glow: vec4<f32>,
     world: vec4<f32>,
+    fade: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -102,6 +103,9 @@ const FOUR_PI: f32 = 12.566370614359172;
 const QUARTER_PI: f32 = 0.7853981633974483;
 const STAR_CELLS: f32 = 64.0;
 const STAR_CHANCE: u32 = 32u;
+const RELIEF_HOLLOW: f32 = 0.35;
+const COS_POLAR: f32 = 0.17364818;
+const COS_CAP: f32 = 0.08715574;
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -515,6 +519,7 @@ struct Lit {
     @builtin(position) position: vec4<f32>,
     @location(0) t: vec2<f32>,
     @location(1) per_post: f32,
+    @location(2) polar: f32,
 }
 
 @vertex
@@ -524,7 +529,12 @@ fn relief(corner: Corner) -> Lit {
     out.position = clip(ground(corner.at));
     out.t = vec2<f32>(corner.at) / GRID;
     out.per_post = globals.tilt.w * exp2(f32(19u - draw.origin.z)) / (FOUR_PI * cos_lat);
+    out.polar = 1.0 - smoothstep(COS_CAP, COS_POLAR, cos_lat);
     return out;
+}
+
+fn soft(x: f32) -> f32 {
+    return x * inverseSqrt(1.0 + x * x);
 }
 
 fn height_at(c: vec2<f32>) -> f32 {
@@ -536,16 +546,22 @@ fn relief_light(in: Lit) -> @location(0) vec4<f32> {
     let side = f32(textureDimensions(heights).x);
     let cells = side - 3.0;
     let c = (in.t * cells + 1.5) / side;
-    let step = 1.0 / side;
+    let step = 0.5 / side;
     let h = height_at(c);
-    let gx = (height_at(c + vec2<f32>(step, 0.0)) - height_at(c - vec2<f32>(step, 0.0))) * in.per_post * cells;
-    let gy = (height_at(c - vec2<f32>(0.0, step)) - height_at(c + vec2<f32>(0.0, step))) * in.per_post * cells;
-    let e = shading.shape.x;
-    let n = normalize(vec3<f32>(-e * gx, -e * gy, 1.0));
+    let east = height_at(c + vec2<f32>(step, 0.0));
+    let west = height_at(c - vec2<f32>(step, 0.0));
+    let north = height_at(c - vec2<f32>(0.0, step));
+    let south = height_at(c + vec2<f32>(0.0, step));
+    let scale = 2.0 * in.per_post * cells * shading.shape.x;
     let sun = globals.sun.xyz;
-    let shade = clamp(dot(n, sun) / sun.z - 1.0, -1.0, 1.0);
-    let f = 1.0 + shading.depth.w * shade;
-    let deep = clamp(-(h + draw.cap.x) * shading.shape.y, 0.0, 1.0);
+    let toward = -scale * ((east - west) * sun.x + (north - south) * sun.y) / sun.z;
+    let around = height_at(c + vec2<f32>(2.0 * step, 0.0)) + height_at(c - vec2<f32>(2.0 * step, 0.0))
+        + height_at(c + vec2<f32>(0.0, 2.0 * step)) + height_at(c - vec2<f32>(0.0, 2.0 * step));
+    let hollow = scale * (around - 4.0 * h);
+    let below = min(h + draw.cap.x, 0.0);
+    let deep = mix(1.0 - exp2(below * shading.shape.y), select(0.0, 1.0, below < 0.0), in.polar);
+    let shade = (soft(toward) - RELIEF_HOLLOW * soft(hollow)) * mix(1.0, shading.shape.w, deep) * (1.0 - in.polar);
+    let f = clamp(1.0 + shading.depth.w * shade, 0.0, 2.0);
     let m = f * mix(vec3<f32>(1.0), shading.depth.rgb, deep);
     return vec4<f32>(pow(m, vec3<f32>(shading.shape.z)) / 2.0, 1.0);
 }
@@ -657,5 +673,5 @@ fn glow(in: SkyOut) -> @location(0) vec4<f32> {
     let t = (rho - (1.0 - width)) / width;
     let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
     let band = clamp(t, 0.0, 1.0);
-    return vec4<f32>(space.glow.rgb, select(0.0, band * band * edge, t >= 0.0));
+    return vec4<f32>(space.glow.rgb, select(0.0, space.fade.x * band * band * edge, t >= 0.0));
 }

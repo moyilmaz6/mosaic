@@ -5,9 +5,11 @@ use tessera::{LayerInfo, Manifest};
 use crate::camera::Camera;
 use crate::gpu::{CLASSES, Gpu, Shading, Sky, Table, TableKind, linear};
 use crate::light::Light;
-use crate::relief::{DEPTH_FULL_M, exaggeration};
+use crate::relief::{DEPTH_HALF_M, SEABED_SHADE, exaggeration};
 use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
 use crate::text::FaceSpec;
+
+const GLOW_PEAK: f32 = 0.8;
 
 pub(crate) struct Look {
     style: Style,
@@ -164,8 +166,15 @@ impl Look {
         }
     }
 
-    // Evaluates every table and the sky at the camera and the light, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
-    pub(crate) fn paint(&mut self, gpu: &Gpu, camera: Camera, light: f32, scale: f32) -> [f32; 4] {
+    // Evaluates every table and the sky at the camera, the light and the view's edge depth, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
+    pub(crate) fn paint(
+        &mut self,
+        gpu: &Gpu,
+        camera: Camera,
+        light: f32,
+        scale: f32,
+        edge_depth: f64,
+    ) -> [f32; 4] {
         let zoom = camera.zoom;
         let z = zoom as f32;
         let colours = self.style.blend(light);
@@ -258,7 +267,7 @@ impl Look {
                     l.hidden = strength <= 0.0;
                     let shading = Shading {
                         depth: [r, g, b, strength],
-                        shape: [exaggeration(z), 1.0 / DEPTH_FULL_M, gamma, 0.0],
+                        shape: [exaggeration(z), 1.0 / DEPTH_HALF_M, gamma, SEABED_SHADE],
                     };
                     gpu.write(&l.table, &[shading]);
                 }
@@ -271,15 +280,22 @@ impl Look {
             .stars
             .as_ref()
             .map_or([0.0; 4], |stars| gpu.colour(stars.colour(z, &colours)));
+        let width = s.atmosphere.width.at(z);
+        let fade = if width > 0.0 {
+            (-edge_depth as f32 / width).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let sky = Sky {
             stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
-            glow: [glow[0], glow[1], glow[2], s.atmosphere.width.at(z)],
+            glow: [glow[0], glow[1], glow[2], width],
             world: [
                 lon.cos() as f32,
                 lon.sin() as f32,
                 lat.sin() as f32,
                 lat.cos() as f32,
             ],
+            fade: [GLOW_PEAK * fade, 0.0, 0.0, 0.0],
         };
         gpu.write(&self.sky, &[sky]);
         gpu.colour(s.space.colour(z, &colours))

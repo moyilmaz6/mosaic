@@ -53,7 +53,7 @@ pub(crate) struct DrawUniform {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct Shading {
     pub depth: [f32; 4], // the depth tint in linear rgb; the strength
-    pub shape: [f32; 4], // exaggeration E; 1 / DEPTH_FULL_M; gamma; 0
+    pub shape: [f32; 4], // exaggeration E; 1 / DEPTH_HALF_M; gamma; the seabed's share of the shading
 }
 
 #[repr(C)]
@@ -62,6 +62,7 @@ pub(crate) struct Sky {
     pub stars: [f32; 4], // star colour in the target's space; σ in device pixels
     pub glow: [f32; 4],  // glow colour in the target's space; width, a fraction of the radius
     pub world: [f32; 4], // cos lon, sin lon, sin lat, cos lat of the view's centre
+    pub fade: [f32; 4],  // the glow's strength at the edge; 0; 0; 0
 }
 
 #[repr(C)]

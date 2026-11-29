@@ -1,5 +1,7 @@
-pub(crate) const DEPTH_FULL_M: f32 = 6_000.0;
+pub(crate) const DEPTH_HALF_M: f32 = 700.0;
 pub(crate) const RELIEF_FLAT_ZOOM: f32 = 12.0;
+pub(crate) const SEABED_SHADE: f32 = 0.35;
+const EXAGGERATION_STEP: f32 = 0.5;
 
 const F16_MAX: u32 = 65_504;
 
@@ -13,9 +15,9 @@ pub(crate) fn texels(heights: &[i16]) -> (Vec<u16>, f32) {
     (texels, f32::from(base))
 }
 
-// The exaggeration at a camera zoom: √2 per zoom out from `RELIEF_FLAT_ZOOM`, 1 from it on.
+// The exaggeration at a camera zoom: 2^EXAGGERATION_STEP per zoom out from `RELIEF_FLAT_ZOOM`, 1 from it on.
 pub(crate) fn exaggeration(zoom: f32) -> f32 {
-    ((RELIEF_FLAT_ZOOM - zoom).max(0.0) / 2.0).exp2()
+    ((RELIEF_FLAT_ZOOM - zoom).max(0.0) * EXAGGERATION_STEP).exp2()
 }
 
 fn f16_of(v: u32) -> u16 {
