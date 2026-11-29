@@ -52,6 +52,12 @@ The main session's choice, told to MOY: Kiln reads the tiles with our own PNG re
    about 4 MB, not measured), and that it becomes a second small source beside Overture, and asked "May I download
    it and use it for city ranks and for ocean, sea, range and continent names?", MOY: "sure". The plan is
    `plans/step6-names.md`.
+10. **Points of interest: the orientation set.** Told that Apple's city view is full of them and ours has none,
+    that Overture has them as a 27 MB download for Rome's region (measured), and that the proposal is eight kinds
+    with an icon and colour each (sights and monuments, museums, theatres and stadiums, churches and mosques, train
+    and metro stations, airports, hospitals, universities) with restaurants, bars, cafés, hotels and shops left
+    out so the partner venues stay the only businesses on the map, and asked "May I download it and build that
+    set?", MOY: "sure". It is piece Q of `plans/step6-polish.md`, whose question 1 this answers.
 
 ## Facts
 
