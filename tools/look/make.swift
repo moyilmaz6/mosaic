@@ -125,6 +125,50 @@ func drawDot(_ c: CGContext) {
     c.fillEllipse(in: CGRect(x: 1, y: 1, width: 10, height: 10))
 }
 
+func drawTintDot(_ c: CGContext, diameter: Double) {
+    c.setFillColor(white)
+    c.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter, height: diameter))
+}
+
+// A coloured disc of the given diameter with a 1 point margin; the glyph is drawn white around the centre.
+func drawBadge(_ c: CGContext, diameter: Double, fill: CGColor, glyph: (CGContext) -> Void) {
+    c.setFillColor(fill)
+    c.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter, height: diameter))
+    c.saveGState()
+    c.translateBy(x: 1 + diameter / 2, y: 1 + diameter / 2)
+    c.setFillColor(white)
+    glyph(c)
+    c.restoreGState()
+}
+
+func glyphTree(_ c: CGContext) {
+    for (top, bottom, half) in [(-5.0, -0.8, 3.0), (-2.8, 2.6, 4.2)] {
+        c.move(to: CGPoint(x: 0, y: top))
+        c.addLine(to: CGPoint(x: half, y: bottom))
+        c.addLine(to: CGPoint(x: -half, y: bottom))
+        c.closePath()
+        c.fillPath()
+    }
+    c.fill(CGRect(x: -0.8, y: 2.6, width: 1.6, height: 2.2))
+}
+
+func glyphPeak(_ c: CGContext) {
+    c.move(to: CGPoint(x: -5, y: 3.5))
+    c.addLine(to: CGPoint(x: -1.2, y: -3.8))
+    c.addLine(to: CGPoint(x: 1.2, y: 0))
+    c.addLine(to: CGPoint(x: 2.4, y: -1.6))
+    c.addLine(to: CGPoint(x: 5, y: 3.5))
+    c.closePath()
+    c.fillPath()
+}
+
+func glyphColumn(_ c: CGContext) {
+    c.fill(CGRect(x: -4.2, y: -5, width: 8.4, height: 1.6))
+    c.fill(CGRect(x: -2.6, y: -3.4, width: 5.2, height: 0.9))
+    c.fill(CGRect(x: -1.6, y: -2.5, width: 3.2, height: 6.3))
+    c.fill(CGRect(x: -4.2, y: 3.4, width: 8.4, height: 1.6))
+}
+
 func drawCapital(_ c: CGContext) {
     let cx = 8.0, cy = 8.0, outer = 7.5, inner = 3.2
     for i in 0..<10 {
@@ -140,6 +184,12 @@ func drawCapital(_ c: CGContext) {
 
 let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
     ("dot", 12, 12, drawDot),
+    ("dot_1", 11, 11, { drawTintDot($0, diameter: 9) }),
+    ("dot_2", 9, 9, { drawTintDot($0, diameter: 7) }),
+    ("dot_3", 8, 8, { drawTintDot($0, diameter: 6) }),
+    ("park", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x4a / 255, 0x7a / 255, 0x40 / 255), glyph: glyphTree) }),
+    ("peak", 16, 16, { drawBadge($0, diameter: 14, fill: color(0x73 / 255, 0x60 / 255, 0x4c / 255), glyph: glyphPeak) }),
+    ("landmark", 18, 18, { drawBadge($0, diameter: 16, fill: color(0x45 / 255, 0x43 / 255, 0x4d / 255), glyph: glyphColumn) }),
     ("capital", 16, 16, drawCapital),
     ("shield_motorway", 28, 20, { drawShield($0, fill: color(0.07, 0.48, 0.29), pointed: false, radius: 7) }),
     ("shield_trunk", 28, 20, { drawShield($0, fill: color(0.12, 0.36, 0.72), pointed: true, radius: 0) }),
