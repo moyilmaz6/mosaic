@@ -246,3 +246,10 @@ SemiBold". `NotoSans-SemiBold.ttf` (431,500 bytes, pinned by hash in `tools/look
 `semibold` (weight 600; scripts without the weight keep their bold files). City, capital, district, neighbourhood,
 landmark and point-of-interest names use it; countries, regions, continents, roads and shields stay bold.
 `work/step6/font/semibold.jpg`.
+
+## Streams
+
+MOY, 29 November 2026, asked whether to add streams from zoom 12 inward for about 6.9 MB more in Rome's regional
+archive: "Yes, add the streams". Class `stream` of layer `waterways` in `examples/green-menu.toml`, tile zooms 12
+to 15, from the stored `water.line`; its look in the style is the river's, thinner. Built with T7, which owns the
+profiles and the server; the archive's growth is measured.
