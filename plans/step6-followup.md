@@ -14,6 +14,23 @@ On 28 November 2026:
 - Fixes 1 to 12 are all made in the same pass. That is the main session's order: they are bugs, hardening and
   tidying with no trade-off.
 
+## Done
+
+The pass is in at `092f2e0`, on 28 November 2026. Fixes 1 to 10 and 12 are closed and tests 1, 2 and 3 are written.
+
+- Checks after it: format, clippy on the workspace and the wasm target, and 40 tests pass. `Cargo.lock` did not
+  change.
+- Test 1 failed on the old reader (a surplus body was accepted, about 200 MB at its peak); test 2's header of 0
+  panicked on the old code. Both pass now.
+- Fixes 3 and 6 share one change: the shaping cache is keyed by text, language, face, spacing and case, so a name
+  is shaped once for each; 2,000 lookups on a held name made no allocation.
+- Two stills, the world at zoom 6 and Rome at zoom 15, are byte-identical before and after.
+- **Fix 11 is not made.** `tessera` would have to depend on `kiln_core`, which does not build for the web
+  (`getrusage`). `MAX_CELLS` stays in `tessera`.
+- **Fix 4 is not yet seen on real data.** Rome's region was run again on the server, but its store was current, so
+  the ingest was skipped; both Rome archives baked with every label count unchanged. The store sheds its unnamed
+  label rows (about 127 MB) at its next ingest, which the points-of-interest piece brings.
+
 ## Fixes
 
 Line numbers are at `2a7f84f`.
