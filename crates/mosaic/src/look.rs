@@ -86,6 +86,7 @@ impl Look {
         self.labels.clear();
         for b in self.style.bind(manifest)? {
             match &self.style.layers[b.style].paint {
+                Paint::Relief(_) => {}
                 Paint::Label(entries) => self.labels.push(LabelLook {
                     layer: b.layer,
                     spacing_px: manifest.layers[b.layer].spacing_px,
@@ -226,7 +227,7 @@ impl Look {
                     }
                     gpu.write(&l.table, &rows);
                 }
-                Paint::Label(_) => {}
+                Paint::Label(_) | Paint::Relief(_) => {}
             }
         }
         gpu.colour(s.space.colour(z, &colours))

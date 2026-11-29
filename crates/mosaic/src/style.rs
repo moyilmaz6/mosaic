@@ -26,17 +26,19 @@ pub enum StyleError {
     #[error("layer {0} is in the style twice")]
     Twice(String),
     #[error(
-        "layer {0} needs exactly one of [layer.fill], [layer.line], [layer.label], [layer.volume] and [layer.model]"
+        "layer {0} needs exactly one of [layer.fill], [layer.line], [layer.label], [layer.relief], [layer.volume] and [layer.model]"
     )]
     Paint(String),
     #[error(
-        "layer {0} is a fill or line layer after a volume or model layer; raised layers draw last"
+        "layer {0} is a fill, line or relief layer after a volume or model layer; raised layers draw last"
     )]
     Raised(String),
     #[error("{at}: {name:?} is not a file name ending in .glb, in models/")]
     ModelFile { at: String, name: String },
     #[error("the style has no [light]")]
     NoLight,
+    #[error("the style has no [atmosphere] with a colour and a width")]
+    NoAtmosphere,
     #[error("face {face}: {code} is not an ISO 15924 script code")]
     Script { face: String, code: String },
     #[error("face {face}: script {code} has an empty chain")]
@@ -132,8 +134,24 @@ pub(crate) enum Paint {
     Fill(Vec<Stops<usize>>),
     Line(Vec<Line>),
     Label(Vec<Arc<LabelStyle>>),
+    #[expect(dead_code, reason = "read by the drawing piece")]
+    Relief(ReliefLook),
     Volume(Vec<VolumeLook>),
     Model(Vec<ModelLook>),
+}
+
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by the drawing piece")]
+pub(crate) struct ReliefLook {
+    pub strength: Stops<f32>,
+    pub depth: Stops<usize>,
+}
+
+#[derive(Debug)]
+#[expect(dead_code, reason = "read by the drawing piece")]
+pub(crate) struct AtmosphereLook {
+    pub colour: Stops<usize>,
+    pub width: Stops<f32>,
 }
 
 #[derive(Debug)]
@@ -168,6 +186,10 @@ pub(crate) struct Style {
     day: Vec<Rgb>,
     night: Vec<Rgb>,
     pub space: Stops<usize>,
+    #[expect(dead_code, reason = "read by the drawing piece")]
+    pub stars: Option<Stops<usize>>,
+    #[expect(dead_code, reason = "read by the drawing piece")]
+    pub atmosphere: AtmosphereLook,
     pub globe: Stops<usize>,
     pub north_cap: Stops<usize>,
     pub south_cap: Stops<usize>,
@@ -190,6 +212,7 @@ pub(crate) struct Binding {
 struct File {
     colours: Sets,
     space: Named,
+    stars: Hideable<Named>,
     globe: Named,
     north_cap: Named,
     south_cap: Named,
@@ -197,6 +220,7 @@ struct File {
     fonts: BTreeMap<String, FaceFile>,
     pins: Option<PinsFile>,
     light: Option<LightFile>,
+    atmosphere: Option<AtmosphereFile>,
     #[serde(default)]
     layer: Vec<LayerFile>,
 }
@@ -215,6 +239,20 @@ struct LightFile {
     azimuth: Num,
     elevation: Num,
     shadow: Num,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AtmosphereFile {
+    colour: Option<Named>,
+    width: Option<Num>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReliefFile {
+    strength: Num,
+    depth: Named,
 }
 
 #[derive(Deserialize)]
@@ -282,6 +320,7 @@ struct LayerFile {
     fill: Option<BTreeMap<String, Hideable<Named>>>,
     line: Option<BTreeMap<String, Hideable<LineFile>>>,
     label: Option<BTreeMap<String, Hideable<LabelFile>>>,
+    relief: Option<ReliefFile>,
     volume: Option<BTreeMap<String, Hideable<VolumeFile>>>,
     model: Option<BTreeMap<String, Hideable<ModelFile>>>,
 }
@@ -389,25 +428,39 @@ impl Style {
             let raised = layers
                 .iter()
                 .any(|s: &StyleLayer| matches!(s.paint, Paint::Volume(_) | Paint::Model(_)));
-            if raised && (l.fill.is_some() || l.line.is_some()) {
+            if raised && (l.fill.is_some() || l.line.is_some() || l.relief.is_some()) {
                 return Err(StyleError::Raised(name));
             }
-            let (classes, paint) = match (l.fill, l.line, l.label, l.volume, l.model) {
-                (Some(fill), None, None, None, None) => {
+            let (classes, paint) = match (l.fill, l.line, l.label, l.relief, l.volume, l.model) {
+                (Some(fill), None, None, None, None, None) => {
                     let (classes, out) = entries(&name, fill, |at, c| names.stops(at, c))?;
                     (classes, Paint::Fill(out))
                 }
-                (None, Some(line), None, None, None) => {
+                (None, Some(line), None, None, None, None) => {
                     let (classes, out) = entries(&name, line, |at, f| Line::new(at, f, &names))?;
                     (classes, Paint::Line(out))
                 }
-                (None, None, Some(label), None, None) => {
+                (None, None, Some(label), None, None, None) => {
                     let (classes, out) = entries(&name, label, |at, f| {
                         LabelStyle::new(at, f, &names, &faces).map(Arc::new)
                     })?;
                     (classes, Paint::Label(out))
                 }
-                (None, None, None, Some(volume), None) => {
+                (None, None, None, Some(relief), None, None) => {
+                    let at = || format!("layer {name}, [layer.relief]");
+                    if relief.strength.0.any(|v| !(0.0..=1.0).contains(&v)) {
+                        return Err(StyleError::Value {
+                            at: at(),
+                            rule: "a relief strength is from 0 to 1",
+                        });
+                    }
+                    let look = ReliefLook {
+                        strength: relief.strength.0,
+                        depth: names.stops(&at, relief.depth)?,
+                    };
+                    (BTreeMap::new(), Paint::Relief(look))
+                }
+                (None, None, None, None, Some(volume), None) => {
                     let (classes, out) = entries(&name, volume, |at, f| {
                         Ok(VolumeLook {
                             roof: names.stops(at, f.roof)?,
@@ -416,7 +469,7 @@ impl Style {
                     })?;
                     (classes, Paint::Volume(out))
                 }
-                (None, None, None, None, Some(model)) => {
+                (None, None, None, None, None, Some(model)) => {
                     let (classes, out) = entries(&name, model, |at, f| {
                         if !f
                             .file
@@ -444,6 +497,28 @@ impl Style {
             });
         }
         let light = LightLook::new(file.light.ok_or(StyleError::NoLight)?)?;
+        let atmosphere = match file.atmosphere {
+            Some(AtmosphereFile {
+                colour: Some(colour),
+                width: Some(width),
+            }) => {
+                if width.0.any(|v| !(0.0..=0.25).contains(&v)) {
+                    return Err(StyleError::Value {
+                        at: "[atmosphere]".to_owned(),
+                        rule: "an atmosphere width is from 0 to 0.25",
+                    });
+                }
+                AtmosphereLook {
+                    colour: names.stops(&|| "[atmosphere]".to_owned(), colour)?,
+                    width: width.0,
+                }
+            }
+            _ => return Err(StyleError::NoAtmosphere),
+        };
+        let stars = match file.stars {
+            Hideable::Hidden => None,
+            Hideable::Shown(named) => Some(names.stops(&|| "stars".to_owned(), named)?),
+        };
         let title = match file.pins.and_then(|p| p.title) {
             Some(t) => Some(Arc::new(Title::new(
                 &|| "[pins.title]".to_owned(),
@@ -459,6 +534,8 @@ impl Style {
             globe: names.stops(&top("globe"), file.globe)?,
             north_cap: names.stops(&top("north_cap"), file.north_cap)?,
             south_cap: names.stops(&top("south_cap"), file.south_cap)?,
+            stars,
+            atmosphere,
             day: names.day,
             night: names.night,
             layers,
@@ -486,6 +563,7 @@ impl Style {
                 Paint::Fill(_) => Kind::Shapes,
                 Paint::Line(_) => Kind::Lines,
                 Paint::Label(_) => Kind::Labels,
+                Paint::Relief(_) => Kind::Relief,
                 Paint::Volume(_) => Kind::Volumes,
                 Paint::Model(_) => Kind::Models,
             };
@@ -1020,6 +1098,7 @@ mod tests {
     const VIEW: &str = "country|accepted_by|IN";
 
     const STYLE: &str = r##"space = "ink"
+stars = "ink"
 globe = "sea"
 north_cap = "sea"
 south_cap = "land"
@@ -1028,6 +1107,10 @@ south_cap = "land"
 azimuth = 315.0
 elevation = 50.0
 shadow = 0.35
+
+[atmosphere]
+colour = "sea"
+width = 0.025
 
 [colours.day]
 ink = "#000000"
