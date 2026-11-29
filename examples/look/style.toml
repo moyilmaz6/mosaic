@@ -59,14 +59,16 @@ ferry = "#4f8fcf"
 border = "#9a8fb0"
 region = "#b8afc6"
 maritime = "#6fa9d6"
-label_country = "#5b5170"
-label_region = "#857b95"
-label_city = "#2c2c31"
-label_town = "#47474e"
-label_district = "#7a6f7f"
-label_water = "#3f72a0"
+label_country = "#8b4f8a"
+label_region = "#8f7896"
+label_city = "#1f1f24"
+label_town = "#3e3e46"
+label_district = "#6a6670"
+label_hood = "#85818b"
+label_water = "#4f7fa8"
 label_park = "#4a7a40"
 label_peak = "#73604c"
+label_landmark = "#45434d"
 label_road = "#55575c"
 halo = "#f7f8f8"
 halo_water = "#c4e6f9"
@@ -131,14 +133,16 @@ ferry = "#4f6fb0"
 border = "#6c6484"
 region = "#4f4a5f"
 maritime = "#3a5590"
-label_country = "#c6bfd6"
-label_region = "#9891a8"
-label_city = "#e8e6e1"
-label_town = "#cbc9c4"
-label_district = "#aaa2ad"
+label_country = "#d7a6d6"
+label_region = "#b3a0b8"
+label_city = "#f4f3f0"
+label_town = "#d9d8d4"
+label_district = "#b9b5be"
+label_hood = "#a39fa8"
 label_water = "#7da5c6"
 label_park = "#8bb581"
 label_peak = "#bda993"
+label_landmark = "#e2e0e8"
 label_road = "#b9bbc0"
 halo = "#232d3d"
 halo_water = "#1c2c68"
@@ -618,165 +622,242 @@ name = "places"
 
 [layer.label.country]
 font = "bold"
-size = [[0, 10.0], [4, 13.0], [6, 15.0], [7.9, 15.0], [8, 0.0]]
+size = [[0, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
 colour = "label_country"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
+case = "upper"
+tracking = 0.12
 priority = 100
 padding = 4.0
 repeat = 0.0
 
 [layer.label.capital]
 font = "bold"
-size = [[3, 11.0], [6, 13.0], [10, 16.0], [13.9, 17.0], [14, 0.0]]
+size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 16.0], [11, 20.0], [13.9, 22.0], [14, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 90
+priority = 95
 padding = 4.0
 repeat = 0.0
-icon = { name = "capital", tint = "label_city" }
+icon = { name = "capital", tint = "label_city", until = 11 }
+
+[layer.label.city_1]
+font = "bold"
+size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+colour = "label_city"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 92
+padding = 1.0
+repeat = 0.0
+icon = { name = "dot_1", tint = "label_city", until = 10 }
 
 [layer.label.region]
-font = "regular"
-size = [[3, 10.0], [6, 12.0], [9.9, 13.0], [10, 0.0]]
+font = "bold"
+size = [[4.9, 0.0], [5, 9.0], [7, 10.0], [9, 12.0], [9.9, 12.0], [10, 0.0]]
 colour = "label_region"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.14
+priority = 86
+padding = 4.0
+repeat = 0.0
+
+[layer.label.city_2]
+font = "bold"
+size = [[3.9, 0.0], [4, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+colour = "label_city"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 84
+padding = 1.0
+repeat = 0.0
+icon = { name = "dot_2", tint = "label_city", until = 11 }
+
+[layer.label.city_3]
+font = "regular"
+size = [[5.9, 0.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
+colour = "label_town"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 76
+padding = [[6, 12.0], [9, 4.0]]
+repeat = 0.0
+icon = { name = "dot_3", tint = "label_town", until = 12 }
+
+[layer.label.town]
+font = "regular"
+size = [[7.9, 0.0], [8, 10.0], [12, 12.0], [15, 13.0], [16, 0.0]]
+colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
 priority = 70
 padding = 4.0
 repeat = 0.0
+icon = { name = "dot_3", tint = "label_town", until = 12 }
 
-[layer.label.city]
+[layer.label.district]
 font = "bold"
-size = [[4, 11.0], [8, 13.0], [12, 16.0], [14.9, 16.0], [15, 0.0]]
-colour = "label_city"
+size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
+colour = "label_district"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 80
+case = "upper"
+tracking = 0.1
+priority = 56
 padding = 4.0
 repeat = 0.0
-icon = { name = "dot", tint = "label_city" }
 
-[layer.label.town]
-font = "regular"
-size = [[7, 11.0], [12, 14.0], [15.9, 14.0], [16, 0.0]]
-colour = "label_town"
+[layer.label.neighbourhood]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
+colour = "label_hood"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 60
+case = "upper"
+tracking = 0.1
+priority = 46
 padding = 4.0
 repeat = 0.0
 
 [layer.label.village]
 font = "regular"
-size = [[10, 10.0], [14, 13.0]]
+size = [[10.9, 0.0], [11, 9.5], [14, 11.5]]
 colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 40
-padding = 4.0
-repeat = 0.0
-
-[layer.label.district]
-font = "regular"
-size = [[10, 11.0], [14, 13.0]]
-colour = "label_district"
-outline = { width = 1.5, colour = "halo" }
-text = ["name"]
-priority = 50
-padding = 4.0
-repeat = 0.0
-
-[layer.label.neighbourhood]
-font = "regular"
-size = [[12, 10.0], [16, 13.0]]
-colour = "label_district"
-outline = { width = 1.5, colour = "halo" }
-text = ["name"]
-priority = 30
+priority = 20
 padding = 4.0
 repeat = 0.0
 
 [layer.label.country_disputed]
 font = "bold"
-size = [[0, 10.0], [4, 13.0], [6, 15.0], [7.9, 15.0], [8, 0.0]]
+size = [[0, 9.0], [3, 10.0], [5, 12.0], [7, 13.0], [7.9, 13.0], [8, 0.0]]
 colour = "label_country"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
+case = "upper"
+tracking = 0.12
 priority = 100
 padding = 4.0
 repeat = 0.0
 
 [layer.label.capital_disputed]
 font = "bold"
-size = [[3, 11.0], [6, 13.0], [10, 16.0], [13.9, 17.0], [14, 0.0]]
+size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 16.0], [11, 20.0], [13.9, 22.0], [14, 0.0]]
 colour = "label_city"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 90
+priority = 95
 padding = 4.0
 repeat = 0.0
-icon = { name = "capital", tint = "label_city" }
+icon = { name = "capital", tint = "label_city", until = 11 }
+
+[layer.label.city_1_disputed]
+font = "bold"
+size = [[1.9, 0.0], [2, 11.0], [5, 13.0], [8, 15.0], [11, 19.0], [14, 22.0], [15, 0.0]]
+colour = "label_city"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 92
+padding = 1.0
+repeat = 0.0
+icon = { name = "dot_1", tint = "label_city", until = 10 }
 
 [layer.label.region_disputed]
-font = "regular"
-size = [[3, 10.0], [6, 12.0], [9.9, 13.0], [10, 0.0]]
+font = "bold"
+size = [[4.9, 0.0], [5, 9.0], [7, 10.0], [9, 12.0], [9.9, 12.0], [10, 0.0]]
 colour = "label_region"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.14
+priority = 86
+padding = 4.0
+repeat = 0.0
+
+[layer.label.city_2_disputed]
+font = "bold"
+size = [[3.9, 0.0], [4, 10.0], [7, 12.0], [10, 14.0], [13, 16.0], [15, 0.0]]
+colour = "label_city"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 84
+padding = 1.0
+repeat = 0.0
+icon = { name = "dot_2", tint = "label_city", until = 11 }
+
+[layer.label.city_3_disputed]
+font = "regular"
+size = [[5.9, 0.0], [6, 10.0], [9, 11.0], [12, 13.0], [15, 14.0], [16, 0.0]]
+colour = "label_town"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+priority = 76
+padding = [[6, 12.0], [9, 4.0]]
+repeat = 0.0
+icon = { name = "dot_3", tint = "label_town", until = 12 }
+
+[layer.label.town_disputed]
+font = "regular"
+size = [[7.9, 0.0], [8, 10.0], [12, 12.0], [15, 13.0], [16, 0.0]]
+colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
 priority = 70
 padding = 4.0
 repeat = 0.0
+icon = { name = "dot_3", tint = "label_town", until = 12 }
 
-[layer.label.city_disputed]
+[layer.label.district_disputed]
 font = "bold"
-size = [[4, 11.0], [8, 13.0], [12, 16.0], [14.9, 16.0], [15, 0.0]]
-colour = "label_city"
+size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
+colour = "label_district"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 80
+case = "upper"
+tracking = 0.1
+priority = 56
 padding = 4.0
 repeat = 0.0
-icon = { name = "dot", tint = "label_city" }
 
-[layer.label.town_disputed]
-font = "regular"
-size = [[7, 11.0], [12, 14.0], [15.9, 14.0], [16, 0.0]]
-colour = "label_town"
+[layer.label.neighbourhood_disputed]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
+colour = "label_hood"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 60
+case = "upper"
+tracking = 0.1
+priority = 46
 padding = 4.0
 repeat = 0.0
 
 [layer.label.village_disputed]
 font = "regular"
-size = [[10, 10.0], [14, 13.0]]
+size = [[10.9, 0.0], [11, 9.5], [14, 11.5]]
 colour = "label_town"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 40
+priority = 20
 padding = 4.0
 repeat = 0.0
 
-[layer.label.district_disputed]
-font = "regular"
-size = [[10, 11.0], [14, 13.0]]
-colour = "label_district"
-outline = { width = 1.5, colour = "halo" }
-text = ["name"]
-priority = 50
-padding = 4.0
-repeat = 0.0
+[[layer]]
+name = "region_codes"
 
-[layer.label.neighbourhood_disputed]
-font = "regular"
-size = [[12, 10.0], [16, 13.0]]
-colour = "label_district"
+[layer.label.region_code]
+font = "bold"
+size = [[3.4, 0.0], [3.5, 8.0], [5.4, 9.0], [5.5, 0.0]]
+colour = "label_region"
 outline = { width = 1.5, colour = "halo" }
-text = ["name"]
-priority = 30
+text = ["code"]
+case = "upper"
+tracking = 0.04
+priority = 85
 padding = 4.0
 repeat = 0.0
 
@@ -785,51 +866,53 @@ name = "water_names"
 
 [layer.label.sea]
 font = "italic"
-size = [[5, 12.0], [10, 16.0]]
+size = [[4.9, 0.0], [5, 11.0], [8, 14.0], [10, 16.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 75
+tracking = 0.05
+wrap = 6
+priority = 80
 padding = 4.0
 repeat = 300.0
 
 [layer.label.bay]
 font = "italic"
-size = [[8, 11.0], [14, 14.0]]
+size = [[8.9, 0.0], [9, 10.0], [14, 13.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 45
+priority = 60
 padding = 4.0
 repeat = 300.0
 
 [layer.label.lake]
 font = "italic"
-size = [[7, 10.0], [14, 13.0]]
+size = [[6.9, 0.0], [7, 10.0], [14, 13.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 45
+priority = 58
 padding = 4.0
 repeat = 300.0
 
 [layer.label.reservoir]
 font = "italic"
-size = [[9, 10.0], [14, 12.0]]
+size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 40
+priority = 18
 padding = 4.0
 repeat = 300.0
 
 [layer.label.water]
 font = "italic"
-size = [[12, 10.0], [16, 12.0]]
+size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 20
+priority = 16
 padding = 4.0
 repeat = 300.0
 
@@ -842,7 +925,8 @@ size = [[10, 11.0], [16, 14.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 35
+tracking = 0.05
+priority = 44
 padding = 2.0
 repeat = 400.0
 
@@ -852,7 +936,8 @@ size = [[12, 10.0], [16, 13.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 25
+tracking = 0.05
+priority = 17
 padding = 2.0
 repeat = 400.0
 
@@ -862,7 +947,8 @@ size = [[14, 10.0], [16, 12.0]]
 colour = "label_water"
 outline = { width = 1.5, colour = "halo_water" }
 text = ["name"]
-priority = 15
+tracking = 0.05
+priority = 8
 padding = 2.0
 repeat = 400.0
 
@@ -871,76 +957,101 @@ name = "park_names"
 
 [layer.label.park]
 font = "regular"
-size = [[12, 10.0], [16, 13.0]]
+size = [[8.9, 0.0], [9, 10.0], [16, 12.0]]
 colour = "label_park"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 25
+wrap = 7
+priority = 36
 padding = 4.0
 repeat = 300.0
+icon = { name = "park" }
 
 [layer.label.cemetery]
 font = "regular"
-size = [[13, 10.0], [16, 12.0]]
+size = [[12.9, 0.0], [13, 10.0], [16, 12.0]]
 colour = "label_park"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 20
+wrap = 7
+priority = 24
 padding = 4.0
 repeat = 300.0
 
 [layer.label.golf]
 font = "regular"
-size = [[13, 10.0], [16, 12.0]]
+size = [[12.9, 0.0], [13, 10.0], [16, 12.0]]
 colour = "label_park"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 20
+wrap = 7
+priority = 24
 padding = 4.0
 repeat = 300.0
 
 [layer.label.protected]
 font = "regular"
-size = [[10, 10.0], [16, 13.0]]
+size = [[8.9, 0.0], [9, 10.0], [16, 12.0]]
 colour = "label_park"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 25
+wrap = 7
+priority = 34
 padding = 4.0
 repeat = 300.0
+icon = { name = "park" }
 
 [[layer]]
 name = "peak_names"
 
 [layer.label.peak]
 font = "regular"
-size = [[11, 10.0], [16, 12.0]]
+size = [[7.9, 0.0], [8, 9.5], [16, 11.0]]
 colour = "label_peak"
 outline = { width = 1.5, colour = "halo" }
 text = ["name", "code"]
-priority = 30
+priority = 50
 padding = 4.0
 repeat = 300.0
+icon = { name = "peak" }
 
 [layer.label.volcano]
 font = "regular"
-size = [[11, 10.0], [16, 12.0]]
+size = [[7.9, 0.0], [8, 9.5], [16, 11.0]]
 colour = "label_peak"
 outline = { width = 1.5, colour = "halo" }
 text = ["name", "code"]
-priority = 32
+priority = 50
 padding = 4.0
 repeat = 300.0
+icon = { name = "peak" }
 
 [layer.label.island]
-font = "regular"
-size = [[11, 10.0], [16, 12.0]]
+font = "italic"
+size = [[10.9, 0.0], [11, 10.0], [16, 12.0]]
 colour = "label_peak"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
 priority = 35
 padding = 4.0
 repeat = 300.0
+
+[[layer]]
+name = "landmarks"
+
+[layer.label.landmark]
+font = "bold"
+size = [[13.9, 0.0], [14, 9.0], [17, 11.0]]
+colour = "label_landmark"
+outline = { width = 1.5, colour = "halo" }
+text = ["name"]
+case = "upper"
+tracking = 0.06
+wrap = 8
+priority = 48
+padding = 4.0
+repeat = 300.0
+icon = { name = "landmark" }
 
 [[layer]]
 name = "road_names"
@@ -951,112 +1062,134 @@ subway = "hidden"
 ferry = "hidden"
 
 [layer.label.motorway]
-font = "regular"
-size = [[12, 10.0], [16, 13.0]]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 22
+case = "upper"
+tracking = 0.06
+priority = 40
 padding = 2.0
 repeat = 250.0
 
 [layer.label.trunk]
-font = "regular"
-size = [[12, 10.0], [16, 13.0]]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 21
+case = "upper"
+tracking = 0.06
+priority = 39
 padding = 2.0
 repeat = 250.0
 
 [layer.label.primary]
-font = "regular"
-size = [[12, 10.0], [16, 13.0]]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 20
+case = "upper"
+tracking = 0.06
+priority = 38
 padding = 2.0
 repeat = 250.0
 
 [layer.label.secondary]
-font = "regular"
-size = [[13, 10.0], [16, 12.5]]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 18
+case = "upper"
+tracking = 0.06
+priority = 28
 padding = 2.0
 repeat = 250.0
 
 [layer.label.tertiary]
-font = "regular"
-size = [[13, 10.0], [16, 12.0]]
+font = "bold"
+size = [[11.9, 0.0], [12, 8.5], [16, 11.0]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 16
+case = "upper"
+tracking = 0.06
+priority = 26
 padding = 2.0
 repeat = 250.0
 
 [layer.label.residential]
-font = "regular"
-size = [[14, 9.5], [17, 12.0]]
+font = "bold"
+size = [[13.9, 0.0], [14, 8.0], [17, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 12
+case = "upper"
+tracking = 0.06
+priority = 22
 padding = 2.0
 repeat = 250.0
 
 [layer.label.living_street]
-font = "regular"
-size = [[15, 9.5], [17, 11.0]]
+font = "bold"
+size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 10
+case = "upper"
+tracking = 0.06
+priority = 14
 padding = 2.0
 repeat = 250.0
 
 [layer.label.pedestrian]
-font = "regular"
-size = [[15, 9.5], [17, 11.0]]
+font = "bold"
+size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 10
+case = "upper"
+tracking = 0.06
+priority = 14
 padding = 2.0
 repeat = 250.0
 
 [layer.label.service]
-font = "regular"
-size = [[15, 9.0], [17, 11.0]]
+font = "bold"
+size = [[14.9, 0.0], [15, 8.0], [17, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 8
+case = "upper"
+tracking = 0.06
+priority = 10
 padding = 2.0
 repeat = 250.0
 
 [layer.label.steps]
-font = "regular"
-size = [[16, 9.0], [18, 10.0]]
+font = "bold"
+size = [[15.9, 0.0], [16, 8.0], [18, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 5
+case = "upper"
+tracking = 0.06
+priority = 6
 padding = 2.0
 repeat = 250.0
 
 [layer.label.footway]
-font = "regular"
-size = [[16, 9.0], [18, 10.0]]
+font = "bold"
+size = [[15.9, 0.0], [16, 8.0], [18, 10.5]]
 colour = "label_road"
 outline = { width = 1.5, colour = "halo" }
 text = ["name"]
-priority = 5
+case = "upper"
+tracking = 0.06
+priority = 6
 padding = 2.0
 repeat = 250.0
 
@@ -1078,7 +1211,7 @@ font = "bold"
 size = [[8, 9.0], [14, 11.0]]
 colour = "shield_text"
 text = ["code"]
-priority = 56
+priority = 57
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_trunk" }
@@ -1088,7 +1221,7 @@ font = "bold"
 size = [[8, 9.0], [14, 11.0]]
 colour = "shield_text"
 text = ["code"]
-priority = 54
+priority = 55
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_primary" }

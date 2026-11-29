@@ -120,11 +120,6 @@ func drawShield(_ c: CGContext, fill: CGColor, pointed: Bool, radius: Double) {
     c.drawPath(using: .fillStroke)
 }
 
-func drawDot(_ c: CGContext) {
-    c.setFillColor(white)
-    c.fillEllipse(in: CGRect(x: 1, y: 1, width: 10, height: 10))
-}
-
 func drawTintDot(_ c: CGContext, diameter: Double) {
     c.setFillColor(white)
     c.fillEllipse(in: CGRect(x: 1, y: 1, width: diameter, height: diameter))
@@ -183,7 +178,6 @@ func drawCapital(_ c: CGContext) {
 }
 
 let icons: [(name: String, w: Int, h: Int, draw: (CGContext) -> Void)] = [
-    ("dot", 12, 12, drawDot),
     ("dot_1", 11, 11, { drawTintDot($0, diameter: 9) }),
     ("dot_2", 9, 9, { drawTintDot($0, diameter: 7) }),
     ("dot_3", 8, 8, { drawTintDot($0, diameter: 6) }),
