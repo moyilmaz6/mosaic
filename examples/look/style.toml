@@ -258,6 +258,37 @@ Thaa = ["NotoSansThaana-Bold.ttf"]
 Tibt = ["NotoSerifTibetan-Bold.ttf"]
 Yiii = ["NotoSansYi-Regular.ttf"]
 
+[fonts.semibold]
+weight = 600
+italic = false
+Latn = ["NotoSans-SemiBold.ttf"]
+Grek = ["NotoSans-SemiBold.ttf"]
+Cyrl = ["NotoSans-SemiBold.ttf"]
+Arab = ["NotoSansArabic-Bold.ttf"]
+Hebr = ["NotoSansHebrew-Bold.ttf"]
+Deva = ["NotoSansDevanagari-Bold.ttf"]
+Thai = ["NotoSansThai-Bold.ttf"]
+Hani = ["NotoSansCJK-Bold.ttc"]
+Hira = ["NotoSansCJK-Bold.ttc"]
+Kana = ["NotoSansCJK-Bold.ttc"]
+Hang = ["NotoSansCJK-Bold.ttc"]
+Armn = ["NotoSansArmenian-Bold.ttf"]
+Beng = ["NotoSansBengali-Bold.ttf"]
+Cans = ["NotoSansCanadianAboriginal-Bold.ttf"]
+Cher = ["NotoSansCherokee-Bold.ttf"]
+Ethi = ["NotoSansEthiopic-Bold.ttf"]
+Geor = ["NotoSansGeorgian-Bold.ttf"]
+Gujr = ["NotoSansGujarati-Bold.ttf"]
+Khmr = ["NotoSansKhmer-Bold.ttf"]
+Laoo = ["NotoSansLao-Bold.ttf"]
+Mong = ["NotoSansMongolian-Regular.ttf"]
+Mymr = ["NotoSansMyanmar-Bold.ttf"]
+Talu = ["NotoSansNewTaiLue-Bold.ttf"]
+Tfng = ["NotoSansTifinagh-Regular.ttf"]
+Thaa = ["NotoSansThaana-Bold.ttf"]
+Tibt = ["NotoSerifTibetan-Bold.ttf"]
+Yiii = ["NotoSansYi-Regular.ttf"]
+
 [fonts.italic]
 weight = 400
 italic = true
@@ -693,7 +724,7 @@ padding = 4.0
 repeat = 0.0
 
 [layer.label.capital]
-font = "bold"
+font = "semibold"
 size = [[1.9, 0.0], [2, 10.5], [5, 12.0], [8, 15.0], [11, 19.0], [13.9, 21.0], [14, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -704,7 +735,7 @@ repeat = 0.0
 icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1]
-font = "bold"
+font = "semibold"
 size = [[0.9, 0.0], [1, 9.5], [3, 10.5], [5, 11.5], [8, 14.5], [11, 18.5], [14, 21.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -727,7 +758,7 @@ padding = 4.0
 repeat = 0.0
 
 [layer.label.city_2]
-font = "bold"
+font = "semibold"
 size = [[2.9, 0.0], [3, 9.0], [5, 9.5], [7, 11.5], [10, 13.5], [13, 15.5], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -760,7 +791,7 @@ repeat = 0.0
 icon = { name = "dot_3", tint = "label_town", until = 12 }
 
 [layer.label.district]
-font = "bold"
+font = "semibold"
 size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
 colour = "label_district"
 outline = { width = 1.25, colour = "halo" }
@@ -772,7 +803,7 @@ padding = 4.0
 repeat = 400.0
 
 [layer.label.neighbourhood]
-font = "bold"
+font = "semibold"
 size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
 colour = "label_hood"
 outline = { width = 1.25, colour = "halo" }
@@ -806,7 +837,7 @@ padding = 4.0
 repeat = 0.0
 
 [layer.label.capital_disputed]
-font = "bold"
+font = "semibold"
 size = [[1.9, 0.0], [2, 10.5], [5, 12.0], [8, 15.0], [11, 19.0], [13.9, 21.0], [14, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -817,7 +848,7 @@ repeat = 0.0
 icon = { name = "capital", tint = "label_city", until = 11 }
 
 [layer.label.city_1_disputed]
-font = "bold"
+font = "semibold"
 size = [[0.9, 0.0], [1, 9.5], [3, 10.5], [5, 11.5], [8, 14.5], [11, 18.5], [14, 21.0], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -840,7 +871,7 @@ padding = 4.0
 repeat = 0.0
 
 [layer.label.city_2_disputed]
-font = "bold"
+font = "semibold"
 size = [[2.9, 0.0], [3, 9.0], [5, 9.5], [7, 11.5], [10, 13.5], [13, 15.5], [15, 0.0]]
 colour = "label_city"
 outline = { width = 1.25, colour = "halo" }
@@ -873,7 +904,7 @@ repeat = 0.0
 icon = { name = "dot_3", tint = "label_town", until = 12 }
 
 [layer.label.district_disputed]
-font = "bold"
+font = "semibold"
 size = [[9.9, 0.0], [10, 9.0], [13, 10.0], [16, 12.0]]
 colour = "label_district"
 outline = { width = 1.25, colour = "halo" }
@@ -885,7 +916,7 @@ padding = 4.0
 repeat = 0.0
 
 [layer.label.neighbourhood_disputed]
-font = "bold"
+font = "semibold"
 size = [[11.9, 0.0], [12, 8.5], [15, 10.5], [17, 12.0]]
 colour = "label_hood"
 outline = { width = 1.25, colour = "halo" }
@@ -1230,7 +1261,7 @@ repeat = 600.0
 name = "landmarks"
 
 [layer.label.landmark]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 8.5], [17, 10.0]]
 colour = "label_landmark"
 outline = { width = 1.25, colour = "halo" }
@@ -1247,7 +1278,7 @@ icon = { name = "landmark" }
 name = "pois"
 
 [layer.label.poi_transit]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_transit"
 outline = { width = 1.25, colour = "halo" }
@@ -1259,7 +1290,7 @@ repeat = 300.0
 icon = { name = "poi_transit" }
 
 [layer.label.poi_airport]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_transit"
 outline = { width = 1.25, colour = "halo" }
@@ -1271,7 +1302,7 @@ repeat = 300.0
 icon = { name = "poi_airport" }
 
 [layer.label.poi_sight]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_sight"
 outline = { width = 1.25, colour = "halo" }
@@ -1283,7 +1314,7 @@ repeat = 300.0
 icon = { name = "poi_sight" }
 
 [layer.label.poi_museum]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_culture"
 outline = { width = 1.25, colour = "halo" }
@@ -1295,7 +1326,7 @@ repeat = 300.0
 icon = { name = "poi_museum" }
 
 [layer.label.poi_theatre]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_culture"
 outline = { width = 1.25, colour = "halo" }
@@ -1307,7 +1338,7 @@ repeat = 300.0
 icon = { name = "poi_theatre" }
 
 [layer.label.poi_hospital]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_health"
 outline = { width = 1.25, colour = "halo" }
@@ -1319,7 +1350,7 @@ repeat = 300.0
 icon = { name = "poi_hospital" }
 
 [layer.label.poi_university]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_education"
 outline = { width = 1.25, colour = "halo" }
@@ -1331,7 +1362,7 @@ repeat = 300.0
 icon = { name = "poi_university" }
 
 [layer.label.poi_worship]
-font = "bold"
+font = "semibold"
 size = [[13.9, 0.0], [14, 9.5], [17, 11.0]]
 colour = "poi_worship"
 outline = { width = 1.25, colour = "halo" }

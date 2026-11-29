@@ -238,3 +238,11 @@ needs a value below zoom 5, and the server. Not `crates/mosaic/`.
 Checked by: format check on its files, clippy and tests of the Kiln crates; on the server one ingest and bake of
 the three jobs with every check on, sizes and times against `f0635ca`'s; pictures of North America, Europe, Africa
 and Asia at zooms 2 to 5, the hand-off at Rome's region at zooms 4, 5 and 6, day and night.
+
+## The SemiBold face
+
+MOY, 29 November 2026, asked whether to fetch one more weight of Noto Sans from the pinned source: "Yes, fetch the
+SemiBold". `NotoSans-SemiBold.ttf` (431,500 bytes, pinned by hash in `tools/look/fonts.txt`) and a face
+`semibold` (weight 600; scripts without the weight keep their bold files). City, capital, district, neighbourhood,
+landmark and point-of-interest names use it; countries, regions, continents, roads and shields stay bold.
+`work/step6/font/semibold.jpg`.
