@@ -30,6 +30,13 @@ pub(crate) struct FaceSpec {
     pub scripts: Vec<([u8; 4], Vec<String>)>,
 }
 
+// Thousandths of an em: `tracking` after every glyph but a line's last, in Latin, Greek and Cyrillic; lines no wider than `wrap`, or one line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Spacing {
+    pub tracking: u16,
+    pub wrap: Option<u16>,
+}
+
 // `Waiting` for a font the host was asked for; `Later` for this frame's budget.
 #[derive(Clone, Debug)]
 pub(crate) enum Shape {
@@ -144,12 +151,12 @@ impl Text {
         text: &str,
         language: Option<&str>,
         face: usize,
-        wrap: bool,
+        spacing: Spacing,
     ) -> Shape {
         if text.is_empty() || face >= self.fonts.faces() {
             return Shape::Missing;
         }
-        if let Some(shaped) = self.cache.get(text, language, face, wrap) {
+        if let Some(shaped) = self.cache.get(text, language, face, spacing) {
             return Shape::Ready(shaped);
         }
         let bidi = ParagraphBidiInfo::new(text, None);
@@ -175,7 +182,7 @@ impl Text {
             &bidi,
             language,
             &items,
-            wrap,
+            spacing,
         ) else {
             self.fonts
                 .report(format!("text {text:?}: could not be shaped"));
@@ -183,7 +190,7 @@ impl Text {
         };
         let shaped = Arc::new(shaped);
         self.cache
-            .insert(text, language, face, wrap, Arc::clone(&shaped));
+            .insert(text, language, face, spacing, Arc::clone(&shaped));
         Shape::Ready(shaped)
     }
 

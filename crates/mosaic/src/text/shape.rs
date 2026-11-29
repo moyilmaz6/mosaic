@@ -9,13 +9,13 @@ use unicode_bidi::ParagraphBidiInfo;
 use unicode_script::{Script, UnicodeScript};
 
 use super::fonts::{Fonts, Pick};
-use super::{GlyphKey, Shaped, ShapedGlyph, ShapedLine};
+use super::{GlyphKey, Shaped, ShapedGlyph, ShapedLine, Spacing};
 
 const CAPACITY: usize = 4096;
 pub(crate) const LINE: f32 = 1.2;
 const ASCENT: f32 = 0.9;
-const MAX_LINE: f32 = 8.0;
 const SAMPLE: usize = 32;
+const TRACKED: [[u8; 4]; 3] = [*b"Latn", *b"Grek", *b"Cyrl"];
 
 pub(crate) struct Item {
     range: Range<usize>,
@@ -142,6 +142,7 @@ struct Glyph {
     id: u32,
     cluster: usize,
     advance: f32,
+    space: f32,
     x: f32,
     y: f32,
 }
@@ -153,9 +154,11 @@ pub(crate) fn layout(
     bidi: &ParagraphBidiInfo,
     language: Option<&str>,
     items: &[Item],
-    wrap: bool,
+    spacing: Spacing,
 ) -> Option<Shaped> {
     let language = language.and_then(Language::new);
+    let ems = |thousandths: u16| f32::from(thousandths) / 1000.0;
+    let tracking = ems(spacing.tracking);
     let mut shaped: Vec<Vec<Glyph>> = Vec::with_capacity(items.len());
     for item in items {
         let loaded = fonts.loaded(item.font)?;
@@ -181,14 +184,23 @@ pub(crate) fn layout(
         b.set_flags(flags);
         harfrust::shape(&ShaperFont::new(&loaded.font), b, ShapeOptions::new()).ok()?;
         let em = 1.0 / loaded.upem;
-        let glyphs = b
-            .glyph_infos()
+        let space = match TRACKED.contains(&item.script) {
+            true => tracking,
+            false => 0.0,
+        };
+        let infos = b.glyph_infos();
+        let glyphs = infos
             .iter()
             .zip(b.glyph_positions())
-            .map(|(info, pos)| Glyph {
+            .enumerate()
+            .map(|(k, (info, pos))| Glyph {
                 id: info.glyph_id,
                 cluster: info.cluster as usize,
                 advance: pos.x_advance as f32 * em,
+                space: match infos.get(k + 1) {
+                    Some(next) if next.cluster == info.cluster => 0.0,
+                    _ => space,
+                },
                 x: pos.x_offset as f32 * em,
                 y: -(pos.y_offset as f32) * em,
             })
@@ -200,20 +212,20 @@ pub(crate) fn layout(
             .iter()
             .flatten()
             .filter(|g| range.contains(&g.cluster))
-            .map(|g| g.advance)
+            .map(|g| g.advance + g.space)
             .sum()
     };
-    let lines = match wrap {
-        true => break_lines(text, &width_of),
-        false => whole(text),
+    let lines = match spacing.wrap {
+        Some(wrap) => break_lines(text, &width_of, ems(wrap)),
+        None => whole(text),
     };
     let mut out = Vec::with_capacity(lines.len());
     for (n, line) in lines.into_iter().enumerate() {
         let baseline = n as f32 * LINE + ASCENT;
         let vertical = first_script(&text[line.clone()]) == Some(Script::Mongolian);
         let (levels, runs) = bidi.visual_runs(line);
-        let mut glyphs = Vec::new();
-        let mut pen = 0.0;
+        let mut glyphs: Vec<ShapedGlyph> = Vec::new();
+        let (mut pen, mut trailing) = (0.0, 0.0);
         for run in runs {
             let rtl = levels[run.start].is_rtl();
             let mut order: Vec<usize> = (0..items.len())
@@ -231,11 +243,16 @@ pub(crate) fn layout(
                         },
                         x: pen + g.x,
                         y: baseline + g.y,
-                        advance: g.advance,
+                        advance: g.advance + g.space,
                     });
-                    pen += g.advance;
+                    pen += g.advance + g.space;
+                    trailing = g.space;
                 }
             }
+        }
+        if let Some(last) = glyphs.last_mut() {
+            last.advance -= trailing;
+            pen -= trailing;
         }
         out.push(ShapedLine {
             glyphs,
@@ -263,7 +280,7 @@ fn cjk(c: char) -> bool {
     )
 }
 
-fn break_lines(text: &str, width_of: &dyn Fn(Range<usize>) -> f32) -> Vec<Range<usize>> {
+fn break_lines(text: &str, width_of: &dyn Fn(Range<usize>) -> f32, wrap: f32) -> Vec<Range<usize>> {
     if text
         .chars()
         .any(|c| matches!(c.script(), Script::Thai | Script::Lao | Script::Khmer))
@@ -297,7 +314,7 @@ fn break_lines(text: &str, width_of: &dyn Fn(Range<usize>) -> f32) -> Vec<Range<
     for word in words.into_iter().skip(1) {
         let line = lines.last_mut().expect("one line at least");
         let joined = width_of(line.end..word.end);
-        if width + joined > MAX_LINE || mongolian(line) != mongolian(&word) {
+        if width + joined > wrap || mongolian(line) != mongolian(&word) {
             width = width_of(word.clone());
             lines.push(word);
         } else {
@@ -313,7 +330,7 @@ struct Key {
     text: String,
     language: Option<String>,
     face: usize,
-    wrap: bool,
+    spacing: Spacing,
 }
 
 #[derive(Default)]
@@ -324,12 +341,12 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
-    fn key(text: &str, language: Option<&str>, face: usize, wrap: bool) -> Key {
+    fn key(text: &str, language: Option<&str>, face: usize, spacing: Spacing) -> Key {
         Key {
             text: text.to_owned(),
             language: language.map(str::to_owned),
             face,
-            wrap,
+            spacing,
         }
     }
 
@@ -338,9 +355,9 @@ impl Cache {
         text: &str,
         language: Option<&str>,
         face: usize,
-        wrap: bool,
+        spacing: Spacing,
     ) -> Option<Arc<Shaped>> {
-        let key = Self::key(text, language, face, wrap);
+        let key = Self::key(text, language, face, spacing);
         let (shaped, used) = self.map.get_mut(&key)?;
         self.tick += 1;
         self.order.remove(used);
@@ -354,10 +371,10 @@ impl Cache {
         text: &str,
         language: Option<&str>,
         face: usize,
-        wrap: bool,
+        spacing: Spacing,
         shaped: Arc<Shaped>,
     ) {
-        let key = Self::key(text, language, face, wrap);
+        let key = Self::key(text, language, face, spacing);
         self.tick += 1;
         if let Some((_, used)) = self.map.insert(key.clone(), (shaped, self.tick)) {
             self.order.remove(&used);

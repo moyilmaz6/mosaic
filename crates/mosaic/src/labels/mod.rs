@@ -1,6 +1,7 @@
 mod path;
 mod place;
 
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -15,7 +16,7 @@ use crate::look::LabelLook;
 use crate::pins::{Pins, Shown, widened};
 use crate::smoothstep;
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
-use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Text};
+use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Spacing, Text};
 use crate::vec::Vec3;
 use path::Laid;
 use place::{Grid, NO_OWNER, Rect, contains, grow};
@@ -26,6 +27,10 @@ const MARGIN: f64 = 0.125;
 const CELL: f64 = 64.0;
 const GAP: f64 = 0.25;
 const SHIELD_SIDE: f64 = 0.3;
+const VENUE_SPACING: Spacing = Spacing {
+    tracking: 0,
+    wrap: Some(8000),
+};
 // At most 2^8 positions per path anchor, eight zooms past the tile's.
 const SPLITS: u32 = 8;
 
@@ -424,9 +429,10 @@ struct Offer<'a> {
     look: &'a Arc<LabelStyle>,
 }
 
-// A map label's text parts in the style's order, each with the language to shape it in; sizes in device pixels; the side its text took last time.
+// A map label's text parts in the style's order, each with the language to shape it in; its icon at this zoom; sizes in device pixels; the side its text took last time.
 struct Fit<'f> {
-    parts: Vec<(Part, &'f str, Option<&'f str>)>,
+    parts: Vec<(Part, Cow<'f, str>, Option<&'f str>)>,
+    icon: Option<&'f IconLook>,
     px: f64,
     pad: f64,
     side: Option<Side>,
@@ -613,7 +619,7 @@ impl Labels {
                 let Some(name) = titled(scene.pins, d.pin) else {
                     continue;
                 };
-                let shaped = match self.shape(text, name, None, title.face, true) {
+                let shaped = match self.shape(text, name, None, title.face, VENUE_SPACING) {
                     Shape::Ready(s) => s,
                     Shape::Later => {
                         later = true;
@@ -713,8 +719,7 @@ impl Labels {
                 .then(a.id.cmp(&b.id))
                 .then(a.position.cmp(&b.position))
         });
-        let mut repeats: Vec<HashMap<&str, Vec<[f64; 2]>>> =
-            (0..scene.sources.len()).map(|_| HashMap::new()).collect();
+        let mut repeats: HashMap<&str, Vec<[f64; 2]>> = HashMap::new();
         for o in offers {
             let key = Key::Map(scene.sources[o.source].look.layer, o.id, o.position);
             let px = f64::from(o.look.size.at(zoom)) * scale;
@@ -736,12 +741,24 @@ impl Labels {
                 continue;
             };
             let [x, y] = o.at;
-            let near = repeats[o.source]
+            let near = repeats
                 .get(first)
                 .is_some_and(|ps| ps.iter().any(|p| (p[0] - x).hypot(p[1] - y) < repeat));
             if near {
                 continue;
             }
+            let parts = parts
+                .into_iter()
+                .map(|(part, s, language)| match o.look.upper {
+                    true => (part, Cow::Owned(s.to_uppercase()), language),
+                    false => (part, Cow::Borrowed(s), language),
+                })
+                .collect();
+            let icon = o
+                .look
+                .icon
+                .as_ref()
+                .filter(|i| i.until.is_none_or(|u| zoom < u));
             let side = match self.states.get(&key) {
                 Some(State {
                     draw:
@@ -755,6 +772,7 @@ impl Labels {
             };
             let fit = Fit {
                 parts,
+                icon,
                 px,
                 pad,
                 side,
@@ -774,7 +792,7 @@ impl Labels {
                 }
                 Placing::Waiting | Placing::Skipped => continue,
             };
-            repeats[o.source].entry(first).or_default().push(o.at);
+            repeats.entry(first).or_default().push(o.at);
             placed.insert(
                 key,
                 Draw {
@@ -824,8 +842,12 @@ impl Labels {
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
-        let (_, s, language) = fit.parts[0];
-        let shaped = match self.shape(text, s, language, o.look.face, false) {
+        let (_, s, language) = &fit.parts[0];
+        let spacing = Spacing {
+            wrap: None,
+            ..o.look.spacing
+        };
+        let shaped = match self.shape(text, s, *language, o.look.face, spacing) {
             Shape::Ready(s) => s,
             Shape::Waiting => return Placing::Waiting,
             Shape::Later => return Placing::Later(Vec::new()),
@@ -877,7 +899,7 @@ impl Labels {
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
-        let art = match &o.look.icon {
+        let art = match fit.icon {
             None => None,
             Some(icon) => match self.icon(pins, &icon.name) {
                 Icon::Held(size) => Some((icon.name.clone(), size)),
@@ -886,8 +908,16 @@ impl Labels {
             },
         };
         let (mut shapes, mut code) = (Vec::new(), None);
-        for &(part, s, language) in &fit.parts {
-            match self.shape(text, s, language, o.look.face, part == Part::Name) {
+        for (part, s, language) in &fit.parts {
+            let part = *part;
+            let spacing = match part {
+                Part::Name => o.look.spacing,
+                Part::Code => Spacing {
+                    wrap: None,
+                    ..o.look.spacing
+                },
+            };
+            match self.shape(text, s, *language, o.look.face, spacing) {
                 Shape::Ready(shaped) if part == Part::Code && art.is_some() => code = Some(shaped),
                 Shape::Ready(shaped) => shapes.push(shaped),
                 Shape::Waiting => return Placing::Waiting,
@@ -1102,10 +1132,10 @@ impl Labels {
         s: &str,
         language: Option<&str>,
         face: usize,
-        wrap: bool,
+        spacing: Spacing,
     ) -> Shape {
         let start = clock();
-        let shape = text.shape(s, language, face, wrap);
+        let shape = text.shape(s, language, face, spacing);
         self.stats.shaping_ms += (clock() - start) * 1000.0;
         shape
     }

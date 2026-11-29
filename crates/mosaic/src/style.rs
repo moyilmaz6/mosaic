@@ -5,7 +5,7 @@ use serde::Deserialize;
 use tessera::{Kind, Manifest};
 use unicode_script::Script;
 
-use crate::text::FaceSpec;
+use crate::text::{FaceSpec, Spacing};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StyleError {
@@ -105,6 +105,7 @@ pub(crate) enum Part {
 pub(crate) struct IconLook {
     pub name: String,
     pub tint: Option<Tone>,
+    pub until: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -118,6 +119,8 @@ pub(crate) struct LabelStyle {
     pub padding: Stops<f32>,
     pub repeat: Stops<f32>,
     pub icon: Option<IconLook>,
+    pub upper: bool,
+    pub spacing: Spacing,
 }
 
 #[derive(Debug)]
@@ -292,6 +295,9 @@ struct LabelFile {
     padding: Num,
     repeat: Num,
     icon: Option<IconFile>,
+    case: Option<String>,
+    tracking: Option<f32>,
+    wrap: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +305,7 @@ struct LabelFile {
 struct IconFile {
     name: String,
     tint: Option<Named>,
+    until: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -751,11 +758,31 @@ impl LabelStyle {
                     "an icon's name is a file name in icons/, with no slash",
                 ));
             }
+            Some(icon) if icon.until.is_some_and(|z| !(0.0..=24.0).contains(&z)) => {
+                return Err(bad("an icon's until is a zoom from 0 to 24"));
+            }
             Some(icon) => Some(IconLook {
                 tint: icon.tint.map(|t| names.tone(at, t)).transpose()?,
                 name: icon.name,
+                until: icon.until,
             }),
             None => None,
+        };
+        let upper = match file.case.as_deref() {
+            None => false,
+            Some("upper") => true,
+            Some(_) => return Err(bad("case is \"upper\" or absent")),
+        };
+        if file.tracking.is_some_and(|t| !(0.0..=0.5).contains(&t)) {
+            return Err(bad("tracking is from 0 to 0.5 em"));
+        }
+        if file.wrap.is_some_and(|w| !(2.0..=20.0).contains(&w)) {
+            return Err(bad("wrap is from 2 to 20 em"));
+        }
+        let thousandths = |em: f32| (em * 1000.0).round() as u16;
+        let spacing = Spacing {
+            tracking: file.tracking.map_or(0, thousandths),
+            wrap: file.wrap.map(thousandths),
         };
         Ok(LabelStyle {
             face: face_index(at, faces, file.font)?,
@@ -767,6 +794,8 @@ impl LabelStyle {
             padding: never_below_zero(at, file.padding, "padding is never below 0")?,
             repeat: never_below_zero(at, file.repeat, "repeat is never below 0")?,
             icon,
+            upper,
+            spacing,
         })
     }
 }
