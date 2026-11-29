@@ -559,3 +559,23 @@ The build goes ahead without them. The main session asks both with the pictures 
 - **Antarctica as the earth's `ice`**, by country code, with `south_cap` in the snow colour: the file stops at
   80.55°S.
 - **One shard, `0000-0000`**: 34 MB of input is a quarter of `shard_bytes`.
+
+## What the build and bakes showed
+
+On 28 November 2026. Pieces K, S and E are in; the profiles and bakes ran with the label work of
+`plans/step6-polish.md`.
+
+- Static checks pass after each piece: format, clippy, 37 tests. `Cargo.lock` did not change.
+- The reader against the real file: 27,358 records, 1,855,862 points, 42,434 rings, 15,076 holes; every class count
+  matches. Reading and checking both files takes 6 ms.
+- As built, differing from the design: `Record::bbox` is gone (nothing read it); `Wkb::polygon` fills the `Wkb` from
+  rings; `label = true` on the dataset is refused; the fingerprint takes the URL only when the dataset is held.
+- World ingest: 198 s, nothing fetched (2 files held). The dataset: 27,358 features, 6,312,581 points in the store,
+  shard 233,287,240 bytes. The store grew from 6,149,347,569 to 6,446,764,535 bytes.
+- Rome's region: 15 features, 441,867 points, shard 19,578,968 bytes.
+- World archive: 228,303,484 bytes against 199,688,494, 28.6 MB more (estimate: 25 MB). The `cover` layer's bytes
+  before Deflate: 120.4 MB over zooms 0 to 6; the largest tile 1,489,870 at zoom 2.
+- `bake.tasks` for the world: 77.9 s against 43.5 s, 34 s more (estimate: 6 s). The estimate was wrong by five
+  times; question 2's coarser tolerance would cut it.
+- Every tile and seam check passes: 10,795 seams for the world.
+- Not yet looked at: the pictures of "Verification" 3.

@@ -670,3 +670,32 @@ on empty text, a missing separator and a separator at either end, since profiles
   config, as that item says.
 - With question 1 answered yes: `plans/mosaic.md`'s data line ("Overture, plus elevation") is unchanged; places
   are Overture. With question 2's third column: that line gains the hand-kept list.
+
+## What the build and bakes showed
+
+On 28 November 2026. Pieces K, M, A, P and S are in. Piece Q waits for question 1.
+
+- Static checks pass: format, clippy on the workspace and the wasm target, 37 tests.
+- As built, differing from the design:
+  - Upper case applies to a `code` part as well as the name.
+  - `repeat` compares the name as written, not the upper-cased one.
+  - Venue names keep their 8 em wrap (`VENUE_SPACING`), as before the piece.
+  - The `class` tests on water and park names are null-safe: `(class ?? '') != 'basin'`.
+  - The park icon is a conifer; the first drawing read as a keyhole.
+  - A dependency with a score under 15 (about 33,000 people) waits for tile zoom 4, so Clipperton Island and Svalbard
+    are not named on the globe. The main session's choice, after seeing them there.
+  - `district` repeats at 400 points and `neighbourhood` at 300, since Overture names several areas alike
+    (Trionfale, Gianicolense).
+- Ingests read nothing from the network: the columns were in the cache. World 198 s, Rome's region 13 s.
+- `building.polygon.label` holds a row for each of the 1,098,697 buildings, 126,848,192 bytes; Rome's store grew
+  from 377,146,723 to 530,996,287 bytes. Only the 4,552 named ones are used.
+- Archives: world 228,303,484 bytes (land cover is 28.6 MB of the growth from 199,688,494), `rome-region`
+  138,324,628 (137,007,101 at 128 relief cells), `rome` 23,090,685 (22,857,370).
+- Label candidates, world `places` at zooms 0 to 6: 108, 188, 468, 979, 2,737, 6,419, 15,462 (before: 55, 100,
+  178, 210, 4,059, 8,370, 12,888). `region_codes`: 121, 128, 131 at zooms 3 to 5.
+- Rome's region: `water_names` at zoom 15 fell from 291 to 25 and `park_names` from 1,857 to 598; `landmarks` 91 at
+  zoom 14 and 629 at 15. No sea name shows at zooms 5 and 6 there.
+- Mosaic's label times did not move: shaping 0.4 to 2.3 ms, placing 0.1 to 1.3 ms a pass.
+- Seen in first stills: three city sizes with San Francisco and San Jose largest; CALIFORNIA and NEVADA; state codes;
+  Rome's districts in spaced capitals; streets named in capitals; Palace of Justice, Quirinal Palace and the
+  Vittoriano named with the landmark icon; no fountain, dog area or piazza.
