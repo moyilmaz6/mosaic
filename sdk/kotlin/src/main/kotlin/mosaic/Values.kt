@@ -18,7 +18,7 @@ class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
 
 data class Bubble(val image: String, val digits: List<String>)
 
-enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, GPU, MAP }
+enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, MARKERS, GPU, MAP }
 
 // Degrees; `west` past `east` crosses the date line.
 data class Bounds(val west: Double, val south: Double, val east: Double, val north: Double)
@@ -35,3 +35,27 @@ data class Place(val lon: Double, val lat: Double)
 data class ScreenPoint(val x: Double, val y: Double)
 
 data class Padding(val top: Double = 0.0, val left: Double = 0.0, val bottom: Double = 0.0, val right: Double = 0.0)
+
+// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+sealed interface MarkerShape {
+    data class Image(val name: String) : MarkerShape
+
+    data class Model(val name: String) : MarkerShape
+
+    data class Circle(val radius: Double, val fill: String, val outline: String, val outlineWidth: Double) : MarkerShape
+}
+
+enum class MarkerUnit { POINTS, METRES }
+
+// `size`: an image's width or a model's widest side in `unit`, or its own size when null; `heading` in degrees
+// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+data class Marker(
+    val id: String,
+    val lon: Double,
+    val lat: Double,
+    val shape: MarkerShape,
+    val size: Double? = null,
+    val unit: MarkerUnit = MarkerUnit.POINTS,
+    val heading: Double = 0.0,
+    val glides: Boolean = false,
+)

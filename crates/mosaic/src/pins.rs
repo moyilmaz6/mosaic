@@ -52,6 +52,7 @@ pub struct Bubble {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Picked {
     Pin(String),
+    Marker(String),
     Bubble { lon: f64, lat: f64, zoom: f64 },
 }
 
@@ -317,6 +318,12 @@ impl Pins {
     pub(crate) fn forget_icons(&mut self) {
         self.icons.clear();
         self.icon_rects.clear();
+    }
+
+    // An image of the set by name: its size, its anchor and its rect in the kind atlas.
+    pub(crate) fn image(&self, name: &str) -> Option<([u32; 2], [f32; 2], [u16; 4])> {
+        let kind = &self.kinds[usize::from(*self.names.get(name)?)];
+        Some((kind.size, kind.anchor, kind.rect))
     }
 
     // An icon's rect in the kind atlas; its size is the rect's.
@@ -1259,7 +1266,13 @@ pub(crate) fn widened(
     }
 }
 
-fn sprite(at: [f32; 2], size: [u32; 2], rect: [u16; 4], opacity: f32, texture: u32) -> Sprite {
+pub(crate) fn sprite(
+    at: [f32; 2],
+    size: [u32; 2],
+    rect: [u16; 4],
+    opacity: f32,
+    texture: u32,
+) -> Sprite {
     Sprite {
         at,
         size: size.map(|v| v as f32),
@@ -1267,6 +1280,8 @@ fn sprite(at: [f32; 2], size: [u32; 2], rect: [u16; 4], opacity: f32, texture: u
         opacity,
         texture,
         tint: [0.0; 4],
+        turn: [1.0, 0.0],
+        pivot: [0.0; 2],
     }
 }
 

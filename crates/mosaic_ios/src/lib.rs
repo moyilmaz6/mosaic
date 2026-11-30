@@ -535,6 +535,65 @@ pub unsafe extern "C" fn mosaic_set_bubble(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_markers(
+    view: *mut MosaicView,
+    count: usize,
+    ids: *const u8,
+    id_ends: *const u32,
+    names: *const u8,
+    name_ends: *const u32,
+    fills: *const u8,
+    fill_ends: *const u32,
+    outlines: *const u8,
+    outline_ends: *const u32,
+    numbers: *const f64,
+) {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    let ends =
+        unsafe { [id_ends, name_ends, fill_ends, outline_ends].map(|ends| slice(ends, count)) };
+    let len = mosaic_sdk::text_len;
+    let [ids, names, fills, outlines] = unsafe {
+        [
+            slice(ids, len(ends[0])),
+            slice(names, len(ends[1])),
+            slice(fills, len(ends[2])),
+            slice(outlines, len(ends[3])),
+        ]
+    };
+    let numbers = unsafe { slice(numbers, count.saturating_mul(mosaic_sdk::MARKER_NUMBERS)) };
+    let markers = mosaic_sdk::markers_from_columns(
+        count, ids, ends[0], names, ends[1], fills, ends[2], outlines, ends[3], numbers,
+    );
+    match markers {
+        Ok(markers) => view.map.set_markers(markers),
+        Err(why) => view.map.report(ReportKind::Markers, why),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_marker_models(
+    view: *mut MosaicView,
+    count: usize,
+    names: *const u8,
+    name_ends: *const u32,
+    bytes: *const u8,
+    byte_ends: *const u32,
+) {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    let (name_ends, byte_ends) = unsafe { (slice(name_ends, count), slice(byte_ends, count)) };
+    let len = mosaic_sdk::text_len;
+    let (names, bytes) = unsafe { (slice(names, len(name_ends)), slice(bytes, len(byte_ends))) };
+    match mosaic_sdk::models_from_columns(names, name_ends, bytes, byte_ends) {
+        Ok(models) => view.map.set_marker_models(models),
+        Err(why) => view.map.report(ReportKind::Markers, why),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_pins_from_zoom(view: *mut MosaicView, zoom: f64) {
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.set_pins_from_zoom(zoom);

@@ -1,4 +1,10 @@
-use mosaic::{Bubble, Image, Pin};
+use mosaic::{Bubble, Image, Marker, MarkerShape, Pin};
+
+// Per marker in `numbers`: lon, lat, size (NaN: its own), heading, radius, outline width, then flags.
+pub const MARKER_NUMBERS: usize = 7;
+// Flags: the shape in the low two bits (0 image, 1 model, 2 circle), then 4 in metres, 8 glides.
+pub const MARKER_METRES: u32 = 4;
+pub const MARKER_GLIDES: u32 = 8;
 
 // Splits UTF-8 at its end offsets; every byte belongs to exactly one string.
 pub fn split(bytes: &[u8], ends: &[u32]) -> Result<Vec<String>, String> {
@@ -155,6 +161,117 @@ pub fn pins_from_columns(
         )
         .collect();
     Ok(pins)
+}
+
+// `count` markers: ids, their image or model names (empty for a circle), fill and outline colours as "#rrggbb" or
+// "#rrggbbaa" (empty but for a circle), and `MARKER_NUMBERS` numbers each.
+#[allow(clippy::too_many_arguments)]
+pub fn markers_from_columns(
+    count: usize,
+    ids: &[u8],
+    id_ends: &[u32],
+    names: &[u8],
+    name_ends: &[u32],
+    fills: &[u8],
+    fill_ends: &[u32],
+    outlines: &[u8],
+    outline_ends: &[u32],
+    numbers: &[f64],
+) -> Result<Vec<Marker>, String> {
+    let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("markers: {e}"));
+    let (ids, names, fills, outlines) = (
+        text(ids, id_ends)?,
+        text(names, name_ends)?,
+        text(fills, fill_ends)?,
+        text(outlines, outline_ends)?,
+    );
+    let lens = [ids.len(), names.len(), fills.len(), outlines.len()];
+    if lens.iter().any(|&len| len != count)
+        || Some(numbers.len()) != count.checked_mul(MARKER_NUMBERS)
+    {
+        return Err(format!(
+            "markers: {count} markers, but columns of {lens:?} for ids, names, fills and outlines, and {} numbers",
+            numbers.len()
+        ));
+    }
+    let mut out = Vec::with_capacity(count);
+    for (((id, name), (fill, outline)), n) in ids
+        .into_iter()
+        .zip(names)
+        .zip(fills.into_iter().zip(outlines))
+        .zip(numbers.as_chunks::<MARKER_NUMBERS>().0)
+    {
+        if id.chars().any(char::is_control) {
+            return Err(format!("markers: the id {id:?} has a control character"));
+        }
+        let flags = n[6] as u32;
+        let colour = |text: &str| {
+            colour(text)
+                .ok_or_else(|| format!("markers: {id:?}: {text:?} is not #rrggbb or #rrggbbaa"))
+        };
+        let shape = match flags & 3 {
+            0 => MarkerShape::Image(name),
+            1 => MarkerShape::Model(name),
+            _ => MarkerShape::Circle {
+                radius: n[4],
+                fill: colour(&fill)?,
+                outline: colour(&outline)?,
+                outline_width: n[5],
+            },
+        };
+        out.push(Marker {
+            id,
+            lon: n[0],
+            lat: n[1],
+            shape,
+            size: Some(n[2]).filter(|s| !s.is_nan()),
+            metres: flags & MARKER_METRES != 0,
+            heading: n[3],
+            glides: flags & MARKER_GLIDES != 0,
+        });
+    }
+    Ok(out)
+}
+
+// Models by name: names with their ends, then each file's bytes with their ends.
+pub fn models_from_columns(
+    names: &[u8],
+    name_ends: &[u32],
+    bytes: &[u8],
+    byte_ends: &[u32],
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let names = split(names, name_ends).map_err(|e| format!("models: {e}"))?;
+    if names.len() != byte_ends.len() {
+        return Err(format!(
+            "models: {} names but {} files",
+            names.len(),
+            byte_ends.len()
+        ));
+    }
+    let mut start = 0;
+    let mut out = Vec::with_capacity(names.len());
+    for (name, &end) in names.into_iter().zip(byte_ends) {
+        let Some(file) = bytes.get(start..end as usize) else {
+            return Err(format!("models: {name:?}: the bytes end before {end}"));
+        };
+        out.push((name, file.to_vec()));
+        start = end as usize;
+    }
+    Ok(out)
+}
+
+fn colour(text: &str) -> Option<[u8; 4]> {
+    let hex = text.strip_prefix('#')?;
+    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    Some([
+        byte(0)?,
+        byte(2)?,
+        byte(4)?,
+        if hex.len() == 8 { byte(6)? } else { 255 },
+    ])
 }
 
 // An empty image means no bubble; otherwise the digits are ten names, for 0 to 9.

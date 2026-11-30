@@ -805,6 +805,68 @@ extern "system" fn Java_mosaic_Native_setBubble(
     }
 }
 
+// Strings as UTF-8 with their end offsets; `numbers` as `mosaic_sdk::markers_from_columns` reads them.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+extern "system" fn Java_mosaic_Native_setMarkers(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    ids: jbyteArray,
+    id_ends: jintArray,
+    names: jbyteArray,
+    name_ends: jintArray,
+    fills: jbyteArray,
+    fill_ends: jintArray,
+    outlines: jbyteArray,
+    outline_ends: jintArray,
+    numbers: jdoubleArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let id_ends = env.ints(id_ends);
+    let markers = mosaic_sdk::markers_from_columns(
+        id_ends.len(),
+        &env.bytes(ids),
+        &id_ends,
+        &env.bytes(names),
+        &env.ints(name_ends),
+        &env.bytes(fills),
+        &env.ints(fill_ends),
+        &env.bytes(outlines),
+        &env.ints(outline_ends),
+        &env.doubles(numbers),
+    );
+    match markers {
+        Ok(markers) => view.map.set_markers(markers),
+        Err(why) => view.map.report(ReportKind::Markers, why),
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setMarkerModels(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    names: jbyteArray,
+    name_ends: jintArray,
+    bytes: jbyteArray,
+    byte_ends: jintArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let models = mosaic_sdk::models_from_columns(
+        &env.bytes(names),
+        &env.ints(name_ends),
+        &env.bytes(bytes),
+        &env.ints(byte_ends),
+    );
+    match models {
+        Ok(models) => view.map.set_marker_models(models),
+        Err(why) => view.map.report(ReportKind::Markers, why),
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setPinsFromZoom(
     _env: *mut JNIEnv,

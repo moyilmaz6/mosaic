@@ -172,6 +172,8 @@ pub(crate) struct Scene<'a> {
     pub languages: &'a [String],
     pub columns: &'a [usize],
     pub pins: &'a Pins,
+    // Screen boxes of markers, which labels give way to.
+    pub blocks: &'a [[f64; 4]],
     pub title: Option<&'a Arc<Title>>,
     pub light: f32,
 }
@@ -191,6 +193,9 @@ impl<'a> Scene<'a> {
         }
         for d in self.pins.drawn() {
             (d.pin, d.count, d.settled).hash(&mut h);
+        }
+        for b in self.blocks {
+            b.map(f64::to_bits).hash(&mut h);
         }
         self.title.is_some().hash(&mut h);
         h.finish()
@@ -592,6 +597,9 @@ impl Labels {
         let mut grid = Grid::new(area, CELL * scale);
         for d in scene.pins.drawn() {
             grid.insert(d.rect, if d.settled { d.pin } else { NO_OWNER });
+        }
+        for &rect in scene.blocks {
+            grid.insert(rect, NO_OWNER);
         }
         let mut placed: HashMap<Key, Draw> = HashMap::new();
 

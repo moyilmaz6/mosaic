@@ -20,10 +20,12 @@ private const val CAMERA = 3
 private const val REPORT = 4
 private const val PICTURE_WANTED = 5
 private const val LOST = 6
+private const val MARKER_TAP = 7
 private const val REASON_BYTES = 1024
 
 class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
     var onPinTap: ((String) -> Unit)? = null
+    var onMarkerTap: ((String) -> Unit)? = null
     var onMapTap: ((Double, Double) -> Unit)? = null
     var onCameraMove: ((CameraMove) -> Unit)? = null
     var onPictureWanted: ((String) -> Unit)? = null
@@ -109,6 +111,21 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             if (offMain("pins")) return
             field = pins
             sendPins()
+        }
+
+    var markers: List<Marker> = emptyList()
+        set(markers) {
+            if (offMain("markers")) return
+            field = markers
+            sendMarkers()
+        }
+
+    // Binary glTF files by name, for model markers.
+    var models: Map<String, ByteArray> = emptyMap()
+        set(models) {
+            if (offMain("models")) return
+            field = models
+            sendModels()
         }
 
     var bubble: Bubble? = null
@@ -337,6 +354,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         sendImages()
         sendBubble()
         sendPins()
+        sendModels()
+        sendMarkers()
         request()
     }
 
@@ -419,6 +438,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
                 }
                 REPORT -> report(ReportKind.entries.firstOrNull { it.name.equals(detail, ignoreCase = true) } ?: ReportKind.MAP, text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
+                MARKER_TAP -> onMarkerTap?.invoke(text)
                 LOST -> restart()
             }
         }
@@ -478,6 +498,40 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val lat = DoubleArray(pins.size) { pins[it].lat }
         val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
         Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance)
+        request()
+    }
+
+    private fun sendMarkers() {
+        if (handle == 0L) return
+        val markers = markers
+        val numbers = DoubleArray(markers.size * 7)
+        for ((i, m) in markers.withIndex()) {
+            val (kind, radius, width) = when (val s = m.shape) {
+                is MarkerShape.Image -> Triple(0, 0.0, 0.0)
+                is MarkerShape.Model -> Triple(1, 0.0, 0.0)
+                is MarkerShape.Circle -> Triple(2, s.radius, s.outlineWidth)
+            }
+            val flags = kind or (if (m.unit == MarkerUnit.METRES) 4 else 0) or (if (m.glides) 8 else 0)
+            doubleArrayOf(m.lon, m.lat, m.size ?: Double.NaN, m.heading, radius, width, flags.toDouble()).copyInto(numbers, i * 7)
+        }
+        val (ids, idEnds) = strings(markers.map { it.id })
+        val (names, nameEnds) = strings(markers.map { (it.shape as? MarkerShape.Image)?.name ?: (it.shape as? MarkerShape.Model)?.name ?: "" })
+        val (fills, fillEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.fill ?: "" })
+        val (outlines, outlineEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.outline ?: "" })
+        Native.setMarkers(handle, ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, numbers)
+        request()
+    }
+
+    private fun sendModels() {
+        if (handle == 0L) return
+        val bytes = ByteArrayOutputStream()
+        val ends = IntArray(models.size)
+        for ((i, file) in models.values.withIndex()) {
+            bytes.write(file)
+            ends[i] = bytes.size()
+        }
+        val (names, nameEnds) = strings(models.keys.toList())
+        Native.setMarkerModels(handle, names, nameEnds, bytes.toByteArray(), ends)
         request()
     }
 

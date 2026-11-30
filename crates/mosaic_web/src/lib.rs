@@ -279,6 +279,54 @@ impl MapViewCore {
         }
     }
 
+    // Strings as UTF-8 with their end offsets; `numbers` as `mosaic_sdk::markers_from_columns` reads them.
+    #[wasm_bindgen(js_name = setMarkers)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_markers(
+        &mut self,
+        ids: &[u8],
+        id_ends: &[u32],
+        names: &[u8],
+        name_ends: &[u32],
+        fills: &[u8],
+        fill_ends: &[u32],
+        outlines: &[u8],
+        outline_ends: &[u32],
+        numbers: &[f64],
+    ) {
+        let markers = mosaic_sdk::markers_from_columns(
+            id_ends.len(),
+            ids,
+            id_ends,
+            names,
+            name_ends,
+            fills,
+            fill_ends,
+            outlines,
+            outline_ends,
+            numbers,
+        );
+        match markers {
+            Ok(markers) => self.view.set_markers(markers),
+            Err(why) => self.view.report(ReportKind::Markers, why),
+        }
+    }
+
+    // Names with their end offsets, then every file's bytes with their end offsets.
+    #[wasm_bindgen(js_name = setMarkerModels)]
+    pub fn set_marker_models(
+        &mut self,
+        names: &[u8],
+        name_ends: &[u32],
+        bytes: &[u8],
+        byte_ends: &[u32],
+    ) {
+        match mosaic_sdk::models_from_columns(names, name_ends, bytes, byte_ends) {
+            Ok(models) => self.view.set_marker_models(models),
+            Err(why) => self.view.report(ReportKind::Markers, why),
+        }
+    }
+
     // An empty `image` means no bubble; `digits` holds ten names, for 0 to 9.
     #[wasm_bindgen(js_name = setBubble)]
     pub fn set_bubble(&mut self, image: String, digits: &[u8], digit_ends: &[u32]) {

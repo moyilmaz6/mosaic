@@ -73,7 +73,7 @@ extension Camera {
 }
 
 public enum ReportKind: String, Sendable {
-    case tiles, look, view, languages, camera, pins, gpu, map
+    case tiles, look, view, languages, camera, pins, markers, gpu, map
 }
 
 // Degrees; `west` past `east` crosses the date line.
@@ -134,5 +134,43 @@ public struct Padding: Equatable, Sendable {
         self.left = left
         self.bottom = bottom
         self.right = right
+    }
+}
+
+// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+public enum MarkerShape: Equatable, Sendable {
+    case image(String)
+    case model(String)
+    case circle(radius: Double, fill: String, outline: String, outlineWidth: Double)
+}
+
+public enum MarkerUnit: Sendable {
+    case points, metres
+}
+
+// `size`: an image's width or a model's widest side in `unit`, or its own size when nil; `heading` in degrees
+// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+public struct Marker: Equatable, Sendable {
+    public var id: String
+    public var lon: Double
+    public var lat: Double
+    public var shape: MarkerShape
+    public var size: Double?
+    public var unit: MarkerUnit
+    public var heading: Double
+    public var glides: Bool
+
+    public init(
+        id: String, lon: Double, lat: Double, shape: MarkerShape, size: Double? = nil, unit: MarkerUnit = .points,
+        heading: Double = 0, glides: Bool = false
+    ) {
+        self.id = id
+        self.lon = lon
+        self.lat = lat
+        self.shape = shape
+        self.size = size
+        self.unit = unit
+        self.heading = heading
+        self.glides = glides
     }
 }
