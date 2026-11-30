@@ -71,3 +71,40 @@ Format, clippy on the workspace and the wasm target, and the tests. A world and 
 main session if issues 5, 8 or 10 change the ingest (its tiles must not change, or the change is explained);
 `mosaic shot` of the tilted pin views of `work/step6/views.sh` (o09, o10, o12) with the counts of lone pins,
 bubbles and overlaps against `plans/step6-finish.md` "T6".
+
+## What the Follow-up did
+
+One pass by one agent, with a second message for two things it found itself. No test was added, changed or
+removed; `Cargo.toml` and `Cargo.lock` are unchanged. Format, clippy (workspace and wasm) and the 40 tests pass.
+
+1. Fixed: finished moves are trimmed at the top of `Pins::frame`.
+2. Fixed: `clearing` gives the zoom at which two pictures clear each other; a pair that never clears by `MAX_ZOOM`
+   is not merged, so both pins draw and the upper one takes the tap.
+3. Confirmed by trace, fixed: a bubble's flight (`Fly { lon, lat, zoom }`, from `flight`) goes to the centre of its
+   members, at the zoom where every pair that can clear does, capped so each member's picture stays on screen.
+   Reasoned, not run in an app.
+4. Confirmed by measuring, fixed: each box once a pass, candidates from the labels' `Grid` (`Grid::near`), later
+   passes only against boxes that changed. With 670 items on screen the pass fell from 2.7 ms to 0.25 ms and the
+   frame from 8.4 ms to 5.9 ms; at the 36 items of `o12` it is the same within noise.
+5. Fixed: a BLAKE3 hash beside each Natural Earth archive, checked where fetched bytes are accepted and where a
+   held copy is read (`remote::pinned`); a wrong hash names the file and both hashes.
+6. Fixed: the ZIP reader reserves no more than `packed * 1032`.
+7. Confirmed by trace, fixed: items landing at the end of a tree slide are carried in the clusters, so `regroup`
+   slides them into their bubble. The same pop at the start of a slide, found by the agent, is fixed the same way.
+8. Fixed: a hole goes to the smallest outer ring that holds its first vertex (`kiln_geom::holds_point`). No hole
+   moved in the files we read: lakes 231 holes, marine 481, regions 39, Daylight's `low.shp` 15,076.
+9. Fixed: `river` and `lake` deleted from both colour tables.
+10. Not fixed, the main session's choice: a river chunk can feed several cuts, so it cannot be moved; borrowing
+    instead changes the stroke writer's signature on Overture's path, for a copy of a few megabytes once an ingest.
+
+Also pinned, found by the agent: Daylight's `low.shp` and `low.dbf`, the same way.
+
+Verified by the main session:
+
+- The checks above, rerun. The tilted pin views o09, o10 and o12 are byte-identical to the shots before the pass
+  (12/5/0, 8/2/0, 12/13/0 lone pins, bubbles, overlaps).
+- Server: Rome's region re-ingested with the pinned files, its store 392,614,352 bytes as before; the three jobs
+  rebaked. Compared tile by tile with the archives from before the pass: every tile equal but for bytes 8 to 15 of
+  its header, the tileset's id, which follows the engine's build. Two bakes of the world by one build: all 5,461
+  tiles and the metadata equal, the archive files 86 bytes apart (the order tiles are written in).
+- Archives now: `world.pmtiles` 222,974,215 bytes, `rome-region.pmtiles` 148,322,264, `rome.pmtiles` 24,544,150.

@@ -95,6 +95,15 @@ impl Grid {
             .min()
     }
 
+    // The owners of the boxes in the cells `r` spans, some more than once.
+    pub(crate) fn near(&self, r: Rect) -> impl Iterator<Item = u32> + '_ {
+        let ([x0, x1], [y0, y1]) = self.span(r);
+        (y0..=y1)
+            .flat_map(move |y| (x0..=x1).map(move |x| y * self.cols + x))
+            .flat_map(|c| &self.cells[c])
+            .map(|&b| self.boxes[b as usize].1)
+    }
+
     pub(crate) fn insert(&mut self, r: Rect, owner: u32) {
         let index = self.boxes.len() as u32;
         self.boxes.push((r, owner));

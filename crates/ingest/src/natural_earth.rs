@@ -17,7 +17,7 @@ use crate::chunk::{AttrColumn, Chunk, LineChunk};
 use crate::map::{self, LineState, Scratch};
 use crate::plan::{LineDataset, MappedDataset, NaturalEarthPlan};
 use crate::rejoin::{self, CutEnd};
-use crate::remote::fetch_held;
+use crate::remote::{fetch_held, pinned};
 use crate::shapefile::{Record, Shape, Shapefile};
 use crate::{
     Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, strokes, write_plain, zip,
@@ -29,7 +29,29 @@ const MARINE: &str = "10m/physical/ne_10m_geography_marine_polys.zip";
 const REGIONS: &str = "10m/physical/ne_10m_geography_regions_polys.zip";
 const LAKES: &str = "10m/physical/ne_10m_lakes.zip";
 const RIVERS: &str = "10m/physical/ne_10m_rivers_lake_centerlines.zip";
-const FILES: [&str; 5] = [PLACES, MARINE, REGIONS, LAKES, RIVERS];
+// Each archive and the BLAKE3 hash of its bytes.
+const FILES: [(&str, &str); 5] = [
+    (
+        PLACES,
+        "7111956beaa2079d24b928db078598cb381f796489a0b2779a77f3192fd8dc8d",
+    ),
+    (
+        MARINE,
+        "2c93d520851ca2a8a7515b492772300389913110d66e45692b80ae7bff582d4f",
+    ),
+    (
+        REGIONS,
+        "dea4dfa9438703146a10611a275266de86bf820f206e32c2b6dba03571e7adf5",
+    ),
+    (
+        LAKES,
+        "10e9fb98c7be42f3b075bb52d13eb6b74621a3f71cba05239dbfa6e8cb0773ec",
+    ),
+    (
+        RIVERS,
+        "2a5def415e8de8e16185dc6b26c014066367b6ee4ade3cac51be2cdc1b166096",
+    ),
+];
 // The polygon files by their number in a feature's id; only the lakes' polygons are stored.
 const POLYGON_FILES: [(u32, &str); 3] = [(1, MARINE), (2, REGIONS), (3, LAKES)];
 const LAKES_FILE: u32 = 3;
@@ -75,11 +97,13 @@ const LANGUAGES: [(&str, &str); 26] = [
 // The scalerank at or under which a place no row took is named in the note.
 const NOTED_SCALERANK: f64 = 2.0;
 
-// Fetches the five archives not yet held in `dir`, checking that each opens.
+// Fetches the five archives not yet held in `dir`, checking that each is the pinned one and opens.
 pub fn fetch_natural_earth(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.natural_earth.fetch");
-    let fetched = fetch_held(KEY, base, &FILES, dir, FILE_LIMIT, |files| {
-        for (path, bytes) in FILES.into_iter().zip(files) {
+    let paths = FILES.map(|(path, _)| path);
+    let fetched = fetch_held(KEY, base, &paths, dir, FILE_LIMIT, |files| {
+        for (path, bytes) in paths.into_iter().zip(files) {
+            pin(path, bytes)?;
             let archive = Archive::read(path, bytes)?;
             match path {
                 PLACES => archive.open(Shape::Point, &PLACE_FIELDS),
@@ -630,11 +654,20 @@ fn read(dir: &Path, path: &str) -> Result<(Vec<u8>, SourceFile)> {
         at: at.display().to_string(),
         message: format!("{e}; `[ingest] {KEY}` names the base URL it is fetched from"),
     })?;
+    pin(path, &bytes).map_err(refused(dir, path))?;
     let source = SourceFile {
         path: at.display().to_string(),
         bytes: bytes.len() as u64,
     };
     Ok((bytes, source))
+}
+
+fn pin(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let (_, want) = FILES
+        .into_iter()
+        .find(|&(p, _)| p == path)
+        .expect("every archive read is in `FILES`");
+    pinned(file_name(path), bytes, want)
 }
 
 fn refused(dir: &Path, path: &str) -> impl Fn(String) -> IngestError {

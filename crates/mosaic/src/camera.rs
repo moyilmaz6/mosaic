@@ -132,6 +132,16 @@ impl View {
         self.camera
     }
 
+    // The view with its centre moved to another place.
+    pub(crate) fn centred(&self, lon: f64, lat: f64) -> View {
+        let camera = Camera {
+            lon,
+            lat,
+            ..self.camera
+        };
+        View::sized(camera, self.width, self.height, self.scale)
+    }
+
     pub fn project(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
         self.project_point(point(lon.to_radians(), lat.to_radians()))
     }

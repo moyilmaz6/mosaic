@@ -12,21 +12,36 @@ use rayon::prelude::*;
 use crate::chunk::Chunk;
 use crate::map::{self, Scratch};
 use crate::plan::MappedDataset;
-use crate::remote::fetch_held;
+use crate::remote::{fetch_held, pinned};
 use crate::shapefile::{Record, Shape, Shapefile};
 use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, write_plain};
 
 const KEY: &str = "landcover";
-const FILES: [&str; 2] = ["low.shp", "low.dbf"];
+// Each file and the BLAKE3 hash of its bytes.
+const FILES: [(&str, &str); 2] = [
+    (
+        "low.shp",
+        "114cf14a227ebbcd32ed8463d677a7f7996b17af6886b32106483fb959ba0829",
+    ),
+    (
+        "low.dbf",
+        "8bf8900af65b4de9832707612e2f40be673c2c3f03a561c536607f6190b1f055",
+    ),
+];
 const FIELD: &str = "class";
 const FILE_LIMIT: u64 = 64 << 20;
 const RUN: usize = 1024;
 const SHARD: &str = "0000-0000";
 
-// Fetches `{base}/low.shp` and `{base}/low.dbf` not yet held in `dir`, checking the pair; a file present is whole and kept.
+// Fetches `{base}/low.shp` and `{base}/low.dbf` not yet held in `dir`, checking each is the pinned one and the pair
+// opens; a file present is whole and kept.
 pub fn fetch_landcover(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.landcover.fetch");
-    let fetched = fetch_held(KEY, base, &FILES, dir, FILE_LIMIT, |files| {
+    let names = FILES.map(|(name, _)| name);
+    let fetched = fetch_held(KEY, base, &names, dir, FILE_LIMIT, |files| {
+        for ((name, want), bytes) in FILES.into_iter().zip(files) {
+            pinned(name, bytes, want)?;
+        }
         Shapefile::open(files[0], files[1], Shape::Polygon, &[FIELD]).map(|_| ())
     })?;
     run.add_note(format!(
@@ -52,13 +67,20 @@ pub(crate) fn write(
     builder: &StoreBuilder,
 ) -> Result<Written> {
     let dir = &ctx.opts.landcover;
-    let [shp, dbf] = FILES.map(|name| {
+    let [shp, dbf] = FILES.map(|(name, want)| {
         let path = dir.join(name);
-        fs::read(&path).map_err(|e| IngestError::Source {
+        let refused = |message| IngestError::Source {
             key: KEY,
             at: path.display().to_string(),
-            message: format!("{e}; `[ingest] {KEY}` names the base URL it is fetched from"),
-        })
+            message,
+        };
+        let bytes = fs::read(&path).map_err(|e| {
+            refused(format!(
+                "{e}; `[ingest] {KEY}` names the base URL it is fetched from"
+            ))
+        })?;
+        pinned(name, &bytes, want).map_err(refused)?;
+        Ok::<_, IngestError>(bytes)
     });
     let (shp, dbf) = (shp?, dbf?);
     let refused = |message: String| IngestError::Source {
@@ -85,7 +107,7 @@ pub(crate) fn write(
     let sources = FILES
         .into_iter()
         .zip([&shp, &dbf])
-        .map(|(name, bytes)| SourceFile {
+        .map(|((name, _), bytes)| SourceFile {
             path: dir.join(name).display().to_string(),
             bytes: bytes.len() as u64,
         })

@@ -17,6 +17,8 @@ const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
 // The largest member read: well above the 48 MB of the largest Natural Earth file.
 const MEMBER_LIMIT: u32 = 256 << 20;
+// The most bytes Deflate can give per packed byte.
+const DEFLATE_RATIO: u64 = 1032;
 
 // The bytes of member `name` of a ZIP archive held in memory: stored or Deflated, its size and CRC-32 checked.
 pub(crate) fn member(zip: &[u8], name: &str) -> Result<Vec<u8>, String> {
@@ -101,7 +103,8 @@ pub(crate) fn member(zip: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let bytes = match method {
         STORED => data.to_vec(),
         DEFLATED => {
-            let mut out = Vec::with_capacity(unpacked as usize);
+            let most = u64::from(packed) * DEFLATE_RATIO;
+            let mut out = Vec::with_capacity(u64::from(unpacked).min(most) as usize);
             DeflateDecoder::new(data)
                 .take(u64::from(unpacked) + 1)
                 .read_to_end(&mut out)

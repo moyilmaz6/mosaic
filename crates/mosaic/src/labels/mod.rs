@@ -1,5 +1,5 @@
 mod path;
-mod place;
+pub(crate) mod place;
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};

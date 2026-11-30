@@ -223,6 +223,15 @@ pub(crate) struct Fetched {
     pub bytes: u64,
 }
 
+// Whether `bytes` are the ones pinned by the BLAKE3 hash `want`; the error names the file `name` and both hashes.
+pub(crate) fn pinned(name: &str, bytes: &[u8], want: &str) -> Result<(), String> {
+    let got = blake3::hash(bytes).to_hex();
+    match got.as_str() == want {
+        true => Ok(()),
+        false => Err(format!("{name}: BLAKE3 {got}, but {want} is pinned")),
+    }
+}
+
 // Fetches each `{base}/{path}` whose file name `dir` does not hold, a body over `limit` bytes refused; when any is
 // fetched, `check` sees every file's bytes in `paths` order, fetched or held, before any is written.
 pub(crate) fn fetch_held(

@@ -1,3 +1,6 @@
+use kiln_core::{Pos, project_pos};
+use kiln_geom::holds_point;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shape {
     Point,
@@ -49,7 +52,8 @@ pub(crate) struct Record<'a> {
     point: (f64, f64),
     parts: &'a [u8],
     points: &'a [u8],
-    // The rings that start a polygon, ascending from 0.
+    // A Polygon record's rings polygon by polygon, each outer ring first, and where each polygon's run starts.
+    rings: Vec<u32>,
     starts: Vec<u32>,
 }
 
@@ -231,6 +235,7 @@ impl<'a> Shapefile<'a> {
             point: (0.0, 0.0),
             parts: &[],
             points: &[],
+            rings: Vec::new(),
             starts: Vec::new(),
         };
         match self.shape {
@@ -285,10 +290,12 @@ fn parts<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     Ok(())
 }
 
-// Checks a Polygon record's parts and rings into `record`: a later clockwise ring starts a polygon, any other is a
-// hole of the polygon before it.
+// Checks a Polygon record's parts and rings into `record`: the first and each later clockwise ring start a polygon,
+// any other is a hole of the smallest one holding its first vertex, else of the one before it.
 fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     let parts = spans(c, record)?;
+    let mut outers: Vec<(u32, f64)> = Vec::new();
+    let mut holes: Vec<(u32, usize)> = Vec::new();
     for k in 0..parts {
         let ring = record.ring(k);
         let n = ring.len();
@@ -308,9 +315,38 @@ fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
         if last != first {
             return Err(format!("ring {k} is not closed"));
         }
-        if k == 0 || twice < 0.0 {
-            record.starts.push(k as u32);
+        match k == 0 || twice < 0.0 {
+            true => outers.push((k as u32, twice.abs())),
+            false => holes.push((k as u32, outers.len() - 1)),
         }
+    }
+    if outers.len() > 1 && !holes.is_empty() {
+        let mut xy: Vec<Pos> = Vec::new();
+        let ends: Vec<usize> = outers
+            .iter()
+            .map(|&(k, _)| {
+                xy.extend(record.ring(k as usize).map(|(x, y)| project_pos(x, y)));
+                xy.len()
+            })
+            .collect();
+        for (k, owner) in &mut holes {
+            let (x, y) = record.ring(*k as usize).next().expect("a ring has points");
+            let p = project_pos(x, y);
+            let held = (0..outers.len()).filter(|&o| {
+                let ring = &xy[if o == 0 { 0 } else { ends[o - 1] }..ends[o]];
+                holds_point(ring, &[ring.len() as u32], p)
+            });
+            if let Some(o) = held.min_by(|&a, &b| outers[a].1.total_cmp(&outers[b].1)) {
+                *owner = o;
+            }
+        }
+    }
+    for (o, &(k, _)) in outers.iter().enumerate() {
+        record.starts.push(record.rings.len() as u32);
+        record.rings.push(k);
+        record
+            .rings
+            .extend(holes.iter().filter(|h| h.1 == o).map(|h| h.0));
     }
     Ok(())
 }
@@ -375,11 +411,15 @@ impl Record<'_> {
         &self,
     ) -> impl Iterator<Item = impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>>> + '_
     {
-        let rings = self.parts.len() / 4;
         (0..self.starts.len()).map(move |p| {
             let start = self.starts[p] as usize;
-            let end = self.starts.get(p + 1).map_or(rings, |&s| s as usize);
-            (start..end).map(|k| self.ring(k))
+            let end = self
+                .starts
+                .get(p + 1)
+                .map_or(self.rings.len(), |&s| s as usize);
+            self.rings[start..end]
+                .iter()
+                .map(|&k| self.ring(k as usize))
         })
     }
 

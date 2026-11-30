@@ -9,7 +9,7 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   untouched. Not a worktree.
 - First commands: `git status --short && git log --oneline -5`. The tree should be clean.
 - Server: `ssh -o BatchMode=yes playbox`. Tree `~/Projects/.worktrees/map-baker/step6` (a plain copy; refresh with
-  `rsync -a --delete --exclude target --exclude .git --exclude 'tools/viewer/tiles' --exclude scratch ./ playbox:Projects/.worktrees/map-baker/step6/`,
+  `rsync -a --delete --exclude target --exclude .git --exclude 'tools/viewer/tiles' --exclude scratch --exclude work --exclude build --exclude .gradle --exclude MosaicCore.xcframework --exclude dist --exclude 'tools/demo/ios/out' --exclude 'tools/venues/out' ./ playbox:Projects/.worktrees/map-baker/step6/`,
   build with `cargo +1.100.0 build --release --bin kiln`, run `./target/release/kiln run examples/<job>.toml`).
   Stores in `~/.kiln/stores/`, elevation in `~/.kiln/elevation/`, Daylight's files in `~/.kiln/landcover/`. One
   `kiln` at a time (`pgrep -x kiln`); never on the Mac.
@@ -17,8 +17,8 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   baseline stills (`light-before/`), the view list of the picture checks (`views.sh`), the latest pictures
   (`final/`, shot at the commit that holds this note), and a tile label dump program (`dump/`, built outside the repository against the workspace
   crates). The session scratchpad the plans name may be gone; use these copies.
-- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 222,974,383 bytes, `rome-region.pmtiles`
-  148,322,247, `rome.pmtiles` 24,544,150, baked at the commit that holds this note.
+- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 222,974,215 bytes, `rome-region.pmtiles`
+  148,322,264, `rome.pmtiles` 24,544,150, baked at the commit that holds this note.
 
 ## Built, checked and committed
 
@@ -43,8 +43,8 @@ round"): web on WebGPU and WebGL2, the iOS simulator and both Android emulators 
 ## Left, in order
 
 1. **MOY's answers** to the questions under "To tell or ask MOY".
-2. **Closing the step**: one Review of everything built after
-   `2a7f84f` and one Follow-up; then the sign-off, which updates `plans/tessera.md`, `plans/look.md` and
+2. **Closing the step**: the Review and its Follow-up are done (`plans/step6-finish-followup.md`). Left: the
+   sign-off, which updates `plans/tessera.md`, `plans/look.md` and
    `plans/mosaic.md` as each plan's "For the sign-off" list says.
 
 ## To tell or ask MOY
