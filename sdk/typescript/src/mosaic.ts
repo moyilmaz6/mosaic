@@ -1,4 +1,4 @@
-import init, { MapViewCore, type CoreEvent, type CoreFetch } from "./mosaic_web.js";
+import init, { MapViewCore, type CoreAccessible, type CoreEvent, type CoreFetch } from "./mosaic_web.js";
 
 export interface Camera {
   lon: number;
@@ -16,6 +16,7 @@ export interface Pin {
   picture?: string;
   title?: string;
   importance: number;
+  accessibilityLabel?: string;
 }
 
 export interface PinImage {
@@ -88,6 +89,7 @@ export interface Marker {
   unit?: MarkerUnit;
   heading?: number;
   glides?: boolean;
+  accessibilityLabel?: string;
 }
 
 export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "markers" | "gpu" | "map";
@@ -133,6 +135,9 @@ export class MapView {
   readonly #resizes: ResizeObserver;
   readonly #down = new Set<number>();
   readonly #fetching = new Map<number, AbortController>();
+  readonly #overlay: HTMLDivElement;
+  readonly #buttons = new Map<string, HTMLButtonElement>();
+  #accessibilityLabel = "";
   #core: MapViewCore | null = null;
   #backend = "";
   #starting = false;
@@ -170,6 +175,9 @@ export class MapView {
 
   constructor(canvas: HTMLCanvasElement) {
     this.#canvas = canvas;
+    this.#overlay = document.createElement("div");
+    this.#overlay.setAttribute("role", "group");
+    Object.assign(this.#overlay.style, { position: "absolute", pointerEvents: "none", overflow: "hidden" });
     this.#touchAction = canvas.style.touchAction;
     canvas.style.touchAction = "none";
     this.#listen();
@@ -412,6 +420,16 @@ export class MapView {
     this.#request();
   }
 
+  // What assistive technology reads for the map as a whole.
+  get accessibilityLabel(): string {
+    return this.#accessibilityLabel;
+  }
+
+  set accessibilityLabel(label: string) {
+    this.#accessibilityLabel = label;
+    this.#overlay.setAttribute("aria-label", label);
+  }
+
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
@@ -419,6 +437,7 @@ export class MapView {
     this.#resizes.disconnect();
     this.#drop();
     this.#canvas.style.touchAction = this.#touchAction;
+    this.#overlay.remove();
   }
 
   async #start(): Promise<void> {
@@ -476,7 +495,54 @@ export class MapView {
     this.#fetching.clear();
     this.#core = null;
     this.#backend = "";
+    this.#accessibles([]);
     core.free();
+  }
+
+  // Real buttons over the canvas, one per pin, bubble and marker on screen, reachable by keyboard; the pointer
+  // passes through them to the map.
+  #accessibles(list: CoreAccessible[]): void {
+    const canvas = this.#canvas;
+    const overlay = this.#overlay;
+    if (overlay.parentNode !== canvas.parentNode && canvas.parentNode !== null) canvas.after(overlay);
+    Object.assign(overlay.style, {
+      left: `${canvas.offsetLeft}px`,
+      top: `${canvas.offsetTop}px`,
+      width: `${canvas.offsetWidth}px`,
+      height: `${canvas.offsetHeight}px`,
+    });
+    const kept = new Set<string>();
+    for (const a of list) {
+      const key = a.kind === 1 ? `bubble ${a.lon} ${a.lat} ${a.zoom}` : `${a.kind} ${a.id}`;
+      kept.add(key);
+      let button = this.#buttons.get(key);
+      if (button === undefined) {
+        button = document.createElement("button");
+        button.type = "button";
+        Object.assign(button.style, { position: "absolute", background: "none", border: "0", padding: "0", color: "transparent" });
+        if (a.kind !== 1) button.dataset.testid = a.id;
+        button.addEventListener("click", () => this.#activate(a));
+        this.#buttons.set(key, button);
+        overlay.append(button);
+      }
+      button.setAttribute("aria-label", a.label);
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = a.rect;
+      Object.assign(button.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    }
+    for (const [key, button] of this.#buttons) {
+      if (kept.has(key)) continue;
+      button.remove();
+      this.#buttons.delete(key);
+    }
+  }
+
+  #activate(a: CoreAccessible): void {
+    if (a.kind === 0) this.onPinTap?.(a.id);
+    else if (a.kind === 2) this.onMarkerTap?.(a.id);
+    else {
+      this.#core?.openBubble(a.lon, a.lat, a.zoom);
+      this.#request();
+    }
   }
 
   #lost(): void {
@@ -524,6 +590,7 @@ export class MapView {
     const [images, imageEnds] = strings(pins.map((p) => p.image));
     const [pictures, pictureEnds] = strings(pins.map((p) => p.picture ?? ""));
     const [titles, titleEnds] = strings(pins.map((p) => p.title ?? ""));
+    const [labels, labelEnds] = strings(pins.map((p) => p.accessibilityLabel ?? ""));
     core.setPins(
       ids,
       idEnds,
@@ -536,6 +603,8 @@ export class MapView {
       titles,
       titleEnds,
       importance,
+      labels,
+      labelEnds,
     );
     this.#request();
   }
@@ -556,7 +625,8 @@ export class MapView {
     const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
     const [fills, fillEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.fill : "")));
     const [outlines, outlineEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.outline : "")));
-    core.setMarkers(ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, numbers);
+    const [labels, labelEnds] = strings(markers.map((m) => m.accessibilityLabel ?? ""));
+    core.setMarkers(ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, labels, labelEnds, numbers);
     this.#request();
   }
 
@@ -695,6 +765,8 @@ export class MapView {
       this.#fetching.get(id)?.abort();
       this.#fetching.delete(id);
     }
+    const accessibles = core.accessibles();
+    if (accessibles !== undefined) this.#accessibles(accessibles);
     while (this.#core === core) {
       const e = core.nextEvent();
       if (e === undefined) break;

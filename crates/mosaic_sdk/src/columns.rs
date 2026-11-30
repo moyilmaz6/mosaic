@@ -94,7 +94,7 @@ pub fn images_from_columns(
     }
 }
 
-// `count` pins as columns; an empty picture name or title means the pin has none.
+// `count` pins as columns; an empty picture name, title or accessibility label means the pin has none.
 #[allow(clippy::too_many_arguments)]
 pub fn pins_from_columns(
     count: usize,
@@ -109,13 +109,16 @@ pub fn pins_from_columns(
     titles: &[u8],
     title_ends: &[u32],
     importance: &[f32],
+    labels: &[u8],
+    label_ends: &[u32],
 ) -> Result<Vec<Pin>, String> {
     let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("pins: {e}"));
-    let (ids, images, pictures, titles) = (
+    let (ids, images, pictures, titles, labels) = (
         text(ids, id_ends)?,
         text(images, image_ends)?,
         text(pictures, picture_ends)?,
         text(titles, title_ends)?,
+        text(labels, label_ends)?,
     );
     let lens = [
         ids.len(),
@@ -125,10 +128,11 @@ pub fn pins_from_columns(
         pictures.len(),
         titles.len(),
         importance.len(),
+        labels.len(),
     ];
     if lens.iter().any(|&len| len != count) {
         return Err(format!(
-            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles and importance"
+            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles, importance and labels"
         ));
     }
     let control = |text: &String| text.chars().any(char::is_control);
@@ -147,9 +151,9 @@ pub fn pins_from_columns(
         .zip(pictures)
         .zip(titles)
         .zip(lon.iter().zip(lat))
-        .zip(importance)
+        .zip(importance.iter().zip(labels))
         .map(
-            |(((((id, image), picture), title), (&lon, &lat)), &importance)| Pin {
+            |(((((id, image), picture), title), (&lon, &lat)), (&importance, label))| Pin {
                 id,
                 lon,
                 lat,
@@ -157,6 +161,7 @@ pub fn pins_from_columns(
                 picture: Some(picture).filter(|p| !p.is_empty()),
                 title: Some(title).filter(|t| !t.is_empty()),
                 importance,
+                accessibility_label: Some(label).filter(|l| !l.is_empty()),
             },
         )
         .collect();
@@ -164,7 +169,7 @@ pub fn pins_from_columns(
 }
 
 // `count` markers: ids, their image or model names (empty for a circle), fill and outline colours as "#rrggbb" or
-// "#rrggbbaa" (empty but for a circle), and `MARKER_NUMBERS` numbers each.
+// "#rrggbbaa" (empty but for a circle), accessibility labels (empty: none), and `MARKER_NUMBERS` numbers each.
 #[allow(clippy::too_many_arguments)]
 pub fn markers_from_columns(
     count: usize,
@@ -176,29 +181,39 @@ pub fn markers_from_columns(
     fill_ends: &[u32],
     outlines: &[u8],
     outline_ends: &[u32],
+    labels: &[u8],
+    label_ends: &[u32],
     numbers: &[f64],
 ) -> Result<Vec<Marker>, String> {
     let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("markers: {e}"));
-    let (ids, names, fills, outlines) = (
+    let (ids, names, fills, outlines, labels) = (
         text(ids, id_ends)?,
         text(names, name_ends)?,
         text(fills, fill_ends)?,
         text(outlines, outline_ends)?,
+        text(labels, label_ends)?,
     );
-    let lens = [ids.len(), names.len(), fills.len(), outlines.len()];
+    let lens = [
+        ids.len(),
+        names.len(),
+        fills.len(),
+        outlines.len(),
+        labels.len(),
+    ];
     if lens.iter().any(|&len| len != count)
         || Some(numbers.len()) != count.checked_mul(MARKER_NUMBERS)
     {
         return Err(format!(
-            "markers: {count} markers, but columns of {lens:?} for ids, names, fills and outlines, and {} numbers",
+            "markers: {count} markers, but columns of {lens:?} for ids, names, fills, outlines and labels, and {} numbers",
             numbers.len()
         ));
     }
     let mut out = Vec::with_capacity(count);
-    for (((id, name), (fill, outline)), n) in ids
+    for ((((id, name), (fill, outline)), label), n) in ids
         .into_iter()
         .zip(names)
         .zip(fills.into_iter().zip(outlines))
+        .zip(labels)
         .zip(numbers.as_chunks::<MARKER_NUMBERS>().0)
     {
         if id.chars().any(char::is_control) {
@@ -228,6 +243,7 @@ pub fn markers_from_columns(
             metres: flags & MARKER_METRES != 0,
             heading: n[3],
             glides: flags & MARKER_GLIDES != 0,
+            accessibility_label: Some(label).filter(|l| !l.is_empty()),
         });
     }
     Ok(out)
@@ -340,6 +356,8 @@ mod tests {
                 b"",
                 &[0, 0],
                 &[1.0; 2],
+                b"",
+                &[0, 0],
             )
         };
         assert!(pins(3, &[0.0; 2]).is_err());
@@ -357,7 +375,9 @@ mod tests {
                 &[0],
                 b"",
                 &[0],
-                &[1.0]
+                &[1.0],
+                b"",
+                &[0]
             )
             .is_err()
         );

@@ -13,8 +13,8 @@ pub use columns::{
 };
 pub use load::Fetch;
 pub use mosaic::{
-    Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits, Marker, MarkerShape,
-    Pin, Range, Region, ReportKind,
+    Accessed, Accessible, Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits,
+    Marker, MarkerShape, Pin, Range, Region, ReportKind,
 };
 use mosaic::{Map, Picked, points};
 
@@ -112,6 +112,7 @@ pub struct MapView {
     now: f64,
     events: Vec<Event>,
     device_font_asks: Vec<DeviceAsk>,
+    accessibles: Vec<Accessible>,
     shown: Option<Camera>,
     cause: Cause,
     settled: bool,
@@ -202,6 +203,7 @@ impl MapView {
             now: 0.0,
             events: Vec::new(),
             device_font_asks: Vec::new(),
+            accessibles: Vec::new(),
             shown: None,
             cause: Cause::App,
             settled: true,
@@ -507,6 +509,40 @@ impl MapView {
     pub fn set_languages(&mut self, order: &[String]) {
         self.map.set_languages(order);
         self.dirty = true;
+    }
+
+    // What the last frame shows of pins, bubbles and markers, boxes in points; `None` when unchanged since the last
+    // call. The platform turns them into its accessibility elements.
+    pub fn accessibles(&mut self) -> Option<Vec<Accessible>> {
+        let scale = self.scale;
+        let now: Vec<Accessible> = self
+            .map
+            .accessibles()
+            .into_iter()
+            .map(|a| Accessible {
+                rect: a.rect.map(|v| v / scale),
+                ..a
+            })
+            .collect();
+        (now != self.accessibles).then(|| {
+            self.accessibles = now.clone();
+            now
+        })
+    }
+
+    // Activating a bubble: the camera flies to where it splits, as a tap on it does.
+    pub fn open_bubble(&mut self, lon: f64, lat: f64, zoom: f64) {
+        let Camera { bearing, tilt, .. } = self.map.camera();
+        let to = Camera {
+            lon,
+            lat,
+            zoom,
+            bearing,
+            tilt,
+        };
+        if self.finite(to) {
+            self.fly(to, None, Cause::Person);
+        }
     }
 
     // The device fonts the map wants, each asked once; the platform answers each with `set_device_font`.

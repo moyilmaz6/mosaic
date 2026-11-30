@@ -108,6 +108,12 @@ public final class MapView: UIView {
     private var destroyed = false
     private var pointers: [ObjectIdentifier: UInt32] = [:]
     private var lastPointer: UInt32 = 0
+    private var elements: [Element] = []
+
+    public override var accessibilityElements: [Any]? {
+        get { elements }
+        set {}
+    }
 
     public override class var layerClass: AnyClass { CAMetalLayer.self }
 
@@ -240,6 +246,7 @@ public final class MapView: UIView {
     private func setUp() {
         isOpaque = true
         isMultipleTouchEnabled = true
+        accessibilityContainerType = .semanticGroup
         let link = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.isPaused = true
@@ -323,6 +330,8 @@ public final class MapView: UIView {
         for at in 0..<mosaic_fetches(core) { loader.start(mosaic_fetch(core, at)) }
         for at in 0..<mosaic_cancels(core) { loader.cancel(mosaic_cancelled(core, at)) }
         for at in 0..<mosaic_device_font_asks(core) { answerDeviceFont(core, mosaic_device_font_ask(core, at)) }
+        var count = 0
+        if mosaic_accessibles(core, &count) { updateElements(core, count) }
         handEvents(core)
         guard self.core == core else { return }
         scheduleWake(core)
@@ -456,16 +465,51 @@ public final class MapView: UIView {
         var kinds = Strings()
         var pictures = Strings()
         var titles = Strings()
+        var labels = Strings()
         for pin in pins {
             ids.append(pin.id)
             kinds.append(pin.image)
             pictures.append(pin.picture ?? "")
             titles.append(pin.title ?? "")
+            labels.append(pin.accessibilityLabel ?? "")
         }
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
-            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) })
+            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) }, labels.bytes,
+            labels.ends)
         wake()
+    }
+
+    // One element per pin, bubble and marker on screen; VoiceOver hears of a new set, not of each move.
+    private func updateElements(_ core: OpaquePointer, _ count: Int) {
+        let old = Dictionary(elements.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        var next: [Element] = []
+        for at in 0..<count {
+            let a = mosaic_accessible(core, at)
+            let id = string(a.id)
+            let (lon, lat, zoom) = (a.lon, a.lat, a.zoom)
+            let key = a.kind == 1 ? "bubble \(lon) \(lat) \(zoom)" : "\(a.kind) \(id)"
+            let element = old[key] ?? Element(container: self, key: key)
+            element.accessibilityLabel = string(a.label)
+            element.accessibilityIdentifier = a.kind == 1 ? nil : id
+            element.accessibilityTraits = .button
+            element.accessibilityFrameInContainerSpace = CGRect(
+                x: a.rect.0, y: a.rect.1, width: a.rect.2 - a.rect.0, height: a.rect.3 - a.rect.1)
+            switch a.kind {
+            case 0: element.activate = { [weak self] in self?.onPinTap?(id) }
+            case 2: element.activate = { [weak self] in self?.onMarkerTap?(id) }
+            default:
+                element.activate = { [weak self] in
+                    guard let self, let core = self.core else { return }
+                    mosaic_open_bubble(core, lon, lat, zoom)
+                    self.wake()
+                }
+            }
+            next.append(element)
+        }
+        let changed = Set(next.map(\.key)) != Set(old.keys)
+        elements = next
+        if changed { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
     }
 
     private func applyMarkers() {
@@ -474,9 +518,11 @@ public final class MapView: UIView {
         var names = Strings()
         var fills = Strings()
         var outlines = Strings()
+        var labels = Strings()
         var numbers: [Double] = []
         for marker in markers {
             ids.append(marker.id)
+            labels.append(marker.accessibilityLabel ?? "")
             var (kind, radius, width) = (0, 0.0, 0.0)
             switch marker.shape {
             case .image(let name):
@@ -499,7 +545,7 @@ public final class MapView: UIView {
         }
         mosaic_set_markers(
             core, markers.count, ids.bytes, ids.ends, names.bytes, names.ends, fills.bytes, fills.ends, outlines.bytes,
-            outlines.ends, numbers)
+            outlines.ends, labels.bytes, labels.ends, numbers)
         wake()
     }
 
@@ -575,6 +621,22 @@ public final class MapView: UIView {
     private func position(_ touch: UITouch) -> (x: Double, y: Double) {
         let at = touch.location(in: self)
         return (at.x * contentScaleFactor, at.y * contentScaleFactor)
+    }
+}
+
+@MainActor
+private final class Element: UIAccessibilityElement {
+    let key: String
+    var activate: @MainActor () -> Void = {}
+
+    init(container: Any, key: String) {
+        self.key = key
+        super.init(accessibilityContainer: container)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        activate()
+        return true
     }
 }
 

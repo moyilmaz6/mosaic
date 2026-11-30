@@ -34,6 +34,8 @@ pub struct Marker {
     pub heading: f64,
     // A new place is reached in a short glide; otherwise at once.
     pub glides: bool,
+    // What assistive technology reads for it.
+    pub accessibility_label: Option<String>,
 }
 
 // Colours are sRGB with straight alpha.
@@ -114,6 +116,7 @@ pub(crate) struct Markers {
     stale: bool,
     hits: Vec<(Hit, usize)>,
     blocks: Vec<[f64; 4]>,
+    shown: Vec<(usize, [f64; 4])>,
     reports: Vec<MarkerError>,
 }
 
@@ -131,6 +134,7 @@ impl Markers {
             stale: false,
             hits: Vec::new(),
             blocks: Vec::new(),
+            shown: Vec::new(),
             reports: Vec::new(),
         }
     }
@@ -254,6 +258,11 @@ impl Markers {
         &self.blocks
     }
 
+    // Markers the last frame showed on screen, with their boxes in device pixels.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (&Marker, [f64; 4])> {
+        self.shown.iter().map(|&(i, rect)| (&self.markers[i], rect))
+    }
+
     // Topmost first; a circle is hit inside its radius on the ground.
     pub(crate) fn pick(&self, view: &View, at: [f64; 2]) -> Option<String> {
         let ground = view
@@ -296,19 +305,26 @@ impl Markers {
         let (mut sprites, mut rows) = (Vec::new(), Vec::new());
         self.hits.clear();
         self.blocks.clear();
+        self.shown.clear();
+        let [w, h] = view.size();
         for (i, (m, p)) in self.markers.iter().zip(&placed).enumerate() {
             let (lon, lat) = lon_lat(p.place);
             let Some(at) = view.project(lon, lat) else {
                 continue;
             };
             match &m.shape {
-                MarkerShape::Circle { radius, .. } => self.hits.push((
-                    Hit::Ground {
-                        place: p.place,
-                        radius: radius / EARTH_RADIUS_M,
-                    },
-                    i,
-                )),
+                MarkerShape::Circle { radius, .. } => {
+                    let r = radius * metre_pixels(view, lon, lat);
+                    self.shown
+                        .push((i, [at[0] - r, at[1] - r, at[0] + r, at[1] + r]));
+                    self.hits.push((
+                        Hit::Ground {
+                            place: p.place,
+                            radius: radius / EARTH_RADIUS_M,
+                        },
+                        i,
+                    ));
+                }
                 MarkerShape::Image(name) => {
                     let Some((size, anchor, rect)) = pins.image(name) else {
                         continue;
@@ -331,8 +347,9 @@ impl Markers {
                     });
                     let half = [wh[0].max(tap) / 2.0, wh[1].max(tap) / 2.0];
                     let mid = [corner[0] + wh[0] / 2.0, corner[1] + wh[1] / 2.0];
-                    self.blocks
-                        .push([corner[0], corner[1], corner[0] + wh[0], corner[1] + wh[1]]);
+                    let rect = [corner[0], corner[1], corner[0] + wh[0], corner[1] + wh[1]];
+                    self.blocks.push(rect);
+                    self.shown.push((i, rect));
                     self.hits.push((
                         Hit::Rect([
                             mid[0] - half[0],
@@ -356,6 +373,7 @@ impl Markers {
                     let half = (metres * per_metre).max(tap) / 2.0;
                     let rect = [at[0] - half, at[1] - 2.0 * half, at[0] + half, at[1]];
                     self.blocks.push(rect);
+                    self.shown.push((i, rect));
                     self.hits.push((Hit::Rect(rect), i));
                     let turn = (m.heading.rem_euclid(360.0) / 360.0 * 65_536.0) as u32 as u16;
                     let row = tessera::ModelRow {
@@ -373,6 +391,8 @@ impl Markers {
                 }
             }
         }
+        self.shown
+            .retain(|(_, r)| r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h);
         self.rows = match rows.is_empty() {
             true => None,
             false => {

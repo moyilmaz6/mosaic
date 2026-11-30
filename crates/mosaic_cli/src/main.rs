@@ -374,6 +374,7 @@ impl Venues {
                     picture: text("picture"),
                     title: text("title"),
                     importance: number("importance")? as f32,
+                    accessibility_label: None,
                 })
             })();
             pins.push(pin.ok_or_else(|| bad(&format!("pin {i} is not a pin")))?);
