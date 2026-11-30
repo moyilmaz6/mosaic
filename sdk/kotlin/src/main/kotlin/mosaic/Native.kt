@@ -27,7 +27,7 @@ internal object Native {
 
     @JvmStatic external fun cancels(view: Long): LongArray
 
-    @JvmStatic external fun deliver(view: Long, id: Long, bytes: ByteArray)
+    @JvmStatic external fun deliver(view: Long, id: Long, bytes: ByteArray, tag: ByteArray?)
 
     @JvmStatic external fun fail(view: Long, id: Long, retry: Boolean, why: ByteArray)
 

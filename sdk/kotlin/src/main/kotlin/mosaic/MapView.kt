@@ -322,7 +322,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         if (flying[id] !== loading) return
         flying.remove(id)
         when (answer) {
-            is Answer.Bytes -> Native.deliver(handle, id, answer.bytes)
+            is Answer.Bytes -> Native.deliver(handle, id, answer.bytes, answer.tag?.encodeToByteArray())
             is Answer.Failed -> Native.fail(handle, id, answer.retry, answer.why.encodeToByteArray())
         }
         request()

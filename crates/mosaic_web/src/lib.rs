@@ -16,7 +16,7 @@ fn start() {
 
 #[wasm_bindgen(typescript_custom_section)]
 const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; tilt: number; }
-export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; }";
+export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }";
 
 #[wasm_bindgen]
 pub struct MapViewCore {
@@ -79,6 +79,7 @@ impl MapViewCore {
                 ("url", f.url.into()),
                 ("range", range),
                 ("fresh", f.fresh.into()),
+                ("ifRange", f.if_range.map_or(JsValue::NULL, JsValue::from)),
             ]));
         }
         out.into()
@@ -92,8 +93,9 @@ impl MapViewCore {
             .collect()
     }
 
-    pub fn deliver(&mut self, id: f64, bytes: &[u8]) {
-        self.view.deliver(id as u64, bytes);
+    // `tag`: the answer's ETag header, or none.
+    pub fn deliver(&mut self, id: f64, bytes: &[u8], tag: Option<String>) {
+        self.view.deliver(id as u64, bytes, tag.as_deref());
     }
 
     pub fn fail(&mut self, id: f64, retry: bool, why: &str) {

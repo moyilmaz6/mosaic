@@ -405,12 +405,13 @@ export class MapView {
     }
   }
 
-  #run(core: MapViewCore, { id, url, range, fresh }: CoreFetch): void {
+  #run(core: MapViewCore, { id, url, range, fresh, ifRange }: CoreFetch): void {
     const fetching = new AbortController();
     const signal = fetching.signal;
     this.#fetching.set(id, fetching);
     const headers: Record<string, string> = {};
     if (range !== null) headers.Range = `bytes=${range.offset}-${range.offset + range.len - 1}`;
+    if (ifRange !== null) headers["If-Range"] = ifRange;
     const finish = (answer: () => void): void => {
       if (signal.aborted || this.#core !== core) return;
       this.#fetching.delete(id);
@@ -422,7 +423,7 @@ export class MapView {
         const res = await fetch(url, { headers, signal, cache: fresh ? "no-cache" : "default" });
         if (range !== null && res.status === 200) {
           void res.body?.cancel();
-          finish(() => core.fail(id, false, "the server ignores byte ranges"));
+          finish(() => core.fail(id, false, "the server answered a range with the whole file"));
         } else if (!res.ok) {
           void res.body?.cancel();
           const lasting = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
@@ -430,7 +431,8 @@ export class MapView {
           finish(() => core.fail(id, !lasting, why));
         } else {
           const bytes = new Uint8Array(await res.arrayBuffer());
-          finish(() => core.deliver(id, bytes));
+          const tag = res.headers.get("ETag");
+          finish(() => core.deliver(id, bytes, tag));
         }
       } catch (e) {
         finish(() => core.fail(id, true, message(e)));

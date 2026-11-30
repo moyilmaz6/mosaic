@@ -39,10 +39,10 @@ private val main = Handler(Looper.getMainLooper())
 
 internal class ByteRange(val offset: Long, val len: Long)
 
-internal class Fetch(val id: Long, val url: String, val range: ByteRange?, val fresh: Boolean)
+internal class Fetch(val id: Long, val url: String, val range: ByteRange?, val fresh: Boolean, val ifRange: String?)
 
 internal sealed interface Answer {
-    class Bytes(val bytes: ByteArray) : Answer
+    class Bytes(val bytes: ByteArray, val tag: String? = null) : Answer
 
     class Failed(val retry: Boolean, val why: String) : Answer
 }
@@ -57,7 +57,8 @@ internal fun fetchesOf(bytes: ByteArray): List<Fetch> {
         val ranged = b.get() != 0.toByte()
         val fresh = b.get() != 0.toByte()
         val url = ByteArray(b.int).also { b.get(it) }.decodeToString()
-        out += Fetch(id, url, if (ranged) ByteRange(offset, len) else null, fresh)
+        val ifRange = ByteArray(b.int).also { b.get(it) }.decodeToString()
+        out += Fetch(id, url, if (ranged) ByteRange(offset, len) else null, fresh, ifRange.ifEmpty { null })
     }
     return out
 }
@@ -122,6 +123,7 @@ internal class Loading(val fetch: Fetch, private val context: Context, private v
                     c.setRequestProperty("Accept-Encoding", "identity")
                 }
                 if (fetch.fresh) c.setRequestProperty("Cache-Control", "no-cache")
+                fetch.ifRange?.let { c.setRequestProperty("If-Range", it) }
                 val code = c.responseCode
                 val status = "HTTP $code ${c.responseMessage.orEmpty()}".trimEnd()
                 if (code in REDIRECTS) {
@@ -134,8 +136,8 @@ internal class Loading(val fetch: Fetch, private val context: Context, private v
                     continue
                 }
                 return when {
-                    range != null && code == HttpURLConnection.HTTP_OK -> Answer.Failed(false, "the server ignores byte ranges")
-                    code in 200..299 -> Answer.Bytes(c.inputStream.use { it.readBytes() })
+                    range != null && code == HttpURLConnection.HTTP_OK -> Answer.Failed(false, "the server answered a range with the whole file")
+                    code in 200..299 -> Answer.Bytes(c.inputStream.use { it.readBytes() }, c.getHeaderField("ETag"))
                     code in 400..499 && code != HttpURLConnection.HTTP_CLIENT_TIMEOUT && code != TOO_MANY_REQUESTS -> Answer.Failed(false, status)
                     else -> Answer.Failed(true, status)
                 }
