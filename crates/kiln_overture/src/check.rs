@@ -54,13 +54,11 @@ pub fn check_column(spec: &TypeSpec, path: &str, ty: Type) -> Result<(), String>
     }
 }
 
-// The literals compared with a name that has a vocabulary (the key's roles and columns, and
-// columns with known values) that the vocabulary rejects, with the reason.
+// The literals compared with a name that has a vocabulary that the vocabulary rejects, with the reason.
 pub fn rejected_literals(schema: &LogicalSchema, program: &Program) -> Vec<(LiteralSite, String)> {
     let mut out = Vec::new();
     for (slot, path) in schema.vocabularies() {
         for site in program.literals_for(slot) {
-            // Table keys have no source to point at.
             if site.span.is_empty() {
                 continue;
             }

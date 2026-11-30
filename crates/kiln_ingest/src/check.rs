@@ -242,7 +242,6 @@ pub(crate) fn chunks(
     let row = |ci: usize, i: usize| row_of[base[ci] as usize + i];
     let kept = |ci: usize, i: usize| row(ci, i) != u32::MAX;
     let key = |ci: usize, i: usize| [shard, u64::from(row(ci, i))];
-    // Per chunk, the hashes of the tuple table in force, by local tuple id.
     let tables: Vec<Vec<u128>> = chunks
         .par_iter()
         .map(|c| {

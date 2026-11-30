@@ -1,9 +1,7 @@
 use kiln_core::{GridXY, KeepZoom, Pos};
 use kiln_geom::{Chain, Chains, TileSquare};
 
-// One stored piece in a unit's frame: its vertices, of which the first `left` and the last `right`
-// are staircase vertices outside its cell; its first inside vertex is part vertex `offset`. `along`
-// is parallel to `xy` for a line, empty for a ring.
+// `left` and `right` end vertices lie outside the cell; part vertex `offset` is the first inside; rings lack `along`.
 #[derive(Clone, Copy)]
 pub(crate) struct PieceRef<'s> {
     pub xy: &'s [Pos],
@@ -54,8 +52,7 @@ impl PieceRef<'_> {
         r.into_iter().rev().find(|&k| self.keep[k].present(t))
     }
 
-    // The first kept segment into the piece. A ring's staircase stops where it would wrap into the
-    // piece's own run; with no kept vertex in it, the neighbour is the run's own last kept vertex.
+    // The first kept segment into the piece; a ring's staircase stops where it would wrap into the piece's own run.
     fn head(&self, ring: bool, t: KeepZoom) -> Option<(GridXY, GridXY)> {
         let (s, l, r, e) = self.bounds();
         let before = self
@@ -66,7 +63,6 @@ impl PieceRef<'_> {
             .map(|(a, b)| (self.at(a), self.at(b)))
     }
 
-    // The last kept segment out of the piece.
     fn tail(&self, ring: bool, t: KeepZoom) -> Option<(GridXY, GridXY)> {
         let (s, l, r, e) = self.bounds();
         let after = self
@@ -78,6 +74,7 @@ impl PieceRef<'_> {
     }
 }
 
+// links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex between them.
 pub(crate) fn join_part<'s>(
     n: usize,
     piece: impl Fn(usize) -> PieceRef<'s>,
@@ -87,8 +84,6 @@ pub(crate) fn join_part<'s>(
     out: &mut Chains,
     mut vertex: impl FnMut(u32, KeepZoom, u32),
 ) {
-    // links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex
-    // between them: the last kept segment out of one is the first kept segment into the other.
     links.clear();
     links.extend((0..n).map(|i| {
         (ring || i + 1 < n)
@@ -106,13 +101,11 @@ pub(crate) fn join_part<'s>(
         emit((0..n).map(&piece), true, t, out, vertex);
         return;
     }
-    // A cycle with no kept inside vertex is one kept segment seen from every piece: emit it once.
     if links.iter().all(|&l| l)
         && let Some(last) = links.last_mut()
     {
         *last = false;
     }
-    // Chains start after a break; a ring's walk starts after its first break and ends on it.
     let base = if ring {
         links.iter().position(|&l| !l).map_or(0, |b| b + 1)
     } else {
@@ -145,11 +138,11 @@ fn emit<'s>(
     let mut last = None;
     for p in pieces {
         let (s, l, r, _) = p.bounds();
-        if first && !closed {
-            // Innermost first: the left staircase ends next to the inside run.
-            if let Some(k) = p.kept_back(s..l, t) {
-                push(&p, k, p.offset.saturating_sub(1));
-            }
+        if first
+            && !closed
+            && let Some(k) = p.kept_back(s..l, t)
+        {
+            push(&p, k, p.offset.saturating_sub(1));
         }
         first = false;
         for k in (l..r).filter(|&k| p.keep[k].present(t)) {
@@ -176,17 +169,21 @@ pub(crate) struct PartScratch {
     pub(crate) on: Vec<(u8, GridXY, GridXY, bool)>,
 }
 
-#[expect(clippy::too_many_arguments)]
+pub(crate) struct TilePart<F> {
+    pub n: usize,
+    pub piece: F,
+    pub ring: bool,
+}
+
 pub(crate) fn tile_part<'s>(
-    n: usize,
-    piece: impl Fn(usize) -> PieceRef<'s>,
-    ring: bool,
+    part: TilePart<impl Fn(usize) -> PieceRef<'s>>,
     square: &TileSquare,
     t: KeepZoom,
     s: &mut PartScratch,
     out: &mut Chains,
     pin: impl FnMut(bool, KeepZoom),
 ) {
+    let TilePart { n, piece, ring } = part;
     let PartScratch { links, run, on } = s;
     let all = KeepZoom::MAX;
     links.clear();

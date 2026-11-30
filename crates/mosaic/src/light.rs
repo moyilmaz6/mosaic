@@ -8,7 +8,6 @@ pub(crate) const SHADOW_SIDE: u32 = 2048;
 pub(crate) const COVER_SIDE: u32 = 2048;
 const REACH: f64 = 2.0;
 const DEPTH_STEPS: f64 = 65_536.0;
-// The ground grid, in degrees, the shadow map's texels are snapped against while the centre pans inside one cell.
 const ANCHOR_DEG: f64 = 360.0 / 4096.0;
 const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
@@ -47,7 +46,7 @@ impl Light {
         [s.x as f32, s.y as f32, s.z as f32, strength]
     }
 
-    // The shadow map's u, v and depth rows: the box over the view's ground, from the lowest ground to `RAISED_M` above the highest.
+    // The box over the view's ground, from the lowest ground to `RAISED_M` above the highest.
     pub(crate) fn rows(&self, view: &View) -> [[f32; 4]; 3] {
         let ground = Ground::of(view);
         let w = self.sun;
@@ -62,7 +61,7 @@ impl Light {
         ]
     }
 
-    // The frame's light: the tints scaled so a roof in full sun keeps its colour's brightness, taking the light's hue, and the cover map's rows, the shadow box seen from straight above.
+    // Tints scaled so a roof in full sun keeps its brightness, in the light's hue; cover rows seen from above.
     pub(crate) fn lighting(&self, view: &View, gamma: f32) -> Lighting {
         let ambient = 1.0 - self.shadow;
         let direct = self.shadow / self.elevation.sin() as f32;

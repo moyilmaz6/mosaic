@@ -1,5 +1,3 @@
-// Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
-
 use std::fs;
 use std::path::Path;
 
@@ -15,6 +13,9 @@ use crate::plan::MappedDataset;
 use crate::remote::{fetch_held, pinned};
 use crate::shapefile::{Record, Shape, Shapefile};
 use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, write_plain};
+
+// Daylight Map Distribution land cover, ODbL, derived from ESA WorldCover 2020, CC BY 4.0.
+pub const LANDCOVER_URL: &str = "https://daylight-openstreetmap.s3.amazonaws.com/landcover";
 
 const KEY: &str = "landcover";
 // Each file and the BLAKE3 hash of its bytes.
@@ -33,8 +34,7 @@ const FILE_LIMIT: u64 = 64 << 20;
 const RUN: usize = 1024;
 const SHARD: &str = "0000-0000";
 
-// Fetches `{base}/low.shp` and `{base}/low.dbf` not yet held in `dir`, checking each is the pinned one and the pair
-// opens; a file present is whole and kept.
+// Fetches what `dir` lacks, checking each file is the pinned one and the pair opens; a file present is kept.
 pub fn fetch_landcover(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.landcover.fetch");
     let names = FILES.map(|(name, _)| name);
@@ -166,9 +166,11 @@ fn map_run(
             s,
             None,
             None,
-            local,
-            id,
-            code,
+            map::Feature {
+                local,
+                id,
+                class: code,
+            },
         );
     }
     chunk.counts[Counter::ChunkBytes] = chunk.bytes();

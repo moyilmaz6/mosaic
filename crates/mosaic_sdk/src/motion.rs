@@ -120,19 +120,16 @@ impl Fly {
 }
 
 pub(crate) struct Fling {
-    at: [f64; 2],
-    velocity: [f64; 2],
+    glide: [f64; 2],
     start: f64,
     end: f64,
     moved: [f64; 2],
 }
 
 impl Fling {
-    pub(crate) fn new(at: [f64; 2], velocity: [f64; 2], now: f64, scale: f64) -> Option<Fling> {
-        let speed = velocity[0].hypot(velocity[1]) / scale;
-        (speed >= FLING_START).then(|| Fling {
-            at,
-            velocity,
+    pub(crate) fn new(speed: f64, glide: [f64; 2], now: f64) -> Option<Fling> {
+        (speed >= FLING_START && glide != [0.0; 2]).then(|| Fling {
+            glide,
             start: now,
             end: (speed / FLING_END).ln() / decay(),
             moved: [0.0; 2],
@@ -142,12 +139,8 @@ impl Fling {
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let t = (now - self.start).clamp(0.0, self.end);
         let gone = (1.0 - (-decay() * t).exp()) / decay();
-        let d = self.velocity.map(|v| v * gone);
-        let to = [
-            self.at[0] + d[0] - self.moved[0],
-            self.at[1] + d[1] - self.moved[1],
-        ];
-        map.set_camera(map.view().pan(self.at, to));
+        let d = self.glide.map(|v| v * gone);
+        map.set_camera(map.view().glide(d[0] - self.moved[0], d[1] - self.moved[1]));
         self.moved = d;
         t < self.end
     }

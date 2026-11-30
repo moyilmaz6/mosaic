@@ -243,7 +243,6 @@ fn check_labels(
     Ok(())
 }
 
-// Column 0 is the local names; it is checked first, so reading it for the others is safe.
 fn check_texts(
     column: usize,
     language: bool,

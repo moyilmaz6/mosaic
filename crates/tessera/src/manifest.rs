@@ -50,7 +50,7 @@ pub fn relief_side(cells: u16) -> usize {
     usize::from(cells) + 3
 }
 
-// Along units between a path layer's anchors at zoom `z`: `spacing_px` at the equator, halving at each zoom so that every anchor of a zoom is one of the next zoom's.
+// `spacing_px` at the equator, halving each zoom, so every anchor of a zoom is one of the next's.
 pub fn anchor_every(spacing_px: u32, z: u8) -> u64 {
     let px = u64::from(spacing_px);
     match 20u8.checked_sub(z) {

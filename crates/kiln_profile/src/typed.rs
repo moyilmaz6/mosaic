@@ -42,8 +42,7 @@ impl Schema for Recording<'_> {
     }
 }
 
-// Types every expression of the layer: the zoom-only numbers, the per-class numbers, then the unit once per dataset in
-// `from`, whose literals compared with the key or another closed column must be in the Overture vocabulary.
+// Literals compared with the key or another closed column must be in the Overture vocabulary.
 pub(crate) fn compile(
     tables: &[Table],
     shared: &[(String, String)],
@@ -95,7 +94,6 @@ pub(crate) fn compile(
     Ok(compiled)
 }
 
-// A literal compared with a name that has a vocabulary that every dataset having that name rejects.
 fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
     let same = |a: &LiteralSite, b: &LiteralSite| (&a.item, &a.span) == (&b.item, &b.span);
     let rejected: Vec<_> = compiled
@@ -117,7 +115,6 @@ fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
     Ok(())
 }
 
-// The literals compared with the dataset's own names that have a vocabulary.
 fn checked(c: &Compiled) -> Vec<LiteralSite> {
     c.schema
         .vocabularies()
@@ -135,7 +132,6 @@ pub(crate) fn render(layer: &Layer, shared: &[(String, String)], e: &ExprError) 
     }
 }
 
-// The unit item of an error as the profile key it came from, and the source text under it.
 fn origin<'l>(
     layer: &'l Layer,
     shared: &'l [(String, String)],

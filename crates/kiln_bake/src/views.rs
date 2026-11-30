@@ -24,8 +24,7 @@ struct Found {
     pairs: BTreeSet<(usize, usize)>,
 }
 
-// Before the first tile: every range's view code (every place's, in a label layer), the view classes, and one
-// table per country named in any perspective.
+// Every range's view code (every place's in a label layer), the view classes, a table per country.
 pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views, BakeError> {
     let mut found: Vec<Found> = Vec::new();
     for li in 0..rules.layers.len() {
@@ -251,7 +250,6 @@ fn bases_seen(
     }
 }
 
-// As `bases_seen`, for a label layer's places: one row per feature.
 fn places_seen(
     rule: &Rule<'_>,
     bases: usize,
@@ -348,7 +346,6 @@ mod tests {
         (mode, codes.iter().map(|c| (*c).to_owned()).collect())
     }
 
-    // The tables are what a viewer reads by name.
     #[test]
     fn border_view_tables_follow_the_view_rule() {
         let mut layers = [layer(2)];

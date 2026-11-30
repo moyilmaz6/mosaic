@@ -539,17 +539,16 @@ pub(crate) const WATER_CLASSES: &[&str] = &[
     "waterfall",
 ];
 
+// Overture files macroregion and macrocounty as other subtypes; borough has no rows in 2026-11-18.0.
 pub(crate) const DIVISION_SUBTYPES: &[&str] = &[
     "country",
     "dependency",
-    // macroregion and macrocounty are in the schema enum but Overture currently files them as other subtypes
     "macroregion",
     "region",
     "macrocounty",
     "county",
     "localadmin",
     "locality",
-    // borough is in the schema enum; no rows in 2026-11-18.0
     "borough",
     "macrohood",
     "neighborhood",

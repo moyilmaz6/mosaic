@@ -37,7 +37,9 @@ pub use bind::{BindError, BoundProfile, bind, explain};
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, bound_of, plan, run_order, store_extent, tiles_in, zoom_range};
 use crate::seams::Seams;
-use crate::task::{Drops, LabelStats, RaisedStats, ReliefStats, SizeStats, TaskResult, run_task};
+use crate::task::{
+    Drops, LabelStats, RaisedStats, ReliefStats, SizeStats, TaskResult, TaskShared, run_task,
+};
 use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,7 +146,7 @@ fn address(t: &Node) -> String {
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
 
-// Bind, plan, then every task in parallel under the memory budget, each writing its tiles when done; every bake is full.
+// Bind, plan, then every task in parallel under the memory budget; every bake is full.
 pub fn bake(
     opts: &BakeOptions,
     profile: &Profile,
@@ -198,20 +200,20 @@ pub fn bake(
     });
     {
         let _stage = run.stage("bake.tasks");
+        let shared = TaskShared {
+            rules: &rules,
+            interiors: &interiors,
+            bound,
+            manifest: &manifest,
+            seams: seams.as_ref(),
+            writer: &writer,
+            elevation: &opts.elevation,
+        };
         budget.each(
             &run_order(&tasks),
             |t| t.bytes,
             |&t| {
-                let r = run_task(
-                    &rules,
-                    &interiors,
-                    t,
-                    bound,
-                    &manifest,
-                    seams.as_ref(),
-                    &writer,
-                    &opts.elevation,
-                )?;
+                let r = run_task(&shared, t)?;
                 totals
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -324,7 +326,7 @@ fn manifest(
     manifest
 }
 
-// The elevation files the bake of `profile` reads: for every relief tile in the bake's box and zooms, the source tiles its posts read; sorted by z, x, y.
+// The elevation files the relief tiles of the bake's box and zooms read, sorted by z, x, y.
 pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node>> {
     let Some(r) = &profile.relief else {
         return Ok(Vec::new());
@@ -343,7 +345,6 @@ pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node
     Ok(out)
 }
 
-// Every task's measurements, summed as tasks finish; sums only, so the order they finish in is invisible.
 #[derive(Default)]
 struct Totals {
     counts: Counts,
@@ -391,7 +392,6 @@ impl Totals {
     }
 }
 
-// Each label candidate is written into one tile of its zoom.
 fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]) -> Result<()> {
     sightings.sort_unstable();
     let key = |s: &(u16, u8, u64, u64)| (s.0, s.1, s.2);
@@ -411,7 +411,6 @@ fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]
     }
 }
 
-// Label layer contents per (layer, zoom), names keyed by language tag.
 fn label_reports(
     rules: &BoundProfile<'_>,
     labels: BTreeMap<(u16, u8), LabelStats>,
@@ -437,7 +436,6 @@ fn label_reports(
         .collect()
 }
 
-// What each volume and model layer holds per zoom, one note each.
 fn raised_notes(
     rules: &BoundProfile<'_>,
     raised: &BTreeMap<(u16, u8), RaisedStats>,
@@ -458,7 +456,6 @@ fn raised_notes(
         .collect()
 }
 
-// What the relief layer holds per zoom, one note each.
 fn relief_notes(
     manifest: &Manifest,
     rules: &BoundProfile<'_>,
@@ -488,7 +485,6 @@ fn archive_meta(
     build: [u8; 32],
 ) -> ArchiveMeta {
     let manifest = store.manifest();
-    // The area asked for, else the data's box: an extract's stored polygons can reach far outside it.
     let bounds = bbox
         .or(match manifest.extent {
             Extent::Bbox(b) => Some(b),
@@ -521,13 +517,12 @@ fn archive_meta(
     }
 }
 
-// The deepest zoom at which `b` fits in one tile's width and height.
+// Saturates: a point box gives 255, a box wider than the world 0.
 fn center_zoom(b: &Bbox) -> u8 {
     const WORLD: f64 = 4_294_967_296.0;
     let (top_left, bottom_right) = (project(b.min_lon, b.max_lat), project(b.max_lon, b.min_lat));
     let w = (bottom_right.x as f64 - top_left.x as f64) / WORLD;
     let h = (f64::from(bottom_right.y) - f64::from(top_left.y)) / WORLD;
-    // The cast saturates: a point box gives 255, a box wider than the world 0.
     (-kiln_math::log2(w.max(h))).floor() as u8
 }
 
@@ -590,7 +585,6 @@ fn zoom_reports(per: &BTreeMap<u8, Counts>) -> Vec<ZoomReport> {
         .collect()
 }
 
-// Phase times per (zoom, layer) that timed a unit, every phase listed.
 fn phase_reports(rules: &BoundProfile<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<PhaseReport> {
     timed
         .iter()
@@ -607,7 +601,6 @@ fn phase_reports(rules: &BoundProfile<'_>, timed: &BTreeMap<(u8, u16), Timed>) -
         .collect()
 }
 
-// Data unit sizes per (layer, zoom).
 fn layer_reports(manifest: &Manifest, sizes: BTreeMap<(u16, u8), SizeStats>) -> Vec<LayerReport> {
     sizes
         .into_iter()

@@ -12,7 +12,6 @@ pub enum Side {
 }
 
 type Run = (u64, u16, u16);
-// Place along the edge, class, level, along.
 type Cut = (u16, u8, i16, u32);
 
 // `a` and `b` are decoded tiles; `side` is the side of `a` that touches `b`.

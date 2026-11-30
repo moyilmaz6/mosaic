@@ -68,7 +68,7 @@ pub(crate) struct PartDesc {
     pub _0: u8,
 }
 
-// cell: z13 Hilbert index; vertex, count: a range of xy and keep; bbox: vertex extent in cell size / 16384 from the cell centre, rounded outward, saturated.
+// cell: z13 Hilbert index; bbox: vertex extent in cell size / 16384 from the centre, outward, saturated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct PieceDesc {
@@ -104,7 +104,7 @@ pub(crate) struct InteriorDesc {
     pub _0: [u8; 7],
 }
 
-// A polygon feature with a piece outside LOCAL: its index in `Chunk::features` and the box of its pieces' vertices, inclusive.
+// A polygon with a piece outside LOCAL: its index in `Chunk::features`, its pieces' box, inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct WideDesc {
@@ -342,8 +342,7 @@ pub(crate) struct LineCut {
     pub _0: u32,
 }
 
-// A range attribute value of a row: `attr` indexes `range_attributes`; its value bytes are values[value..value + len].
-// between: the fractions as read, when `whole` is 0.
+// `attr` indexes `range_attributes`; bytes values[value..value + len]; `between` when `whole` is 0.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct RangedRec {
@@ -355,9 +354,7 @@ pub(crate) struct RangedRec {
     pub whole: u16,
 }
 
-// What centre matching reads of a line row: its name's hash (0 when it has none), its route refs'
-// hashes as `LineChunk::refs[refs..refs + n_refs]`, sorted, its travel direction (1 along its
-// vertices, -1 against, 0 either or none), and whether it is a ramp (1), which never pairs.
+// travel: 1 along, -1 against, 0 either or none; a ramp never pairs; refs sorted in `LineChunk::refs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Way {
@@ -368,8 +365,7 @@ pub(crate) struct Way {
     pub link: u8,
 }
 
-// One row group's lines for one line dataset, flat; per source row the tuple head (its `attributes` field bytes) and its ranged values,
-// and with centre lines its way.
+// Per source row the tuple head and its ranged values, and with centre lines its way.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LineChunk {
     pub lines: Vec<LineRec>,

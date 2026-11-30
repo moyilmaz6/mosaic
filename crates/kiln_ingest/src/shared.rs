@@ -60,7 +60,7 @@ struct ShapeScratch {
     keep: Vec<KeepZoom>,
 }
 
-// Every ring segment of row group `rg`'s raw rings into the bucket of its key; the points a ring passes more than once.
+// Returns the points a ring passes more than once.
 pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<Vec<u64>> {
     let mut by = vec![Vec::new(); BUCKETS];
     let (mut seen, mut touches) = (Vec::new(), Vec::new());
@@ -128,8 +128,7 @@ fn touch_hash(p: u64) -> usize {
     (fold(p ^ K0, K1) >> (64 - TOUCH_BITS)) as usize
 }
 
-// One row group's segments of a bucket, in vertex order: each one's vertex and part as steps from the one
-// before, u as a step from the u before, w as a step from u.
+// Vertex and part as steps, u as a step from the u before, w as a step from u.
 fn put_segs(out: &mut Vec<u8>, rg: u32, recs: &[SegRec]) {
     put_var(out, u64::from(rg));
     put_var(out, recs.len() as u64);
@@ -223,9 +222,7 @@ fn get_pos(bytes: &mut &[u8], from: u64) -> u64 {
     u64::from(x) << 32 | u64::from(get_delta(bytes, from as u32))
 }
 
-// The twin count and marks of one bucket, sorted by (rg, vertex): each set of equal segments from more than one ring,
-// a pin at every segment start that some ring passes more than once, and a pin at both ends of a twin in each ring
-// that walks it more than once, so a ring turning back on it pins its tip as the rings going on do.
+// Pins where a ring passes a segment start twice, and at both ends of a twin a ring walks twice.
 pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     let mut keyed: Vec<(u64, u32)> = (0u32..)
         .zip(segs)
@@ -286,7 +283,7 @@ pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     (twins, marks)
 }
 
-// Shapes one shard's chunks (row groups from `first`) from its marks sorted by (rg, vertex); marked keep-zooms to `verify`.
+// Row groups from `first`, marks sorted by (rg, vertex); marked keep-zooms go to `verify`.
 pub(crate) fn shape(
     limits: &Limits,
     ds: &MappedDataset,

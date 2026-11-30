@@ -62,8 +62,7 @@ impl Key for u128 {
     }
 }
 
-// Interior vertex of `pts` farthest from the segment between its ends, ties to the smaller
-// coordinate; its position and distance in world units.
+// Ties to the smaller coordinate; distance in world units.
 fn farthest<K: Key>(pts: &[Pos]) -> Option<(usize, f64)> {
     let g = |p: Pos| [i64::from(p[0]), i64::from(p[1])];
     let (a, b) = (g(*pts.first()?), g(*pts.last()?));
@@ -74,7 +73,6 @@ fn farthest<K: Key>(pts: &[Pos]) -> Option<(usize, f64)> {
         let (ex, ey) = (p[0] - e[0], p[1] - e[1]);
         K::from((ex * ex + ey * ey) as u64) * scale
     };
-    // Squared distance to the segment, times len2: exact on the 2^28 grid.
     let key = |p: [i64; 2]| {
         let (px, py) = (p[0] - a[0], p[1] - a[1]);
         let dot = px * dx + py * dy;

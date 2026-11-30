@@ -9,10 +9,13 @@ use kiln_core::{Node, elevation_file};
 use crate::remote::{IO_THREADS, fetch};
 use crate::{IngestError, Result};
 
+// Elevation: AWS Terrain Tiles, terrarium. Credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+pub const ELEVATION_URL: &str = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
+
 // A terrarium tile is a few hundred KB at most.
 const TILE_LIMIT: u64 = 4 << 20;
 
-// Fetches the terrarium tiles `{base}/{z}/{x}/{y}.png` not yet held under `dir`; a file present is whole and kept unread.
+// Fetches the tiles not yet held under `dir`; a file present is whole and kept unread.
 pub fn fetch_elevation(base: &str, dir: &Path, tiles: &[Node], run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.elevation");
     let base = base.trim_end_matches('/');

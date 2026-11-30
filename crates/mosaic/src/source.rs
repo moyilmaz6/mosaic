@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-use std::mem;
+use std::collections::{HashMap, HashSet};
 
 use kiln_pmtiles::{DirEntry, Header, decode_dir, find, tile_id, unpack};
 use tessera::Manifest;
@@ -13,18 +12,22 @@ pub struct Range {
     pub len: u64,
 }
 
+// The first `structure` ranges are the archive's header, root, metadata and leaf directories.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub ranges: Vec<Range>,
+    pub structure: usize,
+}
+
 const START: Range = Range {
     offset: 0,
     len: 16_384,
 };
+const ASKED: usize = 1024;
 
-#[derive(Clone, Copy, Debug)]
 enum Want {
-    Start,
-    Root,
-    Meta,
     Leaf(u64),
-    Tile(TileKey),
+    Tiles(Vec<TileKey>),
 }
 
 pub(crate) enum Got<'a> {
@@ -34,19 +37,19 @@ pub(crate) enum Got<'a> {
 }
 
 pub(crate) enum Lookup {
-    Asked,
+    Tile(Range),
+    Leaf(Range, u64),
     Missing,
-    Wait,
 }
 
 #[derive(Default)]
 pub(crate) struct Source {
-    started: bool,
     head: Option<Header>,
     root: Option<Vec<DirEntry>>,
-    leaves: HashMap<u64, Option<Vec<DirEntry>>>,
-    asked: HashMap<Range, Vec<Want>>,
-    fresh: Vec<Range>,
+    meta: bool,
+    broken: bool,
+    leaves: HashMap<u64, Vec<DirEntry>>,
+    asked: HashMap<Range, Want>,
 }
 
 impl Source {
@@ -54,142 +57,158 @@ impl Source {
         self.head.as_ref()
     }
 
-    pub(crate) fn start(&mut self) {
-        if !mem::replace(&mut self.started, true) {
-            self.ask(START, Want::Start);
+    pub(crate) fn needs(&self) -> Vec<Range> {
+        if self.broken {
+            return Vec::new();
         }
-    }
-
-    pub(crate) fn take_fresh(&mut self) -> Vec<Range> {
-        mem::take(&mut self.fresh)
-    }
-
-    pub(crate) fn fail(&mut self, range: Range) -> Vec<TileKey> {
-        let mut tiles = Vec::new();
-        for want in self.asked.remove(&range).unwrap_or_default() {
-            match want {
-                Want::Start | Want::Root | Want::Meta => self.started = false,
-                Want::Leaf(at) => {
-                    self.leaves.remove(&at);
-                }
-                Want::Tile(key) => tiles.push(key),
-            }
+        let Some(head) = self.head else {
+            return vec![START];
+        };
+        let mut out = Vec::new();
+        if self.root.is_none() {
+            out.push(root_range(&head));
         }
-        tiles
+        if !self.meta {
+            out.push(meta_range(&head));
+        }
+        out
     }
 
-    pub(crate) fn lookup(&mut self, key: TileKey) -> Lookup {
+    pub(crate) fn lookup(&self, key: TileKey) -> Lookup {
         let (Some(head), Some(root)) = (self.head, self.root.as_ref()) else {
-            return Lookup::Wait;
+            return Lookup::Missing;
         };
         let id = tile_id(key.z, key.x, key.y);
         let Some(mut entry) = find(root, id) else {
             return Lookup::Missing;
         };
         if entry.run == 0 {
-            match self.leaves.get(&entry.offset) {
-                Some(Some(leaf)) => match find(leaf, id) {
-                    Some(e) if e.run != 0 => entry = e,
-                    _ => return Lookup::Missing,
-                },
-                Some(None) => return Lookup::Wait,
-                None => {
-                    self.leaves.insert(entry.offset, None);
-                    let range = Range {
-                        offset: head.leaf_off.saturating_add(entry.offset),
-                        len: u64::from(entry.len),
-                    };
-                    self.ask(range, Want::Leaf(entry.offset));
-                    return Lookup::Wait;
-                }
+            let Some(leaf) = self.leaves.get(&entry.offset) else {
+                let range = Range {
+                    offset: head.leaf_off.saturating_add(entry.offset),
+                    len: u64::from(entry.len),
+                };
+                return Lookup::Leaf(range, entry.offset);
+            };
+            match find(leaf, id) {
+                Some(e) if e.run != 0 => entry = e,
+                _ => return Lookup::Missing,
             }
         }
-        let range = Range {
+        Lookup::Tile(Range {
             offset: head.data_off.saturating_add(entry.offset),
             len: u64::from(entry.len),
-        };
-        self.ask(range, Want::Tile(key));
-        Lookup::Asked
+        })
+    }
+
+    pub(crate) fn ask_leaf(&mut self, range: Range, at: u64) {
+        self.asked.insert(range, Want::Leaf(at));
+    }
+
+    pub(crate) fn ask_tile(&mut self, range: Range, key: TileKey) {
+        match self
+            .asked
+            .entry(range)
+            .or_insert_with(|| Want::Tiles(Vec::new()))
+        {
+            Want::Tiles(keys) if !keys.contains(&key) => keys.push(key),
+            _ => {}
+        }
+    }
+
+    // Past `ASKED` remembered ranges, forgets those not wanted now; a fetch the host dropped is never delivered.
+    pub(crate) fn settle(&mut self, wanted: &HashSet<Range>) {
+        if self.asked.len() > ASKED {
+            self.asked.retain(|range, _| wanted.contains(range));
+        }
     }
 
     pub(crate) fn deliver<'a>(&mut self, range: Range, bytes: &'a [u8]) -> Vec<Got<'a>> {
         let mut got = Vec::new();
-        for want in self.asked.remove(&range).unwrap_or_default() {
-            match want {
-                Want::Start => self.started(bytes, &mut got),
-                Want::Root => self.root(bytes, &mut got),
-                Want::Meta => got.push(self.meta(bytes)),
-                Want::Leaf(at) => {
+        match self.head {
+            None if range == START => self.started(bytes, &mut got),
+            Some(head) if self.root.is_none() && range == root_range(&head) => {
+                self.root(bytes, &mut got)
+            }
+            Some(head) if !self.meta && range == meta_range(&head) => got.push(self.meta(bytes)),
+            _ => match self.asked.remove(&range) {
+                Some(Want::Leaf(at)) => {
                     let leaf = self.unpacked(bytes).and_then(|b| decode_dir(&b));
                     if leaf.is_none() {
                         got.push(Got::Bad(format!("bad leaf directory at {at}")));
                     }
-                    self.leaves.insert(at, Some(leaf.unwrap_or_default()));
+                    self.leaves.insert(at, leaf.unwrap_or_default());
                 }
-                Want::Tile(key) => got.push(Got::Tile(key, bytes)),
-            }
+                Some(Want::Tiles(keys)) => {
+                    got.extend(keys.into_iter().map(|k| Got::Tile(k, bytes)))
+                }
+                None => {}
+            },
         }
         got
     }
 
-    fn started<'a>(&mut self, bytes: &[u8], got: &mut Vec<Got<'a>>) {
+    fn started(&mut self, bytes: &[u8], got: &mut Vec<Got<'_>>) {
         let head = match Header::decode(bytes) {
             Ok(head) => head,
-            Err(e) => return got.push(Got::Bad(e.to_string())),
+            Err(e) => {
+                self.broken = true;
+                return got.push(Got::Bad(e.to_string()));
+            }
         };
         self.head = Some(head);
-        let held = |off: u64, len: u64| {
-            let end = off.checked_add(len)?;
-            bytes.get(usize::try_from(off).ok()?..usize::try_from(end).ok()?)
+        let held = |r: Range| {
+            let end = r.offset.checked_add(r.len)?;
+            bytes.get(usize::try_from(r.offset).ok()?..usize::try_from(end).ok()?)
         };
-        match held(head.root_off, head.root_len) {
-            Some(root) => self.root(root, got),
-            None => self.ask(
-                Range {
-                    offset: head.root_off,
-                    len: head.root_len,
-                },
-                Want::Root,
-            ),
+        if let Some(root) = held(root_range(&head)) {
+            self.root(root, got);
         }
-        match held(head.meta_off, head.meta_len) {
-            Some(meta) => got.push(self.meta(meta)),
-            None => self.ask(
-                Range {
-                    offset: head.meta_off,
-                    len: head.meta_len,
-                },
-                Want::Meta,
-            ),
+        if let Some(meta) = held(meta_range(&head)) {
+            got.push(self.meta(meta));
         }
     }
 
     fn root(&mut self, bytes: &[u8], got: &mut Vec<Got<'_>>) {
         match self.unpacked(bytes).and_then(|b| decode_dir(&b)) {
             Some(root) => self.root = Some(root),
-            None => got.push(Got::Bad("bad root directory".into())),
+            None => {
+                self.broken = true;
+                got.push(Got::Bad("bad root directory".into()));
+            }
         }
     }
 
-    fn meta<'a>(&self, bytes: &[u8]) -> Got<'a> {
-        let Some(json) = self.unpacked(bytes) else {
-            return Got::Bad("bad metadata".into());
+    fn meta<'a>(&mut self, bytes: &[u8]) -> Got<'a> {
+        self.meta = true;
+        let read = match self.unpacked(bytes) {
+            None => Got::Bad("bad metadata".into()),
+            Some(json) => match Manifest::from_json(&json) {
+                Ok(manifest) => Got::Manifest(manifest),
+                Err(e) => Got::Bad(format!("manifest: {e}")),
+            },
         };
-        match Manifest::from_json(&json) {
-            Ok(manifest) => Got::Manifest(manifest),
-            Err(e) => Got::Bad(format!("manifest: {e}")),
+        if matches!(read, Got::Bad(_)) {
+            self.broken = true;
         }
+        read
     }
 
     fn unpacked(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         Some(unpack(self.head?.gzipped, bytes)?.into_owned())
     }
+}
 
-    fn ask(&mut self, range: Range, want: Want) {
-        let wants = self.asked.entry(range).or_default();
-        if wants.is_empty() {
-            self.fresh.push(range);
-        }
-        wants.push(want);
+fn root_range(head: &Header) -> Range {
+    Range {
+        offset: head.root_off,
+        len: head.root_len,
+    }
+}
+
+fn meta_range(head: &Header) -> Range {
+    Range {
+        offset: head.meta_off,
+        len: head.meta_len,
     }
 }

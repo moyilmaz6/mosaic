@@ -1,13 +1,12 @@
 # Kiln ingest settings (embedded default).
-# A value marked `# ph` is a placeholder, to be set from measurement.
 
 [store]
-shard_bytes = 134217728                 # ph; compressed input bytes per store shard (128 MiB); re-ingest
+shard_bytes = 134217728                 # compressed input bytes per store shard (128 MiB); re-ingest
 
 [limits]                                # part of the map; copied into the manifest
-max_zoom = 15                           # ph
-finest_tolerance_px = 0.0625            # ph; keep-zooms are computed with this; re-ingest to change
-size_floor_px = 0.25                    # ph; ring area >= s^2 px^2, stroke length >= s px; derive re-run
+max_zoom = 15
+finest_tolerance_px = 0.0625            # keep-zooms are computed with this; re-ingest to change
+size_floor_px = 0.25                    # ring area >= s^2 px^2, stroke length >= s px; derive re-run
 stroke_join_level = 8                   # decided; re-ingest
 stroke_max_deflection_deg = 60.0        # decided; re-ingest
 shared_stretches = [

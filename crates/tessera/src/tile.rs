@@ -129,7 +129,7 @@ pub struct ReliefLayer {
     pub heights: Vec<i16>,
 }
 
-// The three lines of posts along each side, in `Side` order north, east, south, west; each line runs west to east or north to south.
+// Three lines of posts per side, north, east, south, west; each runs west to east or north to south.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReliefEdges {
     pub layer: u16,

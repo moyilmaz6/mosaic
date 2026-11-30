@@ -118,7 +118,6 @@ struct Slide {
     start: f64,
 }
 
-// Where a tap on a bubble flies.
 #[derive(Clone, Copy)]
 struct Fly {
     lon: f64,
@@ -132,12 +131,10 @@ struct Item {
     at: [f64; 2],
     opacity: f32,
     settled: bool,
-    // Sliding into its form after the tree's slide.
     landing: bool,
     fly: Fly,
 }
 
-// Settled items whose pictures overlap on screen, drawn as the most important one's group holding them all.
 #[derive(Clone)]
 struct Cluster {
     group: Group,
@@ -157,7 +154,6 @@ impl Cluster {
     }
 }
 
-// A cluster's form sliding into the one it joins, or out of the one it leaves; each with its flight.
 #[derive(Clone, Copy)]
 struct Move {
     fine: (Group, Fly),
@@ -631,7 +627,6 @@ impl Pins {
         items
     }
 
-    // Merges settled items whose pictures touch the screen and overlap into the more important one's bubble, and moves those that join or leave one.
     fn gather(&mut self, view: &View, items: Vec<Item>, now: f64) -> Vec<Item> {
         let mut out = items;
         if self.art.is_some() {
@@ -718,7 +713,6 @@ impl Pins {
         out
     }
 
-    // In rank order, an item is absorbed by the first kept one its picture overlaps by more than 2 px and clears by `MAX_ZOOM`; a pair together last time stays so until clear by a tenth of the smaller side.
     fn clusters(&self, view: &View, taking: &[Item]) -> Vec<Cluster> {
         let last: HashMap<u32, u32> = self
             .clusters
@@ -786,7 +780,6 @@ impl Pins {
             .collect()
     }
 
-    // To the members' centre, at the zoom where their pictures clear each other, short of any leaving the screen; pairs that never clear are left to draw apart.
     fn flight(&self, view: &View, c: &Cluster) -> Fly {
         let (lo, hi) = c.members.iter().fold(
             ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]),
@@ -842,7 +835,6 @@ impl Pins {
         }
     }
 
-    // A tree group's flight: to its own place, at the zoom it splits.
     fn split(&self, g: Group) -> Fly {
         let pin = &self.pins[g.pin as usize];
         Fly {
@@ -852,7 +844,6 @@ impl Pins {
         }
     }
 
-    // Starts the moves from the last clusters to `new`: one that joins another slides into it, one that leaves slides out.
     fn regroup(&mut self, new: &[Cluster], now: f64) {
         let key = |g: &Group| (g.pin, g.count);
         let alive: HashSet<(u32, u32)> = new.iter().map(|c| key(&c.group)).collect();
@@ -897,7 +888,6 @@ impl Pins {
         }
     }
 
-    // A group's picture box with its place at `at`, as `sprites` draws it.
     fn picture(&self, g: Group, at: [f64; 2]) -> Option<[f64; 4]> {
         let (anchor, size) = if g.count == 1 {
             let kind = &self.kinds[usize::from(self.kind_of[g.pin as usize]?)];
@@ -1122,7 +1112,6 @@ fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
     Ok(())
 }
 
-// A picture's inked columns, any alpha above 0: the first and how many; all of it when none is inked.
 fn inked(image: &Image) -> [u32; 2] {
     let width = image.width as usize;
     let mut columns = (0..width).filter(|&x| {
@@ -1145,7 +1134,6 @@ fn named_rects(icons: &[(String, Image)], rects: &[[u16; 4]]) -> HashMap<String,
         .collect()
 }
 
-// Packs the images, then the icons, into a new kind atlas; the rects of both, in order.
 fn upload(
     gpu: &mut Gpu,
     images: &[(String, Image)],
@@ -1193,7 +1181,6 @@ fn pack(images: &[&(String, Image)]) -> Result<(u32, Vec<[u16; 4]>), PinError> {
     Err(PinError::Fit(images[first_out].0.clone()))
 }
 
-// How far two boxes overlap on the axis they overlap least; negative, the gap between them.
 fn overlap(a: [f64; 4], b: [f64; 4]) -> f64 {
     (a[2].min(b[2]) - a[0].max(b[0])).min(a[3].min(b[3]) - a[1].max(b[1]))
 }
@@ -1202,7 +1189,6 @@ fn side(r: [f64; 4]) -> f64 {
     (r[2] - r[0]).min(r[3] - r[1])
 }
 
-// The zoom at which two pictures, each with its place, clear by a tenth of the smaller side, the view scaling about the places.
 fn clearing(zoom: f64, (a, pa): ([f64; 4], [f64; 2]), (b, pb): ([f64; 4], [f64; 2])) -> f64 {
     let margin = side(a).min(side(b)) / 10.0;
     let axis = |n: usize| {

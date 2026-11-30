@@ -34,7 +34,7 @@ pub fn pixels_len(sizes: &[u32]) -> Result<usize, String> {
         .ok_or_else(|| "images: their sizes overflow".to_owned())
 }
 
-// `count` images: names with their ends, width and height pairs, anchor pairs, and every image's pixels one after another.
+// `count` images: names with their ends, sizes, anchors, then every image's pixels in turn.
 pub fn images_from_columns(
     count: usize,
     names: &[u8],
@@ -183,7 +183,7 @@ fn bytes_of(width: u32, height: u32) -> Option<usize> {
 mod tests {
     use super::*;
 
-    // These functions are the memory-safety contract at the Swift and Kotlin boundaries: bad columns are refused, never a panic.
+    // The memory-safety contract at the Swift and Kotlin boundaries: bad columns are refused, never a panic.
     #[test]
     fn columns_refuse_bad_input_without_panicking() {
         assert!(split(b"abcdef", &[4, 2, 6]).is_err());

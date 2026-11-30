@@ -148,7 +148,7 @@ pub struct DatasetSettings {
     // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
-    // Polygon datasets only: also store one label point per feature with a primary name, as dataset `<type>.polygon.label`.
+    // Polygons only: also one label point per named feature, as dataset `<type>.polygon.label`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
     // With `label`, Natural Earth only: store the label dataset alone, not the polygons.

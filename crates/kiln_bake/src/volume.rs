@@ -36,17 +36,21 @@ pub(crate) struct VolumeScratch {
     corner_at: HashMap<u32, u32>,
 }
 
-#[expect(clippy::too_many_arguments)]
+pub(crate) struct VolumeFeature<'a> {
+    pub rings: &'a Rings,
+    pub f: usize,
+    pub h: Heights,
+    pub kept: &'a [Kept],
+}
+
 pub(crate) fn volume(
-    rings: &Rings,
-    f: usize,
-    h: Heights,
-    kept: &[Kept],
+    feature: VolumeFeature<'_>,
     check: bool,
     s: &mut VolumeScratch,
     out: &mut VolumeLayer,
     stats: &mut RaisedStats,
 ) -> bool {
+    let VolumeFeature { rings, f, h, kept } = feature;
     prepare(rings, f, kept, &mut s.feature, &mut s.stops);
     if !roof(&s.feature, &mut s.tri, &mut s.triangles) {
         s.groups.clear();
@@ -137,7 +141,6 @@ fn key(p: GridXY) -> u32 {
     p.x as u32 | (p.y as u32) << 16
 }
 
-// The roof of every polygon, indexes into `feature.xy`.
 fn roof(feature: &Rings, tri: &mut TriScratch, out: &mut Vec<u32>) -> bool {
     out.clear();
     feature.polygons.iter().all(|p| {
@@ -146,7 +149,6 @@ fn roof(feature: &Rings, tri: &mut TriScratch, out: &mut Vec<u32>) -> bool {
     })
 }
 
-// The next roof corner from `a` on the way to `b`: the end of the roof edge from `a` along a-b.
 fn along(edges: &[(GridXY, GridXY)], a: GridXY, b: GridXY) -> Option<GridXY> {
     let from = edges.partition_point(|e| e.0 < a);
     let (dx, dy) = (i64::from(b.x - a.x), i64::from(b.y - a.y));
@@ -205,7 +207,6 @@ fn prepare(src: &Rings, f: usize, kept: &[Kept], dst: &mut Rings, stops: &mut Ve
     dst.features.push(0..dst.polygons.len() as u32);
 }
 
-// The ends of kept stretches strictly inside a-b when it lies along a border, in order from `a`.
 fn split(a: GridXY, b: GridXY, kept: &[Kept], stops: &mut Vec<GridXY>) {
     stops.clear();
     let line = border(a) & border(b);

@@ -15,7 +15,7 @@ pub enum ParseError {
     Zooms(String),
 }
 
-// Overture's types, no Connector (connectors are never ingested), Daylight's land cover and Natural Earth's label polygons.
+// Overture's types but Connector, which is never ingested; Daylight's land cover; Natural Earth's polygons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DataType {
     Address,
@@ -140,16 +140,14 @@ impl Role {
     }
 }
 
-// The per-range columns ingest derives for a line dataset with centre lines: the zoom from which a
-// matched stretch draws its two sides, and on centre lines the mean gap between the sides.
+// Centre-line columns: the zoom a stretch draws its two sides from, and the mean gap between them.
 pub const SPLIT_ZOOM: &str = "split_zoom";
 pub const GAP_M: &str = "gap_m";
 
 // Every dataset's per-feature Mercator scale, 1 / cos(lat), at its tiebreak position.
 pub const MERCATOR_SCALE: &str = "mercator_scale";
 
-// Display/FromStr form: "segment.line", "water.polygon", "water.polygon.label", "segment.line.centre".
-// `kind` is the source geometry; `geom()` is what the dataset stores.
+// Written "segment.line" or "water.polygon.label"; `kind` is the source geometry, `geom()` what is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct DatasetId {

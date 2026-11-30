@@ -6,8 +6,7 @@ use crate::{Row, Value};
 
 const SLOTS: usize = 16;
 
-// An append-only byte arena for strings built during one row. Each string keeps its own buffer;
-// buffers return to a pool on `reset`, so a warmed-up arena does not allocate.
+// Append-only strings for one row; `reset` returns buffers to a pool, so a warm arena does not allocate.
 pub struct Scratch {
     slots: Box<[OnceCell<Vec<u8>>]>,
     used: Cell<usize>,
@@ -87,7 +86,6 @@ impl Frame {
     }
 }
 
-// Moves the allocation of an emptied vector to another lifetime; the in-place collect reuses it.
 fn recycle<T, U>(mut v: Vec<T>) -> Vec<U> {
     v.clear();
     v.into_iter().filter_map(|_| None).collect()
@@ -127,11 +125,9 @@ impl Program {
     }
 }
 
-// The let values of rows evaluated earlier, kept past their `Eval`: `Program::resume` starts a
-// later `Eval` of the same program and row with them, so a let is not computed twice.
+// Let values kept past their `Eval`, for `Program::resume` on the same program and row.
 #[derive(Default)]
 pub struct Saved {
-    // Per saved row, its first entry.
     rows: Vec<u32>,
     entries: Vec<(u32, Held)>,
     bytes: Vec<u8>,

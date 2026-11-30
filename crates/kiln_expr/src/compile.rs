@@ -33,8 +33,7 @@ impl From<Value<'_>> for Lit {
     }
 }
 
-// The compile input: tables keyed by string, `let`s (acyclic, computed at most once per row) and
-// named outputs, each with its expected type.
+// Tables keyed by string, acyclic `let`s computed at most once per row, and typed named outputs.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
     tables: Vec<(String, Vec<(String, Lit)>)>,
@@ -77,8 +76,7 @@ impl Unit {
         self
     }
 
-    // A let compiled only when the unit reads it; it sees the tables, the schema and the other
-    // shared lets, not the unit's own lets.
+    // Compiled only when the unit reads it; it sees the tables, the schema and other shared lets.
     pub fn share(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
         self.lets.push(LetSource {
             name: name.into(),
@@ -220,7 +218,6 @@ struct Compiler<'u> {
     table_index: BTreeMap<&'u str, u32>,
     function_index: BTreeMap<String, u32>,
     label_index: BTreeMap<String, u32>,
-    // Lowering a shared let, which does not see the unit's own lets.
     in_shared: bool,
 }
 
@@ -575,7 +572,6 @@ impl<'u> Compiler<'u> {
         })
     }
 
-    // Records `lit` when it is a string literal and `id` reads a schema slot directly.
     fn note_literal(&mut self, id: Id, lit: &Ast) {
         if let (Op::Load(path), AstKind::Str(s)) = (self.program.nodes[id as usize].op, &lit.kind) {
             self.program.literals.push(Literal {

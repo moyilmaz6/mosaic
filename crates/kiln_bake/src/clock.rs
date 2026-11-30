@@ -118,7 +118,6 @@ impl Default for Clock {
 }
 
 impl Clock {
-    // Starts a unit in `Phase::Find`.
     #[inline]
     pub fn begin(&mut self, on: bool) {
         self.on = on;

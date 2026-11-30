@@ -52,8 +52,7 @@ pub(crate) struct WinInterior {
     pub row: InteriorRow,
 }
 
-// One task's view of a dataset: every cell of the task's node + margin, sorted by (y, x, shard), and
-// every interior node sharing area with it. Units index it; none searches the store.
+// Every cell of the task's node and margin by (y, x, shard), and every interior node sharing area with it.
 pub(crate) struct DatasetWindow<'s> {
     pub ds: DatasetId,
     pub cells: Vec<WinCell<'s>>,
@@ -70,8 +69,7 @@ pub(crate) struct Window<'s> {
 const DIR_LEVEL: u8 = 8;
 const _: () = assert!(DIR_LEVEL <= BASE_LEVEL && 2 * DIR_LEVEL as u32 <= 16);
 
-// Per dataset, built once per bake: which shards hold cells under each DIR_LEVEL node, and every
-// shard's interior records merged by level, then Hilbert index at that level.
+// Built once per bake: shards holding cells under each level-8 node; interiors by level, then Hilbert index.
 pub(crate) struct Interiors {
     datasets: Vec<DatasetIndex>,
 }
@@ -91,10 +89,8 @@ struct LevelIndex {
     starts: [usize; BASE_LEVEL as usize + 2],
 }
 
-// One shard's part of its dataset's index.
 struct ShardIndex {
     dir: Vec<u32>,
-    // (level, Hilbert index at that level, shard, row).
     interiors: Vec<(u8, u32, u16, InteriorRow)>,
 }
 
@@ -152,7 +148,6 @@ impl Interiors {
             .sum()
     }
 
-    // Every dataset a rule reads is indexed.
     fn dataset(&self, ds: DatasetId) -> &DatasetIndex {
         self.datasets
             .iter()
@@ -213,8 +208,6 @@ impl DatasetIndex {
     }
 }
 
-// One world copy of a task's region: its base cells as Hilbert ranges, and the ranges of every
-// level above, the ancestors of those cells.
 struct CopyRanges {
     copy: i64,
     levels: Vec<Vec<Range<u64>>>,
@@ -329,7 +322,6 @@ impl<'s> Window<'s> {
     }
 }
 
-// The ranges of the ancestors `up / 2` levels above the cells of `cells`, ascending and merged.
 fn coarsen(cells: &[Range<u64>], up: u32) -> Vec<Range<u64>> {
     let mut out: Vec<Range<u64>> = Vec::new();
     for h in cells {
@@ -377,13 +369,10 @@ impl<'s> DatasetWindow<'s> {
     }
 }
 
-// Hilbert ranges at `level` of the nodes sharing area with `r`, ascending and merged.
 fn hilbert_ranges(r: &WorldRect, level: u8, out: &mut Vec<Range<u64>>) {
     descend(Node::root(), 0, [false; 2], r, level, out);
 }
 
-// Node `n` at curve index `h`, with the curve's orientation there: whether `Node::hilbert` has swapped x and y and
-// flipped both on the way down; children are visited in curve order.
 fn descend(
     n: Node,
     h: u64,

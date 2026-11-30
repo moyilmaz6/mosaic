@@ -2,15 +2,20 @@
 
 mod columns;
 mod input;
+mod load;
 mod motion;
+
+use std::sync::{Arc, Mutex};
 
 pub use columns::{
     bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
+pub use load::Fetch;
 pub use mosaic::{Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Pin, Range};
 use mosaic::{Map, Picked, Report, points};
 
 use crate::input::{Input, Lift};
+use crate::load::{File, Load};
 use crate::motion::{Fling, Fly, Motion, Zoom};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,14 +25,12 @@ pub enum Event {
     Camera(Camera),
     Report(String),
     PictureWanted(String),
-    FontWanted(String),
-    IconWanted(String),
     DeviceFontWanted(DeviceAsk),
-    ModelWanted(String),
+    Lost,
 }
 
 impl Event {
-    // The kind every binding hands over (1 pin tap, 2 map tap, 3 camera, 4 report, 5 picture wanted, 6 font wanted, 7 icon wanted, 8 device font wanted, 9 model wanted), its text, its detail, and five numbers: lon, lat, zoom, bearing and tilt, or for kind 8 the id, weight, 1 or 0 for italic, and 0, 0.
+    // Kind, text, detail, then lon, lat, zoom, bearing, tilt; kind 6: id, weight, italic 1/0, 0, 0.
     pub fn into_parts(self) -> (u32, String, String, [f64; 5]) {
         let none = String::new();
         match self {
@@ -41,9 +44,7 @@ impl Event {
             ),
             Event::Report(text) => (4, text, none, [0.0; 5]),
             Event::PictureWanted(name) => (5, name, none, [0.0; 5]),
-            Event::FontWanted(name) => (6, name, none, [0.0; 5]),
-            Event::IconWanted(name) => (7, name, none, [0.0; 5]),
-            Event::ModelWanted(name) => (9, name, none, [0.0; 5]),
+            Event::Lost => (7, none.clone(), none, [0.0; 5]),
             Event::DeviceFontWanted(ask) => {
                 let detail = match &ask.language {
                     Some(language) => format!("{} {language}", ask.script),
@@ -56,7 +57,7 @@ impl Event {
                     0.0,
                     0.0,
                 ];
-                (8, ask.sample, detail, numbers)
+                (6, ask.sample, detail, numbers)
             }
         }
     }
@@ -76,11 +77,14 @@ pub struct MapView {
     fit: f64,
     input: Input,
     motion: Option<Motion>,
-    wanted: Vec<Range>,
+    load: Load,
+    now: f64,
     events: Vec<Event>,
     shown: Option<Camera>,
     dirty: bool,
-    lost: bool,
+    surface_lost: bool,
+    device_lost: Arc<Mutex<Option<String>>>,
+    gone: bool,
 }
 
 impl MapView {
@@ -131,12 +135,20 @@ impl MapView {
         let most = device.limits().max_texture_dimension_2d;
         let (fitted, fit) = fitted(size, most);
         [config.width, config.height] = fitted;
+        let load = Load::new(scale);
         let scale = f64::from(points(scale)) * fit;
         let mut map = Map::new(&device, &queue, view_format);
         map.resize(fitted[0], fitted[1]);
         map.set_scale(scale as f32);
         surface.configure(&device, &config);
         let backend = backend_name(adapter.get_info().backend);
+        let device_lost = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&device_lost);
+        device.set_device_lost_callback(move |reason, why| {
+            if let Ok(mut slot) = slot.lock() {
+                slot.get_or_insert(format!("the device is lost ({reason:?}): {why}"));
+            }
+        });
         Ok(MapView {
             instance,
             adapter,
@@ -151,11 +163,14 @@ impl MapView {
             fit,
             input: Input::default(),
             motion: None,
-            wanted: Vec::new(),
+            load,
+            now: 0.0,
             events: Vec::new(),
             shown: None,
             dirty: true,
-            lost: false,
+            surface_lost: false,
+            device_lost,
+            gone: false,
         })
     }
 
@@ -181,7 +196,7 @@ impl MapView {
             surface.configure(&self.device, &self.config);
             self.dirty = true;
         }
-        self.lost = false;
+        self.surface_lost = false;
     }
 
     // In device pixels, and device pixels per point.
@@ -190,6 +205,7 @@ impl MapView {
             [width, height],
             self.device.limits().max_texture_dimension_2d,
         );
+        self.load.set_scale(scale);
         let scale = f64::from(points(scale)) * fit;
         self.fit = fit;
         if scale != self.scale {
@@ -207,8 +223,21 @@ impl MapView {
         }
     }
 
-    // Steps the moves and draws when anything changed, then gathers the events; true while the map wants another display frame, and once after every draw.
+    // Steps and draws when anything changed; true while another display frame is wanted, and after every draw.
     pub fn frame(&mut self, now: f64) -> bool {
+        self.now = now;
+        self.load.stamp(now);
+        let lost = self
+            .device_lost
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(why) = lost {
+            self.lose(why);
+        }
+        if self.gone {
+            return false;
+        }
         let mut drawn = false;
         if self.surface.is_some() {
             let stepped = self.motion.as_mut().map(|m| m.step(&mut self.map, now));
@@ -217,22 +246,20 @@ impl MapView {
             }
             if self.dirty || stepped.is_some() || self.map.busy() {
                 self.dirty = false;
-                let fresh = self.map.requests();
-                self.wanted.extend(fresh);
                 drawn = self.draw(now);
             }
         }
-        let reports = self.map.reports();
+        for ask in self.map.asks() {
+            match File::of(ask) {
+                Ok(file) => self.load.ask(&mut self.map, file),
+                Err(mosaic::Ask::Picture(name)) => self.events.push(Event::PictureWanted(name)),
+                Err(mosaic::Ask::DeviceFont(ask)) => self.events.push(Event::DeviceFontWanted(ask)),
+                Err(_) => {}
+            }
+        }
+        let reports = self.map.reports().into_iter().map(|r| r.to_string());
         self.events
-            .extend(reports.iter().map(|r| Event::Report(r.to_string())));
-        let asks = self.map.asks().into_iter().map(|ask| match ask {
-            mosaic::Ask::Picture(name) => Event::PictureWanted(name),
-            mosaic::Ask::Font(name) => Event::FontWanted(name),
-            mosaic::Ask::Icon(name) => Event::IconWanted(name),
-            mosaic::Ask::DeviceFont(ask) => Event::DeviceFontWanted(ask),
-            mosaic::Ask::Model(name) => Event::ModelWanted(name),
-        });
-        self.events.extend(asks);
+            .extend(reports.chain(self.load.reports()).map(Event::Report));
         let camera = self.map.camera();
         if drawn && self.shown.replace(camera) != Some(camera) {
             self.events.push(Event::Camera(camera));
@@ -240,35 +267,53 @@ impl MapView {
         self.surface.is_some() && (drawn || self.dirty || self.motion.is_some() || self.map.busy())
     }
 
-    // The ranges wanted since the last call, each once.
-    pub fn requests(&mut self) -> Vec<Range> {
-        std::mem::take(&mut self.wanted)
-    }
-
-    // Fewer bytes than asked means the archive ends early.
-    pub fn deliver(&mut self, range: Range, bytes: &[u8]) {
-        self.map.deliver(range, bytes);
-        self.dirty = true;
-    }
-
-    // A range that could not be fetched: it is wanted again while the view needs it.
-    pub fn fail(&mut self, range: Range) {
-        self.map.fail(range);
-        self.dirty = true;
-    }
-
-    // Forgets the archive; the ranges asked for before it are no longer wanted.
-    pub fn reset_tiles(&mut self) {
-        self.map.reset_archive();
-        self.wanted.clear();
-        self.dirty = true;
-    }
-
-    pub fn set_style(&mut self, text: &str) {
-        match self.map.set_style(text) {
-            Ok(()) => self.dirty = true,
-            Err(e) => self.report(Report::Style(e)),
+    // The earliest time, on the clock of `frame`, at which the map wants a frame even with no input.
+    pub fn wake_at(&self) -> Option<f64> {
+        match self.gone {
+            true => None,
+            false => self.load.wake_at(self.now),
         }
+    }
+
+    // Most important first, at most 8 in flight; each is answered by `deliver` or `fail` unless cancelled.
+    pub fn fetches(&mut self) -> Vec<Fetch> {
+        match self.gone {
+            true => Vec::new(),
+            false => self.load.fetches(&mut self.map, self.now),
+        }
+    }
+
+    // Fetches no longer wanted: the platform aborts them and reports nothing more of them.
+    pub fn cancels(&mut self) -> Vec<u64> {
+        self.load.cancels()
+    }
+
+    // For a ranged fetch, fewer bytes than asked means the archive ends early.
+    pub fn deliver(&mut self, id: u64, bytes: &[u8]) {
+        self.load.deliver(&mut self.map, id, bytes);
+        self.dirty = true;
+    }
+
+    // `retry`: asked again later; otherwise not until `tiles` or `look` is set again.
+    pub fn fail(&mut self, id: u64, retry: bool, why: &str) {
+        self.load.fail(&mut self.map, id, retry, why);
+        self.dirty = true;
+    }
+
+    // The archive's absolute URL; setting it, even to the same one, starts the archive again.
+    pub fn set_tiles(&mut self, url: Option<&str>) {
+        self.map.reset_archive();
+        self.load.set_tiles(url);
+        self.dirty = true;
+    }
+
+    // The look folder's absolute URL; setting it, even to the same one, loads it again; `None` draws without a look.
+    pub fn set_look(&mut self, url: Option<&str>) {
+        if url.is_none() {
+            self.map.clear_look();
+        }
+        self.load.set_look(url);
+        self.dirty = true;
     }
 
     // A country code; `None` or an empty code draws every disputed border as disputed.
@@ -337,27 +382,9 @@ impl MapView {
         self.dirty = true;
     }
 
-    // The answer to a font event; `None`: it could not be read.
-    pub fn set_font(&mut self, name: &str, data: Option<FontData>) {
-        self.map.set_font(name, data);
-        self.dirty = true;
-    }
-
-    // The answer to an icon event; `None`: it could not be read.
-    pub fn set_icon(&mut self, name: &str, image: Option<Image>) {
-        self.map.set_icon(name, image);
-        self.dirty = true;
-    }
-
     // The answer to a device font event, by its id; `None`: the device has none.
     pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
         self.map.set_device_font(id, font);
-        self.dirty = true;
-    }
-
-    // The answer to a model event; `None`: it could not be read.
-    pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
-        self.map.set_model(name, bytes);
         self.dirty = true;
     }
 
@@ -369,7 +396,7 @@ impl MapView {
         }
     }
 
-    // Positions in device pixels of the surface; `turning` makes a one-pointer drag turn the map, as the right mouse button does. A press that stops a move is never a tap.
+    // Device pixels; `turning` makes a one-pointer drag turn the map; a press that stops a move is no tap.
     pub fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
         let stops = self.motion.take().is_some();
         let at = self.at(at);
@@ -390,8 +417,8 @@ impl MapView {
         }
         match self.input.release(pointer, at, now, self.scale) {
             Lift::Tap { pressed } => self.tap(at, pressed, now),
-            Lift::Fling(velocity) => {
-                self.motion = Fling::new(at, velocity, now, self.scale).map(Motion::Fling);
+            Lift::Fling { speed, glide } => {
+                self.motion = Fling::new(speed, glide, now).map(Motion::Fling);
             }
             Lift::Rest => {}
         }
@@ -402,7 +429,7 @@ impl MapView {
         self.input.cancel(pointer);
     }
 
-    // `by` is the wheel's delta in points, positive away from the user; `pinch` for a trackpad pinch, which the web sends as a wheel with ctrl.
+    // `by` in points, positive away from the user; `pinch` for a trackpad pinch (on the web, a ctrl wheel).
     pub fn wheel(&mut self, at: [f64; 2], by: f64, pinch: bool) {
         let at = self.at(at);
         if Input::wheel(&mut self.map, at, by, pinch) {
@@ -472,15 +499,13 @@ impl MapView {
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Lost if self.lost => {
-                self.surface = None;
-                self.lost = false;
-                self.events.push(Event::Report("surface: lost".to_owned()));
+            wgpu::CurrentSurfaceTexture::Lost if self.surface_lost => {
+                self.lose("the surface is lost".to_owned());
                 return false;
             }
             wgpu::CurrentSurfaceTexture::Lost => {
                 surface.configure(&self.device, &self.config);
-                self.lost = true;
+                self.surface_lost = true;
                 self.dirty = true;
                 return false;
             }
@@ -501,8 +526,16 @@ impl MapView {
         });
         self.map.render(&view, now);
         self.queue.present(frame);
-        self.lost = false;
+        self.surface_lost = false;
         true
+    }
+
+    fn lose(&mut self, why: String) {
+        if !std::mem::replace(&mut self.gone, true) {
+            self.surface = None;
+            self.events.push(Event::Report(format!("gpu: {why}")));
+            self.events.push(Event::Lost);
+        }
     }
 
     fn at(&self, at: [f64; 2]) -> [f64; 2] {

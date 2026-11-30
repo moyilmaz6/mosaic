@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -219,7 +220,7 @@ impl<'m> Seams<'m> {
                 _ => false,
             };
             let [a, b] = &p.edges;
-            compare(self.manifest, a, p.side, b, lo, hi, world_edge, counts).map_err(|source| {
+            compare(self.manifest, a, p.side, b, lo..hi, world_edge, counts).map_err(|source| {
                 BakeError::Seam {
                     a: p.a,
                     side: p.side,
@@ -377,17 +378,16 @@ fn bit(side: Side) -> u8 {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
 fn compare(
     manifest: &Manifest,
     a: &Edges,
     side: Side,
     b: &Edges,
-    lo: u16,
-    hi: u16,
+    span: Range<u16>,
     world_edge: bool,
     counts: &mut Counts,
 ) -> Result<(), SeamError> {
+    let (lo, hi) = (span.start, span.end);
     let excused = excused(&a.on, &b.on, side, lo, hi);
     let (stretches, steps) = if world_edge {
         (Counter::WorldEdgeExcused, Counter::WorldEdgeExcusedSteps)
@@ -412,8 +412,8 @@ fn compare(
         return check_seam(manifest, &a.tile, side, &b.tile);
     }
     let (fa, fb, along_x) = fixed(side);
-    let sa = strip(manifest, &a.tile, fa, along_x, lo, hi, &excused, 0);
-    let sb = strip(manifest, &b.tile, fb, along_x, lo, hi, &excused, 1);
+    let sa = strip(manifest, &a.tile, fa, along_x, lo..hi, &excused, 0);
+    let sb = strip(manifest, &b.tile, fb, along_x, lo..hi, &excused, 1);
     check_seam(manifest, &sa, side, &sb)
 }
 
@@ -476,17 +476,16 @@ fn excused(a: &[OnEdge], b: &[OnEdge], side: Side, lo: u16, hi: u16) -> Vec<Excu
     out
 }
 
-#[expect(clippy::too_many_arguments)]
 fn strip(
     manifest: &Manifest,
     tile: &Tile,
     fixed: u16,
     along_x: bool,
-    lo: u16,
-    hi: u16,
+    span: Range<u16>,
     excused: &[Excuse],
     me: usize,
 ) -> Tile {
+    let (lo, hi) = (span.start, span.end);
     let (across, along) = if along_x { (1, 0) } else { (0, 1) };
     let off = if fixed == 0 { 1 } else { fixed - 1 };
     let at = |v: u16, w: u16| {
@@ -660,7 +659,7 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
-// What the seam and corner checks read of a tile: the triangles touching its border, the cut points of its lines and the relief posts along its sides.
+// Triangles touching the border, line cut points and relief posts along the sides.
 pub(crate) fn edges(manifest: &Manifest, tile: &Tile, on: &[OnEdge]) -> Edges {
     let mut out = Tile::default();
     let mut new = Vec::new();
@@ -799,7 +798,6 @@ mod tests {
         }
     }
 
-    // The excuse never hides a real seam mismatch.
     #[test]
     fn same_class_polygons_meeting_on_a_tile_edge_are_not_excused() {
         let m = Manifest::new(
@@ -819,7 +817,7 @@ mod tests {
         let whole = || vec![rect(0, 0, GRID, GRID)];
         let half = || vec![rect(0, 0, GRID / 2, GRID / 2)];
         let seam = |a: &Edges, b: &Edges| {
-            compare(&m, a, Side::East, b, 0, GRID, false, &mut Counts::default())
+            compare(&m, a, Side::East, b, 0..GRID, false, &mut Counts::default())
         };
         let both = seam(
             &edges(whole(), &[(east, true)]),
@@ -836,8 +834,7 @@ mod tests {
             &edges(whole(), &[(east, true)]),
             Side::East,
             &edges(half(), &[]),
-            0,
-            GRID,
+            0..GRID,
             true,
             &mut counts,
         );

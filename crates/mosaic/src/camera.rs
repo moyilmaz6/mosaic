@@ -18,6 +18,7 @@ const LOD_SLACK: f64 = 1.0;
 const COVER_TRIES: u8 = 4;
 const SEEN_FROM: u8 = 3;
 const SAMPLES: u32 = 4;
+const TURN_STEP: f64 = 0.25;
 
 // Degrees; `bearing` is the compass direction at the top of the screen, `tilt` the eye's angle from straight down.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +43,6 @@ impl Camera {
     }
 }
 
-// The most tilt at a zoom, in degrees: none on the globe, `MAX_TILT` at street zoom.
 pub fn max_tilt(zoom: f64) -> f64 {
     if zoom >= 16.0 {
         MAX_TILT
@@ -55,7 +55,7 @@ pub fn max_tilt(zoom: f64) -> f64 {
     }
 }
 
-// A camera on a viewport of a given size in device pixels, with `scale` device pixels per point; screen positions are device pixels from the top left.
+// Sizes and screen positions in device pixels from the top left; `scale` device pixels per point.
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     camera: Camera,
@@ -119,7 +119,6 @@ impl View {
         self.scale
     }
 
-    // The same eye with the screen grown by `by` of its size on each side.
     pub(crate) fn grown(&self, by: f64) -> View {
         View {
             width: self.width * (1.0 + 2.0 * by),
@@ -132,7 +131,6 @@ impl View {
         self.camera
     }
 
-    // The view with its centre moved to another place.
     pub(crate) fn centred(&self, lon: f64, lat: f64) -> View {
         let camera = Camera {
             lon,
@@ -150,12 +148,23 @@ impl View {
         self.hit(self.ray(at)).map(lon_lat)
     }
 
-    // The camera after a drag from `from` to `to`: the place grabbed stays under the pointer.
+    // The globe turns the grabbed place toward the pointer, north kept; a pointer past the globe holds its rim.
     pub fn pan(&self, from: [f64; 2], to: [f64; 2]) -> Camera {
-        match self.unproject(from) {
-            Some(place) => self.anchor(self.camera, place, to),
-            None => self.camera,
+        let (Some(a), Some(b)) = (self.grip(from), self.grip(to)) else {
+            return self.camera;
+        };
+        let steps = (a.dot(b).clamp(-1.0, 1.0).acos() / TURN_STEP.to_radians())
+            .ceil()
+            .max(1.0);
+        let along = |k: f64| [0, 1].map(|i| from[i] + (to[i] - from[i]) * k / steps);
+        let mut view = *self;
+        for k in 0..steps as u32 {
+            let k = f64::from(k);
+            if let Some(place) = view.grip(along(k)) {
+                view = view.turned(place, along(k + 1.0));
+            }
         }
+        view.camera
     }
 
     // The camera zoomed in by `by` (out when negative), keeping the place under `at` there.
@@ -164,7 +173,7 @@ impl View {
             zoom: self.camera.zoom + by,
             ..self.camera
         };
-        match self.unproject(at) {
+        match self.hit(self.ray(at)) {
             Some(place) => self.anchor(moved, place, at),
             None => moved.normalised(),
         }
@@ -176,13 +185,12 @@ impl View {
             bearing: self.camera.bearing + by,
             ..self.camera
         };
-        match self.unproject(at) {
+        match self.hit(self.ray(at)) {
             Some(place) => self.anchor(moved, place, at),
             None => moved.normalised(),
         }
     }
 
-    // The camera tilted by `by` degrees, clamped to what its zoom allows; the centre stays put.
     pub fn tilt_by(&self, by: f64) -> Camera {
         Camera {
             tilt: self.camera.tilt + by,
@@ -191,47 +199,84 @@ impl View {
         .normalised()
     }
 
-    fn anchor(&self, camera: Camera, place: (f64, f64), at: [f64; 2]) -> Camera {
-        let target = point(place.0.to_radians(), place.1.to_radians());
-        let seen =
-            |c: Camera| View::sized(c, self.width, self.height, self.scale).project_point(target);
-        let mut c = camera.normalised();
-        for _ in 0..12 {
-            let Some(p) = seen(c) else { break };
-            let err = [p[0] - at[0], p[1] - at[1]];
-            if err[0].hypot(err[1]) < 1e-3 {
-                break;
-            }
-            let step = 360.0 / (TILE_POINTS * c.zoom.exp2());
-            let dlat = if c.lat + step > MAX_LAT { -step } else { step };
-            let (Some(pl), Some(pm)) = (
-                seen(Camera {
-                    lon: c.lon + step,
-                    ..c
-                }),
-                seen(Camera {
-                    lat: c.lat + dlat,
-                    ..c
-                }),
-            ) else {
-                break;
-            };
-            let j = [
-                [(pl[0] - p[0]) / step, (pm[0] - p[0]) / dlat],
-                [(pl[1] - p[1]) / step, (pm[1] - p[1]) / dlat],
-            ];
-            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
-            if det.abs() < 1e-12 {
-                break;
-            }
-            c = Camera {
-                lon: c.lon - (j[1][1] * err[0] - j[0][1] * err[1]) / det,
-                lat: c.lat - (j[0][0] * err[1] - j[1][0] * err[0]) / det,
-                ..c
-            }
-            .normalised();
+    fn turned(&self, place: Vec3, at: [f64; 2]) -> View {
+        let Some(under) = self.grip(at) else {
+            return *self;
+        };
+        let axis = cross(under, place);
+        let sin = axis.length();
+        if sin <= 0.0 {
+            return *self;
         }
-        c
+        let angle = sin.atan2(under.dot(place));
+        let steps = (angle / TURN_STEP.to_radians()).ceil();
+        let axis = axis * (1.0 / sin);
+        let (s, c) = (angle / steps).sin_cos();
+        let mut view = *self;
+        for _ in 0..steps as u32 {
+            let t = view.target;
+            let (lon, lat) = lon_lat(t * c + cross(axis, t) * s + axis * (axis.dot(t) * (1.0 - c)));
+            view = view.centred(lon, lat);
+        }
+        view
+    }
+
+    // Carried `east` and `north` degrees of arc on a fixed heading, north kept, never past `MAX_LAT`.
+    pub fn glide(&self, east: f64, north: f64) -> Camera {
+        let arc = east.hypot(north);
+        if arc <= 0.0 {
+            return self.camera;
+        }
+        let steps = (arc / TURN_STEP).ceil();
+        let (s, c) = (arc / steps).to_radians().sin_cos();
+        let (e, n) = (east / arc, north / arc);
+        let mut view = *self;
+        for _ in 0..steps as u32 {
+            let (lon, lat) = lon_lat(view.target * c + (view.east * e + view.north * n) * s);
+            view = view.centred(lon, lat);
+        }
+        view.camera
+    }
+
+    fn anchor(&self, camera: Camera, place: Vec3, at: [f64; 2]) -> Camera {
+        let view = View::sized(camera, self.width, self.height, self.scale);
+        let Some(g) = view.grip(at) else {
+            return view.camera;
+        };
+        let (e, n, u) = (g.dot(view.east), g.dot(view.north), g.dot(view.target));
+        let most = MAX_LAT.to_radians();
+        let (rise, tip) = ((place.z / n.hypot(u)).clamp(-1.0, 1.0).asin(), n.atan2(u));
+        let (lon, lat) = [rise - tip, PI - rise - tip]
+            .map(|lat| {
+                let lat = lat.sin().atan2(lat.cos()).clamp(-most, most);
+                let lon = place.y.atan2(place.x) - e.atan2(u * lat.cos() - n * lat.sin());
+                (lon, lat)
+            })
+            .into_iter()
+            .max_by(|a, b| {
+                let near = |(lon, lat)| point(lon, lat).dot(self.target);
+                near(*a).total_cmp(&near(*b))
+            })
+            .unwrap_or_default();
+        Camera {
+            lon: lon.to_degrees(),
+            lat: lat.to_degrees(),
+            ..view.camera
+        }
+        .normalised()
+    }
+
+    fn grip(&self, at: [f64; 2]) -> Option<Vec3> {
+        let d = self.ray(at);
+        self.hit(d).or_else(|| {
+            let eye = self.eye();
+            let out = eye.length();
+            let up = eye * (1.0 / out);
+            let side = d - up * up.dot(d);
+            let across = side.length();
+            (across > 0.0)
+                .then(|| up * (1.0 / out) + side * ((1.0 - 1.0 / (out * out)).sqrt() / across))
+        })
     }
 
     fn eye(&self) -> Vec3 {
@@ -283,14 +328,12 @@ impl View {
         ])
     }
 
-    // All four corners of a screen box land on the globe.
     pub(crate) fn on_globe(&self, r: [f64; 4]) -> bool {
         [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]]
             .into_iter()
             .all(|at| self.hit(self.ray(at)).is_some())
     }
 
-    // The tiles of the view, of mixed zooms: far ground takes coarser tiles, and the cover is coarsened while it is over `MAX_COVER`.
     pub(crate) fn cover(&self) -> Vec<TileKey> {
         let zc = self.camera.zoom + self.camera.lat.to_radians().cos().log2();
         let (eye, orbit) = (self.eye(), self.orbit);
@@ -313,7 +356,6 @@ impl View {
         }
     }
 
-    // The visible tiles of one zoom.
     pub(crate) fn cover_at(&self, z: u8) -> Vec<TileKey> {
         self.walk(|_, _, _| z)
     }
@@ -395,7 +437,7 @@ impl View {
         })
     }
 
-    // The least, over the screen's corners, of 1 − ρ, with ρ the globe centre's distance to the corner's ray in Earth radii; a ray heading away counts −1.
+    // Least over the corners of 1 − the globe centre's distance to the corner ray in radii; away counts −1.
     pub(crate) fn edge_depth(&self) -> f64 {
         let (w, h) = (self.width, self.height);
         let to_centre = -self.eye();
@@ -421,7 +463,7 @@ impl View {
         self.orbit
     }
 
-    // The screen's corners on the ground, clockwise from the top left, in the centre's east, north, up frame; a corner past the globe or `reach` is taken `reach` from the centre along the ground direction it looks.
+    // Corners clockwise from top left in the centre's east, north, up frame; a far corner is held at `reach`.
     pub(crate) fn footprint(&self, reach: f64) -> [[f64; 3]; 4] {
         let (w, h) = (self.width, self.height);
         [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|at| {
@@ -496,6 +538,14 @@ fn bounds(t: TileKey) -> (Vec3, f64) {
         }
     }
     (mid, radius * 1.1)
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3::new(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x,
+    )
 }
 
 fn chord(angle: f64) -> f64 {

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+kiln_png.workspace = true
 mosaic.workspace = true
 wgpu.workspace = true
 

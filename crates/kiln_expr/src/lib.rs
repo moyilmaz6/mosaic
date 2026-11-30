@@ -90,8 +90,7 @@ impl ExprError {
         }
     }
 
-    // "message (bytes a..b)", then the line of `source` holding the span with carets under it; the
-    // span 0..0 is the whole item, and adds nothing.
+    // "message (bytes a..b)" then the source line with carets; the span 0..0 adds nothing.
     pub fn render(&self, source: &str) -> String {
         let mut out = self.message.clone();
         if self.span != (0..0) {
@@ -105,7 +104,6 @@ impl ExprError {
     }
 }
 
-// The line of `source` holding the span's start, and a caret line under the part of the span on it.
 fn caret(source: &str, span: &Range<usize>) -> Option<String> {
     if span.is_empty() || span.end > source.len() || !source.is_char_boundary(span.start) {
         return None;

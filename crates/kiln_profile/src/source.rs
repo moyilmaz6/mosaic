@@ -8,8 +8,7 @@ use serde::de::{Error, MapAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-// A profile as written, from TOML or a `Builder`; expressions are source strings, checked by
-// `Profile::compile`.
+// A profile as written, from TOML or a `Builder`; expressions are source strings, checked by `Profile::compile`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSource {
@@ -130,7 +129,7 @@ pub struct LayerSource {
     // Line layers: which line is on top, an Int expression; absent is 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
-    // Line layers from `division_boundary.line` and label layers from `division.point`: classes and tables per country's view.
+    // Lines from `division_boundary.line`, labels from `division.point`: classes and tables per country's view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub views: bool,
     // A volume layer from polygon datasets: each footprint raised from `base` to `top`, Floats in metres.
@@ -140,8 +139,7 @@ pub struct LayerSource {
     pub top: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-    // A model layer from point datasets: the model `class` names at each point, turned `turn` degrees
-    // clockwise from north and `size` times as large as made, both Floats.
+    // Model `class` names at points, turned `turn` degrees clockwise from north, scaled by `size`, both Floats.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub models: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -276,9 +274,7 @@ pub enum Scalar {
     Str(String),
 }
 
-// A feature and what the layer must make of it, checked when the profile compiles. `feature` maps
-// a path or built-in (`class`, `area_m2`, `names.primary`) to its value: lists as arrays, maps as
-// tables. Either `expect` (a subset of the layer's attributes) or `drop = true`.
+// `feature` maps a path or built-in to its value; either `expect` (a subset of attributes) or `drop = true`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExampleSource {
@@ -392,7 +388,6 @@ fn ordered_out<S: Serializer>(pairs: &[(String, String)], s: S) -> Result<S::Ok,
     s.collect_map(pairs.iter().map(|(k, v)| (k, v)))
 }
 
-// All as expressions, or all as tables once one has a type: TOML writes table values after strings.
 fn attributes_out<S: Serializer>(
     attributes: &[(String, Attribute)],
     s: S,

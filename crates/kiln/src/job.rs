@@ -24,8 +24,8 @@ pub struct Job {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JobIngest {
-    // "latest", a release base URL, or a local hive directory.
-    pub source: String,
+    // A release base URL or a local hive directory; None = the latest Overture release.
+    pub source: Option<String>,
     // None = the whole source.
     #[serde(default, deserialize_with = "parsed")]
     pub bbox: Option<Bbox>,
@@ -34,15 +34,15 @@ pub struct JobIngest {
     #[serde(default)]
     pub verify: bool,
     // Keeps downloaded byte ranges under `resources.cache_dir`, so a re-ingest reads them locally.
-    #[serde(default)]
+    #[serde(default = "on")]
     pub cache: bool,
     #[serde(default)]
     pub columns: IngestColumns,
-    // The base URL of a terrarium tile set, read for a profile's [relief]; a file is `{base}/{z}/{x}/{y}.png`.
+    // A terrarium tile set's base URL, files `{base}/{z}/{x}/{y}.png`; None = `kiln_ingest::ELEVATION_URL`.
     pub elevation: Option<String>,
-    // The base URL of Daylight's land cover, read for `daylight_landcover.polygon`: `{base}/low.shp` and `{base}/low.dbf`.
+    // Daylight land cover's base URL, `{base}/low.shp` and `.dbf`; None = `kiln_ingest::LANDCOVER_URL`.
     pub landcover: Option<String>,
-    // The base URL of Natural Earth's archives, read for `natural_earth.polygon` and the `natural_earth` columns.
+    // Natural Earth's archives' base URL; None = `kiln_ingest::NATURAL_EARTH_URL`.
     pub natural_earth: Option<String>,
 }
 
@@ -59,8 +59,8 @@ pub enum IngestColumns {
 #[serde(deny_unknown_fields)]
 pub struct JobBake {
     pub out: PathBuf,
-    // A job file names a path or nothing; the other forms are for code.
-    #[serde(default, deserialize_with = "profile_path")]
+    // A job file names a path; the other forms are for code.
+    #[serde(deserialize_with = "profile_path")]
     pub profile: BakeProfile,
     // None = 0..profile max_zoom.
     #[serde(default, deserialize_with = "parsed")]
@@ -78,10 +78,8 @@ fn on() -> bool {
     true
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BakeProfile {
-    #[default]
-    Default,
     Path(PathBuf),
     // Compiled against the registry the run binds with.
     Source(ProfileSource),
@@ -90,13 +88,13 @@ pub enum BakeProfile {
 }
 
 impl Job {
-    pub fn new(store: impl Into<PathBuf>, out: impl Into<PathBuf>) -> Job {
+    pub fn new(store: impl Into<PathBuf>, out: impl Into<PathBuf>, profile: BakeProfile) -> Job {
         Job {
             store: store.into(),
             ingest: None,
             bake: JobBake {
                 out: out.into(),
-                profile: BakeProfile::Default,
+                profile,
                 zooms: None,
                 bbox: None,
                 check_union: true,
@@ -130,10 +128,10 @@ impl Job {
             .get_or_insert_with(|| home.join("cache"));
         let base = path.parent().unwrap_or(Path::new(""));
         if let Some(ingest) = &mut job.ingest
-            && !ingest.is_latest()
-            && !ingest.source.contains("://")
+            && let Some(source) = &mut ingest.source
+            && !source.contains("://")
         {
-            ingest.source = base.join(&ingest.source).display().to_string();
+            *source = base.join(&*source).display().to_string();
         }
         let profile = match &mut job.bake.profile {
             BakeProfile::Path(p) => Some(p),
@@ -157,12 +155,6 @@ impl Job {
             message,
         })?;
         Ok(job)
-    }
-}
-
-impl JobIngest {
-    pub fn is_latest(&self) -> bool {
-        self.source == "latest"
     }
 }
 
@@ -240,10 +232,9 @@ fn apart(job: &Job) -> Result<(), String> {
 }
 
 fn profile_path<'de, D: Deserializer<'de>>(d: D) -> Result<BakeProfile, D::Error> {
-    Ok(Option::<PathBuf>::deserialize(d)?.map_or(BakeProfile::Default, BakeProfile::Path))
+    PathBuf::deserialize(d).map(BakeProfile::Path)
 }
 
-// A value written in its FromStr form, as on the command line: "0..15", "minlon,minlat,maxlon,maxlat".
 fn parsed<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,

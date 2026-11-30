@@ -27,7 +27,6 @@ impl ReliefRule {
     }
 }
 
-// What a relief tile's posts read: source zoom `zs`, `w` pixels across, posts `m` apart, `b`-box means spanning `span` from (x0, y0).
 struct Reach {
     zs: u8,
     w: i64,
@@ -135,7 +134,7 @@ impl ReliefScratch {
     }
 }
 
-// The heights of relief tile `tile`, read from the elevation files under `dir`.
+// Heights in whole metres, half away from zero, clamped to i16.
 pub(crate) fn unit(
     dir: &Path,
     rule: ReliefRule,

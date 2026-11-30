@@ -5,16 +5,11 @@ import os
 
 public final class MapView: UIView {
     public var tiles: URL? {
-        didSet {
-            archive += 1
-            tilesReported = false
-            if let core { mosaic_reset_tiles(core) }
-            wake()
-        }
+        didSet { applyTiles() }
     }
 
     public var look: URL? {
-        didSet { loadLook() }
+        didSet { applyLook() }
     }
 
     public var borderView: String? {
@@ -68,16 +63,15 @@ public final class MapView: UIView {
         core.map { string(mosaic_backend($0)) } ?? ""
     }
 
-    nonisolated(unsafe) private var core: OpaquePointer?
-    nonisolated(unsafe) private var link: CADisplayLink?
+    private var core: OpaquePointer?
+    private var link: CADisplayLink?
+    private var timer: DispatchSourceTimer?
+    private let loader = Loader()
     private var held = Camera(lon: 0, lat: 0, zoom: 0, bearing: 0, tilt: 0)
-    private var style: String?
-    private var archive = 0
-    private var tilesReported = false
-    private var looks = 0
     private var failedSize: (UInt32, UInt32)?
     private var imageColumns = ImageColumns()
     private var asleep = false
+    private var destroyed = false
     private var pointers: [ObjectIdentifier: UInt32] = [:]
     private var lastPointer: UInt32 = 0
 
@@ -93,9 +87,8 @@ public final class MapView: UIView {
         setUp()
     }
 
-    deinit {
-        link?.invalidate()
-        if let core { mosaic_destroy(core) }
+    isolated deinit {
+        destroy()
     }
 
     public func flyTo(_ camera: Camera) {
@@ -113,17 +106,26 @@ public final class MapView: UIView {
         wake()
     }
 
+    // Stops every fetch, timer and listener and frees the map; the view draws nothing more.
+    public func destroy() {
+        guard !destroyed else { return }
+        destroyed = true
+        stop()
+        loader.close()
+        link?.invalidate()
+        link = nil
+        NotificationCenter.default.removeObserver(self)
+    }
+
     public override func layoutSubviews() {
         super.layoutSubviews()
         let scale = traitCollection.displayScale
         if contentScaleFactor != scale { contentScaleFactor = scale }
-        let width = UInt32((bounds.width * scale).rounded())
-        let height = UInt32((bounds.height * scale).rounded())
-        guard width > 0, height > 0 else { return }
+        guard let (width, height) = pixelSize() else { return }
         if let core {
             mosaic_resize(core, width, height, Float(scale))
             wake()
-        } else if failedSize.map({ $0 != (width, height) }) ?? true {
+        } else if !destroyed, failedSize.map({ $0 != (width, height) }) ?? true {
             start(width, height, Float(scale))
         }
     }
@@ -177,6 +179,7 @@ public final class MapView: UIView {
         link.isPaused = true
         link.add(to: .main, forMode: .common)
         self.link = link
+        loader.arrived = { [weak self] id, outcome in self?.arrived(id, outcome) }
         let center = NotificationCenter.default
         center.addObserver(
             self, selector: #selector(enteredBackground), name: UIApplication.didEnterBackgroundNotification,
@@ -196,6 +199,13 @@ public final class MapView: UIView {
         wake()
     }
 
+    private func pixelSize() -> (UInt32, UInt32)? {
+        let scale = traitCollection.displayScale
+        let width = UInt32((bounds.width * scale).rounded())
+        let height = UInt32((bounds.height * scale).rounded())
+        return width > 0 && height > 0 ? (width, height) : nil
+    }
+
     private func start(_ width: UInt32, _ height: UInt32, _ scale: Float) {
         var reason = [UInt8](repeating: 0, count: 512)
         let layer = Unmanaged.passUnretained(self.layer).toOpaque()
@@ -205,7 +215,8 @@ public final class MapView: UIView {
         }
         failedSize = nil
         core = made
-        if let style { withText(style) { mosaic_set_style(made, $0) } }
+        applyTiles()
+        applyLook()
         applyBorderView()
         applyLight()
         applyLanguages()
@@ -217,6 +228,20 @@ public final class MapView: UIView {
         wake()
     }
 
+    private func stop() {
+        loader.cancelAll()
+        timer?.cancel()
+        timer = nil
+        if let core { mosaic_destroy(core) }
+        core = nil
+    }
+
+    private func restart() {
+        stop()
+        guard let (width, height) = pixelSize() else { return }
+        start(width, height, Float(traitCollection.displayScale))
+    }
+
     private func wake() {
         guard core != nil, window != nil, !asleep else { return }
         link?.isPaused = false
@@ -225,218 +250,57 @@ public final class MapView: UIView {
     fileprivate func tick(_ link: CADisplayLink) {
         guard let core else { return }
         link.isPaused = !mosaic_frame(core, link.timestamp) || window == nil
-        fetchWanted(core)
-        handEvents()
+        for at in 0..<mosaic_fetches(core) { loader.start(mosaic_fetch(core, at)) }
+        for at in 0..<mosaic_cancels(core) { loader.cancel(mosaic_cancelled(core, at)) }
+        handEvents(core)
+        guard self.core == core else { return }
+        scheduleWake(core)
     }
 
-    private func fetchWanted(_ core: OpaquePointer) {
-        var ranges = [MosaicRange](repeating: MosaicRange(), count: 64)
-        var count = 0
-        repeat {
-            count = mosaic_requests(core, &ranges, ranges.count)
-            if let tiles { ranges[..<count].forEach { fetch($0, from: tiles) } }
-        } while count == ranges.count
+    private func scheduleWake(_ core: OpaquePointer) {
+        timer?.cancel()
+        timer = nil
+        var at = 0.0
+        guard mosaic_wake_at(core, &at) else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + max(0, at - CACurrentMediaTime()))
+        timer.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.wake() }
+        }
+        timer.resume()
+        self.timer = timer
     }
 
-    private func handEvents() {
-        var event = MosaicEvent()
-        while let core, mosaic_next_event(core, &event) {
+    private func handEvents(_ core: OpaquePointer) {
+        for at in 0..<mosaic_events(core) {
+            guard self.core == core else { return }
+            let event = mosaic_event(core, at)
             let text = string(event.text)
+            let n = event.numbers
             switch Int(event.kind) {
             case MOSAIC_PIN_TAP: onPinTap?(text)
-            case MOSAIC_MAP_TAP: onMapTap?(event.lon, event.lat)
+            case MOSAIC_MAP_TAP: onMapTap?(n.0, n.1)
             case MOSAIC_CAMERA:
-                held = Camera(event.camera)
+                held = Camera(lon: n.0, lat: n.1, zoom: n.2, bearing: n.3, tilt: n.4)
                 onCameraMove?(held)
             case MOSAIC_REPORT: report(text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
-            case MOSAIC_FONT_WANTED: askFont(text)
-            case MOSAIC_ICON_WANTED: askIcon(text)
-            case MOSAIC_MODEL_WANTED: askModel(text)
             case MOSAIC_DEVICE_FONT_WANTED:
                 answerDeviceFont(
-                    core, UInt32(event.lon), sample: text, detail: string(event.detail), weight: event.lat,
-                    italic: event.camera.lon == 1)
+                    core, UInt32(n.0), sample: text, detail: string(event.detail), weight: n.1, italic: n.2 == 1)
+            case MOSAIC_LOST: restart()
             default: break
             }
         }
     }
 
-    private func fetch(_ range: MosaicRange, from url: URL) {
-        let archive = self.archive
-        let done: @Sendable (Result<Data, Failure>) -> Void = { [weak self] got in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.arrived(range, got, url, archive) }
-            }
-        }
-        guard range.len > 0 else { return done(.success(Data())) }
-        if url.isFileURL {
-            DispatchQueue.global(qos: .userInitiated).async {
-                done(Self.read(range, from: url))
-            }
-            return
-        }
-        var request = URLRequest(url: url)
-        request.setValue("bytes=\(range.offset)-\(range.offset + range.len - 1)", forHTTPHeaderField: "Range")
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            guard let data, error == nil, let response = response as? HTTPURLResponse else {
-                return done(.failure(Failure(error?.localizedDescription ?? "no response")))
-            }
-            switch response.statusCode {
-            case 206: done(.success(data))
-            case 200:
-                let start = Int(clamping: range.offset)
-                let end = Int(clamping: range.offset + range.len)
-                done(.success(data.count > start ? data.subdata(in: start..<min(end, data.count)) : Data()))
-            default: done(.failure(Failure("status \(response.statusCode)")))
-            }
-        }.resume()
-    }
-
-    private nonisolated static func read(_ range: MosaicRange, from url: URL) -> Result<Data, Failure> {
-        do {
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            try file.seek(toOffset: range.offset)
-            return .success(try file.read(upToCount: Int(clamping: range.len)) ?? Data())
-        } catch {
-            return .failure(Failure(error.localizedDescription))
-        }
-    }
-
-    private func arrived(_ range: MosaicRange, _ got: Result<Data, Failure>, _ url: URL, _ archive: Int) {
-        guard archive == self.archive, let core else { return }
-        guard case .success(let bytes) = got else {
-            if case .failure(let failure) = got, !tilesReported {
-                tilesReported = true
-                report("tiles \(url.absoluteString) bytes \(range.offset)+\(range.len): \(failure.why)")
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, archive == self.archive, let core = self.core else { return }
-                    mosaic_fail(core, range)
-                    self.wake()
-                }
-            }
-            return
-        }
-        bytes.withUnsafeBytes {
-            mosaic_deliver(core, range, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-        }
-        wake()
-    }
-
-    private func loadLook() {
-        looks += 1
-        guard let look else { return }
-        let looks = self.looks
-        let url = look.appendingPathComponent("style.toml")
-        lookFile(url) { [weak self] got in self?.loaded(got, url, looks) }
-    }
-
-    private func loaded(_ got: Result<Data, Failure>, _ url: URL, _ looks: Int) {
-        guard looks == self.looks else { return }
-        let place = url.isFileURL ? url.path : url.absoluteString
-        let text: String
-        switch got {
-        case .failure(let failure): return report("look: \(place): \(failure.why)")
-        case .success(let data):
-            guard let read = String(data: data, encoding: .utf8) else {
-                return report("look: \(place) is not UTF-8")
-            }
-            text = read
-        }
-        style = text
-        if let core { withText(text) { mosaic_set_style(core, $0) } }
-        wake()
-    }
-
-    private func lookFile(_ url: URL, _ arrived: @escaping @MainActor (Result<Data, Failure>) -> Void) {
-        let done: @Sendable (Result<Data, Failure>) -> Void = { got in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { arrived(got) }
-            }
-        }
-        if url.isFileURL {
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    done(.success(try Data(contentsOf: url, options: .alwaysMapped)))
-                } catch {
-                    done(.failure(Failure(error.localizedDescription)))
-                }
-            }
-            return
-        }
-        URLSession.shared.dataTask(with: url) { data, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard let data, error == nil, status == 200 else {
-                return done(.failure(Failure(error?.localizedDescription ?? "status \(status)")))
-            }
-            done(.success(data))
-        }.resume()
-    }
-
-    private func askFont(_ name: String) {
-        let looks = self.looks
-        guard let look else { return fontArrived(name, .failure(Failure("no look")), looks) }
-        lookFile(look.appendingPathComponent("fonts/\(name)")) { [weak self] got in
-            self?.fontArrived(name, got, looks)
-        }
-    }
-
-    private func fontArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
-        guard looks == self.looks, let core else { return }
-        switch got {
-        case .success(let data):
-            let data = data as NSData
-            os_log("mosaic: font %{public}@, %d bytes", name, data.length)
-            let keep = Unmanaged.passRetained(data).toOpaque()
-            let bytes = data.bytes.assumingMemoryBound(to: UInt8.self)
-            withText(name) { mosaic_set_font(core, $0, bytes, data.length, keep, releaseKept) }
-        case .failure(let failure):
-            os_log("mosaic: font %{public}@: %{public}@", name, failure.why)
-            withText(name) { mosaic_set_font(core, $0, nil, 0, nil, nil) }
-        }
-        wake()
-    }
-
-    private func askModel(_ name: String) {
-        let looks = self.looks
-        guard let look else { return modelArrived(name, .failure(Failure("no look")), looks) }
-        lookFile(look.appendingPathComponent("models/\(name)")) { [weak self] got in
-            self?.modelArrived(name, got, looks)
-        }
-    }
-
-    private func modelArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
-        guard looks == self.looks, let core else { return }
-        let data = try? got.get()
-        withText(name) { text in
-            guard let data else { return mosaic_set_model(core, text, nil, 0) }
-            data.withUnsafeBytes {
-                mosaic_set_model(core, text, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-            }
-        }
-        wake()
-    }
-
-    private func askIcon(_ name: String) {
-        let n = min(3, max(1, Int(traitCollection.displayScale.rounded())))
-        let looks = self.looks
-        guard let look else { return iconArrived(name, .failure(Failure("no look")), looks) }
-        lookFile(look.appendingPathComponent("icons/\(name)@\(n)x.png")) { [weak self] got in
-            self?.iconArrived(name, got, looks)
-        }
-    }
-
-    private func iconArrived(_ name: String, _ got: Result<Data, Failure>, _ looks: Int) {
-        guard looks == self.looks, let core else { return }
-        let image = (try? got.get()).flatMap { UIImage(data: $0) }
-        withText(name) { text in
-            guard let (width, height, pixels) = image.flatMap(straightPixels) else {
-                return mosaic_set_icon(core, text, 0, 0, nil)
-            }
-            mosaic_set_icon(core, text, width, height, pixels)
+    private func arrived(_ id: UInt64, _ outcome: Outcome) {
+        guard let core else { return }
+        switch outcome {
+        case .bytes(let data):
+            data.withUnsafeBytes { mosaic_deliver(core, id, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+        case .failed(let retry, let why):
+            withText(why) { mosaic_fail(core, id, retry, $0) }
         }
         wake()
     }
@@ -455,13 +319,11 @@ public final class MapView: UIView {
         guard let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL,
             let data = try? NSData(contentsOf: url, options: .alwaysMapped)
         else {
-            os_log("mosaic: device font %{public}@: %{public}@ has no readable file", detail, name)
             withText("") { mosaic_set_device_font(core, id, nil, 0, 0, $0, 0, nil, nil, nil, nil) }
             return wake()
         }
         let variation = (CTFontCopyVariation(font) as? [NSNumber: NSNumber]) ?? [:]
         let axes = variation.sorted { $0.key.uint32Value < $1.key.uint32Value }
-        os_log("mosaic: device font %{public}@: %{public}@ %{public}@", detail, name, url.path)
         let keep = Unmanaged.passRetained(data).toOpaque()
         let bytes = data.bytes.assumingMemoryBound(to: UInt8.self)
         withText(name) {
@@ -469,6 +331,18 @@ public final class MapView: UIView {
                 core, id, bytes, data.length, 0, $0, axes.count, axes.map { $0.key.uint32Value },
                 axes.map { $0.value.floatValue }, keep, releaseKept)
         }
+        wake()
+    }
+
+    private func applyTiles() {
+        guard let core else { return }
+        withText(tiles?.absoluteURL.absoluteString ?? "") { mosaic_set_tiles(core, $0) }
+        wake()
+    }
+
+    private func applyLook() {
+        guard let core else { return }
+        withText(look?.absoluteURL.absoluteString ?? "") { mosaic_set_look(core, $0) }
         wake()
     }
 
@@ -555,6 +429,139 @@ private final class Ticker: NSObject {
     }
 }
 
+private enum Outcome: Sendable {
+    case bytes(Data)
+    case failed(retry: Bool, why: String)
+}
+
+@MainActor
+private final class Flight {
+    let id: UInt64
+    let ranged: Bool
+    var data = Data()
+    var task: URLSessionTask?
+
+    init(id: UInt64, ranged: Bool) {
+        self.id = id
+        self.ranged = ranged
+    }
+}
+
+@MainActor
+private final class Loader: NSObject, URLSessionDataDelegate {
+    var arrived: @MainActor (UInt64, Outcome) -> Void = { _, _ in }
+    private var session: URLSession?
+    private var flights: [UInt64: Flight] = [:]
+    private var tasks: [Int: Flight] = [:]
+
+    func start(_ fetch: MosaicFetch) {
+        let flight = Flight(id: fetch.id, ranged: fetch.ranged)
+        flights[fetch.id] = flight
+        let range = fetch.ranged ? (offset: fetch.range.offset, len: fetch.range.len) : nil
+        guard let url = URL(string: string(fetch.url)) else {
+            return finish(flight, .failed(retry: false, why: "not a URL"))
+        }
+        if url.isFileURL {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let outcome = readFile(url, range)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.finish(flight, outcome) }
+                }
+            }
+            return
+        }
+        var request = URLRequest(url: url)
+        if let range {
+            request.setValue("bytes=\(range.offset)-\(range.offset + range.len - 1)", forHTTPHeaderField: "Range")
+        }
+        if fetch.fresh { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
+        let session = self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+        self.session = session
+        let task = session.dataTask(with: request)
+        flight.task = task
+        tasks[task.taskIdentifier] = flight
+        task.resume()
+    }
+
+    func cancel(_ id: UInt64) {
+        guard let flight = flights.removeValue(forKey: id) else { return }
+        if let task = flight.task { tasks[task.taskIdentifier] = nil }
+        flight.task?.cancel()
+    }
+
+    func cancelAll() {
+        flights.values.forEach { $0.task?.cancel() }
+        flights = [:]
+        tasks = [:]
+    }
+
+    func close() {
+        cancelAll()
+        session?.invalidateAndCancel()
+        session = nil
+    }
+
+    nonisolated func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        let task = dataTask.taskIdentifier
+        let status = (response as? HTTPURLResponse)?.statusCode
+        MainActor.assumeIsolated {
+            guard let flight = tasks[task] else { return completionHandler(.cancel) }
+            guard let status, let refused = refusal(status, ranged: flight.ranged) else {
+                return completionHandler(.allow)
+            }
+            tasks[task] = nil
+            completionHandler(.cancel)
+            finish(flight, refused)
+        }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let task = dataTask.taskIdentifier
+        MainActor.assumeIsolated { tasks[task]?.data.append(data) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let task = task.taskIdentifier
+        let why = error?.localizedDescription
+        MainActor.assumeIsolated {
+            guard let flight = tasks.removeValue(forKey: task) else { return }
+            finish(flight, why.map { .failed(retry: true, why: $0) } ?? .bytes(flight.data))
+        }
+    }
+
+    private func finish(_ flight: Flight, _ outcome: Outcome) {
+        guard flights[flight.id] === flight else { return }
+        flights[flight.id] = nil
+        arrived(flight.id, outcome)
+    }
+}
+
+private func refusal(_ status: Int, ranged: Bool) -> Outcome? {
+    switch status {
+    case 200 where ranged: .failed(retry: false, why: "the server ignores byte ranges")
+    case 200..<300: nil
+    case 408, 429: .failed(retry: true, why: "status \(status)")
+    case 400..<500: .failed(retry: false, why: "status \(status)")
+    default: .failed(retry: true, why: "status \(status)")
+    }
+}
+
+private func readFile(_ url: URL, _ range: (offset: UInt64, len: UInt64)?) -> Outcome {
+    do {
+        guard let range else { return .bytes(try Data(contentsOf: url, options: .alwaysMapped)) }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        try file.seek(toOffset: range.offset)
+        return .bytes(try file.read(upToCount: Int(clamping: range.len)) ?? Data())
+    } catch {
+        let missing = [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code)
+        return .failed(retry: !missing, why: error.localizedDescription)
+    }
+}
+
 private struct Strings {
     var bytes: [UInt8] = []
     var ends: [UInt32] = []
@@ -584,14 +591,6 @@ private struct ImageColumns {
             anchors += [Float(image.anchorX), Float(image.anchorY)]
             pixels += straight
         }
-    }
-}
-
-private struct Failure: Error {
-    let why: String
-
-    init(_ why: String) {
-        self.why = why
     }
 }
 

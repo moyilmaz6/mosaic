@@ -55,7 +55,7 @@ impl AttrPath {
     }
 }
 
-// Appends the values of `rows` (rows[0] is chunk feature `first`); a missing path or a leaf of another type gives nulls.
+// `rows[0]` is chunk feature `first`; a missing path or a leaf of another type gives nulls.
 pub(crate) fn gather(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -550,8 +550,7 @@ fn steps<'a>(root: &'a ArrayRef, mut names: &[String]) -> Vec<Step<'a>> {
     }
 }
 
-// Appends the strings reached from row `i`; false when nothing non-null was reached. Under a list (`listed`),
-// a null leaf of a non-null item appends an empty string, so the lists of an item's fields stay aligned.
+// Under a list a null leaf appends "", so an item's lists stay aligned; false when nothing was reached.
 fn collect(
     steps: &[Step],
     i: usize,
@@ -596,9 +595,7 @@ fn collect(
     }
 }
 
-// Appends the entries of a rules or flags list column for `rows` (rows[0] is line row `first`): each non-null entry
-// with a non-null value and, where entries have a variant, the common one, its value bytes untagged and its `between`
-// when it has two fractions.
+// Non-null entries with a value, the common variant, untagged value bytes, `between` for two fractions.
 pub(crate) fn gather_rules(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -705,9 +702,7 @@ fn int_at(a: &ArrayRef, i: usize) -> Option<i64> {
     None
 }
 
-// Appends one way per row of `rows`: its travel direction from the access rules, where a whole-row
-// denial whose condition is a heading alone closes that heading; the hash of its name; the hashes of
-// the whole-row routes with a ref, by network and ref, appended to `refs`; and whether it is a ramp.
+// A whole-row denial by heading alone closes that heading.
 pub(crate) fn gather_ways(
     batch: &RecordBatch,
     plan: &CentrePlan,

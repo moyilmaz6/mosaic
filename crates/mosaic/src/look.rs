@@ -166,7 +166,7 @@ impl Look {
         }
     }
 
-    // Evaluates every table and the sky at the camera, the light and the view's edge depth, writes them in place, and gives the clear colour; style pixels are points, drawn at `scale` device pixels each.
+    // Writes every table and the sky in place and gives the clear colour; style pixels are points.
     pub(crate) fn paint(
         &mut self,
         gpu: &Gpu,
@@ -302,7 +302,6 @@ impl Look {
     }
 }
 
-// One colour per shown class, the palette fills and model tints read; a hidden class is transparent.
 fn write_palette(gpu: &Gpu, layer: &LayerLook, values: &[[f32; 4]]) {
     let mut rows = vec![[0.0; 4]; CLASSES];
     for (row, shows) in rows.iter_mut().zip(&layer.shows) {

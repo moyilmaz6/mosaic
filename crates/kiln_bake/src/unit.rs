@@ -16,7 +16,7 @@ use tessera::{ShapeLayer, VolumeCorner, VolumeLayer};
 
 use crate::BakeError;
 use crate::attrs::Columns;
-use crate::chain::{PartScratch, PieceRef, tile_part};
+use crate::chain::{PartScratch, PieceRef, TilePart, tile_part};
 use crate::clock::{Clock, Phase};
 use crate::labels::LabelScratch;
 use crate::line::LineScratch;
@@ -26,7 +26,7 @@ use crate::row::StoreRow;
 use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
 use crate::seams::OnEdge;
 use crate::task::RaisedStats;
-use crate::volume::{Heights, VolumeScratch, volume};
+use crate::volume::{Heights, VolumeFeature, VolumeScratch, volume};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -36,7 +36,6 @@ pub(crate) const TILE_GRID: GridRect = GridRect {
     max_x: EXTENT as i32,
     max_y: EXTENT as i32,
 };
-// Grid steps per base cell side.
 const CELL_STEPS: u32 = CELL_SHIFT - GRID_SHIFT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +79,6 @@ pub(crate) struct UnitScratch {
     unioned: Rings,
     status: Vec<Status>,
     union: UnionScratch,
-    // Merge: each feature's place in layer order, features by attribute row, the groups settled
-    // after the union and the members they keep as they are, member boxes, and what is shown.
     rank: Vec<u32>,
     by_row: Vec<u32>,
     pending: Vec<Pending>,
@@ -207,7 +204,6 @@ fn store_row<'r, 's>(
     (prog, saved, row)
 }
 
-// A selected feature: where it is stored, its class program and its saved lets.
 #[derive(Clone, Copy)]
 struct Found {
     src: u8,
@@ -217,7 +213,6 @@ struct Found {
     saved: u32,
 }
 
-// One window cell as the scan reads it.
 struct ScanCell<'a, 's> {
     src: u8,
     shard: &'a ShardRule<'s>,
@@ -235,7 +230,6 @@ struct Gathered {
     offset: u32,
     inside: bool,
     hilbert: u64,
-    // Index into the dataset window's cells, or its interiors.
     at: u32,
     piece: u32,
 }
@@ -267,7 +261,6 @@ pub(crate) fn grow(r: WorldRect, by: i64) -> WorldRect {
     }
 }
 
-// What every feature of one unit is measured against, in the unit's frame (the tile's origin).
 struct At<'a> {
     frame: Frame,
     square: GridRect,
@@ -289,8 +282,6 @@ impl At<'_> {
         }
     }
 
-    // A feature's stored box, moved by a copy's offset, shares no point with the closed square:
-    // nothing of it can reach the square (4.3 D's winding at the centre is 0).
     #[inline]
     fn misses(&self, b: [u32; 4], (ox, oy): (i64, i64)) -> bool {
         let sq = self.square;
@@ -301,8 +292,7 @@ impl At<'_> {
     }
 }
 
-// The clip square against one cell's piece boxes (2 grid steps per unit from the cell centre,
-// saturated): `meets` is conservative, `inside` exact.
+// 2 grid steps per unit from the cell centre: `meets` is conservative, `inside` exact.
 pub(crate) struct Probe {
     // A box meets the square when its max x, min x, max y, min y are >=, <=, >=, <= these.
     meet: [i16; 4],
@@ -352,8 +342,7 @@ impl Probe {
         }
     }
 
-    // For lines: a stretch along a min edge of the square is inside it (`clip_lines`), so a box touching a min edge
-    // meets it.
+    // For lines: a box touching a min edge of the square meets it (a stretch along a min edge is inside, `clip_lines`).
     pub(crate) fn with_min_edges(mut self) -> Probe {
         self.meet[0] = self.meet[0].saturating_sub(1);
         self.meet[2] = self.meet[2].saturating_sub(1);
@@ -367,7 +356,6 @@ impl Probe {
         (b[2] >= m[0]) & (b[0] <= m[1]) & (b[3] >= m[2]) & (b[1] <= m[3])
     }
 
-    // Bit i: box i meets the square and keep i is present at `t`; at most 64 boxes.
     #[inline]
     fn mask(&self, bbox: &[[i16; 4]], keep: &[KeepZoom], t: KeepZoom) -> u64 {
         bbox.iter()
@@ -378,7 +366,6 @@ impl Probe {
             })
     }
 
-    // The piece lies strictly inside the open square.
     #[inline]
     fn inside(&self, b: [i16; 4]) -> bool {
         let m = &self.inside;
@@ -570,10 +557,12 @@ fn volumes(
         kept.extend(walls[from..to].iter().map(|w| (w.1, w.2, w.3)));
         let (corners, triangles) = (volumes.corners.len(), volumes.indices.len());
         if !volume(
-            out,
-            f as usize,
-            h,
-            &kept,
+            VolumeFeature {
+                rings: out,
+                f: f as usize,
+                h,
+                kept: &kept,
+            },
             rule.check_union,
             scratch,
             &mut volumes,
@@ -787,8 +776,7 @@ fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mu
     }
 }
 
-// The ordinary pieces of one run that are present at `t` and may meet the square, as cell piece
-// indexes: block rows first, then the pieces of the blocks that pass.
+// Cell piece indexes, block rows first, then the passing blocks' pieces.
 #[inline(never)]
 pub(crate) fn scan_blocks(
     cell: &CellView<'_>,
@@ -822,8 +810,6 @@ pub(crate) fn scan_blocks(
     counts[Counter::PiecesHit] += hits.len() as u64;
 }
 
-// The interior records of the unit's read region; only the general path reads them.
-// Those of a feature whose box misses the square go with its pieces.
 fn gather_interiors(
     rule: &Rule<'_>,
     si: usize,
@@ -896,7 +882,18 @@ fn local_feature(
         match common(&probe.piece(cell, g.start), cut.vertex_t, at, &mut s.out) {
             Common::Ring => {
                 counts[Counter::PathCommon] += 1;
-                return finish(rule, found, f, true, false, at, s, counts);
+                return finish(
+                    rule,
+                    Clipped {
+                        found,
+                        f,
+                        snapped: true,
+                        signed: false,
+                    },
+                    at,
+                    s,
+                    counts,
+                );
             }
             Common::Collapsed => {
                 counts[Counter::PathCommon] += 1;
@@ -928,9 +925,11 @@ fn local_feature(
             w += i32::from(cell.pieces[k].corner);
         }
         tile_part(
-            1,
-            |_| probe.piece(cell, k),
-            true,
+            TilePart {
+                n: 1,
+                piece: |_| probe.piece(cell, k),
+                ring: true,
+            },
             &at.edge,
             cut.vertex_t,
             part,
@@ -961,12 +960,22 @@ fn local_feature(
         counts[Counter::PathSlow] += 1;
     }
     let made = s.feats.len();
-    finish(rule, found, f, false, signed, at, s, counts)?;
+    finish(
+        rule,
+        Clipped {
+            found,
+            f,
+            snapped: false,
+            signed,
+        },
+        at,
+        s,
+        counts,
+    )?;
     keep_edges(at, found, walled(rule, s, made), s);
     Ok(())
 }
 
-// A volume layer's feature that `finish` kept: its index among the unit's features.
 fn walled(rule: &Rule<'_>, s: &UnitScratch, before: usize) -> Option<u32> {
     (rule.raised.is_some() && s.feats.len() > before).then_some(before as u32)
 }
@@ -1053,9 +1062,11 @@ fn walls_beyond(rule: &Rule<'_>, window: &Window<'_>, at: &At<'_>, s: &mut UnitS
                         s.part.on.clear();
                         s.beyond.clear();
                         tile_part(
-                            1,
-                            |_| probe.piece(cell, j),
-                            false,
+                            TilePart {
+                                n: 1,
+                                piece: |_| probe.piece(cell, j),
+                                ring: false,
+                            },
                             &at.edge,
                             cut.vertex_t,
                             &mut s.part,
@@ -1079,7 +1090,6 @@ fn walls_beyond(rule: &Rule<'_>, window: &Window<'_>, at: &At<'_>, s: &mut UnitS
 enum Common {
     Ring,
     Collapsed,
-    // The general path decides.
     Undecided,
 }
 
@@ -1118,7 +1128,6 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) ->
         last = Some(q);
         out.xy.push(at.grid.shape_point(q));
     }
-    // The closing vertex: a run of the smallest vertex that wraps past the ring's end.
     if last == Some(min) && out.xy.len() > start + 1 {
         out.xy.pop();
     }
@@ -1133,8 +1142,7 @@ fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mut Rings) ->
     Common::Ring
 }
 
-// Twice a ring's signed area, summed as its vertices come; exact while coordinates stay under 2^29
-// (a ring inside a square of the unit frame).
+// Twice a ring's signed area, exact while coordinates stay under 2^29.
 #[derive(Default)]
 struct Shoelace {
     first: Option<GridXY>,
@@ -1165,17 +1173,26 @@ impl Shoelace {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
-fn finish(
-    rule: &Rule<'_>,
+struct Clipped {
     found: Found,
     f: usize,
     snapped: bool,
     signed: bool,
+}
+
+fn finish(
+    rule: &Rule<'_>,
+    clipped: Clipped,
     at: &At<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
 ) -> Result<(), BakeError> {
+    let Clipped {
+        found,
+        f,
+        snapped,
+        signed,
+    } = clipped;
     let out = &mut s.out;
     if !snapped {
         snap(out, f, &at.grid);
@@ -1253,7 +1270,6 @@ fn repair(check: bool, f: usize, s: &mut UnitScratch, counts: &mut Counts) -> bo
     true
 }
 
-// Appends feature `f`'s polygons, rings and vertices to `dst`; returns its new polygon range.
 fn copy_feature(src: &Rings, f: usize, dst: &mut Rings) -> Range<u32> {
     let p0 = dst.polygons.len() as u32;
     for p in src.features[f].clone() {
@@ -1496,7 +1512,6 @@ fn merge(
     Ok(())
 }
 
-// The box of feature `f`'s outer rings: [min x, min y, max x, max y].
 fn bounds(out: &Rings, f: usize) -> [i32; 4] {
     let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
     for p in out.features[f].clone() {
@@ -1508,7 +1523,6 @@ fn bounds(out: &Rings, f: usize) -> [i32; 4] {
     b
 }
 
-// Marks every box whose closed area meets another's: a sweep over the boxes by min x.
 fn touching(boxes: &[[i32; 4]], sweep: &mut Vec<u32>, touched: &mut Vec<bool>) {
     touched.clear();
     touched.resize(boxes.len(), false);
@@ -1565,8 +1579,6 @@ fn settle(
         let parts = view.parts(row);
         let part_keep = view.part_keep(row);
         let cell = |e: &Gathered| &dw.cells[e.at as usize];
-        // Every piece is a whole outer ring whose box shares no area with the square: the feature
-        // adds nothing, whatever its keeps (a hole would put the square inside its polygon).
         let apart = group.iter().all(|e| {
             if e.interior {
                 return false;
@@ -1636,9 +1648,11 @@ fn settle(
                 w += i32::from(cell(e).view.pieces[e.piece as usize].corner);
             }
             tile_part(
-                ring.len(),
-                |i| piece(&ring[i]),
-                true,
+                TilePart {
+                    n: ring.len(),
+                    piece: |i| piece(&ring[i]),
+                    ring: true,
+                },
                 &at.edge,
                 cut.vertex_t,
                 part,
@@ -1678,13 +1692,23 @@ fn settle(
             counts[Counter::PathSlow] += 1;
         }
         let made = s.feats.len();
-        finish(rule, found, f, false, signed, at, s, counts)?;
+        finish(
+            rule,
+            Clipped {
+                found,
+                f,
+                snapped: false,
+                signed,
+            },
+            at,
+            s,
+            counts,
+        )?;
         keep_edges(at, found, walled(rule, s, made), s);
     }
     Ok(())
 }
 
-// The clip square in tile units, sorted: the corners of a fill's one ring.
 fn square_corners(at: &At<'_>) -> [GridXY; 4] {
     let s = at.square;
     let mut corners = [
@@ -1698,7 +1722,6 @@ fn square_corners(at: &At<'_>) -> [GridXY; 4] {
     corners
 }
 
-// Feature `f` is one polygon whose only ring is the clip square.
 fn is_square(out: &Rings, f: usize, corners: &[GridXY; 4]) -> bool {
     let p = &out.features[f];
     if p.len() != 1 {
@@ -1886,9 +1909,11 @@ mod tests {
                 oy,
             };
             tile_part(
-                1,
-                |_| piece,
-                true,
+                TilePart {
+                    n: 1,
+                    piece: |_| piece,
+                    ring: true,
+                },
                 &edge,
                 t,
                 &mut part,
@@ -1946,7 +1971,6 @@ mod tests {
         }
     }
 
-    // Seam exactness is the step's acceptance rule.
     #[test]
     fn neighbouring_tiles_agree_exactly_with_no_excuse() {
         const Z: u8 = 12;

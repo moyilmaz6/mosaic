@@ -64,7 +64,6 @@ pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
             centre_lines(id, centre)?;
         }
     }
-    // A type's files are read once for all its datasets, with one pair of columns read as the key.
     let mut keys = BTreeMap::new();
     for (id, ds) in &settings.datasets {
         if let Some((other, first)) = keys.insert(id.ty, (id, &ds.key))

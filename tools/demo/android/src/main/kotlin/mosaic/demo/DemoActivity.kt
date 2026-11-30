@@ -38,7 +38,7 @@ private val WORLD_CAMERA = Camera(12.5, 42.0, 1.5, 0.0)
 private val ROME_CAMERA = Camera(12.4964, 41.9028, 13.0, 0.0)
 private const val SLOW_MS = 2000L
 
-// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing[,tilt]"), `backend` ("auto" or "gles"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
+// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing[,tilt]"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
 class DemoActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor()
@@ -52,7 +52,6 @@ class DemoActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         scale = resources.displayMetrics.density.roundToInt().coerceIn(1, 3)
-        MapView.backend = intent.getStringExtra("backend") ?: "auto"
         map = MapView(this)
         line = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -124,6 +123,7 @@ class DemoActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        map.destroy()
         loader.shutdownNow()
     }
 
@@ -192,7 +192,6 @@ class DemoActivity : Activity() {
         }
     }
 
-    // A missing picture gets no answer; a name ending in -slow is answered two seconds late.
     private fun answer(name: String) {
         loader.execute {
             val picture = bitmap("venues/pictures/$name@${scale}x.png") ?: return@execute

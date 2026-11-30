@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Camera, Event, FontData, Image, MapView, Range};
+use mosaic_sdk::{Camera, Event, MapView};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -15,7 +15,8 @@ fn start() {
 }
 
 #[wasm_bindgen(typescript_custom_section)]
-const CORE_EVENT: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; tilt: number; }";
+const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; tilt: number; }
+export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; }";
 
 #[wasm_bindgen]
 pub struct MapViewCore {
@@ -25,21 +26,10 @@ pub struct MapViewCore {
 
 #[wasm_bindgen]
 impl MapViewCore {
-    // `backend` is "auto" (WebGPU where the browser has it, else WebGL2) or "webgl2"; the canvas is already sized in device pixels.
-    pub async fn create(
-        canvas: HtmlCanvasElement,
-        backend: String,
-    ) -> Result<MapViewCore, JsValue> {
+    // The canvas is already sized in device pixels; WebGPU where the browser has it, else WebGL2.
+    pub async fn create(canvas: HtmlCanvasElement) -> Result<MapViewCore, JsValue> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-        desc.backends = match backend.as_str() {
-            "auto" => wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
-            "webgl2" => wgpu::Backends::GL,
-            other => {
-                return Err(fail(format!(
-                    "backend {other:?} is neither auto nor webgl2"
-                )));
-            }
-        };
+        desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
         let instance = wgpu::util::new_instance_with_webgpu_detection(desc).await;
         let size = [canvas.width(), canvas.height()];
         let scale = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio()) as f32;
@@ -63,31 +53,57 @@ impl MapViewCore {
         self.view.frame(now)
     }
 
-    // The ranges wanted since the last call, as offset, length, offset, length…
-    pub fn requests(&mut self) -> Vec<f64> {
+    #[wasm_bindgen(js_name = wakeAt)]
+    pub fn wake_at(&self) -> Option<f64> {
+        self.view.wake_at()
+    }
+
+    #[wasm_bindgen(unchecked_return_type = "CoreFetch[]")]
+    pub fn fetches(&mut self) -> JsValue {
+        let out = js_sys::Array::new();
+        for f in self.view.fetches() {
+            let range = f.range.map_or(JsValue::NULL, |r| {
+                object([
+                    ("offset", (r.offset as f64).into()),
+                    ("len", (r.len as f64).into()),
+                ])
+            });
+            out.push(&object([
+                ("id", (f.id as f64).into()),
+                ("url", f.url.into()),
+                ("range", range),
+                ("fresh", f.fresh.into()),
+            ]));
+        }
+        out.into()
+    }
+
+    pub fn cancels(&mut self) -> Vec<f64> {
         self.view
-            .requests()
+            .cancels()
             .into_iter()
-            .flat_map(|r| [r.offset as f64, r.len as f64])
+            .map(|id| id as f64)
             .collect()
     }
 
-    pub fn deliver(&mut self, offset: f64, len: f64, bytes: &[u8]) {
-        self.view.deliver(range(offset, len), bytes);
+    pub fn deliver(&mut self, id: f64, bytes: &[u8]) {
+        self.view.deliver(id as u64, bytes);
     }
 
-    pub fn fail(&mut self, offset: f64, len: f64) {
-        self.view.fail(range(offset, len));
+    pub fn fail(&mut self, id: f64, retry: bool, why: &str) {
+        self.view.fail(id as u64, retry, why);
     }
 
-    #[wasm_bindgen(js_name = resetTiles)]
-    pub fn reset_tiles(&mut self) {
-        self.view.reset_tiles();
+    // An absolute URL, or none.
+    #[wasm_bindgen(js_name = setTiles)]
+    pub fn set_tiles(&mut self, url: Option<String>) {
+        self.view.set_tiles(url.as_deref());
     }
 
-    #[wasm_bindgen(js_name = setStyle)]
-    pub fn set_style(&mut self, text: &str) {
-        self.view.set_style(text);
+    // An absolute folder URL, or none.
+    #[wasm_bindgen(js_name = setLook)]
+    pub fn set_look(&mut self, url: Option<String>) {
+        self.view.set_look(url.as_deref());
     }
 
     #[wasm_bindgen(js_name = setBorderView)]
@@ -210,30 +226,6 @@ impl MapViewCore {
         }
     }
 
-    // `bytes` absent: the font could not be read.
-    #[wasm_bindgen(js_name = setFont)]
-    pub fn set_font(&mut self, name: &str, bytes: Option<Vec<u8>>) {
-        self.view.set_font(name, bytes.map(FontData::new));
-    }
-
-    // `pixels` absent: the icon could not be read; otherwise RGBA8 with straight alpha, drawn centred.
-    #[wasm_bindgen(js_name = setIcon)]
-    pub fn set_icon(&mut self, name: &str, width: u32, height: u32, pixels: Option<Vec<u8>>) {
-        let image = pixels.map(|pixels| Image {
-            width,
-            height,
-            pixels,
-            anchor: [0.5, 0.5],
-        });
-        self.view.set_icon(name, image);
-    }
-
-    // `bytes` absent: the model file could not be read.
-    #[wasm_bindgen(js_name = setModel)]
-    pub fn set_model(&mut self, name: &str, bytes: Option<Vec<u8>>) {
-        self.view.set_model(name, bytes.as_deref());
-    }
-
     // A browser has no device fonts: the answer is always none.
     #[wasm_bindgen(js_name = setDeviceFont)]
     pub fn set_device_font(&mut self, id: u32) {
@@ -275,7 +267,7 @@ impl MapViewCore {
         self.view.gesture_end();
     }
 
-    // Kinds as `Event::into_parts` states them; `lon`, `lat`, `zoom` and `bearing` and `tilt` hold its five numbers.
+    // Kind, text, detail and the five numbers as `Event::into_parts` states them, in `lon` to `tilt`.
     #[wasm_bindgen(js_name = nextEvent, unchecked_return_type = "CoreEvent | undefined")]
     pub fn next_event(&mut self) -> JsValue {
         if self.events.is_empty() {
@@ -297,8 +289,7 @@ impl MapViewCore {
 
 fn event(event: Event) -> JsValue {
     let (kind, text, detail, [lon, lat, zoom, bearing, tilt]) = event.into_parts();
-    let out = js_sys::Object::new();
-    let fields: [(&str, JsValue); 8] = [
+    object([
         ("kind", kind.into()),
         ("text", text.into()),
         ("detail", detail.into()),
@@ -307,18 +298,15 @@ fn event(event: Event) -> JsValue {
         ("zoom", zoom.into()),
         ("bearing", bearing.into()),
         ("tilt", tilt.into()),
-    ];
+    ])
+}
+
+fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
+    let out = js_sys::Object::new();
     for (name, value) in fields {
         let _ = js_sys::Reflect::set(&out, &name.into(), &value);
     }
     out.into()
-}
-
-fn range(offset: f64, len: f64) -> Range {
-    Range {
-        offset: offset as u64,
-        len: len as u64,
-    }
 }
 
 fn fail(e: impl Display) -> JsValue {

@@ -7,13 +7,10 @@ use crate::{TypeSpec, ancestors, ne_place, of};
 const ZOOM: Slot = Slot(0);
 const CLASS: Slot = Slot(1);
 const SUBTYPE: Slot = Slot(2);
-// The key's roles, subtype then class, by name and slot.
 const ROLES: [&str; 2] = ["subtype", "class"];
 const ROLE_SLOTS: [Slot; 2] = [SUBTYPE, CLASS];
-// The dataset's stored per-feature number (`DatasetId::fact`).
 const FACT: Slot = Slot(3);
 const SCALE: Slot = Slot(4);
-// The feature's GERS id as text, lowercase with dashes.
 const ID: Slot = Slot(5);
 const COLUMNS: u32 = 6;
 
@@ -25,21 +22,17 @@ const RANGE_LEVEL: Level = Level(3);
 #[derive(Clone, Copy, Debug)]
 pub struct LogicalSchema {
     spec: &'static TypeSpec,
-    // The stored geometry: a label dataset's rows are points with its source's columns.
     kind: GeomKind,
     fact: Option<&'static str>,
     centre: &'static [(&'static str, Type)],
-    // The columns read as the subtype and the class; each reads by its role's name and by its own.
     key: [&'static str; 2],
 }
 
-// A line dataset of a type with one-way rules may have centre lines; its stretches carry the split
-// zoom, and centre lines also the gap.
 const SPLIT: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int)];
 const CENTRE: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int), (GAP_M, Type::Float)];
 
 impl LogicalSchema {
-    // None when Overture has no such geometry for the type, or no one-way rules for centre lines. The key is the type's own.
+    // None without such a geometry, or without one-way rules for centre lines; the key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
         let centre = match (dataset.role, dataset.kind, spec.divided) {
@@ -73,7 +66,6 @@ impl LogicalSchema {
                 .chain(strings.map(|c| c.path))
         };
         for ((role, path), own) in ROLES.into_iter().zip(key).zip(&mut schema.key) {
-            // A role set to the type's own column is as if unset, also where the type has no such column.
             let Some(path) = path.filter(|&p| p != *own) else {
                 continue;
             };
@@ -157,13 +149,11 @@ impl LogicalSchema {
         }
     }
 
-    // The role `name` reads: its own name or its key column's.
     fn role(&self, name: &str) -> Option<usize> {
         let by_role = ROLES.iter().position(|&r| r == name);
         by_role.or_else(|| self.key.iter().position(|&k| k == name))
     }
 
-    // Every name `slot` may resolve, maps without their keys.
     fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
         ["zoom", "class", "subtype", MERCATOR_SCALE, "id"]
             .into_iter()
@@ -174,8 +164,7 @@ impl LogicalSchema {
     }
 }
 
-// A layer's datasets as one of them sees them: a name only the others have reads as null here,
-// and a name they type differently is an error.
+// A name only the others have reads as null; one they type differently is an error.
 #[derive(Clone, Copy, Debug)]
 pub struct UnionSchema<'a> {
     members: &'a [(DatasetId, LogicalSchema)],
@@ -187,7 +176,6 @@ impl<'a> UnionSchema<'a> {
         UnionSchema { members, at }
     }
 
-    // The members that have `name`, with its type in each.
     fn typed(&self, name: &str) -> impl Iterator<Item = (DatasetId, Type)> + '_ {
         let name = name.to_owned();
         self.members

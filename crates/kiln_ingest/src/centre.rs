@@ -1,6 +1,4 @@
-// Divided roads: per join cell, strokes of one class whose one-way stretches run side by side in
-// opposite directions pair up; each paired stretch yields one centre line, and both sides carry the
-// zoom from which they draw apart.
+// Divided roads: opposite one-way sides of one class pair into one centre line; both keep the split zoom.
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -138,8 +136,7 @@ impl Tally {
     }
 }
 
-// A stroke that may pair: gathered as the strokes are written, with per segment its travel along
-// the stroke (1, -1, or 0 both ways or a ramp) and its line among the stroke's.
+// Per segment, its travel along the stroke: 1, -1, or 0 both ways or on a ramp.
 struct Cand {
     stroke: u32,
     key: (u64, u64, u32, u32),
@@ -160,8 +157,7 @@ struct Cand {
     refs: Vec<u64>,
 }
 
-// What tells two sides of one road apart from two roads: a line's name hash (0 when unnamed) and its
-// route refs, sorted.
+// Tells two sides of one road from two roads: the name hash (0 unnamed) and the sorted route refs.
 #[derive(Clone, Copy)]
 struct Label<'a> {
     name: u64,
@@ -191,7 +187,6 @@ impl Cand {
         [f64::from(self.xy[i][0]), f64::from(self.xy[i][1])]
     }
 
-    // The segment holding arc position `s`.
     fn segment(&self, s: f64) -> usize {
         self.cum
             .partition_point(|&c| c <= s)
@@ -249,8 +244,7 @@ struct Foot {
     d: f64,
 }
 
-// One-way segments in square buckets no smaller than the widest gap, so a foot within the gap of a
-// point lies in the point's bucket or a neighbour.
+// No smaller than the widest gap, so a foot within the gap lies in the point's bucket or a neighbour's.
 struct Buckets {
     size: f64,
     // (bucket, candidate, segment), sorted.
@@ -265,7 +259,6 @@ impl Buckets {
             for i in (0..c.xy.len() - 1).filter(|&i| c.sign[i] != 0) {
                 let (a, b) = (c.at(i), c.at(i + 1));
                 let len = (b[0] - a[0]).hypot(b[1] - a[1]);
-                // Pieces no longer than a bucket cover at most two buckets per axis.
                 let pieces = (len / size).ceil().max(1.0) as usize;
                 for k in 0..pieces {
                     let p = lerp(a, b, k as f64 / pieces as f64);
@@ -285,7 +278,6 @@ impl Buckets {
         Buckets { size, entries }
     }
 
-    // The distinct (candidate, segment) pairs in the 3 x 3 buckets around `p`.
     fn near(&self, p: [f64; 2], out: &mut Vec<(u32, u32)>) {
         out.clear();
         let [bx, by] = bucket(p[0], p[1], self.size);
@@ -325,8 +317,7 @@ struct Matcher<'a> {
 }
 
 impl Matcher<'_> {
-    // The nearest one-way segment of another candidate of `class` within `gap` of `p`, travelling
-    // against `travel` and named alike (`Label::alike`); ties by distance, stroke id, segment.
+    // Against `travel` and named alike, within `gap`; ties by distance, stroke id, segment.
     fn nearest(
         &mut self,
         p: [f64; 2],
@@ -484,7 +475,18 @@ pub(crate) fn match_cell(
                     });
                 }
             }
-            if let Some(line) = centre_line(c, w, a, b, first, last, zoom, gap * step_m, borders) {
+            if let Some(line) = centre_line(
+                c,
+                w,
+                a,
+                b,
+                Overlap { first, last },
+                Tier {
+                    zoom,
+                    gap_m: gap * step_m,
+                },
+                borders,
+            ) {
                 out.centres.push(line);
             }
             let t = out.tally.0.entry(class_name(rules, a.class)).or_default();
@@ -572,8 +574,7 @@ fn candidates(
     cands
 }
 
-// The stretches along candidate `ai` where each sample's nearest opposite side is one candidate of
-// a higher stroke id whose own nearest opposite side there is `ai`, and whose foot moves steadily one way.
+// Where `ai` and one higher-id candidate are each other's nearest side, its foot moving steadily one way.
 fn stretches(m: &mut Matcher, ai: u32) -> Vec<Run> {
     let cands = m.cands;
     let a = &cands[ai as usize];
@@ -585,7 +586,6 @@ fn stretches(m: &mut Matcher, ai: u32) -> Vec<Run> {
         at.push(total);
     }
     let mut runs: Vec<Run> = Vec::new();
-    // Whether the last run takes the next sample that continues it.
     let mut open = false;
     for &s in &at {
         let i = a.segment(s);
@@ -664,7 +664,6 @@ fn portion(cand: &Cand, from: f64, to: f64) -> Vec<[f64; 2]> {
     out
 }
 
-// Arc length fractions of a polyline's vertices.
 fn fractions(xy: &[[f64; 2]]) -> Vec<f64> {
     let mut cum = vec![0.0];
     for w in xy.windows(2) {
@@ -676,7 +675,6 @@ fn fractions(xy: &[[f64; 2]]) -> Vec<f64> {
         .collect()
 }
 
-// The point at fraction t of a polyline with vertex fractions `fr`.
 fn at_fraction(xy: &[[f64; 2]], fr: &[f64], t: f64) -> [f64; 2] {
     let i = fr.partition_point(|&f| f <= t).clamp(1, xy.len() - 1) - 1;
     let span = fr[i + 1] - fr[i];
@@ -688,25 +686,33 @@ fn at_fraction(xy: &[[f64; 2]], fr: &[f64], t: f64) -> [f64; 2] {
     lerp(xy[i], xy[i + 1], u)
 }
 
-#[expect(clippy::too_many_arguments)]
+struct Overlap {
+    first: Sample,
+    last: Sample,
+}
+
+struct Tier {
+    zoom: u8,
+    gap_m: f64,
+}
+
 fn centre_line(
     c: &Ctx,
     w: &Walked,
     a: &Cand,
     b: &Cand,
-    first: Sample,
-    last: Sample,
-    zoom: u8,
-    gap_m: f64,
+    overlap: Overlap,
+    tier: Tier,
     borders: [Option<BorderEnd>; 2],
 ) -> Option<CentreLine> {
+    let Overlap { first, last } = overlap;
+    let Tier { zoom, gap_m } = tier;
     let (pa, pb) = (portion(a, first.s, last.s), portion(b, first.f, last.f));
     let (fa, fb) = (fractions(&pa), fractions(&pb));
     let mut ts: Vec<f64> = fa.iter().chain(&fb).copied().collect();
     ts.sort_unstable_by(f64::total_cmp);
     ts.dedup();
     let mut xy: Vec<Pos> = Vec::with_capacity(ts.len());
-    // Per vertex of `xy`, the fraction it was made at.
     let mut made: Vec<f64> = Vec::with_capacity(ts.len());
     for &t in &ts {
         let (p, q) = (at_fraction(&pa, &fa, t), at_fraction(&pb, &fb, t));

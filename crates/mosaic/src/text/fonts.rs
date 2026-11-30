@@ -172,7 +172,7 @@ impl Fonts {
         self.faces.len()
     }
 
-    // A new look asks again for its files and unanswered device fonts; slots are never reused, so old glyph images stay unread.
+    // A new look asks again for its files; slots are never reused, so old glyph images stay unread.
     pub fn set_faces(&mut self, faces: Vec<FaceSpec>) {
         self.files.clear();
         for (_, slot) in self.looks.drain() {
@@ -298,10 +298,7 @@ impl Fonts {
             return;
         }
         let file = match data {
-            None => {
-                self.report(format!("font {name}: missing"));
-                File::Failed
-            }
+            None => File::Failed,
             Some(data) => match Font::new(data.blob(), 0) {
                 Some(font) => File::Ready(font),
                 None => {

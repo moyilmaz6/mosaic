@@ -26,7 +26,6 @@ const RELIEF_TASK_BYTES: u64 = RELIEF_SOURCES as u64 * (256 << 10);
 pub(crate) struct Task {
     pub zoom: u8,
     pub node: Node,
-    // Position in plan order.
     pub index: usize,
     // Estimated memory while it runs.
     pub bytes: u64,

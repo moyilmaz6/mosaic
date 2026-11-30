@@ -6,7 +6,7 @@ use tessera::{Decoder, GRID, Layer, Manifest, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, View, points};
-use crate::globe::{MAX_LAT, TileKey};
+use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
     Rows, SkyPass, Sprite, Volumes, grid,
@@ -16,9 +16,10 @@ use crate::look::{LayerLook, Look};
 use crate::model;
 use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
 use crate::relief;
-use crate::source::{Got, Lookup, Range, Source};
+use crate::source::{Got, Lookup, Range, Source, Wanted};
 use crate::style::{Style, StyleError};
 use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, Text};
+use crate::vec::Vec3;
 
 const HELD: usize = 768;
 const RELIEF_HELD: u64 = 32 << 20;
@@ -29,8 +30,9 @@ const GLOBE: u32 = 0;
 const NORTH_CAP: u32 = 1;
 const SOUTH_CAP: u32 = 2;
 const RAISED_BUDGET: u64 = 2_000_000;
+const COARSE: u8 = 2;
 
-// What the last frame drew of the raised layers: tiles, triangles in the main pass, and model rows.
+// What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Raised {
     pub tiles: usize,
@@ -51,8 +53,9 @@ pub struct Map {
     size: [u32; 2],
     scale: f32,
     pins: Pins,
-    tiles: HashMap<TileKey, Held>,
-    relief_bytes: u64,
+    cache: Cache,
+    plan: Plan,
+    planned: Option<(Camera, [u32; 2], f32)>,
     frame: u64,
     reports: Vec<Report>,
     grids: Vec<Mesh>,
@@ -78,9 +81,15 @@ struct Held {
 }
 
 enum Slot {
-    Loading,
     Ready(Vec<(u16, Drawn)>),
     Bad,
+}
+
+#[derive(Default)]
+struct Cache {
+    tiles: HashMap<TileKey, Held>,
+    below: HashMap<TileKey, u32>,
+    relief_bytes: u64,
 }
 
 enum Drawn {
@@ -92,9 +101,11 @@ enum Drawn {
     Relief(gpu::Relief),
 }
 
+#[derive(Default)]
 struct Plan {
     bare: Vec<TileKey>,
     layers: Vec<Vec<TileKey>>,
+    fetch: Vec<TileKey>,
 }
 
 impl Map {
@@ -132,8 +143,9 @@ impl Map {
             size: [1, 1],
             scale: 1.0,
             pins: Pins::new(),
-            tiles: HashMap::new(),
-            relief_bytes: 0,
+            cache: Cache::default(),
+            plan: Plan::default(),
+            planned: None,
             frame: 0,
             reports: Vec::new(),
             grids,
@@ -148,7 +160,7 @@ impl Map {
         }
     }
 
-    // Refused if it misses the tileset, keeping the old one; a later manifest is checked then. A new look asks again for its fonts, icons and models.
+    // Refused if it misses the tileset, keeping the old look; a new look asks again for its files.
     pub fn set_style(&mut self, text: &str) -> Result<(), StyleError> {
         let mut look = Look::new(&self.gpu, Style::parse(text)?);
         if let Some(manifest) = &self.manifest {
@@ -162,6 +174,17 @@ impl Map {
         self.look = Some(look);
         self.labels.invalidate();
         Ok(())
+    }
+
+    // No look: the map draws as it does before any style is set.
+    pub fn clear_look(&mut self) {
+        self.text.set_faces(Vec::new());
+        self.asked.clear();
+        self.models.clear();
+        self.labels.forget_icons();
+        self.pins.forget_icons();
+        self.look = None;
+        self.labels.invalidate();
     }
 
     // The app's language order, most preferred first; empty shows every label's local name.
@@ -183,40 +206,29 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // A look icon the map asked for, an image as for pins, drawn centred; `None`: it could not be read.
+    // An image as for pins, drawn centred; `None`: it could not be read, which the host reports.
     pub fn set_icon(&mut self, name: &str, image: Option<Image>) {
-        let refused = match image {
-            None => Some("missing".to_owned()),
-            Some(image) => self
-                .pins
-                .set_icon(&mut self.gpu, name, image)
-                .err()
-                .map(|e| e.to_string()),
-        };
-        self.labels.icon_answered(name, refused.is_none());
-        if let Some(why) = refused {
+        let refused = image.map(|image| self.pins.set_icon(&mut self.gpu, name, image));
+        self.labels
+            .icon_answered(name, matches!(refused, Some(Ok(()))));
+        if let Some(Err(why)) = refused {
             self.reports
                 .push(Report::Text(format!("icon {name}: {why}")));
         }
     }
 
-    // A model file the map asked for, copied; `None`: it could not be read. One it did not ask for is dropped.
+    // Copied; `None`: it could not be read, which the host reports; one not asked for is dropped.
     pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
         if !matches!(self.models.get(name), Some(ModelSlot::Asked)) {
             return;
         }
-        let read = match bytes {
-            None => Err("missing".to_owned()),
-            Some(bytes) => {
-                model::read(bytes, self.gpu.format().is_srgb()).map_err(|e| e.to_string())
-            }
-        };
-        let slot = match read {
-            Ok(data) => ModelSlot::Ready(self.gpu.model(&data)),
-            Err(why) => {
+        let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
+            Some(Ok(data)) => ModelSlot::Ready(self.gpu.model(&data)),
+            Some(Err(why)) => {
                 self.reports.push(Report::Model(format!("{name}: {why}")));
                 ModelSlot::Refused
             }
+            None => ModelSlot::Refused,
         };
         self.models.insert(name.to_owned(), slot);
     }
@@ -225,7 +237,7 @@ impl Map {
         self.raised
     }
 
-    // What the map wants from its host since the last call, each asked once: own pictures, look fonts, icons and models, device fonts.
+    // Each asked once since the last call: own pictures, look fonts, icons and models, device fonts.
     pub fn asks(&mut self) -> Vec<Ask> {
         self.gather();
         let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
@@ -242,7 +254,7 @@ impl Map {
         }
     }
 
-    // The border view by country code; `None` draws every disputed border as disputed, and so does a code the tileset has no table for, which is reported.
+    // By country code; `None`, or a code the tileset has no table for (reported), draws disputed borders.
     pub fn set_border_view(&mut self, country: Option<&str>) {
         self.view = country.map(str::to_owned);
         if let Some(manifest) = &self.manifest {
@@ -299,7 +311,7 @@ impl Map {
         self.pins.set_bubble(bubble);
     }
 
-    // Pins and bubbles show from this camera zoom, fading in and out as it is crossed; one that is not finite is reported and ignored.
+    // Pins and bubbles fade in and out across this camera zoom; one not finite is reported and ignored.
     pub fn set_pins_from_zoom(&mut self, zoom: f64) {
         self.pins.set_from(zoom);
     }
@@ -316,7 +328,7 @@ impl Map {
             .set_picture(&mut self.gpu, name, [width, height], pixels)
     }
 
-    // The pin or bubble the last frame drew topmost at a point in device pixels, or the pin of a venue name drawn there.
+    // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
     pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
         self.pins
             .pick(at)
@@ -328,12 +340,12 @@ impl Map {
         self.pins.busy() || (self.look.is_some() && self.labels.busy())
     }
 
-    // Forgets the archive; `requests` starts again from its first bytes.
+    // Forgets the archive; `wanted` starts again from its first bytes.
     pub fn reset_archive(&mut self) {
         self.source = Source::default();
         self.manifest = None;
-        self.tiles.clear();
-        self.relief_bytes = 0;
+        self.cache = Cache::default();
+        self.planned = None;
         if let Some(look) = &mut self.look {
             look.layers.clear();
             look.labels.clear();
@@ -341,50 +353,57 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // The ranges the view needs that were not asked for before; each range is asked once.
-    pub fn requests(&mut self) -> Vec<Range> {
-        self.source.start();
-        let plan = self.plan(&self.view());
-        let mut seen = HashSet::new();
-        for &key in plan.layers.iter().flatten() {
-            if !seen.insert(key) || self.tiles.contains_key(&key) {
+    // Ranges the view lacks, most important first: directories, the cover two zooms up, then centre out.
+    pub fn wanted(&mut self) -> Wanted {
+        let needs = self.source.needs();
+        if !needs.is_empty() || self.manifest.is_none() {
+            return Wanted {
+                structure: needs.len(),
+                ranges: needs,
+            };
+        }
+        self.replan();
+        let (mut leaves, mut tiles) = (Vec::new(), Vec::new());
+        let mut listed = HashSet::new();
+        for &key in &self.plan.fetch {
+            if let Some(held) = self.cache.tiles.get_mut(&key) {
+                held.used = self.frame;
                 continue;
             }
-            let slot = match self.source.lookup(key) {
-                Lookup::Asked => Slot::Loading,
-                Lookup::Missing => Slot::Ready(Vec::new()),
-                Lookup::Wait => continue,
-            };
-            self.tiles.insert(
-                key,
-                Held {
-                    slot,
-                    used: self.frame,
-                },
-            );
-        }
-        self.source.take_fresh()
-    }
-
-    // A range `requests` asked for that the host could not fetch: `requests` asks for it again while the view needs it.
-    pub fn fail(&mut self, range: Range) {
-        for key in self.source.fail(range) {
-            if self
-                .tiles
-                .get(&key)
-                .is_some_and(|h| matches!(h.slot, Slot::Loading))
-            {
-                self.tiles.remove(&key);
+            match self.source.lookup(key) {
+                Lookup::Leaf(range, at) => {
+                    self.source.ask_leaf(range, at);
+                    if listed.insert(range) {
+                        leaves.push(range);
+                    }
+                }
+                Lookup::Tile(range) => {
+                    self.source.ask_tile(range, key);
+                    if listed.insert(range) {
+                        tiles.push(range);
+                    }
+                }
+                Lookup::Missing => self.cache.insert(key, Slot::Ready(Vec::new()), self.frame),
             }
         }
+        self.source.settle(&listed);
+        let structure = leaves.len();
+        leaves.extend(tiles);
+        Wanted {
+            ranges: leaves,
+            structure,
+        }
     }
 
-    // The bytes of a range `requests` asked for; fewer than asked means the archive ends early.
+    // The bytes of a range `wanted` listed, now or before; fewer than asked means the archive ends early.
     pub fn deliver(&mut self, range: Range, bytes: &[u8]) {
         for got in self.source.deliver(range, bytes) {
             match got {
                 Got::Manifest(manifest) => self.arrived(manifest),
-                Got::Tile(key, bytes) => self.decode(key, bytes),
+                Got::Tile(key, bytes) if !self.cache.tiles.contains_key(&key) => {
+                    self.decode(key, bytes)
+                }
+                Got::Tile(..) => {}
                 Got::Bad(message) => self.reports.push(Report::Archive(message)),
             }
         }
@@ -401,7 +420,7 @@ impl Map {
         std::mem::take(&mut self.reports)
     }
 
-    // Draws the view into `target`, which is the size given to `resize` in the map's format; `now` is in seconds on the host's monotonic clock.
+    // `target` is the size given to `resize`; `now` is in seconds on the host's monotonic clock.
     pub fn render(&mut self, target: &wgpu::TextureView, now: f64) {
         self.frame += 1;
         let view = self.view();
@@ -429,9 +448,9 @@ impl Map {
         };
         let drawn: Vec<usize> = look.layers.iter().map(|l| l.layer).collect();
         let labelled: Vec<usize> = look.labels.iter().map(|l| l.layer).collect();
-        let plan = self.plan(&view);
-        let chosen = self.choose(&plan, &drawn);
-        let label_tiles = self.choose(&plan, &labelled);
+        self.replan();
+        let chosen = self.choose(&drawn);
+        let label_tiles = self.choose(&labelled);
         let (glyphs, mut icons) = self.place(&view, &label_tiles, now);
         self.text
             .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
@@ -443,9 +462,9 @@ impl Map {
         let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
         let light = look.light(self.camera.zoom, self.light);
         let look = self.look.as_ref().expect("checked above");
-        let mut found = raised_tiles(look, &chosen, &self.tiles);
+        let mut found = raised_tiles(look, &chosen, &self.cache);
         let (kept, raised) = budget(&view, look, &found, &self.models);
-        found.retain(|(_, key, _)| kept.contains(key));
+        found.retain(|(_, pick, _)| kept.contains(&pick.key));
         self.raised = raised;
         let mut wanted: Vec<&str> = found
             .iter()
@@ -494,57 +513,48 @@ impl Map {
                 paint: Some(look.base()),
                 geometry: Geometry::Mesh(mesh),
                 uniform: DrawUniform {
-                    origin: [0; 4],
                     cap,
+                    ..DrawUniform::default()
                 },
             });
         }
-        for key in &plan.bare {
+        for &key in &self.plan.bare {
             calls.push(DrawCall {
                 pipe: Pipe::Tile,
                 paint: Some(look.base()),
                 geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
-                uniform: tile_uniform(*key),
+                uniform: uniform(Pick::whole(key)),
             });
         }
-        for (layer, keys) in look.layers.iter().zip(&chosen) {
+        for (layer, picks) in look.layers.iter().zip(&chosen) {
             if layer.raised || layer.hidden {
                 continue;
             }
             let paint = Some(&layer.table.group);
-            let drawn: Vec<(TileKey, &Drawn)> = keys
+            let drawn: Vec<(Pick, &Drawn)> = picks
                 .iter()
-                .filter_map(|key| match self.tiles.get(key) {
-                    Some(Held {
-                        slot: Slot::Ready(drawn),
-                        ..
-                    }) => drawn
-                        .iter()
-                        .find(|(l, _)| usize::from(*l) == layer.layer)
-                        .map(|(_, d)| (*key, d)),
-                    _ => None,
-                })
+                .filter_map(|&pick| self.cache.layer(pick.key, layer.layer).map(|d| (pick, d)))
                 .collect();
             let mut levels = BTreeSet::new();
-            for (key, d) in &drawn {
+            for &(pick, d) in &drawn {
                 match d {
                     Drawn::Shapes(mesh) => calls.push(DrawCall {
                         pipe: Pipe::Tile,
                         paint,
                         geometry: Geometry::Mesh(mesh),
-                        uniform: tile_uniform(*key),
+                        uniform: uniform(pick),
                     }),
                     Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
                     Drawn::Relief(relief) => calls.push(DrawCall {
                         pipe: Pipe::Relief,
                         paint,
                         geometry: Geometry::Relief(
-                            &self.grids[usize::from(key.z / 2).min(6)],
+                            &self.grids[usize::from(pick.key.z / 2).min(6)],
                             relief,
                         ),
                         uniform: DrawUniform {
-                            origin: key.origin(),
                             cap: [relief.base, 0.0, 0.0, 0.0],
+                            ..uniform(pick)
                         },
                     }),
                     Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(_) => {}
@@ -556,14 +566,14 @@ impl Map {
                     false => &[Pipe::Line],
                 };
                 for &pipe in passes {
-                    for (key, d) in &drawn {
+                    for &(pick, d) in &drawn {
                         let Drawn::Lines(lines) = d else { continue };
                         if let Some(run) = lines.runs.iter().find(|r| r.level == level) {
                             calls.push(DrawCall {
                                 pipe,
                                 paint,
                                 geometry: Geometry::Run(lines, *run),
-                                uniform: tile_uniform(*key),
+                                uniform: uniform(pick),
                             });
                         }
                     }
@@ -571,24 +581,24 @@ impl Map {
             }
         }
         if shades {
-            for key in &plan.bare {
+            for &key in &self.plan.bare {
                 calls.push(DrawCall {
                     pipe: Pipe::Shade,
                     paint: None,
                     geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
-                    uniform: tile_uniform(*key),
+                    uniform: uniform(Pick::whole(key)),
                 });
             }
         }
         for (i, layer) in look.layers.iter().enumerate() {
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
-                for &(_, key, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
+                for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
                     let mut push = |geometry| {
                         calls.push(DrawCall {
                             pipe,
                             paint: Some(&layer.table.group),
                             geometry,
-                            uniform: tile_uniform(key),
+                            uniform: uniform(pick),
                         });
                     };
                     match (pipe, drawn) {
@@ -617,13 +627,13 @@ impl Map {
         self.gpu.draw(
             target, self.size, space, &globals, &lighting, &calls, overlay,
         );
-        self.evict();
+        self.cache.evict(self.frame);
     }
 
     fn place(
         &mut self,
         view: &View,
-        chosen: &[Vec<TileKey>],
+        chosen: &[Vec<Pick>],
         now: f64,
     ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
         let Some(look) = &self.look else {
@@ -633,23 +643,15 @@ impl Map {
             .labels
             .iter()
             .zip(chosen)
-            .map(|(look, keys)| {
-                let mut tiles: Vec<(TileKey, &TileLabels)> = keys
+            .map(|(look, picks)| {
+                let mut tiles: Vec<(Pick, &TileLabels)> = picks
                     .iter()
-                    .filter_map(|key| match self.tiles.get(key) {
-                        Some(Held {
-                            slot: Slot::Ready(drawn),
-                            ..
-                        }) => drawn.iter().find_map(|(_, d)| match d {
-                            Drawn::Labels(t) if usize::from(t.layer()) == look.layer => {
-                                Some((*key, t))
-                            }
-                            _ => None,
-                        }),
+                    .filter_map(|&pick| match self.cache.layer(pick.key, look.layer) {
+                        Some(Drawn::Labels(t)) => Some((pick, t)),
                         _ => None,
                     })
                     .collect();
-                tiles.sort_by_key(|(key, _)| Reverse(key.z));
+                tiles.sort_by_key(|(pick, _)| Reverse(pick.key.z));
                 labels::Source { look, tiles }
             })
             .collect();
@@ -676,68 +678,22 @@ impl Map {
         };
     }
 
-    fn choose(&mut self, plan: &Plan, layers: &[usize]) -> Vec<Vec<TileKey>> {
-        let Some(manifest) = &self.manifest else {
+    fn choose(&mut self, layers: &[usize]) -> Vec<Vec<Pick>> {
+        let (Some(manifest), Some(head)) = (&self.manifest, self.source.header()) else {
             return Vec::new();
         };
-        let mut out = Vec::with_capacity(layers.len());
-        for &layer in layers {
-            let min_zoom = manifest.layers[layer].min_zoom;
-            let mut seen = HashSet::new();
-            let mut chosen = Vec::new();
-            for &key in &plan.layers[layer] {
-                let mut up = Some(key);
-                while let Some(t) = up.filter(|t| t.z >= min_zoom) {
-                    if let Some(held) = self.tiles.get_mut(&t) {
-                        held.used = self.frame;
-                        if matches!(held.slot, Slot::Ready(_)) {
-                            if seen.insert(t) {
-                                chosen.push(t);
-                            }
-                            break;
-                        }
-                    }
-                    up = t.parent();
-                }
-            }
-            chosen.retain(|t: &TileKey| {
-                let mut up = t.parent();
-                while let Some(p) = up.filter(|p| p.z >= min_zoom) {
-                    if seen.contains(&p) {
-                        return false;
-                    }
-                    up = p.parent();
-                }
-                true
-            });
-            out.push(chosen);
-        }
-        out
+        self.cache
+            .choose(&self.plan, manifest, head.max_zoom, layers, self.frame)
     }
 
-    fn plan(&self, view: &View) -> Plan {
-        let bare = view.cover();
-        let (Some(manifest), Some(head)) = (&self.manifest, self.source.header()) else {
-            return Plan {
-                bare,
-                layers: Vec::new(),
-            };
-        };
-        let layers = manifest
-            .layers
-            .iter()
-            .map(|info| {
-                let mut seen = HashSet::new();
-                bare.iter()
-                    .filter_map(|t| {
-                        let z = t.z.min(head.max_zoom);
-                        (z >= info.min_zoom).then(|| t.ancestor(z.min(info.max_zoom)))
-                    })
-                    .filter(|t| seen.insert(*t))
-                    .collect()
-            })
-            .collect();
-        Plan { bare, layers }
+    fn replan(&mut self) {
+        let stamp = (self.camera, self.size, self.scale);
+        if self.planned == Some(stamp) {
+            return;
+        }
+        self.planned = Some(stamp);
+        let max_zoom = self.source.header().map(|h| h.max_zoom);
+        self.plan = plan(&self.view(), self.manifest.as_ref(), max_zoom);
     }
 
     fn arrived(&mut self, manifest: Manifest) {
@@ -749,6 +705,7 @@ impl Map {
             self.reports.push(Report::Style(e));
         }
         self.manifest = Some(manifest);
+        self.planned = None;
         self.match_languages();
         self.labels.invalidate();
     }
@@ -796,35 +753,7 @@ impl Map {
                 Slot::Bad
             }
         };
-        let held = Held {
-            slot,
-            used: self.frame,
-        };
-        self.relief_bytes += held.relief_bytes();
-        if let Some(old) = self.tiles.insert(key, held) {
-            self.relief_bytes -= old.relief_bytes();
-        }
-    }
-
-    fn evict(&mut self) {
-        if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
-            return;
-        }
-        let mut old: Vec<(u64, TileKey)> = self
-            .tiles
-            .iter()
-            .filter(|(_, h)| h.used < self.frame && !matches!(h.slot, Slot::Loading))
-            .map(|(k, h)| (h.used, *k))
-            .collect();
-        old.sort_unstable_by_key(|&(used, _)| used);
-        for (_, key) in old {
-            if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
-                break;
-            }
-            if let Some(held) = self.tiles.remove(&key) {
-                self.relief_bytes -= held.relief_bytes();
-            }
-        }
+        self.cache.insert(key, slot, self.frame);
     }
 }
 
@@ -838,67 +767,289 @@ impl Held {
                     _ => 0,
                 })
                 .sum(),
-            _ => 0,
+            Slot::Bad => 0,
         }
     }
 }
 
+impl Cache {
+    fn layer(&self, key: TileKey, layer: usize) -> Option<&Drawn> {
+        match &self.tiles.get(&key)?.slot {
+            Slot::Ready(drawn) => drawn
+                .iter()
+                .find(|(l, _)| usize::from(*l) == layer)
+                .map(|(_, d)| d),
+            Slot::Bad => None,
+        }
+    }
+
+    fn insert(&mut self, key: TileKey, slot: Slot, frame: u64) {
+        self.remove(key);
+        let held = Held { slot, used: frame };
+        self.relief_bytes += held.relief_bytes();
+        if matches!(held.slot, Slot::Ready(_)) {
+            let mut up = key.parent();
+            while let Some(t) = up {
+                *self.below.entry(t).or_default() += 1;
+                up = t.parent();
+            }
+        }
+        self.tiles.insert(key, held);
+    }
+
+    fn remove(&mut self, key: TileKey) {
+        let Some(held) = self.tiles.remove(&key) else {
+            return;
+        };
+        self.relief_bytes -= held.relief_bytes();
+        if matches!(held.slot, Slot::Ready(_)) {
+            let mut up = key.parent();
+            while let Some(t) = up {
+                if let Some(n) = self.below.get_mut(&t) {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.below.remove(&t);
+                    }
+                }
+                up = t.parent();
+            }
+        }
+    }
+
+    fn evict(&mut self, frame: u64) {
+        if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
+            return;
+        }
+        let mut old: Vec<(u64, TileKey)> = self
+            .tiles
+            .iter()
+            .filter(|(_, h)| h.used < frame)
+            .map(|(k, h)| (h.used, *k))
+            .collect();
+        old.sort_unstable_by_key(|&(used, _)| used);
+        for (_, key) in old {
+            if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
+                break;
+            }
+            self.remove(key);
+        }
+    }
+
+    fn ready(&mut self, key: TileKey, frame: u64) -> bool {
+        self.tiles.get_mut(&key).is_some_and(|held| {
+            held.used = frame;
+            matches!(held.slot, Slot::Ready(_))
+        })
+    }
+
+    fn choose(
+        &mut self,
+        plan: &Plan,
+        manifest: &Manifest,
+        max_zoom: u8,
+        layers: &[usize],
+        frame: u64,
+    ) -> Vec<Vec<Pick>> {
+        let mut out = Vec::with_capacity(layers.len());
+        for &layer in layers {
+            let info = &manifest.layers[layer];
+            let deepest = info.max_zoom.min(max_zoom);
+            let mut whole = Vec::new();
+            let mut under: HashMap<TileKey, Vec<TileKey>> = HashMap::new();
+            for &key in plan.layers.get(layer).map_or(&[][..], Vec::as_slice) {
+                if self.ready(key, frame) {
+                    whole.push(Pick::whole(key));
+                    continue;
+                }
+                let mut open = Vec::new();
+                self.descend(key, deepest, frame, &mut whole, &mut open);
+                if open.is_empty() {
+                    continue;
+                }
+                let mut up = key.parent().filter(|t| t.z >= info.min_zoom);
+                while let Some(t) = up
+                    && !self.ready(t, frame)
+                {
+                    up = t.parent().filter(|t| t.z >= info.min_zoom);
+                }
+                if let Some(ancestor) = up {
+                    under.entry(ancestor).or_default().append(&mut open);
+                }
+            }
+            let mut picks: Vec<Pick> = under
+                .into_iter()
+                .flat_map(|(tile, keys)| parts(tile, &keys))
+                .collect();
+            picks.sort_unstable_by_key(|p| {
+                let (k, s) = (p.key, p.square);
+                (k.z, k.y, k.x, s.z, s.y, s.x)
+            });
+            picks.append(&mut whole);
+            out.push(picks);
+        }
+        out
+    }
+
+    fn descend(
+        &mut self,
+        key: TileKey,
+        deepest: u8,
+        frame: u64,
+        out: &mut Vec<Pick>,
+        open: &mut Vec<TileKey>,
+    ) {
+        if key.z >= deepest || !self.below.contains_key(&key) {
+            open.push(key);
+            return;
+        }
+        for child in key.children() {
+            if self.ready(child, frame) {
+                out.push(Pick::whole(child));
+            } else {
+                self.descend(child, deepest, frame, out, open);
+            }
+        }
+    }
+}
+
+fn parts(tile: TileKey, under: &[TileKey]) -> Vec<Pick> {
+    let mut squares: HashMap<TileKey, u8> = HashMap::new();
+    let mut rising = under.to_vec();
+    while let Some(key) = rising.pop() {
+        let Some(square) = key.parent() else {
+            continue;
+        };
+        let quadrants = squares.entry(square).or_default();
+        *quadrants |= 1 << key.quadrant();
+        if *quadrants == ALL && square != tile {
+            squares.remove(&square);
+            rising.push(square);
+        }
+    }
+    squares
+        .into_iter()
+        .map(|(square, quadrants)| Pick {
+            key: tile,
+            square,
+            quadrants,
+        })
+        .collect()
+}
+
+fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan {
+    let bare = view.cover();
+    let (Some(manifest), Some(max_zoom)) = (manifest, max_zoom) else {
+        return Plan {
+            bare,
+            ..Plan::default()
+        };
+    };
+    let layers: Vec<Vec<TileKey>> = manifest
+        .layers
+        .iter()
+        .map(|info| {
+            let mut seen = HashSet::new();
+            bare.iter()
+                .filter_map(|t| {
+                    let z = t.z.min(max_zoom);
+                    (z >= info.min_zoom).then(|| t.ancestor(z.min(info.max_zoom)))
+                })
+                .filter(|t| seen.insert(*t))
+                .collect()
+        })
+        .collect();
+    let (mut coarse, mut fine) = (Vec::new(), Vec::new());
+    for (info, keys) in manifest.layers.iter().zip(&layers) {
+        for &key in keys {
+            coarse.push(key.ancestor(key.z.saturating_sub(COARSE).max(info.min_zoom)));
+            fine.push(key);
+        }
+    }
+    let camera = view.camera();
+    let centre = point(camera.lon.to_radians(), camera.lat.to_radians());
+    let mut seen = HashSet::new();
+    let fetch = nearest(coarse, centre)
+        .into_iter()
+        .chain(nearest(fine, centre))
+        .filter(|t| seen.insert(*t))
+        .collect();
+    Plan {
+        bare,
+        layers,
+        fetch,
+    }
+}
+
+fn nearest(keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {
+    let mut by: Vec<(f64, TileKey)> = keys
+        .into_iter()
+        .map(|k| {
+            let mid = tile_point(k.z, f64::from(k.x) + 0.5, f64::from(k.y) + 0.5);
+            ((mid - centre).length(), k)
+        })
+        .collect();
+    by.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then((a.1.z, a.1.y, a.1.x).cmp(&(b.1.z, b.1.y, b.1.x)))
+    });
+    by.into_iter().map(|(_, k)| k).collect()
+}
+
 fn raised_tiles<'a>(
     look: &Look,
-    chosen: &[Vec<TileKey>],
-    tiles: &'a HashMap<TileKey, Held>,
-) -> Vec<(usize, TileKey, &'a Drawn)> {
+    chosen: &[Vec<Pick>],
+    cache: &'a Cache,
+) -> Vec<(usize, Pick, &'a Drawn)> {
     let mut out = Vec::new();
-    for (i, (layer, keys)) in look.layers.iter().zip(chosen).enumerate() {
+    for (i, (layer, picks)) in look.layers.iter().zip(chosen).enumerate() {
         if !layer.raised {
             continue;
         }
-        for key in keys {
-            if let Some(Held {
-                slot: Slot::Ready(drawn),
-                ..
-            }) = tiles.get(key)
-                && let Some((_, d)) = drawn.iter().find(|(l, _)| usize::from(*l) == layer.layer)
-            {
-                out.push((i, *key, d));
+        for &pick in picks {
+            if let Some(d) = cache.layer(pick.key, layer.layer) {
+                out.push((i, pick, d));
             }
         }
     }
     out
 }
 
-// The tiles kept under `RAISED_BUDGET`, nearest the eye first, and what they draw; the first tile over it and every farther one are left out.
 fn budget(
     view: &View,
     look: &Look,
-    found: &[(usize, TileKey, &Drawn)],
+    found: &[(usize, Pick, &Drawn)],
     models: &HashMap<String, ModelSlot>,
 ) -> (HashSet<TileKey>, Raised) {
-    let mut costs: HashMap<TileKey, (u64, u64)> = HashMap::new();
-    for &(i, key, drawn) in found {
-        let cost = costs.entry(key).or_default();
+    let mut costs: HashMap<TileKey, (f64, u64, u64)> = HashMap::new();
+    let mut counted = HashSet::new();
+    for &(i, pick, drawn) in found {
+        let near = view.distance(pick.square);
+        let cost = costs.entry(pick.key).or_insert((near, 0, 0));
+        cost.0 = cost.0.min(near);
+        if !counted.insert((i, pick.key)) {
+            continue;
+        }
         match drawn {
-            Drawn::Volumes(v) => cost.0 += v.triangles,
+            Drawn::Volumes(v) => cost.1 += v.triangles,
             Drawn::Models(rows) => {
                 for run in &rows.runs {
                     if let Some(mesh) = ready(look, &look.layers[i], run.model, models) {
-                        cost.0 += mesh.triangles() * u64::from(run.count);
-                        cost.1 += u64::from(run.count);
+                        cost.1 += mesh.triangles() * u64::from(run.count);
+                        cost.2 += u64::from(run.count);
                     }
                 }
             }
             _ => {}
         }
     }
-    let mut order: Vec<(f64, TileKey)> = costs.keys().map(|&k| (view.distance(k), k)).collect();
-    order.sort_by(|a, b| {
+    let mut order: Vec<(TileKey, (f64, u64, u64))> = costs.into_iter().collect();
+    order.sort_by(|(k, a), (l, b)| {
         a.0.total_cmp(&b.0)
-            .then((a.1.z, a.1.y, a.1.x).cmp(&(b.1.z, b.1.y, b.1.x)))
+            .then((k.z, k.y, k.x).cmp(&(l.z, l.y, l.x)))
     });
     let mut kept = HashSet::new();
     let mut raised = Raised::default();
-    for (_, key) in order {
-        let (triangles, rows) = costs[&key];
+    for (key, (_, triangles, rows)) in order {
         if raised.triangles + triangles > RAISED_BUDGET {
             break;
         }
@@ -922,10 +1073,11 @@ fn ready<'a>(
     }
 }
 
-fn tile_uniform(key: TileKey) -> DrawUniform {
+fn uniform(pick: Pick) -> DrawUniform {
     DrawUniform {
-        origin: key.origin(),
+        origin: pick.key.origin(),
         cap: [0.0; 4],
+        clip: pick.clip(),
     }
 }
 
@@ -942,7 +1094,6 @@ fn held_view(
     None
 }
 
-// Manifest language indices for the app's order: each tag matches exactly, ignoring case, then as Chinese by region, then without its last part.
 fn matched(order: &[String], tags: &[String]) -> Vec<usize> {
     let find = |tag: &str| tags.iter().position(|t| t.eq_ignore_ascii_case(tag));
     let mut out = Vec::new();

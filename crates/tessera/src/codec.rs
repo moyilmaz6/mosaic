@@ -12,7 +12,6 @@ use crate::{
 
 pub const MARK: [u8; 4] = *b"TSRA";
 pub const HEADER_LEN: usize = 20;
-// The shortest layer head: a line layer's manifest index u16 and point count u32.
 const LAYER_HEAD_LEN: usize = 6;
 const POINT_LEN: usize = 12;
 const CORNER_LEN: usize = 12;
@@ -56,7 +55,6 @@ fn write_layer(body: &mut Vec<u8>, layer: &Layer) -> Result<(), Error> {
     }
 }
 
-// Planar prediction, zigzag, then every low byte and every high byte.
 fn write_relief(body: &mut Vec<u8>, layer: &ReliefLayer) {
     body.extend_from_slice(&layer.layer.to_le_bytes());
     let h = &layer.heights;

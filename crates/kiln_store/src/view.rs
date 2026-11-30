@@ -18,7 +18,7 @@ use crate::format::{
 use crate::manifest::{self, DatasetManifest, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
 
-// An open store: the manifest and every shard and keep file mapped.
+// An open store: the manifest and every shard and keep file mapped, which must not change while it is open.
 pub struct Store {
     manifest: Manifest,
     files: Vec<Vec<ShardFiles>>,
@@ -55,6 +55,9 @@ impl Mapped<'_> {
 
 fn map(path: &Path, magic: [u8; 8]) -> Result<(Mmap, Header, Vec<Section>)> {
     let file = File::open(path).map_err(io_err(path))?;
+    // SAFETY: store files are written once and never modified while a store is open.
+    // SAFETY: store files are written once and never modified while a store is open.
+    // SAFETY: store files are written once and never modified while a store is open.
     // SAFETY: store files are written once and never modified while a store is open.
     let mmap = unsafe { Mmap::map(&file) }.map_err(io_err(path))?;
     let (header, table) = sections(&mmap, path, magic)?;
@@ -298,8 +301,7 @@ pub struct ShardView<'a> {
     files: &'a ShardFiles,
 }
 
-// One z13 cell of a shard: its pieces in (class, ordinary first, feature row, part, offset) order,
-// their vertices, and the block rows of its runs' ordinary pieces.
+// Pieces in (class, ordinary first, row, part, offset) order, their vertices, and its runs' block rows.
 #[derive(Clone, Copy, Debug)]
 pub struct CellView<'a> {
     pub hilbert: u64,
@@ -327,7 +329,6 @@ impl CellView<'_> {
     }
 }
 
-// Read-ahead of `items[r]`, a section of `map`; advice only, so a refusal is ignored.
 #[cfg(unix)]
 fn advise<T>(map: &Mmap, items: &[T], r: Range<usize>) {
     if r.is_empty() {

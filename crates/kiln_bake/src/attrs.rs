@@ -17,8 +17,7 @@ pub(crate) fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-// A tile feature id: 53 bits mixed from the GERS id, exact as a JavaScript number and the same in
-// every tile, zoom and bake.
+// 53 bits mixed from the GERS id: exact as a JavaScript number, the same in every tile, zoom and bake.
 #[inline]
 pub(crate) fn feature_id(gers: u128) -> u64 {
     let (lo, hi) = (gers as u64, (gers >> 64) as u64);
@@ -32,31 +31,26 @@ pub(crate) fn part_gers(gers: u128, part: u32) -> u128 {
     gers ^ (m << 64 | m)
 }
 
-// One unit's attribute and sort columns: a present bit and a value word per row; strings are byte-ordered dictionary codes.
+// Per row a present bit and a value word; strings are byte-ordered dictionary codes.
 #[derive(Default)]
 pub(crate) struct Columns {
     n: usize,
-    // Attributes, and all columns with the sort key.
     count: usize,
     width: usize,
     words: usize,
     present: Vec<u64>,
     values: Vec<u64>,
-    // Rows that passed the per-range gate.
     shown: Vec<bool>,
-    // Before coding, a string row holds its index in its column's `strings`; a repeat of the last value is not stored again.
     arena: Vec<u8>,
     strings: Vec<Vec<Range<u32>>>,
     remap: Vec<u32>,
-    // Per column: its range of `dict`.
     dict_at: Vec<Range<u32>>,
     dict: Vec<Range<u32>>,
     sort: Vec<u32>,
 }
 
 impl Columns {
-    // Row i is evaluated over `at(i)`: its class program, the id of its lets in `saved` (or NONE)
-    // and the row; a row failing its per-range gate is left empty and not shown.
+    // Row i runs its class program with its lets id in `saved` (or NONE); a failed per-range gate hides it.
     pub fn fill<'r, 's: 'r>(
         &mut self,
         rule: &'r Rule<'s>,
@@ -147,7 +141,6 @@ impl Columns {
         on.then(|| self.values[a * self.n + f])
     }
 
-    // The rank's column.
     #[inline]
     pub fn rank_column(&self) -> usize {
         self.count

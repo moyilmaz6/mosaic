@@ -4,11 +4,14 @@ import android.view.Surface
 import java.nio.ByteBuffer
 
 internal object Native {
-    init {
+    val missing: String? = try {
         System.loadLibrary("mosaic_android")
+        null
+    } catch (e: UnsatisfiedLinkError) {
+        e.message ?: e.toString()
     }
 
-    @JvmStatic external fun create(surface: Surface, width: Int, height: Int, scale: Float, backend: String, reason: ByteArray): Long
+    @JvmStatic external fun create(surface: Surface, width: Int, height: Int, scale: Float, reason: ByteArray): Long
 
     @JvmStatic external fun destroy(view: Long)
 
@@ -18,15 +21,19 @@ internal object Native {
 
     @JvmStatic external fun frame(view: Long, now: Double): Boolean
 
-    @JvmStatic external fun requests(view: Long): LongArray
+    @JvmStatic external fun wakeAt(view: Long): Double
 
-    @JvmStatic external fun deliver(view: Long, offset: Long, len: Long, bytes: ByteArray)
+    @JvmStatic external fun fetches(view: Long): ByteArray
 
-    @JvmStatic external fun fail(view: Long, offset: Long, len: Long)
+    @JvmStatic external fun cancels(view: Long): LongArray
 
-    @JvmStatic external fun resetTiles(view: Long)
+    @JvmStatic external fun deliver(view: Long, id: Long, bytes: ByteArray)
 
-    @JvmStatic external fun setStyle(view: Long, text: ByteArray)
+    @JvmStatic external fun fail(view: Long, id: Long, retry: Boolean, why: ByteArray)
+
+    @JvmStatic external fun setTiles(view: Long, url: ByteArray?)
+
+    @JvmStatic external fun setLook(view: Long, url: ByteArray?)
 
     @JvmStatic external fun setBorderView(view: Long, country: ByteArray)
 
@@ -71,12 +78,6 @@ internal object Native {
     @JvmStatic external fun setPicture(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray)
 
     @JvmStatic external fun setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)
-
-    @JvmStatic external fun setFont(view: Long, name: ByteArray, data: ByteBuffer?)
-
-    @JvmStatic external fun setModel(view: Long, name: ByteArray, data: ByteArray?)
-
-    @JvmStatic external fun setIcon(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray?)
 
     @JvmStatic external fun setDeviceFont(view: Long, id: Int, data: ByteBuffer?, index: Int, axisTags: IntArray, axisValues: FloatArray)
 

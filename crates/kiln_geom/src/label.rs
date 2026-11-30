@@ -24,9 +24,7 @@ pub struct LabelScratch {
     simple: Simplified,
 }
 
-// A label point of one polygon whose unclosed rings end at `ends` (outer first), inside it and off its holes: the
-// centre of its largest interior cell (ties by Hilbert index) at the extent's level, else the deepest
-// point of a bounded polylabel search (over a simplified copy of a large polygon, checked against the polygon).
+// Inside the polygon and off its holes: the largest interior cell's centre, else bounded polylabel.
 pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     let outer = &xy[..ends[0] as usize];
     let (lo, hi) = outer.iter().fold(([u32::MAX; 2], [0; 2]), |(lo, hi), p| {
@@ -84,8 +82,6 @@ pub fn holds_point(xy: &[Pos], ends: &[u32], p: Pos) -> bool {
     inside
 }
 
-// A copy of a polygon's rings simplified by Douglas-Peucker, each from its first vertex and the vertex
-// farthest from it; a hole left with under 3 vertices is dropped, and an outer one empties the copy.
 #[derive(Clone, Debug, Default)]
 struct Simplified {
     xy: Vec<Pos>,
@@ -172,8 +168,6 @@ impl Simplified {
     }
 }
 
-// A cell of the search: its centre, half its side, the signed distance of the centre to the boundary
-// (positive inside) and the most any point of the cell can have.
 #[derive(Clone, Copy, Debug)]
 struct Probe {
     x: f64,
@@ -219,7 +213,6 @@ impl Ord for Probe {
     }
 }
 
-// The pole of inaccessibility to within a grid step or MAX_PROBES cells; None unless it is a step inside.
 fn polylabel(
     xy: &[Pos],
     ends: &[u32],
@@ -269,7 +262,6 @@ fn polylabel(
     (best.d >= 1.0).then(|| [best.x.round() as u32, best.y.round() as u32])
 }
 
-// The middle of the widest inside span of the row halfway down the polygon: inside whenever the polygon is.
 fn widest_span(xy: &[Pos], ends: &[u32], lo: Pos, hi: Pos, xs: &mut Vec<f64>) -> Pos {
     let row = f64::from(lo[1]) + f64::from(hi[1] - lo[1]) / 2.0 + 0.25;
     xs.clear();
@@ -303,7 +295,6 @@ fn segments<'a>(xy: &'a [Pos], ends: &'a [u32]) -> impl Iterator<Item = (Pos, Po
         })
 }
 
-// Distance to the nearest edge of any ring, negative outside by the even-odd rule.
 fn signed_distance(x: f64, y: f64, xy: &[Pos], ends: &[u32]) -> f64 {
     let mut inside = false;
     let mut nearest = f64::INFINITY;
@@ -331,7 +322,6 @@ fn signed_distance(x: f64, y: f64, xy: &[Pos], ends: &[u32]) -> f64 {
     if inside { d } else { -d }
 }
 
-// The area centroid of a ring, relative to its first vertex for precision; its first vertex when it has no area.
 fn centroid(ring: &[Pos]) -> (f64, f64) {
     let o = (f64::from(ring[0][0]), f64::from(ring[0][1]));
     let (mut a2, mut cx, mut cy) = (0.0, 0.0, 0.0);

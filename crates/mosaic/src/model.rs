@@ -202,7 +202,6 @@ fn floats<const N: usize>(value: Option<&Value>) -> Result<Option<[f64; N]>> {
     }
 }
 
-// Row-major, so that `m * point`.
 fn node_matrix(node: &Value) -> Result<Matrix> {
     if let Some(m) = floats::<16>(node.get("matrix"))? {
         return Ok(std::array::from_fn(|r| {
@@ -244,7 +243,6 @@ fn node_matrix(node: &Value) -> Result<Matrix> {
     }))
 }
 
-// The inverse transpose of the matrix's upper 3x3, and whether the matrix mirrors.
 fn normal_matrix(m: &Matrix) -> Result<([[f64; 3]; 3], bool)> {
     let a = |r: usize, c: usize| m[r][c];
     let cofactor = |r: usize, c: usize| {

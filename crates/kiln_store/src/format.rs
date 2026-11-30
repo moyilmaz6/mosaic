@@ -5,7 +5,7 @@ pub(crate) const SHARD_MAGIC: [u8; 8] = *b"KILNSHRD";
 pub(crate) const KEEP_MAGIC: [u8; 8] = *b"KILNKEEP";
 pub(crate) const VERSION: u32 = 7;
 
-// counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, pieces, blocks, 0..].
+// counts: shard [features, parts, pieces, cells, vertices, interiors, ranges, tuples]; keep file [parts, ...].
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Header {
@@ -68,8 +68,7 @@ pub(crate) mod tag {
 // Rows per rank entry of a sparse column.
 pub const RANK_ROWS: u32 = 512;
 
-// Ordinary pieces per block row: a run's ordinary pieces have ceil(n / BLOCK) block rows, each the
-// union of its pieces' boxes and their smallest piece keep; a cell's rows follow its runs in order.
+// Ordinary pieces per block row; a block row holds the union of its pieces' boxes and their smallest piece keep.
 pub const BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,7 +143,7 @@ impl PieceRow {
     pub const LOCAL: u8 = 2;
 }
 
-// A stretch of a stroke from stroke vertex `start` (stored numbering) to the next range's start, with tuple row `tuple`.
+// From stroke vertex `start` (stored numbering) to the next range's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct RangeRow {
@@ -162,8 +161,7 @@ pub struct CellRow {
     pub block: u32,
 }
 
-// A run's ordinary pieces (every piece of the feature is a whole ring of this cell) come first, then
-// the rest; ordinary and end: the cell's piece count up to the end of each.
+// Ordinary pieces (a whole ring of this cell) first; ordinary and end are piece counts up to each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub struct ClassRun {

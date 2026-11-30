@@ -167,7 +167,6 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         variadic: false,
         returns: Param::Type(Type::Int),
         call: |args, _| match *args {
-            // Half away from zero; null outside the i64 range.
             [Value::Float(x)] => int(x.round()),
             _ => Value::Null,
         },
@@ -178,7 +177,6 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         variadic: false,
         returns: Param::Type(Type::Int),
         call: |args, _| match *args {
-            // The largest integer not above x; null outside the i64 range.
             [Value::Float(x)] => int(x.floor()),
             _ => Value::Null,
         },
@@ -201,7 +199,6 @@ fn finite(x: f64) -> Value<'static> {
     }
 }
 
-// Null if any argument is null.
 fn fold<'a>(args: &[Value<'a>], int: fn(i64, i64) -> i64, float: fn(f64, f64) -> f64) -> Value<'a> {
     let Some((&first, rest)) = args.split_first() else {
         return Value::Null;

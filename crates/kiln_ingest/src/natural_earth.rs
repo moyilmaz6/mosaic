@@ -1,5 +1,3 @@
-// Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -22,6 +20,9 @@ use crate::shapefile::{Record, Shape, Shapefile};
 use crate::{
     Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, strokes, write_plain, zip,
 };
+
+// Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+pub const NATURAL_EARTH_URL: &str = "https://naciscdn.org/naturalearth/5.1.2";
 
 const KEY: &str = "natural_earth";
 const PLACES: &str = "10m/cultural/ne_10m_populated_places.zip";
@@ -61,8 +62,7 @@ const RUN: usize = 256;
 const SHARD: &str = "0000-0000";
 
 const PLACE_FIELDS: [&str; 5] = ["WIKIDATAID", "MIN_ZOOM", "POP_MAX", "SCALERANK", "NAME"];
-// The fields read before the names: the class, the name, `scalerank`, `min_label`; the lakes and rivers have
-// `min_zoom` after the names.
+// Read before the names; lakes and rivers have `min_zoom` after them.
 const LABEL_FIELDS: [&str; 4] = ["featurecla", "name", "scalerank", "min_label"];
 const MIN_ZOOM: &str = "min_zoom";
 // Each `name_xx` field and the language tag its value is stored under in `names.common`.
@@ -249,7 +249,6 @@ pub(crate) struct Written {
     pub sources: Vec<SourceFile>,
 }
 
-// What a stored attribute of a Natural Earth dataset is read from.
 #[derive(Clone, Copy)]
 enum Column {
     Primary,
@@ -259,8 +258,7 @@ enum Column {
     MinZoom,
 }
 
-// The polygons as one shard of `polygon` (the lakes) and of `label` (every named polygon), each when held; the
-// rivers as the line shards of `line`, when held.
+// Lakes as `polygon`, every named polygon as `label`, rivers as `line`, each when held.
 pub(crate) fn write(
     ctx: &IngestCtx,
     plan: &NaturalEarthPlan,
@@ -344,8 +342,7 @@ fn write_polygons(
     Ok(())
 }
 
-// The rivers joined into strokes as Overture's lines are: line shards of whole join cells, then strokes rejoined
-// across them.
+// The rivers joined into strokes as Overture's lines are, then rejoined across their line shards.
 fn write_lines(
     ctx: &IngestCtx,
     line: &LineDataset,
@@ -429,7 +426,6 @@ fn write_lines(
     Ok(())
 }
 
-// The stored attributes of `ds` by what each is read from.
 fn columns(ds: &MappedDataset) -> Vec<Option<Column>> {
     ds.attrs
         .iter()
@@ -502,9 +498,11 @@ fn map_polygons(
             s,
             None,
             named.then_some(&mut label),
-            local,
-            id,
-            code,
+            map::Feature {
+                local,
+                id,
+                class: code,
+            },
         );
         let i = chunk.features.len() - 1;
         put_attrs(&mut chunk.attrs, i, columns, record, file);
@@ -522,7 +520,6 @@ fn map_polygons(
     Ok((chunk, label))
 }
 
-// One run of river records as line rows, each record's parts its lines.
 fn map_lines(
     ctx: &IngestCtx,
     line: &LineDataset,
@@ -560,8 +557,7 @@ fn map_lines(
     Ok(state.finish(s))
 }
 
-// The record's values as row `i` of the columns. Only the lakes and rivers have `min_zoom`; a
-// lake is named by `name` alone, as its `name_xx` values drop the word for lake.
+// A lake is named by `name` alone, as its `name_xx` values drop the word for lake.
 fn put_attrs(
     cols: &mut [AttrColumn],
     i: usize,
@@ -625,7 +621,6 @@ fn class_of(featurecla: &str) -> Option<&'static str> {
         .find(|c| c.as_bytes() == normal)
 }
 
-// The fields read of a label or line file, `min_zoom` last where the file has it.
 fn fields(min_zoom: bool) -> Vec<&'static str> {
     LABEL_FIELDS
         .into_iter()
@@ -634,7 +629,6 @@ fn fields(min_zoom: bool) -> Vec<&'static str> {
         .collect()
 }
 
-// A Wikidata item id, `Q` and digits, as its number.
 fn qid(id: &[u8]) -> Option<u64> {
     let digits = id.strip_prefix(b"Q")?;
     if digits.is_empty() || digits.len() > 18 || !digits.iter().all(u8::is_ascii_digit) {
@@ -679,7 +673,6 @@ fn refused(dir: &Path, path: &str) -> impl Fn(String) -> IngestError {
     }
 }
 
-// An archive's `.shp` and `.dbf`, inflated.
 struct Archive {
     shp: Vec<u8>,
     dbf: Vec<u8>,

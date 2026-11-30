@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-// Paths removed when their guard drops, or by the panic hook before a `panic = "abort"` build aborts.
 static PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
+// Removes its path when dropped, or from the panic hook before a `panic = "abort"` build aborts.
 pub struct RemoveOnExit(PathBuf);
 
 impl RemoveOnExit {

@@ -31,7 +31,7 @@ pub(crate) struct FaceSpec {
     pub scripts: Vec<([u8; 4], Vec<String>)>,
 }
 
-// Thousandths of an em: `tracking` after every glyph but a line's last, in Latin, Greek and Cyrillic; lines no wider than `wrap`, or one line.
+// Thousandths of an em: `tracking` after each glyph but the last, in Latin, Greek and Cyrillic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Spacing {
     pub tracking: u16,
@@ -55,7 +55,7 @@ pub(crate) struct Shaped {
     pub height: f32,
 }
 
-// Ems, display order; a glyph's `x` is its pen position from the line's left end; `vertical` for a line in the Mongolian script.
+// Ems, display order; `x` is the pen position from the left; `vertical` for Mongolian.
 #[derive(Clone, Debug)]
 pub(crate) struct ShapedLine {
     pub glyphs: Vec<ShapedGlyph>,
@@ -77,7 +77,7 @@ pub(crate) struct GlyphKey {
     pub glyph: u32,
 }
 
-// `rect` in atlas texels; `offset` from the pen to the image's top-left and `size`, in ems, y down. Size 0: nothing to draw.
+// `rect` in atlas texels; `offset` and `size` in ems, y down; size 0 draws nothing.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AtlasGlyph {
     pub rect: [u16; 4],
@@ -86,7 +86,7 @@ pub(crate) struct AtlasGlyph {
     pub size: [f32; 2],
 }
 
-// Device pixels from the top-left: the image's corner at `origin`, its edges along `x` and `y`. `halo_width` in device pixels.
+// Device pixels from the top left: the image's corner at `origin`, its edges along `x` and `y`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GlyphInstance {

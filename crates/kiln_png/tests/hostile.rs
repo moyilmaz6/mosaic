@@ -44,7 +44,6 @@ fn peak_while(decode: impl FnOnce() -> bool) -> (bool, usize) {
     (refused, MOST.load(Ordering::Relaxed) - before)
 }
 
-// kiln_png reads PNG bytes from outside: a hostile file is refused without taking more memory than its header allows.
 #[test]
 fn hostile_png_is_refused_in_bounded_memory() {
     let surplus = with_size(

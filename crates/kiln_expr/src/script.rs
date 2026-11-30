@@ -64,7 +64,6 @@ fn dominant(name: &[u8]) -> Option<Script> {
     counts.iter().position(|&n| n == max).map(|i| COUNTED[i])
 }
 
-// Java's Character.isLetter (general category L) inside the six counted blocks.
 fn block_letter(cp: u32) -> bool {
     matches!(cp,
         0x0370..=0x0374 | 0x0376..=0x0377 | 0x037A..=0x037D | 0x037F | 0x0386
@@ -78,8 +77,6 @@ fn block_letter(cp: u32) -> bool {
         | 0x4E00..=0x9FFF)
 }
 
-// Category L elsewhere, approximated as Alphabetic minus letter numbers, circled and squared
-// letters and U+0345; other combining marks of the Alphabetic property still count.
 fn is_letter(c: char) -> bool {
     c.is_alphabetic()
         && !matches!(u32::from(c),

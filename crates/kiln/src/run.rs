@@ -45,8 +45,7 @@ pub fn run_with(job: &Job, registry: &Registry) -> Result<Outcome> {
     pool.install(|| execute(job, registry))
 }
 
-// Prints what the job's profile does to its store: per layer and zoom, the classes kept, the residual
-// expressions and the output columns.
+// Per layer and zoom of the job's profile: the classes kept, the residual expressions and the output columns.
 pub fn explain(job: &Job) -> Result<String> {
     explain_with(job, &Registry::builtin())
 }
@@ -193,7 +192,6 @@ fn store_lacks(
     lacks
 }
 
-// The job's ingest settings, loaded and checked; None when it has no [ingest].
 fn settings(job: &Job) -> Result<Option<IngestSettings>> {
     let ingest = job.ingest.as_ref();
     Ok(ingest
@@ -201,8 +199,6 @@ fn settings(job: &Job) -> Result<Option<IngestSettings>> {
         .transpose()?)
 }
 
-// Compiles the job's profile with the keys its store will have: the ingest settings' when the job
-// ingests, else the store's.
 fn resolve<'a>(
     job: &'a Job,
     settings: Option<&IngestSettings>,
@@ -220,10 +216,7 @@ fn resolve<'a>(
         })
     };
     Ok(match &job.bake.profile {
-        BakeProfile::Default => Cow::Owned(Profile::load_with(None, registry, &store_keys()?)?),
-        BakeProfile::Path(path) => {
-            Cow::Owned(Profile::load_with(Some(path), registry, &store_keys()?)?)
-        }
+        BakeProfile::Path(path) => Cow::Owned(Profile::load_with(path, registry, &store_keys()?)?),
         BakeProfile::Source(source) => {
             let origin = format!("<source {}>", source.name);
             Cow::Owned(Profile::compile_with(
@@ -248,69 +241,54 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
     let settings = settings(job)?;
     let profile = resolve(job, settings.as_ref(), registry)?;
     let mut ingest_report = None;
+    let mut offline = None;
     if let (Some(job_ingest), Some(loaded)) = (&job.ingest, &settings) {
-        let reads = profile.reads(registry, &keys_of(loaded))?;
-        let settings = effective(job_ingest, loaded, &reads);
-        let source = if job_ingest.is_latest() {
-            Source::Url(kiln_ingest::latest_release()?.base_url)
-        } else {
-            match job_ingest.source.parse() {
-                Ok(source) => source,
+        let source = match &job_ingest.source {
+            Some(source) => match source.parse() {
+                Ok(source) => Some(source),
                 Err(never) => match never {},
-            }
-        };
-        let reads_landcover = settings
-            .datasets
-            .keys()
-            .any(|id| id.ty == DataType::DaylightLandcover);
-        let landcover = job_ingest.landcover.as_deref().filter(|_| reads_landcover);
-        let reads_natural_earth = settings
-            .datasets
-            .iter()
-            .any(|(id, ds)| id.ty == DataType::NaturalEarth || !ds.natural_earth.is_empty());
-        let natural_earth = job_ingest
-            .natural_earth
-            .as_deref()
-            .filter(|_| reads_natural_earth);
-        let ingest = IngestOptions {
-            source,
-            store: job.store.clone(),
-            bbox: job_ingest.bbox,
-            settings,
-            cache: job_ingest.cache,
-            verify: job_ingest.verify,
-            resources: job.resources.clone(),
-            landcover: home()?.join("landcover"),
-            natural_earth: home()?.join("natural_earth"),
-        };
-        let stamp = ingest.store.join(STAMP);
-        let fingerprint = ingest_fingerprint(&ingest, [landcover, natural_earth])?;
-        if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
-            eprintln!("ingest skipped: {} is current", ingest.store.display());
-        } else {
-            if let Err(e) = fs::remove_file(&stamp)
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(io(&stamp, e));
-            }
-            ingest_report = Some(with_report(&ingest.store, |run| {
-                if let Some(base) = landcover {
-                    kiln_ingest::fetch_landcover(base, &ingest.landcover, run)?;
+            },
+            None => match kiln_ingest::latest_release() {
+                Ok(release) => Some(Source::Url(release.base_url)),
+                Err(e) if Manifest::read(&job.store).is_ok() => {
+                    let why = format!(
+                        "the latest Overture release cannot be resolved ({e}); {} is baked as it is",
+                        job.store.display()
+                    );
+                    eprintln!("ingest skipped: {why}");
+                    offline = Some(why);
+                    None
                 }
-                if let Some(base) = natural_earth {
-                    kiln_ingest::fetch_natural_earth(base, &ingest.natural_earth, run)?;
+                Err(e) => {
+                    return Err(Error::Invalid {
+                        origin: "ingest".to_owned(),
+                        message: format!(
+                            "the latest Overture release cannot be resolved ({e}), and {} holds no store to bake",
+                            job.store.display()
+                        ),
+                    });
                 }
-                Ok(kiln_ingest::run(&ingest, run)?)
-            })?);
-            fs::write(&stamp, fingerprint.as_bytes()).map_err(|e| io(&stamp, e))?;
+            },
+        };
+        if let Some(source) = source {
+            ingest_report = ingest(job, job_ingest, loaded, &profile, registry, source)?;
         }
     }
+    let release = Manifest::read(&job.store)?.release;
     let bake = bake_options(job)?;
-    let elevation = job.ingest.as_ref().and_then(|i| i.elevation.as_deref());
+    let elevation = job
+        .ingest
+        .as_ref()
+        .and_then(|i| i.elevation.as_deref())
+        .unwrap_or(kiln_ingest::ELEVATION_URL);
     let bake_report = with_report(&bake.out, |run| {
-        if let Some(base) = elevation.filter(|_| profile.relief.is_some()) {
+        run.set_release(release);
+        if let Some(why) = offline {
+            run.add_note(format!("ingest skipped: {why}"));
+        }
+        if profile.relief.is_some() {
             let tiles = kiln_bake::elevation_tiles(&bake, &profile)?;
-            kiln_ingest::fetch_elevation(base, &bake.elevation, &tiles, run)?;
+            kiln_ingest::fetch_elevation(elevation, &bake.elevation, &tiles, run)?;
         }
         Ok(kiln_bake::bake(&bake, &profile, registry, run)?)
     })?;
@@ -320,6 +298,71 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
         bake_report,
         ingest_report,
     })
+}
+
+fn ingest(
+    job: &Job,
+    job_ingest: &JobIngest,
+    loaded: &IngestSettings,
+    profile: &Profile,
+    registry: &Registry,
+    source: Source,
+) -> Result<Option<PathBuf>> {
+    let reads = profile.reads(registry, &keys_of(loaded))?;
+    let settings = effective(job_ingest, loaded, &reads);
+    let reads_landcover = settings
+        .datasets
+        .keys()
+        .any(|id| id.ty == DataType::DaylightLandcover);
+    let landcover = reads_landcover.then(|| {
+        job_ingest
+            .landcover
+            .as_deref()
+            .unwrap_or(kiln_ingest::LANDCOVER_URL)
+    });
+    let reads_natural_earth = settings
+        .datasets
+        .iter()
+        .any(|(id, ds)| id.ty == DataType::NaturalEarth || !ds.natural_earth.is_empty());
+    let natural_earth = reads_natural_earth.then(|| {
+        job_ingest
+            .natural_earth
+            .as_deref()
+            .unwrap_or(kiln_ingest::NATURAL_EARTH_URL)
+    });
+    let ingest = IngestOptions {
+        source,
+        store: job.store.clone(),
+        bbox: job_ingest.bbox,
+        settings,
+        cache: job_ingest.cache,
+        verify: job_ingest.verify,
+        resources: job.resources.clone(),
+        landcover: home()?.join("landcover"),
+        natural_earth: home()?.join("natural_earth"),
+    };
+    let stamp = ingest.store.join(STAMP);
+    let fingerprint = ingest_fingerprint(&ingest, [landcover, natural_earth])?;
+    if fs::read(&stamp).is_ok_and(|s| s == fingerprint.as_bytes()) {
+        eprintln!("ingest skipped: {} is current", ingest.store.display());
+        return Ok(None);
+    }
+    if let Err(e) = fs::remove_file(&stamp)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(io(&stamp, e));
+    }
+    let report = with_report(&ingest.store, |run| {
+        if let Some(base) = landcover {
+            kiln_ingest::fetch_landcover(base, &ingest.landcover, run)?;
+        }
+        if let Some(base) = natural_earth {
+            kiln_ingest::fetch_natural_earth(base, &ingest.natural_earth, run)?;
+        }
+        Ok(kiln_ingest::run(&ingest, run)?)
+    })?;
+    fs::write(&stamp, fingerprint.as_bytes()).map_err(|e| io(&stamp, e))?;
+    Ok(Some(report))
 }
 
 fn io(path: &Path, source: std::io::Error) -> Error {
@@ -358,7 +401,6 @@ fn ingest_fingerprint(opts: &IngestOptions, sources: [Option<&str>; 2]) -> Resul
     Ok(h.finalize())
 }
 
-// Runs one stage and writes its report to `<target>.report.json`, returning that path.
 fn with_report(target: &Path, f: impl FnOnce(&mut Run) -> Result<()>) -> Result<PathBuf> {
     let command = std::env::args().collect::<Vec<_>>().join(" ");
     let mut run = Run::new(&command, BUILD_ID);
@@ -376,10 +418,10 @@ mod tests {
 
     // The profile's `[[layer.example]]` rows are its own tests; nothing else in cargo test runs them.
     #[test]
-    fn green_menu_examples_pass() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/green-menu.toml");
+    fn basemap_examples_pass() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/profiles/basemap.toml");
         let keys = keys_of(&IngestSettings::load(None).unwrap());
-        Profile::load_with(Some(&path), &Registry::builtin(), &keys)
-            .unwrap_or_else(|e| panic!("{e}"));
+        Profile::load_with(&path, &Registry::builtin(), &keys).unwrap_or_else(|e| panic!("{e}"));
     }
 }

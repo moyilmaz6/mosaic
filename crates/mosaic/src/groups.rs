@@ -115,7 +115,6 @@ impl BubbleSize {
     }
 }
 
-// How an item is drawn at a level: its size, and its picture's centre from its place.
 #[derive(Clone, Copy)]
 struct Form {
     size: u32,
@@ -138,7 +137,6 @@ impl Sizes {
 }
 
 impl Form {
-    // The least distance between two places, in sizes summed, so the pictures stay apart at any bearing.
     fn apart(&self, other: &Form) -> usize {
         let [dx, dy] = [0, 1].map(|i| self.offset[i] - other.offset[i]);
         (self.size + other.size) as usize + (2.0 * dx.hypot(dy)).ceil() as usize
@@ -466,7 +464,7 @@ mod tests {
             .collect()
     }
 
-    // The plan makes both strict contracts: the same pins give the same bubbles in any listing order, and every venue is in exactly one pin or bubble at every zoom.
+    // Any listing order gives the same bubbles, and every venue is in one pin or bubble at every zoom.
     #[test]
     fn groups_ignore_listing_order_and_hold_every_pin_once() {
         let all = venues();

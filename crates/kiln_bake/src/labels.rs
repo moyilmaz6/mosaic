@@ -11,8 +11,16 @@ use crate::unit::Unit;
 
 const LAST: i32 = tessera::GRID as i32 - 1;
 
-// One candidate on offer: its row of the unit's columns, its id, its anchor in frame grid steps (for the cap) and
-// on the tile grid, its path's points in `LabelScratch::path`, and its view code.
+// The rule, layer, languages and tile a label unit is baked for.
+#[derive(Clone, Copy)]
+pub(crate) struct LabelUnit<'a> {
+    pub rule: &'a Rule<'a>,
+    pub layer: &'a LayerOut,
+    pub languages: &'a [String],
+    pub tile: Node,
+}
+
+// Anchor in frame grid steps (for the cap) and on the tile grid; its path's points are in `LabelScratch::path`.
 #[derive(Clone, Debug)]
 pub(crate) struct Offer {
     pub row: u32,
@@ -55,19 +63,20 @@ fn stored(text: &[u8]) -> bool {
     !text.is_empty() && std::str::from_utf8(text).is_ok_and(|t| !t.chars().any(char::is_control))
 }
 
-// The offers whose rows show, with a name, in rank then id order, capped by the label grid, as the tile's
-// label layer.
-#[expect(clippy::too_many_arguments)]
+// The offers whose rows show, with a name, in rank then id order, capped by the label grid, as the tile's label layer.
 pub(crate) fn emit(
-    rule: &Rule<'_>,
-    layer: &LayerOut,
-    languages: &[String],
-    tile: Node,
+    unit: LabelUnit<'_>,
     cols: &Columns,
     s: &mut LabelScratch,
     counts: &mut Counts,
     out: &mut Tile,
 ) -> Result<Unit, BakeError> {
+    let LabelUnit {
+        rule,
+        layer,
+        languages,
+        tile,
+    } = unit;
     let lr = rule.label.as_ref().expect("a label layer's rule");
     let bases = layer
         .views
@@ -201,8 +210,7 @@ fn push(t: &mut Texts, candidate: u16, text: &[u8]) {
     t.ends.push(t.bytes.len() as u32);
 }
 
-// Keeps the first `limit` points of each label cell in `order`; a cell is the tile's quadtree node
-// `level` levels down, read from frame grid steps inside the tile by a shift. `count` is zero before and after.
+// The first `limit` points of each label cell, `level` levels below the tile, in `order`; `count` is zero after.
 pub(crate) fn thin(
     g: LabelCells,
     z: u8,

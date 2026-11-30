@@ -17,7 +17,6 @@ use crate::rule::{
     Outputs, Rule, ShardRule, Smooth, Source, margin,
 };
 
-// A store's class key: subtype, then class.
 type ClassKey<'s> = [Option<&'s [u8]>; 2];
 
 // A profile bound to one store: names resolved, class codes mapped, programs specialized per zoom.
@@ -122,8 +121,7 @@ pub fn bind<'s>(
     bind_with(profile, store, registry, false)
 }
 
-// What the profile does to the store: per layer and zoom, the classes kept, the residual expressions
-// and the output columns.
+// Per layer and zoom: the classes kept, the residual expressions and the output columns.
 pub fn explain(profile: &Profile, store: &Store, registry: &Registry) -> Result<String, BindError> {
     Ok(bind_with(profile, store, registry, true)?
         .explain()
@@ -221,29 +219,22 @@ fn bind_with<'s>(
     })
 }
 
-// The zoom-independent part of a layer's rules, checked against the store.
 struct Shape<'a, 's> {
     layer: &'a Layer,
     index: u16,
     limits: &'s Limits,
-    // The layer's datasets present in the store, in DatasetId order.
     datasets: Vec<(DatasetId, DatasetView<'s>)>,
     columns: Vec<ColumnNote>,
-    // The shared lets the layer reads.
     shared: Vec<String>,
     knobs: Knobs,
-    // None when the store holds none of the layer's datasets.
     bound: Option<Bound>,
 }
 
 struct Bound {
-    // The layer's program over the union of its datasets' names, then one per set of names some
-    // dataset lacks, those read as null; `view_of[d]` is dataset d's.
     views: Vec<Program>,
     view_of: Vec<usize>,
     outputs: Outputs,
     label: Option<LabelRule>,
-    // Per store path of the schema: the path when an expression reads it.
     paths: Vec<Option<String>>,
 }
 
@@ -380,7 +371,6 @@ impl<'a, 's> Shape<'a, 's> {
         }
     }
 
-    // The tolerance and the minimum size in px at zoom `z` for a class key, within the limits and caps.
     fn geometry(
         &self,
         z: u8,
@@ -413,7 +403,6 @@ impl<'a, 's> Shape<'a, 's> {
                 format!("min_size_px at zoom {z}{at} is {min_size}"),
             ));
         }
-        // Keep the tolerance inside the square, and the smallest shown hole below a tile.
         let caps = [(TOLERANCE, tolerance, 60.0), (MIN_SIZE, min_size, 240.0)];
         if let Some((k, v, cap)) = caps.into_iter().find(|&(_, v, cap)| v > cap) {
             return Err(self.profile_err(format!(
@@ -440,7 +429,6 @@ impl<'a, 's> Shape<'a, 's> {
         }
     }
 
-    // The rule at zoom `z`, and with `explain` what it prints for the zoom.
     fn rule(
         &self,
         b: &Bound,
@@ -450,7 +438,6 @@ impl<'a, 's> Shape<'a, 's> {
     ) -> Result<(Option<Rule<'s>>, Option<ZoomNote>), BindError> {
         let (layer, limits) = (self.layer, self.limits);
         let line = layer.kind == GeomKind::Line;
-        // Numbers that read the class are evaluated for each class kept, the others once.
         let uniform = [TOLERANCE, MIN_SIZE]
             .iter()
             .all(|&k| !self.knobs.reads_class(k));
@@ -487,7 +474,6 @@ impl<'a, 's> Shape<'a, 's> {
             zoom: z,
             key: [None; 2],
         };
-        // Per view: its program at this zoom, and the `where` conjuncts that need no more than the class, then the rest.
         let at_zoom: Vec<(Program, Vec<Expr>, Vec<Expr>)> = b
             .views
             .iter()
@@ -504,7 +490,6 @@ impl<'a, 's> Shape<'a, 's> {
             })
             .collect();
         let mut programs = Vec::new();
-        // Per program, its tolerance and minimum size in px.
         let mut geos: Vec<(f64, f64)> = Vec::new();
         let mut by_key: BTreeMap<(usize, ClassKey<'s>), u32> = BTreeMap::new();
         let mut sources = Vec::new();
@@ -582,7 +567,6 @@ impl<'a, 's> Shape<'a, 's> {
         let tolerance = geos.iter().map(|g| g.0).fold(0.0, f64::max);
         let (union_at_zoom, _, residual) = &at_zoom[0];
         let note = explain.then(|| {
-            // A class key is kept when any view keeps it.
             let mut classes: BTreeMap<ClassKey<'_>, u32> = BTreeMap::new();
             for (&(_, key), &p) in &by_key {
                 let kept = classes.entry(key).or_insert(p);
@@ -672,8 +656,6 @@ impl<'a, 's> Shape<'a, 's> {
     }
 }
 
-// None when no row of the class can pass: a hoisted `where` conjunct is not true, or a gate folds to
-// a failing constant. In a line layer, the `where` conjuncts that need no range field are checked per stroke.
 fn class_program_of(
     at_zoom: &Program,
     outputs: &Outputs,
@@ -722,7 +704,6 @@ fn class_program_of(
     Some((program, gate))
 }
 
-// Whether a line rule's rows need the stroke: some per-range gate or column reads its length_m, mercator_scale or id.
 fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
     programs.iter().any(|cp| {
         let columns = outputs.columns.iter().map(|&(i, _)| i);
@@ -747,7 +728,6 @@ fn out_type(ty: Type) -> OutType {
     }
 }
 
-// The layer's one program: `where`, the feature zooms, the attributes, then the rank.
 fn compile(
     profile: &Profile,
     layer: &Layer,
@@ -785,8 +765,6 @@ const GRID_SIZE: usize = 2;
 const GRID_LIMIT: usize = 3;
 const SMOOTH: usize = 4;
 
-// A layer's numbers: constants, or outputs of one program over `zoom` and the tables, and for the
-// tolerance and the minimum size of another that may also read the class key.
 struct Knobs {
     program: Program,
     by_class: Program,
@@ -828,7 +806,6 @@ impl Knobs {
         })
     }
 
-    // Whether number `k` can differ between classes.
     fn reads_class(&self, k: usize) -> bool {
         matches!(self.values[k], Some(Knob::Output(i)) if self.by_class.level(i) >= CLASS_LEVEL)
     }

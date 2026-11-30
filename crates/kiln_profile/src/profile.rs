@@ -15,12 +15,10 @@ const MAX_ZOOM: u8 = 30;
 // A path runs at most this far past its tile, so its points fit Tessera's i16 grid.
 const MAX_SPACING_PX: u32 = 512;
 
-// The columns that key a native dataset's rows, subtype then class, where they are not its type's own;
-// a derived dataset reads its source's.
+// A native dataset's subtype and class key columns where not its type's own; a derived one reads its source's.
 pub type Keys = BTreeMap<DatasetId, [Option<String>; 2]>;
 
-// A checked profile: shapes valid, every expression typed against the Overture schema of the
-// layer's datasets, every example passing; names and types are bound per store.
+// Every expression typed and every example passing; names and types are bound per store.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub name: String,
@@ -68,7 +66,7 @@ pub struct Layer {
     pub label_grid: Option<LabelGrid>,
     // The classes in manifest order, named by the attribute `class`; a line's level is the attribute `level`.
     pub classes: Vec<String>,
-    // Line layers from `division_boundary.line` and label layers from `division.point`: the bake adds view classes and tables.
+    // Lines from `division_boundary.line`, labels from `division.point`: the bake adds view classes and tables.
     pub views: bool,
     // Label layers: attributes `class`, `name`, `name:<tag>` per language, then `language` and `code` when set.
     pub labels: Option<Labels>,
@@ -145,40 +143,27 @@ impl Layer {
 }
 
 impl Profile {
-    pub const DEFAULT_TOML: &'static str = include_str!("../defaults/profile.toml");
-
-    // The file at `path` replaces the embedded default as a whole.
-    pub fn load(path: Option<&Path>) -> Result<Profile, ProfileError> {
+    pub fn load(path: &Path) -> Result<Profile, ProfileError> {
         Self::load_with(path, &Registry::builtin(), &Keys::new())
     }
 
-    // As `load`, with `registry` for the functions the expressions may call and `keys` for the
-    // columns literals compared with `subtype` and `class` are checked against.
+    // `keys`: the columns literals compared with `subtype` and `class` are checked against.
     pub fn load_with(
-        path: Option<&Path>,
+        path: &Path,
         registry: &Registry,
         keys: &Keys,
     ) -> Result<Profile, ProfileError> {
-        let (origin, text) = match path {
-            None => (
-                "<embedded default>".to_owned(),
-                Self::DEFAULT_TOML.to_owned(),
-            ),
-            Some(path) => std::fs::read_to_string(path)
-                .map(|text| (path.display().to_string(), text))
-                .map_err(|source| ProfileError::Read {
-                    path: path.to_owned(),
-                    source,
-                })?,
-        };
+        let origin = path.display().to_string();
+        let text = std::fs::read_to_string(path).map_err(|source| ProfileError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
         let mut source: ProfileSource =
             toml::from_str(&text).map_err(|source| ProfileError::Parse {
                 origin: origin.clone(),
                 source,
             })?;
-        if let Some(path) = path
-            && let Some(t) = &mut source.transliteration
-        {
+        if let Some(t) = &mut source.transliteration {
             include(t, path)?;
         }
         Profile::compile_with(source, &origin, registry, keys)
@@ -278,9 +263,7 @@ impl Profile {
         })
     }
 
-    // The layer's expressions as one unit: `where`, the feature zooms, the attributes, then the
-    // rank, as the outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>`
-    // and `rank`.
+    // Outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>` and `rank`.
     pub fn unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         layer_unit(&self.tables, &self.lets, translit, layer)
@@ -292,7 +275,7 @@ impl Profile {
         zoom_unit(&self.tables, &self.lets, translit, layer, false)
     }
 
-    // The layer's per-class numbers (`Layer::CLASS_KNOBS`) given as expressions, as float outputs named by `Layer::KNOBS`.
+    // `Layer::CLASS_KNOBS` given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn class_unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         zoom_unit(&self.tables, &self.lets, translit, layer, true)
@@ -325,8 +308,7 @@ impl Profile {
         Ok(reads)
     }
 
-    // An error from compiling one of the layer's units, under the profile key it came from and
-    // with the source line it points at.
+    // Under the profile key it came from, with the source line it points at.
     pub fn render(&self, layer: &Layer, e: &ExprError) -> String {
         typed::render(layer, &self.lets, e)
     }
@@ -540,7 +522,6 @@ fn relief(r: ReliefSource, max_zoom: u8, layers: &[LayerSource]) -> Result<Relie
     })
 }
 
-// The shape checks of one layer; expressions are checked by `typed::compile`.
 fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if let Some((name, _)) = l
         .lets

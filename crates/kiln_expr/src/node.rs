@@ -184,8 +184,7 @@ pub(crate) struct Out {
     pub root: Id,
 }
 
-// What every specialization of a compiled unit shares: strings, sets, ranges, tables, functions,
-// path labels and the names of the shared lets read.
+// What every specialization of a unit shares.
 #[derive(Default)]
 pub(crate) struct Fixed {
     pub pool: Vec<u8>,
@@ -250,8 +249,7 @@ impl Program {
         &self.fixed.shared
     }
 
-    // The string literals compared directly with `slot` (`==`, `!=`, `in [..]`), then the keys of
-    // tables indexed by it; table keys have no source and span 0..0.
+    // String literals compared with `slot`, then keys of tables indexed by it; table keys have span 0..0.
     pub fn literals_for(&self, slot: Slot) -> Vec<LiteralSite> {
         self.literals
             .iter()

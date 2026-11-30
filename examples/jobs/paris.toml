@@ -1,0 +1,9 @@
+# One city: `kiln run examples/jobs/paris.toml`. Its store is named after this file, under ~/.kiln/stores (KILN_HOME moves ~/.kiln); other relative paths resolve against this file's directory.
+# Ingest is skipped while the store matches the engine build, source, bbox and settings.
+
+[ingest]
+bbox = "2.22,48.80,2.48,48.91"
+
+[bake]
+out = "../../tools/viewer/tiles/paris.pmtiles"
+profile = "../profiles/basemap.toml"

@@ -401,7 +401,7 @@ pub(crate) static TYPES: [TypeSpec; 17] = [
         &[any(WATER_CLASSES)],
         WATER_COLUMNS,
     ),
-    // Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+    // Daylight Map Distribution land cover, ODbL, derived from ESA WorldCover 2020, CC BY 4.0.
     spec(
         "daylight",
         "daylight_landcover",

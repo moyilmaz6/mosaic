@@ -1,4 +1,4 @@
-// PMTiles v3 of Tessera tiles: `format` reads plain bytes, also in the browser and on phones; the rest is where Kiln runs.
+// `format` reads plain bytes, also in the browser and on phones; the rest runs where Kiln does.
 
 #[cfg_attr(
     not(any(target_os = "macos", target_os = "linux")),

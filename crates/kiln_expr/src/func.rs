@@ -6,8 +6,7 @@ use crate::eval::Scratch;
 use crate::lex::is_ident;
 use crate::{ExprError, Type, Value};
 
-// A parameter or return type. Number is Int or Float: if any Number argument of a call is Float,
-// every Number argument is widened to Float and a Number return is Float; otherwise all are Int.
+// Number is Int or Float; one Float Number argument widens every Number argument and the return.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Param {
     Type(Type),
@@ -22,9 +21,7 @@ pub struct Signature {
     pub returns: Param,
 }
 
-// Implementations must be pure, deterministic and cheap. Arguments arrive typed as the signature
-// says (Int widened where Float is expected) or Null; a result of another type is read as Null.
-// Strings built by `call` go in `scratch`, which is reset between rows.
+// Pure and cheap; arguments typed per the signature or Null, a mistyped result reads as Null.
 pub trait Function: Send + Sync {
     fn name(&self) -> &str;
     fn signature(&self) -> Signature;

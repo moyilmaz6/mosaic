@@ -23,7 +23,7 @@ enum Command {
         /// The job TOML
         job: PathBuf,
     },
-    /// Print what a job's profile does to its store: per layer and zoom, the classes kept, the residual expressions and the output columns
+    /// Print what a job's profile does to its store, per layer and zoom
     Explain {
         /// The job TOML
         job: PathBuf,

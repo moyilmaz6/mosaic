@@ -45,7 +45,7 @@ struct Link {
     next: u32,
 }
 
-// One polygon (`rings[0]` outer with area2 > 0, then holes) on its own distinct points: appends triangles of `xy` indexes wound (p1-p0) x (p2-p0) > 0 and returns true, or returns false with `out` unchanged when rings cross, overlap, or are wound or nested wrongly.
+// Triangles wound positive, true; false with `out` unchanged when rings cross, overlap or nest wrongly.
 pub fn triangulate(
     xy: &[GridXY],
     rings: &[Range<u32>],
@@ -463,7 +463,6 @@ mod tests {
         Ok(())
     }
 
-    // Lost area passes every other check.
     #[test]
     fn triangles_cover_the_polygon_area_exactly() {
         let mut seed: u64 = 0x5851_f42d_4c95_7f2d;

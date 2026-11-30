@@ -10,6 +10,7 @@ use tessera::{LabelLayer, Layer, Manifest, Tile, encode};
 
 use crate::bind::BoundProfile;
 use crate::clock::{Phase, Timed, sample_shift, sampled};
+use crate::labels::LabelUnit;
 use crate::plan::{Task, contains, overlaps};
 use crate::relief::{ReliefRule, ReliefScratch};
 use crate::rule::Rule;
@@ -226,19 +227,27 @@ struct TileScratch {
 
 const SCRATCH_KEEP: u64 = 64 << 20;
 
-// The tiles of one task in TileID order: its window resolved once, then a quadtree descent where a
-// node with no piece in it and its margin is one run computed from its first tile.
-#[expect(clippy::too_many_arguments)]
-pub(crate) fn run_task(
-    rules: &BoundProfile<'_>,
-    interiors: &Interiors,
-    task: Task,
-    bound: Option<WorldRect>,
-    manifest: &Manifest,
-    seams: Option<&Seams<'_>>,
-    writer: &ArchiveWriter,
-    elevation: &Path,
-) -> Result<TaskResult, BakeError> {
+// A quadtree node with no piece in it or its margin is one run computed from its first tile.
+pub(crate) struct TaskShared<'a> {
+    pub rules: &'a BoundProfile<'a>,
+    pub interiors: &'a Interiors,
+    pub bound: Option<WorldRect>,
+    pub manifest: &'a Manifest,
+    pub seams: Option<&'a Seams<'a>>,
+    pub writer: &'a ArchiveWriter,
+    pub elevation: &'a Path,
+}
+
+pub(crate) fn run_task(shared: &TaskShared<'_>, task: Task) -> Result<TaskResult, BakeError> {
+    let TaskShared {
+        rules,
+        interiors,
+        bound,
+        manifest,
+        seams,
+        writer,
+        elevation,
+    } = *shared;
     let t0 = Instant::now();
     let zr = rules.at(task.zoom);
     let reach = zr
@@ -404,19 +413,21 @@ impl Walk<'_, '_> {
             let then = Drops::of(c);
             s.clock.begin(timed);
             let languages = &self.rules.languages;
+            let lu = LabelUnit {
+                rule,
+                layer,
+                languages,
+                tile,
+            };
             let anchored = rule.label.is_some_and(|l| l.anchors.is_some());
             let done = match rule.kind {
                 GeomKind::Polygon => unit(rule, layer, tile, self.window, s, c, shapes),
-                GeomKind::Line if anchored => {
-                    paths::unit(rule, layer, languages, tile, self.window, s, c, shapes)
-                }
+                GeomKind::Line if anchored => paths::unit(lu, self.window, s, c, shapes),
                 GeomKind::Line => line::unit(rule, layer, tile, self.window, s, c, shapes),
                 GeomKind::Point if rule.raised.is_some() => {
                     points::models(rule, layer, tile, self.window, s, c, shapes)
                 }
-                GeomKind::Point => {
-                    points::unit(rule, layer, languages, tile, self.window, s, c, shapes)
-                }
+                GeomKind::Point => points::unit(lu, self.window, s, c, shapes),
             };
             let ns = s.clock.end();
             let done = done?;

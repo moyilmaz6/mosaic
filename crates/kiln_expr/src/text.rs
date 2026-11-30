@@ -1,8 +1,7 @@
 use crate::Value;
 use crate::eval::Scratch;
 
-// Unicode lowercase per character, with no locale and no context (a final sigma stays σ).
-// Invalid UTF-8 is lowercased as ASCII.
+// Unicode lowercase per character, no locale or context (a final sigma stays σ); invalid UTF-8 is lowercased as ASCII.
 pub(crate) fn lower<'a>(raw: &'a [u8], scratch: &'a Scratch) -> &'a [u8] {
     match std::str::from_utf8(raw) {
         Ok(s) if !s.is_ascii() => scratch.write(|out| {
@@ -38,8 +37,7 @@ fn separator(c: char) -> bool {
     c.is_whitespace() || c.is_control()
 }
 
-// The words joined by one space, splitting on Unicode whitespace and control characters; null
-// when none is left. Invalid UTF-8 passes through unchanged.
+// Words joined by one space; null when none is left; invalid UTF-8 passes through.
 pub(crate) fn squash_spaces<'a>(raw: &'a [u8], scratch: &'a Scratch) -> Value<'a> {
     let out = scratch.write(|out| match std::str::from_utf8(raw) {
         Ok(s) => {
@@ -59,7 +57,6 @@ pub(crate) fn squash_spaces<'a>(raw: &'a [u8], scratch: &'a Scratch) -> Value<'a
     }
 }
 
-// Java's `\s`: ASCII whitespace including vertical tab.
 #[inline]
 fn java_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
@@ -123,7 +120,6 @@ fn strip_brackets(s: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-// The start of a match of `\s*[-—–]\s*` that ends at `end`.
 fn dash_before(s: &[u8], end: usize) -> Option<usize> {
     let mut i = end;
     while i > 0 && java_space(s[i - 1]) {

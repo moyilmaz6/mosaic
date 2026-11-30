@@ -13,7 +13,7 @@ assumed. `plans/mosaic.md` is the north star this file serves.
    picture: the map asks for it when it is needed, and the app hands over that one picture.
 3. **Nothing to wait for.** A map is usable from the moment it exists and draws what it has.
 4. **What goes in:** where the tiles are, the look (`plans/look.md`), the config (border view, day or night, the
-   zoom pins show from), the pins with their images, and the language order.
+   zoom pins show from), the pins with their images, the markers, and the language order.
 5. **What comes out:** a pin was tapped, the map was tapped at a place, the camera moved, the map wants a venue's
    own picture, something went wrong, and which graphics system the device gave.
 6. **The camera can be read and set,** including an animated move to a place.
@@ -41,6 +41,31 @@ Mosaic groups pins that crowd together into count bubbles.
 - The app sends its pins once. It supplies each pin's importance, the bubble's image and the ten digit images its
   count is drawn with.
 - It is one behaviour, built once in Mosaic, the same on every platform.
+
+## Markers
+
+Decided by MOY on 30 November 2026, from issues #28 and #29: "I do want to let people still be able to see where
+they are whether as a 3D asset or as a "circle" or whatever image we want", and "Yes, one set".
+
+- Markers are the app's own few things on the map, such as where the person is. They are one set, apart from the
+  venue pins.
+- A marker never groups into a bubble. Markers draw above pins and bubbles.
+- The app states all its markers whole, as it does its pins (rule 2), as often as they move.
+- A marker is an image, a 3D model or a circle.
+  - An image is the platform's image, as in `PinImage`. Each platform turns SVG and vector images into it; the core
+    reads no SVG.
+  - A model is a binary glTF file, read and lit as the look's models are (`plans/look.md`).
+  - A circle has a centre and a radius in metres, a fill colour, an outline colour and an outline width in points.
+    It draws above the ground and below pins and labels, and follows tilt and the globe.
+- Size: a circle is always in metres. An image or a model is in points, the same size on screen at every zoom, or
+  in metres, true to scale; points unless the app says otherwise. MOY: "Both as you proposed".
+- Movement: when the app states a marker in a new place, the marker either glides there in a short time on one
+  curve fixed in Mosaic, or jumps there at once. The app chooses per marker. MOY: "we should support glide and jump
+  both!"
+- Lines and polygons are out: routes are routing.
+
+Not decided yet: the exact calls and names, whether a marker has a heading, whether the app hears a marker tapped,
+and how markers meet labels and accessibility (#30).
 
 ## Exact calls
 
@@ -94,3 +119,16 @@ The map is `MapView`, a view the app places on screen.
 - The SDKs are built for iOS 18 and Android 10 and newer.
 - The SDK fetches the look's fonts, icons and models and reads the device's fonts itself, when the map asks. The app
   hears nothing of it, except a report when one cannot be read.
+
+## Production
+
+Decided by MOY on 30 November 2026: "We want one way of everything ... clean, proper, production ready setup that
+anybody can use as a reliable dependency."
+
+- One lifecycle in all three: a hidden or detached map pauses and keeps what it has; `destroy()` frees it. On iOS
+  the map also frees itself when it is released. MOY chose "Pause + destroy()".
+- No backend choice in the SDKs: the map takes the best the device has. MOY chose "Remove it".
+- Android ships for arm64 by default; the ABI list is a build setting. MOY: "emulator on my mac is fine with arm
+  ... Can we just make it a config?"
+- Each SDK builds into a complete package from one command; publishing comes later. MOY chose "Make buildable,
+  publish later".

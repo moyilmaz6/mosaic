@@ -25,7 +25,6 @@ private const val ITAL = 0x6974616c
 
 internal class SystemFont(val buffer: ByteBuffer, val index: Int, val axisTags: IntArray, val axisValues: FloatArray)
 
-// The device's font for `sample` in an ISO 15924 script: among the fonts whose locale list names the script (for Han, kana and Hangul, the language), else those that name none, the nearest weight and slant that covers the sample; a tie goes to the one that draws the sample as the system does.
 internal fun systemFont(sample: String, script: String, language: String?, weight: Int, italic: Boolean): SystemFont? {
     val fonts = SystemFonts.getAvailableFonts().map(::Candidate)
     val named = BY_LANGUAGE[script]?.let { byLanguage(fonts, language, it) }

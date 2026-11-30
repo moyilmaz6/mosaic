@@ -174,7 +174,6 @@ mod tests {
         );
     }
 
-    // The 180° rule: longitude +180 sits at x = 2^32 and must land in the last column at every level.
     #[test]
     fn east_edge_falls_in_the_last_column() {
         let east = crate::project(180.0, 0.0);

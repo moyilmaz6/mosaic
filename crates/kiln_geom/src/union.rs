@@ -196,7 +196,6 @@ impl Work {
                 return true;
             }
             let rounded = self.pairs::<T>();
-            // Exact splits leave every vertex where it was: one round nodes everything, unsnapped.
             let exact = round == 0 && !rounded;
             self.moved |= rounded && round > 0;
             if rounded {
@@ -247,7 +246,6 @@ impl Work {
         self.grid.build(segs.len(), |i| bounds(&segs[i]));
     }
 
-    // Hot pixels: the split points, then to a fixpoint the ends and passed vertices of each bent segment.
     fn snap<T: Wide>(&mut self) {
         let Work {
             segs,
@@ -332,7 +330,6 @@ impl Work {
                 .then_with(|| along::<T>(s, a.1).cmp(&along::<T>(s, b.1)))
                 .then(a.1.cmp(&b.1))
         });
-        // Uncut segments keep their sorted order; the sorted pieces of cut ones merge in after equals.
         self.next.clear();
         self.frags.clear();
         let mut k = 0;
@@ -375,7 +372,6 @@ impl Work {
         true
     }
 
-    // Vertices in point order, and each one's half-edges by angle; half-edge 2e leaves segment e's p.
     fn graph<T: Wide>(&mut self) {
         let Work {
             segs,
@@ -825,7 +821,6 @@ fn bounds(s: &Seg) -> (GridXY, GridXY) {
     )
 }
 
-// Equal segments, sorted by (p, q), summed; zero weights dropped.
 fn cancel(segs: &mut Vec<Seg>) {
     let mut n = 0;
     for i in 0..segs.len() {
@@ -842,7 +837,6 @@ fn cancel(segs: &mut Vec<Seg>) {
     segs.retain(|s| s.w != 0);
 }
 
-// Pushes the points where `s` and `t` must split; true when a crossing point was rounded.
 fn split_pair<T: Wide>(
     s: &Seg,
     t: &Seg,
@@ -1055,7 +1049,6 @@ mod tests {
 
     type Polygon<'a> = &'a [&'a [(i32, i32)]];
 
-    // One group of one feature holding these polygons (first ring outer, wound as `is_valid` wants).
     fn united(polygons: &[Polygon]) -> (Rings, Counts) {
         let mut rings = Rings::default();
         let start = rings.polygons.len() as u32;
@@ -1088,7 +1081,6 @@ mod tests {
 
     const A: &[(i32, i32)] = &[(0, 0), (10, 0), (10, 10), (0, 10)];
 
-    // Twin cancellation and touch handling.
     #[test]
     fn squares_sharing_an_edge_merge_and_squares_sharing_a_corner_do_not() {
         let beside: &[(i32, i32)] = &[(10, 0), (20, 0), (20, 10), (10, 10)];
@@ -1107,7 +1099,6 @@ mod tests {
         assert!(out.rings.iter().all(|r| r.len() == 4));
     }
 
-    // Hole binding at a touch.
     #[test]
     fn a_hole_touching_its_shell_at_one_point_is_kept() {
         let shell: &[(i32, i32)] = &[(0, 0), (30, 0), (30, 30), (0, 30)];

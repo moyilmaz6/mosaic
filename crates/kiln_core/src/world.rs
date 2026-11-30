@@ -11,8 +11,7 @@ pub const GRID_STEPS: u32 = 1 << (32 - GRID_SHIFT);
 // World position in grid steps: x in 0..=2^28 (the east edge), y in 0..2^28.
 pub type Pos = [u32; 2];
 
-// 2^32 units across the world, y down; every stored position is a grid point. x runs 0..=2^32:
-// lon -180 is 0 and lon +180 is 2^32, the east edge, which belongs to the last column.
+// 2^32 units across, y down; lon -180 is x 0 and lon +180 the east edge x 2^32, in the last column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorldXY {
     pub x: u64,
@@ -90,7 +89,7 @@ pub fn unproject(p: WorldXY) -> (f64, f64) {
 // Along units per radian of great circle: 2^28 per full turn.
 const ALONG_PER_RADIAN: f64 = (1u32 << 27) as f64 / PI;
 
-// Great-circle length of a-b by haversine in along units (2π / 2^28 radians), nearest, ties to even; the same for (b, a).
+// Haversine in along units (2π / 2^28 radians), nearest, ties to even; symmetric in a and b.
 pub fn along_steps(a: Pos, b: Pos) -> u32 {
     let (a, b) = (a.min(b), a.max(b));
     let at = |p: Pos| {

@@ -120,7 +120,6 @@ fn dist2(a: Pos, b: Pos) -> u64 {
 mod tests {
     use super::*;
 
-    // Neighbours must keep identical points on a shared border, or tiles crack.
     #[test]
     fn a_stretch_and_its_reverse_keep_the_same_points() {
         const U: u32 = 1 << 16;

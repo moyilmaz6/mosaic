@@ -16,7 +16,6 @@ pub fn is_valid(rings: &Rings) -> bool {
 pub struct ValidScratch {
     segs: Vec<Seg>,
     active: Vec<u32>,
-    // Grid: per cell the start of its segments in `ids` (cells + 1 entries).
     starts: Vec<u32>,
     ids: Vec<u32>,
 }
@@ -44,13 +43,10 @@ pub(crate) enum Meet {
     Overlap,
 }
 
-// Up to this many segments every pair is tested in place: n^2 / 2 box tests on ring points stay below
-// building n segment records, sorting them and sweeping.
+// Up to this many segments every pair is tested in place.
 const PAIRS: usize = 48;
-// Above this many segments candidate pairs come from a uniform grid instead of the x-sweep, whose
-// active list grows with every segment overlapping the sweep line.
+// Above this many segments candidate pairs come from a uniform grid instead of the x-sweep.
 const GRID: usize = 256;
-// Grid cells per segment, and the most cell entries per segment before the sweep is cheaper.
 const CELLS_PER_SEG: u64 = 2;
 const ENTRIES_PER_SEG: usize = 8;
 // Coordinates below this magnitude keep every product of the predicate in i64.
@@ -128,8 +124,6 @@ pub(crate) fn ring_checks(rings: &Rings, f: usize) -> Option<bool> {
     Some(small)
 }
 
-// A uniform grid over the segments' extent, about CELLS_PER_SEG cells per segment, each cell
-// listing the segments whose closed box covers it.
 struct Grid {
     x0: i64,
     y0: i64,
@@ -168,7 +162,6 @@ impl Grid {
         }
     }
 
-    // The cell column and row holding (x, y).
     #[inline]
     fn at(&self, x: i32, y: i32) -> (i64, i64) {
         (
@@ -177,7 +170,6 @@ impl Grid {
         )
     }
 
-    // The cells a segment's closed box covers: columns and rows, inclusive.
     #[inline]
     fn span(&self, s: &Seg) -> ([i64; 2], [i64; 2]) {
         let (cx0, cy0) = self.at(s.min_x, s.min_y);
@@ -195,8 +187,6 @@ impl Grid {
         }
     }
 
-    // Lists each segment in its cells; false, filling nothing, when that takes more than
-    // ENTRIES_PER_SEG entries per segment.
     fn fill(&self, segs: &[Seg], starts: &mut Vec<u32>, ids: &mut Vec<u32>) -> bool {
         let mut total = 0usize;
         for s in segs {
@@ -227,8 +217,6 @@ impl Grid {
         true
     }
 
-    // `crossing_free` over the pairs of each cell; a pair whose closed boxes meet is tested only in
-    // the cell holding the low corner of their meet, which both cover.
     fn free<T: Wide>(&self, segs: &[Seg], starts: &[u32], ids: &[u32]) -> bool {
         for (c, w) in starts.windows(2).enumerate() {
             let list = &ids[w[0] as usize..w[1] as usize];
@@ -277,8 +265,6 @@ pub(crate) fn seg(ring: &[GridXY], r: u32, i: usize) -> Seg {
     }
 }
 
-// `crossing_free` straight from the rings: each segment against every earlier one, a record made
-// only for a pair whose closed boxes meet.
 fn pairs_free<T: Wide>(rings: &Rings, f: usize) -> bool {
     for (u, r) in ring_ids(rings, f).enumerate() {
         let ring = ring_xy(rings, r);
@@ -490,7 +476,6 @@ pub(crate) fn area2(ring: &[GridXY]) -> i128 {
         .iter()
         .all(|p| p.x.unsigned_abs() < SMALL && p.y.unsigned_abs() < SMALL)
     {
-        // Exact: the true sum fits i64, so wrapping partial sums do not matter.
         let sum = (0..n).fold(0i64, |acc, i| {
             let (a, b) = (ring[i], ring[(i + 1) % n]);
             let t = i64::from(a.x) * i64::from(b.y) - i64::from(b.x) * i64::from(a.y);

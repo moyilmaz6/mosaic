@@ -1,0 +1,8 @@
+# One country: `kiln run examples/jobs/turkey.toml`. Its store is named after this file, under ~/.kiln/stores (KILN_HOME moves ~/.kiln); other relative paths resolve against this file's directory.
+
+[ingest]
+bbox = "25.60,35.80,44.90,42.20"
+
+[bake]
+out = "../../tools/viewer/tiles/turkey.pmtiles"
+profile = "../profiles/basemap.toml"

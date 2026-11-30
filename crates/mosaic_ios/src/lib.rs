@@ -3,19 +3,16 @@
 // The safety contract of every C function is the one `include/mosaic.h` states.
 #![allow(clippy::missing_safety_doc)]
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
 
-use mosaic_sdk::{Camera, DeviceFont, Event, FontData, Image, MapView, Range};
-
-const DEVICE_FONT_WANTED: u32 = 8;
+use mosaic_sdk::{Camera, DeviceFont, Event, Fetch, FontData, MapView, Range};
 
 pub struct MosaicView {
     map: MapView,
-    ranges: VecDeque<Range>,
-    events: VecDeque<Event>,
-    text: String,
-    detail: String,
+    refused: Vec<Event>,
+    events: Vec<(u32, String, String, [f64; 5])>,
+    fetches: Vec<Fetch>,
+    cancels: Vec<u64>,
 }
 
 #[repr(C)]
@@ -29,7 +26,7 @@ pub struct MosaicCamera {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct MosaicRange {
     offset: u64,
     len: u64,
@@ -43,13 +40,20 @@ pub struct MosaicText {
 }
 
 #[repr(C)]
+pub struct MosaicFetch {
+    id: u64,
+    url: MosaicText,
+    range: MosaicRange,
+    ranged: bool,
+    fresh: bool,
+}
+
+#[repr(C)]
 pub struct MosaicEvent {
     kind: u32,
     text: MosaicText,
-    lon: f64,
-    lat: f64,
-    camera: MosaicCamera,
     detail: MosaicText,
+    numbers: [f64; 5],
 }
 
 pub type MosaicRelease = Option<unsafe extern "C" fn(keep: *mut c_void)>;
@@ -61,7 +65,7 @@ struct Kept {
     release: MosaicRelease,
 }
 
-// SAFETY: the header binds the host to leave the bytes unchanged until released, and to accept the release on any thread.
+// SAFETY: per the header the host leaves the bytes unchanged until released, and takes release on any thread.
 unsafe impl Send for Kept {}
 // SAFETY: as for `Send`; the bytes are only ever read.
 unsafe impl Sync for Kept {}
@@ -82,7 +86,6 @@ impl Drop for Kept {
     }
 }
 
-// NULL when there is no GPU for the layer, with the reason written NUL-terminated and cut to `reason_cap`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_create(
     metal_layer: *mut c_void,
@@ -109,10 +112,10 @@ pub unsafe extern "C" fn mosaic_create(
     match made {
         Ok(map) => Box::into_raw(Box::new(MosaicView {
             map,
-            ranges: VecDeque::new(),
-            events: VecDeque::new(),
-            text: String::new(),
-            detail: String::new(),
+            refused: Vec::new(),
+            events: Vec::new(),
+            fetches: Vec::new(),
+            cancels: Vec::new(),
         })),
         Err(why) => {
             if !reason.is_null() && reason_cap > 0 {
@@ -120,7 +123,6 @@ pub unsafe extern "C" fn mosaic_create(
                 while !why.is_char_boundary(end) {
                     end -= 1;
                 }
-                // SAFETY: the caller hands `reason_cap` writable bytes; `end + 1` is at most that.
                 let out = unsafe { std::slice::from_raw_parts_mut(reason, end + 1) };
                 out[..end].copy_from_slice(&why.as_bytes()[..end]);
                 out[end] = 0;
@@ -133,14 +135,12 @@ pub unsafe extern "C" fn mosaic_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_destroy(view: *mut MosaicView) {
     if !view.is_null() {
-        // SAFETY: a non-null view comes from `mosaic_create` and is destroyed once.
         drop(unsafe { Box::from_raw(view) });
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_resize(view: *mut MosaicView, width: u32, height: u32, scale: f32) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.resize(width, height, scale);
     }
@@ -148,95 +148,109 @@ pub unsafe extern "C" fn mosaic_resize(view: *mut MosaicView, width: u32, height
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_frame(view: *mut MosaicView, now: f64) -> bool {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     unsafe { view.as_mut() }.is_some_and(|view| view.map.frame(now))
 }
 
-// Writes up to `cap` ranges and returns how many; the rest wait for the next call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_requests(
-    view: *mut MosaicView,
-    out: *mut MosaicRange,
-    cap: usize,
-) -> usize {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+pub unsafe extern "C" fn mosaic_wake_at(view: *const MosaicView, at: *mut f64) -> bool {
+    let (Some(view), Some(at)) = (unsafe { view.as_ref() }, unsafe { at.as_mut() }) else {
+        return false;
+    };
+    view.map.wake_at().map(|wake| *at = wake).is_some()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_fetches(view: *mut MosaicView) -> usize {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return 0;
     };
-    view.ranges.extend(view.map.requests());
-    if out.is_null() {
+    view.fetches = view.map.fetches();
+    view.fetches.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_fetch(view: *const MosaicView, at: usize) -> MosaicFetch {
+    let fetch = unsafe { view.as_ref() }.and_then(|view| view.fetches.get(at));
+    match fetch {
+        Some(fetch) => MosaicFetch {
+            id: fetch.id,
+            url: MosaicText::of(&fetch.url),
+            range: fetch.range.map(Into::into).unwrap_or_default(),
+            ranged: fetch.range.is_some(),
+            fresh: fetch.fresh,
+        },
+        None => MosaicFetch {
+            id: 0,
+            url: MosaicText::NONE,
+            range: MosaicRange::default(),
+            ranged: false,
+            fresh: false,
+        },
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_cancels(view: *mut MosaicView) -> usize {
+    let Some(view) = (unsafe { view.as_mut() }) else {
         return 0;
-    }
-    let n = cap.min(view.ranges.len());
-    // SAFETY: the caller hands `cap` writable ranges; `n` is at most that.
-    let out = unsafe { std::slice::from_raw_parts_mut(out, n) };
-    for (slot, range) in out.iter_mut().zip(view.ranges.drain(..n)) {
-        *slot = MosaicRange {
-            offset: range.offset,
-            len: range.len,
-        };
-    }
-    n
+    };
+    view.cancels = view.map.cancels();
+    view.cancels.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_cancelled(view: *const MosaicView, at: usize) -> u64 {
+    unsafe { view.as_ref() }
+        .and_then(|view| view.cancels.get(at).copied())
+        .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_deliver(
     view: *mut MosaicView,
-    range: MosaicRange,
+    id: u64,
     bytes: *const u8,
     len: usize,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `len` readable bytes.
-    let bytes = unsafe { slice(bytes, len) };
-    view.map.deliver(range.into(), bytes);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_fail(view: *mut MosaicView, range: MosaicRange) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
-        view.map.fail(range.into());
+        view.map.deliver(id, unsafe { slice(bytes, len) });
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_reset_tiles(view: *mut MosaicView) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
+pub unsafe extern "C" fn mosaic_fail(view: *mut MosaicView, id: u64, retry: bool, why: MosaicText) {
     if let Some(view) = unsafe { view.as_mut() } {
-        view.ranges.clear();
-        view.map.reset_tiles();
+        view.map.fail(id, retry, &unsafe { string(why) });
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_set_style(view: *mut MosaicView, text: MosaicText) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `text.len` readable bytes.
-    let text = unsafe { string(text) };
-    view.map.set_style(&text);
+pub unsafe extern "C" fn mosaic_set_tiles(view: *mut MosaicView, url: MosaicText) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        let url = unsafe { string(url) };
+        view.map
+            .set_tiles(Some(url.as_str()).filter(|url| !url.is_empty()));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_look(view: *mut MosaicView, url: MosaicText) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        let url = unsafe { string(url) };
+        view.map
+            .set_look(Some(url.as_str()).filter(|url| !url.is_empty()));
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_border_view(view: *mut MosaicView, country: MosaicText) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `country.len` readable bytes.
-    let country = unsafe { string(country) };
-    view.map.set_border_view(Some(&country));
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_border_view(Some(&unsafe { string(country) }));
+    }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_light(view: *mut MosaicView, light: f32) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.set_light(light);
     }
@@ -244,13 +258,11 @@ pub unsafe extern "C" fn mosaic_set_light(view: *mut MosaicView, light: f32) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_camera(view: *const MosaicView) -> MosaicCamera {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     unsafe { view.as_ref() }.map_or_else(MosaicCamera::default, |view| view.map.camera().into())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_camera(view: *mut MosaicView, camera: MosaicCamera) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.set_camera(camera.into());
     }
@@ -258,7 +270,6 @@ pub unsafe extern "C" fn mosaic_set_camera(view: *mut MosaicView, camera: Mosaic
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_fly_to(view: *mut MosaicView, camera: MosaicCamera) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.fly_to(camera.into());
     }
@@ -274,12 +285,10 @@ pub unsafe extern "C" fn mosaic_set_images(
     anchors: *const f32,
     pixels: *const u8,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
     let pairs = count.saturating_mul(2);
-    // SAFETY: the caller hands `count` ends and `count` pairs of sizes and of anchors.
     let (name_ends, sizes, anchors) = unsafe {
         (
             slice(name_ends, count),
@@ -292,7 +301,6 @@ pub unsafe extern "C" fn mosaic_set_images(
         Err(why) => return view.refuse(why),
     };
     let names_len = mosaic_sdk::text_len(name_ends);
-    // SAFETY: the caller hands the names up to their last end, and every image's pixels one after another.
     let (names, pixels) = unsafe { (slice(names, names_len), slice(pixels, total)) };
     match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
         Ok(images) => view.map.set_images(images),
@@ -316,11 +324,9 @@ pub unsafe extern "C" fn mosaic_set_pins(
     title_ends: *const u32,
     importance: *const f32,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    // SAFETY: the caller hands `count` entries in every column.
     let (id_ends, lon, lat, image_ends, picture_ends, title_ends, importance) = unsafe {
         (
             slice(id_ends, count),
@@ -333,7 +339,6 @@ pub unsafe extern "C" fn mosaic_set_pins(
         )
     };
     let len = mosaic_sdk::text_len;
-    // SAFETY: the caller hands each string column up to its last end.
     let (ids, images, pictures, titles) = unsafe {
         (
             slice(ids, len(id_ends)),
@@ -370,11 +375,9 @@ pub unsafe extern "C" fn mosaic_set_bubble(
     digits: *const u8,
     digit_ends: *const u32,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    // SAFETY: the caller hands `image.len` readable bytes, `count` ends, and the digits' names up to the last end.
     let (image, digits, digit_ends) = unsafe {
         let ends = slice(digit_ends, count);
         (
@@ -391,7 +394,6 @@ pub unsafe extern "C" fn mosaic_set_bubble(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_pins_from_zoom(view: *mut MosaicView, zoom: f64) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.set_pins_from_zoom(zoom);
     }
@@ -405,17 +407,14 @@ pub unsafe extern "C" fn mosaic_set_picture(
     height: u32,
     pixels: *const u8,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    // SAFETY: the caller hands `name.len` readable bytes.
     let name = unsafe { string(name) };
     let len = match mosaic_sdk::pixels_len(&[width, height]) {
         Ok(len) => len,
         Err(why) => return view.refuse(why),
     };
-    // SAFETY: the caller hands `width * height * 4` readable bytes.
     let pixels = unsafe { slice(pixels, len) };
     view.map.set_picture(&name, width, height, pixels);
 }
@@ -427,11 +426,9 @@ pub unsafe extern "C" fn mosaic_set_languages(
     tags: *const u8,
     tag_ends: *const u32,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    // SAFETY: the caller hands `count` ends and the tags up to the last end.
     let (tags, tag_ends) = unsafe {
         let ends = slice(tag_ends, count);
         (slice(tags, mosaic_sdk::text_len(ends)), ends)
@@ -440,89 +437,6 @@ pub unsafe extern "C" fn mosaic_set_languages(
         Ok(order) => view.map.set_languages(&order),
         Err(why) => view.refuse(format!("languages: {why}")),
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_set_font(
-    view: *mut MosaicView,
-    name: MosaicText,
-    bytes: *const u8,
-    len: usize,
-    keep: *mut c_void,
-    release: MosaicRelease,
-) {
-    let kept = Kept {
-        bytes,
-        len,
-        keep,
-        release,
-    };
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `name.len` readable bytes.
-    let name = unsafe { string(name) };
-    let data = match bytes.is_null() {
-        true => None,
-        false => Some(FontData::new(kept)),
-    };
-    view.map.set_font(&name, data);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_set_model(
-    view: *mut MosaicView,
-    name: MosaicText,
-    bytes: *const u8,
-    len: usize,
-) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `name.len` readable bytes.
-    let name = unsafe { string(name) };
-    let data = match bytes.is_null() {
-        true => None,
-        // SAFETY: the caller hands `len` readable bytes.
-        false => Some(unsafe { slice(bytes, len) }),
-    };
-    view.map.set_model(&name, data);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_set_icon(
-    view: *mut MosaicView,
-    name: MosaicText,
-    width: u32,
-    height: u32,
-    pixels: *const u8,
-) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
-    let Some(view) = (unsafe { view.as_mut() }) else {
-        return;
-    };
-    // SAFETY: the caller hands `name.len` readable bytes.
-    let name = unsafe { string(name) };
-    let image = match pixels.is_null() {
-        true => None,
-        false => {
-            let len = match mosaic_sdk::pixels_len(&[width, height]) {
-                Ok(len) => len,
-                Err(why) => return view.refuse(why),
-            };
-            // SAFETY: the caller hands `width * height * 4` readable bytes.
-            let pixels = unsafe { slice(pixels, len) }.to_vec();
-            Some(Image {
-                width,
-                height,
-                pixels,
-                anchor: [0.5, 0.5],
-            })
-        }
-    };
-    view.map.set_icon(&name, image);
 }
 
 #[unsafe(no_mangle)]
@@ -545,14 +459,12 @@ pub unsafe extern "C" fn mosaic_set_device_font(
         keep,
         release,
     };
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
     let font = match bytes.is_null() {
         true => None,
         false => {
-            // SAFETY: the caller hands `postscript_name.len` readable bytes, and `axis_count` tags and values.
             let (name, tags, values) = unsafe {
                 (
                     string(postscript_name),
@@ -583,7 +495,6 @@ pub unsafe extern "C" fn mosaic_press(
     y: f64,
     now: f64,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.press(pointer, [x, y], false, now);
     }
@@ -597,7 +508,6 @@ pub unsafe extern "C" fn mosaic_drag(
     y: f64,
     now: f64,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.drag(pointer, [x, y], now);
     }
@@ -611,7 +521,6 @@ pub unsafe extern "C" fn mosaic_release(
     y: f64,
     now: f64,
 ) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.release(pointer, [x, y], now);
     }
@@ -619,60 +528,53 @@ pub unsafe extern "C" fn mosaic_release(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_cancel(view: *mut MosaicView, pointer: u32) {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.cancel(pointer);
     }
 }
 
-// The event's text stays valid until the next call on the view.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_next_event(view: *mut MosaicView, out: *mut MosaicEvent) -> bool {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL, and a writable event, or NULL.
-    let (Some(view), Some(out)) = (unsafe { view.as_mut() }, unsafe { out.as_mut() }) else {
-        return false;
+pub unsafe extern "C" fn mosaic_events(view: *mut MosaicView) -> usize {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return 0;
     };
-    if view.events.is_empty() {
-        view.events.extend(view.map.events());
+    let mut events = std::mem::take(&mut view.refused);
+    events.extend(view.map.events());
+    view.events = events.into_iter().map(Event::into_parts).collect();
+    view.events.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_event(view: *const MosaicView, at: usize) -> MosaicEvent {
+    let event = unsafe { view.as_ref() }.and_then(|view| view.events.get(at));
+    match event {
+        Some((kind, text, detail, numbers)) => MosaicEvent {
+            kind: *kind,
+            text: MosaicText::of(text),
+            detail: MosaicText::of(detail),
+            numbers: *numbers,
+        },
+        None => MosaicEvent {
+            kind: 0,
+            text: MosaicText::NONE,
+            detail: MosaicText::NONE,
+            numbers: [0.0; 5],
+        },
     }
-    let Some(event) = view.events.pop_front() else {
-        return false;
-    };
-    let (kind, text, detail, [lon, lat, zoom, bearing, tilt]) = event.into_parts();
-    view.text = text;
-    view.detail = detail;
-    let camera = match kind {
-        DEVICE_FONT_WANTED => MosaicCamera {
-            lon: zoom,
-            ..MosaicCamera::default()
-        },
-        _ => MosaicCamera {
-            lon,
-            lat,
-            zoom,
-            bearing,
-            tilt,
-        },
-    };
-    *out = MosaicEvent {
-        kind,
-        text: MosaicText::of(&view.text),
-        lon,
-        lat,
-        camera,
-        detail: MosaicText::of(&view.detail),
-    };
-    true
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_backend(view: *const MosaicView) -> MosaicText {
-    // SAFETY: the caller hands a view from `mosaic_create`, or NULL.
     let backend = unsafe { view.as_ref() }.map_or("", |view| view.map.backend());
     MosaicText::of(backend)
 }
 
 impl MosaicText {
+    const NONE: MosaicText = MosaicText {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+
     fn of(text: &str) -> MosaicText {
         MosaicText {
             ptr: text.as_ptr(),
@@ -683,13 +585,13 @@ impl MosaicText {
 
 impl MosaicView {
     fn refuse(&mut self, why: String) {
-        self.events.push_back(Event::Report(why));
+        self.refused.push(Event::Report(why));
     }
 }
 
-impl From<MosaicRange> for Range {
-    fn from(range: MosaicRange) -> Range {
-        Range {
+impl From<Range> for MosaicRange {
+    fn from(range: Range) -> MosaicRange {
+        MosaicRange {
             offset: range.offset,
             len: range.len,
         }
@@ -724,12 +626,10 @@ impl From<Camera> for MosaicCamera {
 unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     match ptr.is_null() || len == 0 {
         true => &[],
-        // SAFETY: as the function's contract says.
         false => unsafe { std::slice::from_raw_parts(ptr, len) },
     }
 }
 
 unsafe fn string(text: MosaicText) -> String {
-    // SAFETY: as the function's contract says.
     String::from_utf8_lossy(unsafe { slice(text.ptr, text.len) }).into_owned()
 }

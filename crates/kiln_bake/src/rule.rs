@@ -37,7 +37,7 @@ pub(crate) struct LayerOut {
 #[derive(Default)]
 pub(crate) struct LayerViews {
     pub bases: usize,
-    // By view code (0 plain, 1 disputed, 2 + i the layer's view combo i), then base class: the class shown, or None where no range has the pair.
+    // By view code (0 plain, 1 disputed, 2 + i combo i), then base class; None where no range has the pair.
     pub classes: Vec<Option<u8>>,
 }
 
@@ -70,14 +70,13 @@ pub(crate) struct Rule<'s> {
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // Line layers whose per-range outputs read length_m or mercator_scale at this zoom: their rows are (stroke, tuple), not tuples.
+    // Per-range outputs read length_m or mercator_scale here: rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
     pub label: Option<LabelRule>,
 }
 
-// What a label layer's columns hold, as indexes of `Outputs::columns`: the class is column 0, the rank
-// the column after the attributes.
+// A label layer's columns, as indexes of `Outputs::columns`: the class is column 0, the rank after the attributes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LabelRule {
     pub name: usize,
@@ -88,8 +87,7 @@ pub(crate) struct LabelRule {
     pub anchors: Option<Anchors>,
 }
 
-// Line sources: an anchor at every multiple of `every` along units and at each run's middle, its path
-// `reach` frame grid steps each way, or none.
+// An anchor every `every` along units and at each run's middle, its path `reach` grid steps each way.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Anchors {
     pub every: u64,
@@ -191,8 +189,7 @@ impl ShardRule<'_> {
     }
 }
 
-// The effective tolerance of vertex threshold `t` (a little above the asked one from the 1/16
-// rounding), rounded up to whole grid steps, plus one step; in world units.
+// The tolerance of vertex threshold `t` in world units, rounded up to whole grid steps plus one step.
 pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
     let effective = finest_tolerance_px * kiln_math::exp2_sixteenths(384 - i32::from(t.0));
     let step = 1i64 << GRID_SHIFT;
@@ -205,7 +202,7 @@ impl Rule<'_> {
         self.smooth.is_some() && self.sources[si].pins
     }
 
-    // The cut of the row's class; a class the rule does not take reads as the first program's, its row fails `select` anyway.
+    // The cut of the row's class (the first program's for a class the rule does not take).
     #[inline]
     pub fn cut(&self, shard: &ShardRule<'_>, row: u32) -> Cut {
         let p = shard.program(shard.view.feature(row).class).unwrap_or(0);
@@ -217,8 +214,7 @@ impl Rule<'_> {
         shard.program(class).map(|p| self.programs[p as usize].cut)
     }
 
-    // The row's class program when it passes the per-row gate (a per-range gate waits for the ranges),
-    // and the id of the lets the gate computed in `saved`, or NONE.
+    // The class program when the row passes the per-row gate, with the gate's lets id in `saved`, or NONE.
     #[inline]
     pub fn select(
         &self,

@@ -15,7 +15,7 @@ pub fn winding_at(p: GridXY, segments: impl IntoIterator<Item = (GridXY, GridXY)
         .sum()
 }
 
-// `winding_at(to)` from `w = winding_at(from)` along from -> (to.x, from.y) -> to; `segments` must hold every segment meeting that path.
+// `winding_at(to)` from `w` at `from` via (to.x, from.y); `segments` holds every segment meeting that path.
 pub fn winding_step(
     w: i32,
     from: GridXY,
@@ -124,7 +124,6 @@ mod tests {
         *seed
     }
 
-    // The exact predicate behind every tile's reference winding.
     #[test]
     fn corner_windings_and_winding_step_agree_with_winding_at() {
         const LEVEL: u8 = 20;

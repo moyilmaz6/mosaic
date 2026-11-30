@@ -54,7 +54,6 @@ struct State {
     draining: usize,
 }
 
-// Held bytes, returned on drop.
 struct Permit<'a> {
     budget: &'a Budget,
     bytes: u64,
@@ -86,13 +85,13 @@ impl Budget {
         }
     }
 
-    // The order `each` starts jobs of these costs in: those above a lane's share largest first, then the rest in job order.
+    // Jobs above a lane's share first, largest first, then the rest in job order.
     pub fn order(&self, costs: &[u64]) -> Vec<usize> {
         let q = self.queue(costs.iter().copied());
         q.big.iter().rev().chain(&q.rest).map(|&(_, i)| i).collect()
     }
 
-    // Results in job order, or the first error; call it from outside the rayon pool its jobs use, so no worker waits for a permit.
+    // Call it from outside the rayon pool its jobs use, so no worker waits for a permit.
     pub fn each<J: Sync, T: Send, E: Send>(
         &self,
         jobs: &[J],
@@ -274,7 +273,6 @@ mod tests {
 
     use super::*;
 
-    // Ingest runs a plain and a held `each` on one budget at once; an oversized head or a failure must stall neither.
     #[test]
     fn two_calls_with_an_oversized_job_and_a_failure_both_finish_in_job_order() {
         let budget = Budget::new(100);

@@ -63,7 +63,7 @@ struct Shot {
     /// The language order, most preferred first: <tag,tag>. Absent, every label shows its local name.
     #[arg(long, value_delimiter = ',')]
     languages: Vec<String>,
-    /// A folder of font files answering the map's device font asks: the first face, by file name, that covers the sample.
+    /// A folder of font files for device font asks: the first face by file name covering the sample.
     #[arg(long = "device-fonts")]
     device_fonts: Option<PathBuf>,
     #[arg(short = 'o')]
@@ -148,7 +148,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     map.set_light(shot.light);
     map.set_languages(&shot.languages);
     loop {
-        let wants = map.requests();
+        let wants = map.wanted().ranges;
         if wants.is_empty() {
             break;
         }
@@ -382,7 +382,6 @@ impl Venues {
     }
 }
 
-// Font files, read once each as the asks need them.
 struct DeviceFonts {
     files: Vec<PathBuf>,
     used: HashMap<PathBuf, Arc<Vec<u8>>>,

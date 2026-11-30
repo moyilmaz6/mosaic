@@ -1,6 +1,4 @@
-// f64 functions that give the same bits on every target, for values that reach the store: musl's (fdlibm) routines
-// ported to plain IEEE +, -, *, /, sqrt and bit operations, where the platform libm differs in the last ulps.
-// sin, cos and tan reduce their argument for |x| < 2^20 * pi/2 only.
+// The same bits on every target (musl's fdlibm in IEEE operations); trig reduces only for |x| < 2^20 * pi/2.
 
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2, FRAC_PI_4, LN_2, LOG2_E, PI, SQRT_2};
 
@@ -321,7 +319,6 @@ fn zero_low_word(x: f64) -> f64 {
     f64::from_bits(x.to_bits() & 0xffff_ffff_0000_0000)
 }
 
-// x = n * pi/2 + y0 + y1, |y0 + y1| <= pi/4; musl's medium-range Cody-Waite reduction.
 fn rem_pio2(x: f64) -> (i32, f64, f64) {
     const PIO2_1: f64 = 1.5707963267341256;
     const PIO2_1T: f64 = 6.077100506506192e-11;

@@ -1,0 +1,9 @@
+# The whole world to zoom 6, land and borders: `kiln run examples/jobs/world.toml`. Its store is ~/.kiln/stores/world-land.
+
+store = "world-land"
+
+[ingest]
+
+[bake]
+out = "../../tools/viewer/tiles/world.pmtiles"
+profile = "../profiles/land.toml"

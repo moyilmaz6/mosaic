@@ -12,7 +12,7 @@ pub struct ClipScratch {
     kept: Scratch,
 }
 
-// Appends the region of winding above zero inside `rect`, `w` the winding just inside its north-west corner; true when only `union` resolves it.
+// `w` is the winding just inside the north-west corner; true when only `union` resolves it.
 pub fn clip_close(
     kept: &Chains,
     rect: GridRect,
@@ -109,7 +109,7 @@ impl TileSquare {
             | u8::from(y == sq.y1) << 3
     }
 
-    // The part of a-b of positive length on one edge: that edge's `edge_lines` bit, its ends, and whether the square lies right of a-b.
+    // That edge's `edge_lines` bit, the part's ends, and whether the square lies right of a-b.
     pub fn along(&self, a: GridXY, b: GridXY) -> Option<(u8, GridXY, GridXY, bool)> {
         let sq = &self.0;
         let line = self.edge_lines(a) & self.edge_lines(b);
@@ -156,7 +156,7 @@ impl TileSquare {
     }
 }
 
-// Clips a line (no two equal consecutive points; `along` is each point's when arrived at and when left, and drawn with the latter) to the half-open `rect`; `trim` starts and ends it part way along its first and last segment.
+// `along` per point is when arrived and when left, drawn with the latter; `trim` cuts the first and last segment.
 pub fn clip_line(
     xy: &[GridXY],
     along: &[[u32; 2]],
@@ -326,7 +326,6 @@ enum Side {
     Bottom,
 }
 
-// The part of a segment inside the closed square, of positive length; `None` ends are the segment's own.
 #[derive(Clone, Copy)]
 struct Chord {
     enter: Option<Side>,
@@ -439,8 +438,7 @@ impl Square {
         self.chord(a, b).filter(|_| !along)
     }
 
-    // A line segment counts where it runs through the half-open square: along a min edge it is in,
-    // along a max edge out.
+    // Along a min edge a segment is in, along a max edge out.
     fn line(&self, a: GridXY, b: GridXY) -> Option<(Chord, Ratio, Ratio)> {
         let along_max =
             (a.x == b.x && i64::from(a.x) == self.x1) || (a.y == b.y && i64::from(a.y) == self.y1);
@@ -556,7 +554,6 @@ impl Square {
         2 * (self.x1 - self.x0 + self.y1 - self.y0)
     }
 
-    // Position along the boundary, clockwise (y down) from the top-left corner.
     fn pos(&self, p: GridXY) -> Option<i64> {
         let (x, y) = (i64::from(p.x), i64::from(p.y));
         let (w, h) = (self.x1 - self.x0, self.y1 - self.y0);
@@ -610,7 +607,6 @@ impl Square {
         ]
     }
 
-    // Points away from the square at a boundary position: the edge normal, or the diagonal at a corner.
     fn outward(&self, pos: i64) -> [i64; 2] {
         let (w, h) = (self.x1 - self.x0, self.y1 - self.y0);
         match pos {
@@ -660,7 +656,6 @@ fn less(a: (i64, i64), b: (i64, i64)) -> bool {
     i128::from(a.0) * i128::from(b.1) < i128::from(b.0) * i128::from(a.1)
 }
 
-// n * m / d to the nearest integer, ties up.
 fn round_div(n: i64, m: i64, d: i64) -> i64 {
     let small = |v: i64| v.unsigned_abs() < SMALL;
     if small(n) && small(m) && small(d) {
@@ -672,7 +667,6 @@ fn round_div(n: i64, m: i64, d: i64) -> i64 {
     (2 * p + d).div_euclid(2 * d) as i64
 }
 
-// Inside, outside, or `None` on the boundary; `p` is in doubled coordinates.
 fn locate(ring: &[GridXY], p: [i64; 2]) -> Option<bool> {
     let n = ring.len();
     let mut inside = false;
@@ -700,7 +694,6 @@ fn doubled(p: GridXY) -> [i64; 2] {
     [2 * i64::from(p.x), 2 * i64::from(p.y)]
 }
 
-// A fragment's end on the boundary: its direction into the square and `Square::past` of its crossing.
 #[derive(Clone, Copy)]
 struct End {
     dir: [i64; 2],
@@ -716,7 +709,6 @@ struct Frag {
 #[derive(Clone, Copy)]
 struct Event {
     pos: i64,
-    // The exact crossing's offset from `pos` (`Square::past`): crossings rounded together keep their order.
     past: (i64, i64),
     dir: [i64; 2],
     frag: u32,
@@ -746,7 +738,6 @@ struct Scratch {
 }
 
 impl Scratch {
-    // The runs of `chains` through the square as fragments, and the rings wholly inside it as candidates.
     fn region(&mut self, xy: &[GridXY], chains: &[Chain], sq: &Square) {
         self.pts.clear();
         self.frags.clear();
@@ -778,7 +769,6 @@ impl Scratch {
         }
     }
 
-    // Walks `count` segments from segment `first`, appending each run through the square as a fragment.
     fn trace(&mut self, xy: &[GridXY], first: usize, count: usize, sq: &Square) {
         let n = xy.len();
         let mut open: Option<(usize, End)> = None;
@@ -1093,7 +1083,6 @@ fn seal(xy: &mut Vec<GridXY>, cands: &mut Vec<Cand>, start: usize) -> Option<i12
     Some(area)
 }
 
-// A segment that runs into the square from outside it; `None` when the ring is wholly in or out.
 fn first_entry(xy: &[GridXY], sq: &Square) -> Option<usize> {
     let n = xy.len();
     let mut prev = sq.inside(xy[n - 1], xy[0]).is_some();
@@ -1135,7 +1124,6 @@ mod tests {
         }
     }
 
-    // The counting walk and the reference share one corner rule.
     #[test]
     fn clip_close_fills_corner_events_as_winding_at_says() {
         let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
@@ -1211,7 +1199,6 @@ mod tests {
         }
     }
 
-    // This rule failed twice on real data.
     #[test]
     fn a_square_nothing_crosses_follows_the_stored_winding() {
         let outer = [at(0, 0), at(100, 0), at(100, 100), at(0, 100)];

@@ -1,4 +1,4 @@
-// ?tiles=<archive>&look=<folder>&venues=<folder>&backend=auto|webgl2&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>[,<tilt>].
+// ?tiles=<archive>&look=<folder>&venues=<folder>&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>[,<tilt>].
 import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
@@ -11,7 +11,6 @@ const folder = (/** @type {string} */ url) => new URL(url.endsWith("/") ? url : 
 const tiles = new URL(query.get("tiles") ?? "tiles/rome.pmtiles", location.href).href;
 const look = folder(query.get("look") ?? "../../examples/look/");
 const venues = folder(query.get("venues") ?? "../venues/out/");
-const backend = query.get("backend") === "webgl2" ? "webgl2" : "auto";
 const light = Number.parseFloat(query.get("light") ?? "");
 const pinsFrom = Number.parseFloat(query.get("pins") ?? "4");
 const languages = query.has("languages")
@@ -28,12 +27,12 @@ const notes = {
 const notesElement = /** @type {HTMLElement} */ (document.getElementById("notes"));
 const canvas = /** @type {HTMLCanvasElement} */ (document.querySelector("canvas"));
 
-const view = new MapView(canvas, { backend });
+const view = new MapView(canvas);
 
 const show = () => {
   const { asked, handed, missing } = notes.pictures;
   notesElement.textContent = [
-    view.backend || `starting ${backend}`,
+    view.backend || "starting",
     languages.length > 0 ? `languages: ${languages.join(", ")}` : "languages: local names",
     notes.tap,
     `pictures: ${asked} asked, ${handed} handed over, ${missing} missing`,

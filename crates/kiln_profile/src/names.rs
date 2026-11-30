@@ -4,8 +4,7 @@ use crate::source::Attribute;
 // Tessera's limit: a candidate's language is a byte, 255 meaning unknown.
 const MAX_LANGUAGES: usize = 255;
 
-// A tag in Overture's form: a language of 2 or 3 lowercase letters, then an optional script of 4 letters
-// (`Hans`) and an optional region of 2 capitals or 3 digits (`BR`, `419`).
+// Overture's tag form: 2-3 lowercase letters, an optional 4-letter script, an optional region (`BR`, `419`).
 pub(crate) fn check(languages: &[String]) -> Result<(), String> {
     if languages.len() > MAX_LANGUAGES {
         return Err(format!(
@@ -51,8 +50,7 @@ fn is_tag(tag: &str) -> bool {
     }
 }
 
-// A label layer's name in each language, after its local name: Overture's name for the tag, else for the tag
-// less its last part.
+// After its local name: Overture's name for the tag, else for the tag less its last part.
 pub(crate) fn expand(layer: &mut Layer, languages: &[String]) {
     if layer.labels.is_none() {
         return;

@@ -1,5 +1,4 @@
-// Places have no subtype or class column; these are the values of the two columns that key them,
-// as present in release 2026-11-18.0 (schema 2.0.0 leaves both open), sorted bytewise.
+// Values of the two columns that key places (no subtype or class), as in release 2026-11-18.0, sorted bytewise.
 
 pub(crate) const BASIC_CATEGORIES: &[&str] = &[
     "academy",

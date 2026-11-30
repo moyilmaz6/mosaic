@@ -14,6 +14,6 @@ data class Pin(
     val importance: Double,
 )
 
-class PinImage(val bitmap: Bitmap, val anchorX: Double, val anchorY: Double)
+class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
 
 data class Bubble(val image: String, val digits: List<String>)

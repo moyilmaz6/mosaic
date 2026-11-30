@@ -18,7 +18,7 @@ pub struct Head {
     pub fact: f64,
 }
 
-// Element counts of a shard's sections; `features` excludes the closing row. Ranges, along and tuples (line datasets) are optional sections.
+// `features` excludes the closing row; ranges, along and tuples are optional sections.
 #[derive(Clone, Debug, Default)]
 pub struct ShardSizes {
     pub features: usize,
@@ -139,7 +139,6 @@ impl Layout {
         });
     }
 
-    // Places the sections after the header and table, 8-byte aligned; returns the words of the file.
     fn place(&mut self) -> usize {
         let mut at = (size_of::<Header>() + self.sections.len() * size_of::<Section>()) as u64;
         for s in &mut self.sections {
@@ -165,7 +164,6 @@ impl Layout {
     }
 }
 
-// Hands out the sections of a file as disjoint typed slices, in table order.
 struct Cutter<'a> {
     rest: &'a mut [u8],
     at: u64,
@@ -212,7 +210,6 @@ fn sparse_words(rows: usize) -> (usize, usize) {
     (rows.div_ceil(64), rows.div_ceil(RANK_ROWS as usize))
 }
 
-// The sections of sparse columns over `rows` rows, tagged by `tag(column, part)`.
 fn push_attrs(l: &mut Layout, rows: usize, sizes: &[AttrSize], tag: fn(u32, u32) -> u32) {
     let (words, ranks) = sparse_words(rows);
     for (a, size) in (0u32..).zip(sizes) {
@@ -346,7 +343,6 @@ impl ShardBuf {
         *bytemuck::from_bytes(&self.bytes()[..size_of::<Header>()])
     }
 
-    // Section `i` of the table, which `ShardBuf::new` placed with tag `tag`.
     fn section<T: Pod>(&self, i: usize, tag: u32) -> &[T] {
         let s = self.sections[i];
         debug_assert_eq!(s.tag, tag);
@@ -361,9 +357,7 @@ impl ShardBuf {
         self.section(4, tag::CELL_KEYS)
     }
 
-    // min x, min y, max x, max y of every piece box in grid steps, inclusive. A saturated side,
-    // read as two cells from the centre, falls short only where it is not the extreme: the extreme
-    // vertex lies in its own cell's piece, whose box there is exact.
+    // min x, min y, max x, max y of every piece box in grid steps, inclusive.
     fn bounds(&self) -> [u32; 4] {
         const CELL_STEPS: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
         let (keys, cells) = (self.cell_keys(), self.section::<CellRow>(5, tag::CELLS));
@@ -518,7 +512,7 @@ impl StoreBuilder {
         })
     }
 
-    // Sets id, tiebreak and fact of the given rows of a written shard in place; returns its new base hash.
+    // Sets id, tiebreak and fact in place on a shard nothing else maps; returns its new base hash.
     #[expect(unsafe_code)]
     pub fn patch_heads(&self, ds: DatasetId, name: &str, rows: &[(u32, Head)]) -> Result<u128> {
         let path = manifest::shard_path(&self.dir, ds, name);
@@ -527,6 +521,9 @@ impl StoreBuilder {
             .write(true)
             .open(&path)
             .map_err(io_err(&path))?;
+        // SAFETY: the shard was written by this builder and nothing else maps it until the manifest is written.
+        // SAFETY: the shard was written by this builder and nothing else maps it until the manifest is written.
+        // SAFETY: the shard was written by this builder and nothing else maps it until the manifest is written.
         // SAFETY: the shard was written by this builder and nothing else maps it until the manifest is written.
         let mut mmap = unsafe { memmap2::MmapMut::map_mut(&file) }.map_err(io_err(&path))?;
         let (_, sections) = view::sections(&mmap, &path, SHARD_MAGIC)?;

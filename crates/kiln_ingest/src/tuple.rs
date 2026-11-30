@@ -1,12 +1,9 @@
-// Canonical value bytes of tuple fields: equal values have equal bytes, so a tuple is interned by its bytes.
-// A field is 0 (null) or 1 then its value by stored kind: bool 1 byte; int, float 8 bytes LE;
-// string u32 length and bytes; list u32 item count, then each item as a string (a map's items are its keys and values in turn).
+// Equal values, equal bytes: 0 null, or 1 then bool 1 byte, int and float 8 LE, string or list u32-prefixed.
 
 use kiln_settings::AttrKind;
 
 use crate::chunk::{AttrColumn, AttrValues};
 
-// A sequential reader of one column's values.
 #[derive(Clone, Copy, Default)]
 struct Cursor {
     k: usize,

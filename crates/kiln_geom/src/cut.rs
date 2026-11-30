@@ -1,6 +1,6 @@
 use kiln_core::{GRID_SHIFT, KeepZoom, Node, Pos};
 
-// A ring (unclosed, oriented) or a line; `index` is each vertex's part-vertex index (unstored vertices dropped); `along` is empty for a ring.
+// `index` per vertex is its part-vertex index (unstored vertices dropped); a ring has no `along`.
 #[derive(Clone, Copy, Debug)]
 pub struct Part<'a> {
     pub xy: &'a [Pos],
@@ -14,8 +14,7 @@ pub struct Part<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutPiece {
     pub cell: [u32; 2],
-    // Part-vertex index of the first vertex after the left staircase: the first inside vertex,
-    // or, with no inside vertex, the first right-staircase vertex.
+    // Part-vertex index of the first inside vertex, or of the first right-staircase vertex when none.
     pub offset: u32,
     pub left: u16,
     pub right: u16,
@@ -33,7 +32,7 @@ pub struct CutScratch {
     walk: Vec<[u32; 2]>,
 }
 
-// Pieces per cell of level `grid` (<= 28) into `s.pieces`, vertices appended to xy, keep and along; a crossed cell with no vertex gets staircases only.
+// Pieces per cell of level `grid` (<= 28); a crossed cell with no vertex gets staircases only.
 pub fn cut(
     part: Part<'_>,
     grid: u8,
@@ -115,7 +114,6 @@ pub fn cut(
 
 struct Out<'a, 'p> {
     part: Part<'p>,
-    // Nearest position before / after with a strictly smaller keep-zoom; -1 / len when none.
     prev: &'a [i32],
     next: &'a [i32],
     pieces: &'a mut Vec<CutPiece>,
@@ -125,7 +123,6 @@ struct Out<'a, 'p> {
 }
 
 impl Out<'_, '_> {
-    // One piece: `count` inside vertices from position `a`, staircases from the vertices around them.
     fn piece(&mut self, cell: [u32; 2], a: usize, count: usize) {
         let n = self.part.xy.len();
         let (a, lo, hi) = if self.part.closed {
@@ -220,8 +217,6 @@ pub fn walk(a: Pos, b: Pos, z: u8, cells: &mut Vec<[u32; 2]>) {
     let end = cell(b);
     cells.push([cx as u32, cy as u32]);
     while (cx, cy) != end {
-        // Distance along each axis to the boundary where the cell changes: entering a higher
-        // cell happens at the boundary, entering a lower one just after it.
         let gap = |c: i64, s: i64, from: i64| {
             if s > 0 {
                 ((c + 1) << shift) - from
@@ -236,11 +231,9 @@ pub fn walk(a: Pos, b: Pos, z: u8, cells: &mut Vec<[u32; 2]>) {
             (_, 0) => (true, false),
             _ if tx < ty => (true, false),
             _ if ty < tx => (false, true),
-            // At a corner the point itself takes the higher cell on each rising axis.
             _ if sx == sy => (true, true),
             _ => (sx > 0, sy > 0),
         };
-        // The world's east edge is no cell boundary: an axis never steps past its end cell.
         cx += sx * i64::from(step_x && cx != end.0);
         cy += sy * i64::from(step_y && cy != end.1);
         cells.push([cx as u32, cy as u32]);
@@ -314,7 +307,6 @@ mod tests {
         );
     }
 
-    // Tiles are rebuilt from pieces and must be exact, along included.
     #[test]
     fn every_vertex_is_in_one_piece_and_staircases_fall_outward() {
         let ring = [(1, 1), (5, 1), (6, 3), (6, 6), (2, 6), (1, 4)];
@@ -323,7 +315,6 @@ mod tests {
         check(&line, &[0, 96, 32, 160, 16, 64], false);
     }
 
-    // The 180° rule: an error here loops or wraps shapes across the world.
     #[test]
     fn a_segment_ending_on_the_east_edge_ends_in_the_last_column() {
         const EAST: u32 = 1 << 28;

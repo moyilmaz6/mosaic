@@ -2,7 +2,6 @@ use crate::eval::{Eval, Frame};
 use crate::node::{Const, Expr, Id, LetDef, Node, Op, Out, Program, Ty};
 use crate::{Level, Row, Slot, Type, Value};
 
-// The empty row that a node over constants is evaluated against.
 struct Nothing;
 
 impl Row for Nothing {
@@ -60,7 +59,6 @@ impl Program {
             .collect()
     }
 
-    // The output as one expression.
     pub fn output_expr(&self, output: usize) -> Expr {
         let out = &self.outputs[output];
         let mut b = Rebuild::new(self, None);
@@ -72,8 +70,7 @@ impl Program {
         }]))
     }
 
-    // Splits a `&&` output: its conjuncts at or below `upto` stay the output, the others become a
-    // new last output, whose index is returned; a side with no conjunct is `true`.
+    // Conjuncts at or below `upto` stay; the rest become a new last output, whose index is returned.
     pub fn split(&mut self, output: usize, upto: Level) -> usize {
         let mut parts = Vec::new();
         self.and_parts(self.outputs[output].root, &mut parts);
@@ -130,7 +127,6 @@ impl Program {
         }
     }
 
-    // The `&&` of `parts` in order, `true` when there are none.
     fn all(&mut self, parts: &[Id]) -> Id {
         let Some((&first, rest)) = parts.split_first() else {
             return self.push_node(Op::Const(Const::Bool(true)), Ty::Bool, Level(0));
@@ -212,7 +208,6 @@ impl<'a, 'e> Rebuild<'a, 'e> {
         self.push(Op::Const(c), ty, Level(0))
     }
 
-    // A rebuilt node whose inputs all folded to constants is itself folded, so folding reaches a fixpoint.
     fn settle(&mut self, id: Id) -> Id {
         let node = self.new.nodes[id as usize];
         let known = |i: &Id| matches!(self.new.nodes[*i as usize].op, Op::Const(_));
@@ -273,7 +268,6 @@ impl<'a, 'e> Rebuild<'a, 'e> {
         new
     }
 
-    // Copies a node over its rebuilt children and simplifies what folding made constant.
     fn rebuild(&mut self, node: Node) -> Id {
         let ty = node.ty;
         match node.op {
@@ -356,7 +350,6 @@ impl<'a, 'e> Rebuild<'a, 'e> {
                 let and = matches!(node.op, Op::And(..));
                 let (a, b) = (self.node(a), self.node(b));
                 let (ka, kb) = (self.known(a), self.known(b));
-                // Kleene: false absorbs `&&` and true absorbs `||`; the other constant is neutral.
                 let absorb = Value::Bool(!and);
                 let neutral = Value::Bool(and);
                 if ka == Some(absorb) || kb == Some(absorb) {

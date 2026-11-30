@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GridXY, Node};
+use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GridXY};
 use kiln_geom::TileGrid;
 use kiln_store::ShardView;
 use rayon::prelude::*;
@@ -11,9 +11,9 @@ use crate::BakeError;
 use crate::attrs::{Columns, mix64};
 use crate::bind::BoundProfile;
 use crate::clock::Phase;
-use crate::labels::{LabelScratch, Offer, emit, on_tile};
+use crate::labels::{LabelScratch, LabelUnit, Offer, emit, on_tile};
 use crate::line::{Seen, fill_rows, gather, row_key};
-use crate::rule::{Anchors, EXTENT, LayerOut, Rule};
+use crate::rule::{Anchors, EXTENT, Rule};
 use crate::unit::{Unit, UnitScratch, tile_frame};
 use crate::window::Window;
 
@@ -118,17 +118,14 @@ struct Walks {
     ahead: Vec<[f64; 2]>,
 }
 
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn unit(
-    rule: &Rule<'_>,
-    layer: &LayerOut,
-    languages: &[String],
-    tile: Node,
+    lu: LabelUnit<'_>,
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
     out: &mut Tile,
 ) -> Result<Unit, BakeError> {
+    let LabelUnit { rule, tile, .. } = lu;
     if !gather(rule, tile, window, s, counts) {
         return Ok(Unit::Empty);
     }
@@ -173,7 +170,7 @@ pub(crate) fn unit(
         unit.chain(&c, &paths.keys, &mut paths.walks, label, counts);
     }
     clock.to(Phase::Points);
-    emit(rule, layer, languages, tile, cols, label, counts, out)
+    emit(lu, cols, label, counts, out)
 }
 
 struct Paths<'a, 's> {
@@ -185,7 +182,6 @@ struct Paths<'a, 's> {
 }
 
 impl Paths<'_, '_> {
-    // The offers of one kept chain: the anchors of its stroke's runs that lie on it and in the tile.
     fn chain(
         &self,
         c: &Seen<'_>,
@@ -242,7 +238,6 @@ impl Paths<'_, '_> {
         }
     }
 
-    // The candidate anchored at along `at` of the chain, when the chain holds it inside the tile.
     #[expect(clippy::too_many_arguments)]
     fn offer(
         &self,
@@ -279,8 +274,7 @@ impl Paths<'_, '_> {
             let a = [f64::from(anchor.x), f64::from(anchor.y)];
             let reach = self.anchors.reach;
             walk(
-                xy,
-                al,
+                c,
                 (a, at),
                 k.checked_sub(1),
                 false,
@@ -289,16 +283,7 @@ impl Paths<'_, '_> {
                 &mut w.back,
             );
             let next = if exact { k + 1 } else { k };
-            walk(
-                xy,
-                al,
-                (a, at),
-                Some(next),
-                true,
-                run[1],
-                reach,
-                &mut w.ahead,
-            );
+            walk(c, (a, at), Some(next), true, run[1], reach, &mut w.ahead);
             let back = w.back.iter().rev().map(|&q| self.tile_point(q));
             let ahead = w.ahead.iter().map(|&q| self.tile_point(q));
             let path = &mut label.path;
@@ -348,10 +333,8 @@ fn between(a: GridXY, b: GridXY, along: [u64; 2], at: u64) -> GridXY {
     }
 }
 
-#[expect(clippy::too_many_arguments)]
 fn walk(
-    xy: &[GridXY],
-    al: &[u32],
+    c: &Seen<'_>,
     (mut cur, mut at): ([f64; 2], u64),
     next: Option<usize>,
     forward: bool,
@@ -359,6 +342,7 @@ fn walk(
     reach: f64,
     out: &mut Vec<[f64; 2]>,
 ) {
+    let (xy, al) = (c.xy, c.along);
     out.clear();
     let mut left = reach;
     let mut next = next;

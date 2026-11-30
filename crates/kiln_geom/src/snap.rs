@@ -5,7 +5,7 @@ use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 use crate::Rings;
 use crate::valid::flat;
 
-// Frame grid steps -> the tile extent grid by `TileGrid::shape_point`; features from `first` on, dropping what collapses.
+// Frame grid steps to the tile grid by `TileGrid::shape_point`, from feature `first`, dropping collapses.
 pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
     let Rings {
         xy,
@@ -67,7 +67,7 @@ pub fn snap_xy(xy: &mut [GridXY], grid: &TileGrid) {
     grid.apply(xy);
 }
 
-// The map from a unit frame's grid steps to a tile's extent units.
+// The map from a unit frame's grid steps to a tile's extent units, to the nearest unit with ties up.
 #[derive(Clone, Copy, Debug)]
 pub struct TileGrid {
     x: i64,
@@ -101,7 +101,7 @@ impl TileGrid {
         }
     }
 
-    // As `point`, but a coordinate strictly inside the tile stays off its edges, so neighbours meet only where both were cut.
+    // As `point`, but a coordinate inside the tile stays off its edges, so neighbours meet only where cut.
     #[inline]
     pub fn shape_point(&self, p: GridXY) -> GridXY {
         GridXY {
@@ -121,7 +121,6 @@ impl TileGrid {
         }
     }
 
-    // Nearest tile unit, ties up: (2·w·extent + size) / (2·size), a shift since size is a power of two.
     #[inline]
     fn axis(&self, origin: i64, g: i32) -> i32 {
         let world = origin + (i64::from(g) << GRID_SHIFT);

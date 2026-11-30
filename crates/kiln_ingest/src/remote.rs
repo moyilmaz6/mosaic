@@ -123,7 +123,6 @@ pub(crate) fn list_files(
     if items.is_empty() {
         return Err(bad("no files"));
     }
-    // The first extent is the collection's own, except in a collection of one file.
     let own = boxes.len().saturating_sub(items.len());
     let mut wanted = Vec::new();
     for (extent, href) in boxes.iter().skip(own).zip(items) {
@@ -232,8 +231,7 @@ pub(crate) fn pinned(name: &str, bytes: &[u8], want: &str) -> Result<(), String>
     }
 }
 
-// Fetches each `{base}/{path}` whose file name `dir` does not hold, a body over `limit` bytes refused; when any is
-// fetched, `check` sees every file's bytes in `paths` order, fetched or held, before any is written.
+// Bodies over `limit` are refused; when any is fetched, `check` sees all in `paths` order before writing.
 pub(crate) fn fetch_held(
     key: &'static str,
     base: &str,
@@ -326,7 +324,6 @@ impl HttpFile {
         Ok(bytes)
     }
 
-    // The bytes of `range`, read as parts of at most `part` bytes at once.
     fn read_parts(&self, range: Range<u64>, part: u64) -> Result<Vec<u8>> {
         let mut bytes = vec![0; (range.end - range.start) as usize];
         let part = usize::try_from(part.max(1)).unwrap_or(usize::MAX);
@@ -531,8 +528,7 @@ fn coalesce(ranges: &[Range<u64>]) -> Vec<Range<u64>> {
     merged
 }
 
-// Runs fetches in order on threads of its own, ahead of their readers, holding at most `cap` bytes no reader has
-// taken yet (a larger fetch runs alone); requests longer than a thread's share of all bytes are read in parts at once.
+// Fetches ahead of their readers, holding at most `cap` untaken bytes; a larger fetch runs alone.
 pub(crate) struct Prefetch {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,

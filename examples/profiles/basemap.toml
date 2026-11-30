@@ -1,4 +1,4 @@
-# Green Menu basemap profile: four shape layers, each feature's class from its Overture subtype, three
+# Basemap profile: four shape layers, each feature's class from its Overture subtype, three
 # line layers, waterways, transport and borders, and nine label layers in 19 languages. Tolerance 0.1 px
 # (0.0625 at z15), min size 1 px (0.25 at z15, Kiln's store floor).
 

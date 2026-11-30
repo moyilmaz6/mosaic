@@ -2,10 +2,9 @@ package mosaic
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.AttributeSet
 import android.util.Log
 import android.view.Choreographer
 import android.view.MotionEvent
@@ -13,32 +12,18 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import java.io.ByteArrayOutputStream
-import kotlin.math.roundToInt
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import kotlin.math.ceil
 
 private const val PIN_TAP = 1
 private const val MAP_TAP = 2
 private const val CAMERA = 3
 private const val REPORT = 4
 private const val PICTURE_WANTED = 5
-private const val FONT_WANTED = 6
-private const val ICON_WANTED = 7
-private const val DEVICE_FONT_WANTED = 8
-private const val MODEL_WANTED = 9
-private const val RETRY_MS = 1000L
+private const val DEVICE_FONT_WANTED = 6
+private const val LOST = 7
 private const val REASON_BYTES = 1024
 
-class MapView(context: Context) : SurfaceView(context) {
-    companion object {
-        // "auto" (Vulkan, else OpenGL ES 3) or "gles"; read when a map view first gets its surface.
-        var backend: String = "auto"
-
-        private val pool: ExecutorService = Executors.newFixedThreadPool(4) { task ->
-            Thread(task, "mosaic").apply { isDaemon = true }
-        }
-    }
-
+class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
     var onPinTap: ((String) -> Unit)? = null
     var onMapTap: ((Double, Double) -> Unit)? = null
     var onCameraMove: ((Camera) -> Unit)? = null
@@ -52,15 +37,16 @@ class MapView(context: Context) : SurfaceView(context) {
     private val main = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
     private val numbers = DoubleArray(5)
-    private val tick = Choreographer.FrameCallback { time -> frame(time / 1e9) }
+    private val onFrame = Choreographer.FrameCallback { time -> tick(time / 1e9) }
+    private val wake = Runnable { request() }
+    private val flying = HashMap<Long, Loading>()
     private var handle = 0L
+    private var core = 0
     private var device = ""
     private var posted = false
-    private var source: Source? = null
-    private var tilesGeneration = 0
-    private var tilesReported = false
-    private var lookGeneration = 0
-    private var style: String? = null
+    private var shown = false
+    private var blank = false
+    private var destroyed = false
     private var stored: Camera? = null
     private var imageColumns: ImageColumns? = null
 
@@ -68,10 +54,7 @@ class MapView(context: Context) : SurfaceView(context) {
         set(url) {
             if (offMain("tiles")) return
             field = url
-            tilesGeneration += 1
-            tilesReported = false
-            openTiles()
-            if (handle != 0L) Native.resetTiles(handle)
+            if (handle != 0L) Native.setTiles(handle, url?.encodeToByteArray())
             request()
         }
 
@@ -79,8 +62,8 @@ class MapView(context: Context) : SurfaceView(context) {
         set(url) {
             if (offMain("look")) return
             field = url
-            lookGeneration += 1
-            if (url != null) loadLook(url, lookGeneration)
+            if (handle != 0L) Native.setLook(handle, url?.encodeToByteArray())
+            request()
         }
 
     var borderView: String? = null
@@ -152,27 +135,29 @@ class MapView(context: Context) : SurfaceView(context) {
             sendLanguages()
         }
 
-    init {
-        holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                if (handle == 0L) return
-                Native.setSurface(handle, holder.surface)
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            if (handle == 0L) return
+            Native.setSurface(handle, holder.surface)
+            request()
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            if (handle == 0L) {
+                start(holder.surface)
+            } else {
+                Native.resize(handle, width, height, resources.displayMetrics.density)
                 request()
             }
+        }
 
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                if (handle == 0L) {
-                    start(holder.surface, width, height)
-                } else {
-                    Native.resize(handle, width, height, resources.displayMetrics.density)
-                    request()
-                }
-            }
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (handle != 0L) Native.setSurface(handle, null)
+        }
+    }
 
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                if (handle != 0L) Native.setSurface(handle, null)
-            }
-        })
+    init {
+        holder.addCallback(surfaceCallback)
     }
 
     fun flyTo(camera: Camera) {
@@ -186,11 +171,20 @@ class MapView(context: Context) : SurfaceView(context) {
     }
 
     // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
-    fun setPicture(name: String, bitmap: Bitmap) {
+    fun setPicture(name: String, image: Bitmap) {
         if (offMain("setPicture") || handle == 0L) return
-        val pixels = pixelsOf(bitmap) ?: return report("picture $name: the image cannot be read")
-        Native.setPicture(handle, name.encodeToByteArray(), bitmap.width, bitmap.height, pixels)
+        val pixels = pixelsOf(image) ?: return report("picture $name: the image cannot be read")
+        Native.setPicture(handle, name.encodeToByteArray(), image.width, image.height, pixels)
         request()
+    }
+
+    // Aborts every fetch, stops every timer and listener and frees the map; the view stays blank from then on.
+    fun destroy() {
+        if (offMain("destroy")) return
+        if (handle != 0L) stored = camera
+        free()
+        holder.removeCallback(surfaceCallback)
+        destroyed = true
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -227,31 +221,44 @@ class MapView(context: Context) : SurfaceView(context) {
         return true
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        choreographer.removeFrameCallback(tick)
-        posted = false
-        if (handle != 0L) {
-            stored = camera
-            Native.destroy(handle)
-            handle = 0L
-            device = ""
-        }
-        tilesGeneration += 1
-        source?.close()
-        source = null
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (destroyed) report("map: destroy() was called, so it stays blank")
     }
 
-    private fun start(surface: Surface, width: Int, height: Int) {
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        pause()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible && isAttachedToWindow) {
+            shown = true
+            request()
+        } else {
+            pause()
+        }
+    }
+
+    private fun start(surface: Surface) {
+        if (destroyed || blank) return
+        Native.missing?.let {
+            blank = true
+            return report("map: the native library cannot be loaded: $it")
+        }
+        val frame = holder.surfaceFrame
         val reason = ByteArray(REASON_BYTES)
-        val view = Native.create(surface, width, height, resources.displayMetrics.density, Companion.backend, reason)
+        val view = Native.create(surface, frame.width(), frame.height(), resources.displayMetrics.density, reason)
         if (view == 0L) {
-            report("map: " + reason.decodeToString().trimEnd('\u0000'))
-            return
+            blank = true
+            return report("map: " + reason.decodeToString().trimEnd('\u0000'))
         }
         handle = view
+        core += 1
         device = Native.backend(view).decodeToString()
-        style?.let { Native.setStyle(view, it.encodeToByteArray()) }
+        Native.setTiles(view, tiles?.encodeToByteArray())
+        Native.setLook(view, look?.encodeToByteArray())
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
@@ -260,87 +267,67 @@ class MapView(context: Context) : SurfaceView(context) {
         sendImages()
         sendBubble()
         sendPins()
-        if (source == null) openTiles()
         request()
     }
 
-    private fun openTiles() {
-        source?.close()
-        source = null
-        val url = tiles ?: return
-        source = try {
-            openSource(url, context.assets)
-        } catch (e: Exception) {
-            report("tiles $url: ${e.message ?: e}")
-            null
+    private fun restart() {
+        stored = camera
+        free()
+        holder.surface.takeIf { it.isValid }?.let(::start)
+    }
+
+    private fun free() {
+        for (loading in flying.values) loading.cancel()
+        flying.clear()
+        choreographer.removeFrameCallback(onFrame)
+        posted = false
+        main.removeCallbacks(wake)
+        if (handle != 0L) {
+            Native.destroy(handle)
+            handle = 0L
+            device = ""
         }
     }
 
-    private fun loadLook(url: String, generation: Int) {
-        val folder = if (url.endsWith("/")) url else "$url/"
-        val assets = context.assets
-        pool.execute {
-            val text = try {
-                readText(folder + "style.toml", assets)
-            } catch (e: Exception) {
-                main.post { if (generation == lookGeneration) report("look $url: ${e.message ?: e}") }
-                return@execute
-            }
-            main.post {
-                if (generation != lookGeneration) return@post
-                style = text
-                if (handle != 0L) Native.setStyle(handle, text.encodeToByteArray())
-                request()
-            }
-        }
-    }
-
-    private fun fetch(source: Source, offset: Long, len: Long, generation: Int) {
-        pool.execute {
-            val bytes = try {
-                if (len > 0) source.read(offset, len) else ByteArray(0)
-            } catch (e: Exception) {
-                main.post { failed(offset, len, generation, e) }
-                return@execute
-            }
-            main.post {
-                if (generation != tilesGeneration || handle == 0L) return@post
-                Native.deliver(handle, offset, len, bytes)
-                request()
-            }
-        }
-    }
-
-    private fun failed(offset: Long, len: Long, generation: Int, e: Exception) {
-        if (generation != tilesGeneration) return
-        if (!tilesReported) {
-            tilesReported = true
-            report("tiles $tiles bytes $offset+$len: ${e.message ?: e}")
-        }
-        main.postDelayed({
-            if (generation == tilesGeneration && handle != 0L) {
-                Native.fail(handle, offset, len)
-                request()
-            }
-        }, RETRY_MS)
+    private fun pause() {
+        shown = false
+        choreographer.removeFrameCallback(onFrame)
+        posted = false
+        main.removeCallbacks(wake)
     }
 
     private fun request() {
-        if (posted || handle == 0L) return
+        if (posted || !shown || handle == 0L) return
         posted = true
-        choreographer.postFrameCallback(tick)
+        choreographer.postFrameCallback(onFrame)
     }
 
-    private fun frame(now: Double) {
+    private fun tick(now: Double) {
         posted = false
         val view = handle
         if (view == 0L) return
         if (Native.frame(view, now)) request()
-        val ranges = Native.requests(view)
-        source?.let { source ->
-            for (i in 0 until ranges.size / 2) fetch(source, ranges[2 * i], ranges[2 * i + 1], tilesGeneration)
+        val app = context.applicationContext
+        for (fetch in fetchesOf(Native.fetches(view))) {
+            flying[fetch.id] = Loading(fetch, app, ::answered).also(Loading::start)
         }
+        for (id in Native.cancels(view)) flying.remove(id)?.cancel()
         drain()
+        main.removeCallbacks(wake)
+        if (handle == 0L) return
+        val at = Native.wakeAt(handle)
+        if (!at.isNaN()) main.postDelayed(wake, ceil((at - System.nanoTime() / 1e9) * 1000).toLong().coerceAtLeast(0))
+    }
+
+    private fun answered(loading: Loading, answer: Answer) {
+        val id = loading.fetch.id
+        if (flying[id] !== loading) return
+        flying.remove(id)
+        when (answer) {
+            is Answer.Bytes -> Native.deliver(handle, id, answer.bytes)
+            is Answer.Failed -> Native.fail(handle, id, answer.retry, answer.why.encodeToByteArray())
+        }
+        request()
     }
 
     private fun drain() {
@@ -356,84 +343,14 @@ class MapView(context: Context) : SurfaceView(context) {
                 CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]))
                 REPORT -> report(text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
-                FONT_WANTED -> answerFont(text)
-                ICON_WANTED -> answerIcon(text)
-                MODEL_WANTED -> answerModel(text)
                 DEVICE_FONT_WANTED -> answerDeviceFont(numbers[0].toInt(), text, detail, numbers[1].toInt(), numbers[2] != 0.0)
-            }
-        }
-    }
-
-    private fun lookFolder(): String? = look?.let { if (it.endsWith("/")) it else "$it/" }
-
-    private fun answerFont(name: String) {
-        val view = handle
-        val generation = lookGeneration
-        val url = lookFolder()?.let { it + "fonts/" + Uri.encode(name) }
-        val assets = context.assets
-        pool.execute {
-            val data = url?.let {
-                try {
-                    readBuffer(it, assets)
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            main.post {
-                if (handle != view || generation != lookGeneration) return@post
-                Native.setFont(view, name.encodeToByteArray(), data)
-                request()
-            }
-        }
-    }
-
-    private fun answerIcon(name: String) {
-        val view = handle
-        val generation = lookGeneration
-        val scale = resources.displayMetrics.density.roundToInt().coerceIn(1, 3)
-        val url = lookFolder()?.let { it + "icons/" + Uri.encode("$name@${scale}x.png") }
-        val assets = context.assets
-        pool.execute {
-            val bitmap = url?.let {
-                try {
-                    readBytes(it, assets).let { bytes -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            val pixels = bitmap?.let(::pixelsOf)
-            main.post {
-                if (handle != view || generation != lookGeneration) return@post
-                Native.setIcon(view, name.encodeToByteArray(), bitmap?.width ?: 0, bitmap?.height ?: 0, pixels)
-                request()
-            }
-        }
-    }
-
-    private fun answerModel(name: String) {
-        val view = handle
-        val generation = lookGeneration
-        val url = lookFolder()?.let { it + "models/" + Uri.encode(name) }
-        val assets = context.assets
-        pool.execute {
-            val data = url?.let {
-                try {
-                    readBytes(it, assets)
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            main.post {
-                if (handle != view || generation != lookGeneration) return@post
-                Native.setModel(view, name.encodeToByteArray(), data)
-                request()
+                LOST -> restart()
             }
         }
     }
 
     private fun answerDeviceFont(id: Int, sample: String, detail: String, weight: Int, italic: Boolean) {
-        val view = handle
-        val generation = lookGeneration
+        val asked = core
         val script = detail.substringBefore(' ')
         val language = detail.substringAfter(' ', "").ifEmpty { null }
         pool.execute {
@@ -443,8 +360,8 @@ class MapView(context: Context) : SurfaceView(context) {
                 null
             }
             main.post {
-                if (handle != view || generation != lookGeneration) return@post
-                Native.setDeviceFont(view, id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
+                if (handle == 0L || core != asked) return@post
+                Native.setDeviceFont(handle, id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
                 request()
             }
         }
@@ -492,10 +409,10 @@ class MapView(context: Context) : SurfaceView(context) {
         val pixels = ByteArrayOutputStream()
         for ((i, entry) in images.entries.withIndex()) {
             val (name, image) = entry
-            val bytes = pixelsOf(image.bitmap) ?: return null.also { report("images: $name cannot be read") }
+            val bytes = pixelsOf(image.image) ?: return null.also { report("images: $name cannot be read") }
             pixels.write(bytes)
-            sizes[2 * i] = image.bitmap.width
-            sizes[2 * i + 1] = image.bitmap.height
+            sizes[2 * i] = image.image.width
+            sizes[2 * i + 1] = image.image.height
             anchors[2 * i] = image.anchorX.toFloat()
             anchors[2 * i + 1] = image.anchorY.toFloat()
         }
@@ -524,7 +441,6 @@ class MapView(context: Context) : SurfaceView(context) {
     )
 }
 
-// RGBA8, sRGB, straight alpha, top row first; getPixels gives straight ARGB in sRGB.
 private fun pixelsOf(bitmap: Bitmap): ByteArray? = try {
     val readable = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
     val width = readable.width
@@ -547,7 +463,6 @@ private fun pixelsOf(bitmap: Bitmap): ByteArray? = try {
     null
 }
 
-// One UTF-8 byte array and the end offset of each string in it.
 private fun strings(list: List<String>): Pair<ByteArray, IntArray> {
     val out = ByteArrayOutputStream()
     val ends = IntArray(list.size)

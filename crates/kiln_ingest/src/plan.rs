@@ -77,8 +77,7 @@ pub(crate) struct MappedDataset {
     pub simplify: Simplify,
 }
 
-// A line dataset: `ds.attrs` are its `attributes`, `ranged` its `range_attributes`; tuple fields are both in turn,
-// then with centre lines the split zoom.
+// Tuple fields are `ds.attrs` then `ranged`, then with centre lines the split zoom.
 #[derive(Clone, Debug)]
 pub(crate) struct LineDataset {
     pub ds: MappedDataset,
@@ -86,8 +85,7 @@ pub(crate) struct LineDataset {
     pub centre: Option<CentrePlan>,
 }
 
-// The centre line dataset of a line dataset, its settings, and the columns its matching reads per row:
-// see `kiln_overture::Divided`.
+// The columns centre matching reads per row; see `kiln_overture::Divided`.
 #[derive(Clone, Debug)]
 pub(crate) struct CentrePlan {
     pub id: DatasetId,
@@ -179,7 +177,6 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                 simplify: settings.simplify,
             })
         };
-        // Point sorts before polygon, so reversed the polygon comes first; label datasets follow.
         let mut mains: Vec<MappedDataset> = datasets
             .iter()
             .rev()
@@ -229,7 +226,6 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
             })
             .transpose()?;
         let centre = line.as_ref().and_then(|l| l.centre.as_ref());
-        // Listed paths per dataset: a point or polygon dataset's attributes, a line dataset's tuple fields.
         let lists: Vec<(DatasetId, Vec<&str>)> = datasets
             .iter()
             .map(|&id| {
@@ -247,7 +243,6 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
                 (id, paths)
             })
             .collect();
-        // The datasets of a type share their key.
         let key = filter::keyed(datasets[0], &ctx.opts.settings.datasets[&datasets[0]])
             .map_err(IngestError::Data)?
             .key();

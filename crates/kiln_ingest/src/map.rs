@@ -41,8 +41,7 @@ const AREA_LOG_ERROR: f64 = 9.999_500_033_330_834e-5;
 // A z13 cell is 2^CELL_SHIFT steps wide.
 const CELL_SHIFT: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
 
-// Per main dataset of a file, the chunks of row groups `rgs` in that order, mapped in parallel; `fetched` gives a
-// row group's prefetched bytes.
+// Chunks per main dataset, in `rgs` order; `fetched` gives a row group's prefetched bytes.
 pub(crate) fn map_row_groups(
     ctx: &IngestCtx,
     file: &PlannedFile,
@@ -80,7 +79,7 @@ pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
         .map_or(0, |c| c.uncompressed_size().max(0) as u64 / 16)
 }
 
-// One row group read once: a chunk per main dataset (the polygon's rings left in `raw` when asked), and its line records when the file has a line dataset.
+// A chunk per main dataset (rings left in `raw` when asked), and its line records if any.
 pub(crate) struct Mapped {
     pub chunks: Vec<Chunk>,
     pub raw: Raw,
@@ -106,7 +105,6 @@ pub(crate) struct Scratch {
     pieces: JoinPieces,
 }
 
-// A polygon feature's label anchor: each polygon's area, and the largest one's rings gathered.
 #[derive(Default)]
 struct Labeler {
     areas: Vec<f64>,
@@ -158,7 +156,6 @@ impl Labeler {
     }
 }
 
-// A row group's chunk of one point or polygon dataset being mapped.
 struct Main<'a> {
     ds: &'a MappedDataset,
     chunk: Chunk,
@@ -230,8 +227,7 @@ impl Shaper {
         })
     }
 
-    // One stroke with its ends pinned and its range starts always stored at their own keep-zooms: cut as a ring is,
-    // its vertices numbered as stored; `starts` (ascending) become stored numbers. None when its along passes u32.
+    // Range starts kept at their own keep-zooms, `starts` ascending become stored numbers; None past u32 along.
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
@@ -297,7 +293,6 @@ impl Shaper {
         counts[Counter::VerticesNeverKept] += (xy.len() - self.xy.len()) as u64;
     }
 
-    // A ring's vertices keep their part-vertex numbers; a stroke's are numbered as stored.
     fn cut_stored(&mut self, chunk: &mut Chunk, closed: bool, [local, part, class]: [u32; 3]) {
         let index = if closed {
             &self.index[..]
@@ -441,8 +436,7 @@ pub(crate) fn keep_rule(limits: &Limits, simplify: Simplify) -> KeepRule {
     }
 }
 
-// Shapes a chunk mapped by `map_raw`: anchors where a ring's segment tokens change and at `pins` (raw vertices,
-// ascending), then each ring as the plain path does; `keep` gets each raw vertex's keep-zoom.
+// Anchors where segment tokens change and at `pins` (ascending raw vertices); `keep` per raw vertex.
 pub(crate) fn shape_raw(
     rule: KeepRule,
     chunk: &mut Chunk,
@@ -547,7 +541,6 @@ pub(crate) fn map_row_group(
             .iter()
             .enumerate()
             .map(|(i, ds)| {
-                // The lead reserves for the whole row group; another main grows with its rows.
                 let (rows, vertices) = match i {
                     0 if raw => (rows, 0),
                     0 => (rows, vertices),
@@ -582,7 +575,6 @@ pub(crate) fn map_row_group(
         m.batch(&batch, local)?;
         local += batch.num_rows() as u32;
     }
-    // A label row is its named polygon's row: those features in order, so their columns and the same class codes.
     if let (Some(l), Some(p)) = (m.label, m.main(GeomKind::Polygon)) {
         let Main { ds, chunk: polygon } = &m.mains[p];
         let mut labelled = m.mains[l].chunk.features.iter().map(|f| f.local).peekable();
@@ -701,7 +693,6 @@ struct Mapper<'a> {
     ctx: &'a IngestCtx,
     file: &'a PlannedFile,
     mains: Vec<Main<'a>>,
-    // The main of the polygon's label dataset, whose chunk gets one point per polygon feature with a primary name.
     label: Option<usize>,
     extent: Option<[Pos; 2]>,
     represent: [bool; 3],
@@ -810,7 +801,6 @@ impl Mapper<'_> {
             };
             self.counts(read)[Counter::FeaturesRead] += 1;
         }
-        // Each mapped row added one feature or line row, so a column's first new row is its count less the batch's.
         for main in self
             .mains
             .iter_mut()
@@ -922,14 +912,12 @@ impl Mapper<'_> {
         }
     }
 
-    // The index of the native main dataset of a point or polygon kind.
     fn main(&self, kind: GeomKind) -> Option<usize> {
         self.mains
             .iter()
             .position(|m| m.ds.id == DatasetId::new(m.ds.id.ty, kind))
     }
 
-    // The counts a row of `kind` is read into: its dataset's, else the file's lead.
     fn counts(&mut self, kind: Option<GeomKind>) -> &mut Counts {
         let main = match kind {
             Some(GeomKind::Line) if self.line.is_some() => None,
@@ -945,7 +933,6 @@ impl Mapper<'_> {
         }
     }
 
-    // The feature's id and geometry kind, or why it is dropped with its kind when known.
     fn feature(
         &mut self,
         row: usize,
@@ -1022,9 +1009,8 @@ impl Mapper<'_> {
             None => (&mut self.mains[main].chunk, None),
         };
         let raw = self.raw.as_mut();
-        polygon_feature(
-            limits, simplify, chunk, self.s, raw, label, local, id, class,
-        );
+        let feature = Feature { local, id, class };
+        polygon_feature(limits, simplify, chunk, self.s, raw, label, feature);
     }
 
     fn point_feature(&mut self, main: usize, local: u32, id: GersId, class: u16) {
@@ -1034,8 +1020,13 @@ impl Mapper<'_> {
     }
 }
 
-// Shapes the cleaned rings in `s` into `chunk` as one feature, or leaves them in `raw` when given; `label` gets its anchor.
-#[expect(clippy::too_many_arguments)]
+pub(crate) struct Feature {
+    pub local: u32,
+    pub id: GersId,
+    pub class: u16,
+}
+
+// One feature into `chunk`, or left in `raw` when given; `label` gets its anchor.
 pub(crate) fn polygon_feature(
     limits: &Limits,
     simplify: Simplify,
@@ -1043,10 +1034,9 @@ pub(crate) fn polygon_feature(
     s: &mut Scratch,
     mut raw: Option<&mut Raw>,
     label: Option<&mut Chunk>,
-    local: u32,
-    id: GersId,
-    class: u16,
+    feature: Feature,
 ) {
+    let Feature { local, id, class } = feature;
     let rule = keep_rule(limits, simplify);
     let Scratch {
         wkb,
@@ -1455,7 +1445,7 @@ where
         })
 }
 
-// Flat area times cos^2(lat) at mid Mercator y psi0: d ln(cos^2)/dpsi = -2 tanh psi, so |ln error| <= dpsi * tanh|psi|max <= dpsi * min(1, |psi|max).
+// Flat area times cos^2(lat) at the mid Mercator y; the log error is bounded by dpsi * min(1, |psi|max).
 pub(crate) fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
     let psi = |y: u32| PI * (1.0 - f64::from(y) / f64::from(1u32 << (31 - GRID_SHIFT)));
     let (north, south) = (psi(polygon.lo[1]), psi(polygon.hi[1]));
@@ -1471,7 +1461,6 @@ pub(crate) fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64
         .sum()
 }
 
-// Geodesic area of a ring by spherical excess, summed over the edge-to-equator trapezoids.
 fn ring_area_m2(xy: &[Pos]) -> f64 {
     let ll = |p: Pos| {
         let (lon, lat) = unproject(p.into());
@@ -1524,7 +1513,6 @@ fn piece_bbox([x, y]: [u32; 2], xy: &[Pos]) -> [i16; 4] {
     .map(|v| v.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
 }
 
-// The (subtype, class) columns of a batch and their codes, resolved once per pair of dictionary keys.
 struct Classes<'a> {
     subtype: Option<Dict<'a>>,
     class: Option<Dict<'a>>,
@@ -1563,7 +1551,6 @@ impl<'a> Dict<'a> {
 }
 
 impl<'a> Classes<'a> {
-    // Clears `table` and `kept` unless `dicts` are this batch's dictionaries; None when a column is not a string dictionary.
     fn new(
         subtype: Option<&'a ArrayRef>,
         class: Option<&'a ArrayRef>,
@@ -1599,7 +1586,6 @@ impl<'a> Classes<'a> {
         })
     }
 
-    // Whether the filter keeps the row's class key; evaluated once per key pair.
     #[inline]
     fn keeps(&self, row: usize, kept: &mut [Option<bool>]) -> bool {
         let Some(filter) = self.filter else {

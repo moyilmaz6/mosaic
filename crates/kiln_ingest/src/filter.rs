@@ -16,7 +16,6 @@ pub(crate) fn keyed(id: DatasetId, settings: &DatasetSettings) -> Result<Logical
     LogicalSchema::keyed(id, settings.key.roles()).map_err(|e| format!("dataset.\"{id}\".{e}"))
 }
 
-// The class-level names of a dataset's Overture schema.
 struct ClassSchema(LogicalSchema);
 
 impl Schema for ClassSchema {

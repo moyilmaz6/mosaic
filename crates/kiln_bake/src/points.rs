@@ -6,23 +6,20 @@ use tessera::{Layer, ModelLayer, ModelRow, SIZE_ONE, Tile};
 use crate::BakeError;
 use crate::attrs::{feature_id, part_gers};
 use crate::clock::Phase;
-use crate::labels::{Offer, emit, on_tile};
+use crate::labels::{LabelUnit, Offer, emit, on_tile};
 use crate::rule::{EXTENT, LayerOut, Rule};
 use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks, tile_frame};
 use crate::window::{CellBox, WinCell, Window};
 
 // A label layer's point candidates: each point of the tile, half-open, is one, its id the feature id of its GERS id.
-#[expect(clippy::too_many_arguments)]
 pub(crate) fn unit(
-    rule: &Rule<'_>,
-    layer: &LayerOut,
-    languages: &[String],
-    tile: Node,
+    lu: LabelUnit<'_>,
     window: &Window<'_>,
     s: &mut UnitScratch,
     counts: &mut Counts,
     out: &mut Tile,
 ) -> Result<Unit, BakeError> {
+    let LabelUnit { rule, tile, .. } = lu;
     if !find(rule, tile, window, s, counts) {
         return Ok(Unit::Empty);
     }
@@ -49,7 +46,7 @@ pub(crate) fn unit(
             view: shard.views.get(f.row as usize).copied().unwrap_or(0),
         });
     }
-    emit(rule, layer, languages, tile, cols, label, counts, out)
+    emit(lu, cols, label, counts, out)
 }
 
 pub(crate) fn models(
@@ -131,7 +128,6 @@ fn find(
     let r = tile.rect();
     let frame = tile_frame(tile);
     let side = 1i64 << (32 - GRID_SHIFT - u32::from(tile.z));
-    // One step wider than the tile, so that the box probe passes every point on the tile's edges.
     let probe_square = GridRect {
         min_x: -1,
         min_y: -1,
@@ -164,8 +160,6 @@ fn find(
     true
 }
 
-// The points of one window cell inside the tile (`side` grid steps from the frame origin) that the
-// rule shows, pushed to the unit's features; returns how many it tested against the rule.
 fn scan_cell(
     rule: &Rule<'_>,
     si: usize,
@@ -197,7 +191,6 @@ fn scan_cell(
             &mut s.hits,
             counts,
         );
-        // Points of features spread over more than one cell.
         for k in ordinary..end {
             if cell.piece_keep[k].present(cut.part_t) && probe.meets(cell.bbox[k]) {
                 s.hits.push(k as u32);

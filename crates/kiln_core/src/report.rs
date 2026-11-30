@@ -25,6 +25,7 @@ struct State {
     phases: Vec<PhaseReport>,
     datasets: Vec<DatasetReport>,
     notes: Vec<String>,
+    release: Option<String>,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -47,6 +48,7 @@ impl Run {
             phases: Vec::new(),
             datasets: Vec::new(),
             notes: Vec::new(),
+            release: None,
         };
         Run {
             state: Arc::new(Mutex::new(state)),
@@ -81,6 +83,11 @@ impl Run {
 
     pub fn add_note(&self, note: String) {
         lock(&self.state).notes.push(note);
+    }
+
+    // The Overture release the store holds.
+    pub fn set_release(&self, release: String) {
+        lock(&self.state).release = Some(release);
     }
 
     pub fn add_disk(&self, path: &Path, bytes: u64) {
@@ -129,6 +136,7 @@ impl Run {
             phases: state.phases.clone(),
             datasets: state.datasets.clone(),
             notes: state.notes.clone(),
+            release: state.release.clone(),
         };
         drop(state);
         std::fs::write(path, serde_json::to_vec_pretty(&report)?)?;
@@ -191,6 +199,8 @@ pub struct RunReport {
     pub datasets: Vec<DatasetReport>,
     #[serde(default)]
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub release: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -254,8 +264,7 @@ pub struct DatasetReport {
     pub counters: BTreeMap<String, u64>,
 }
 
-// Bake only: one row per (layer, zoom), over the data units (a fill unit has no key row; `units.fill`
-// counts them).
+// Bake only: one row per (layer, zoom), over the data units (a fill unit has no key row; `units.fill` counts them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerReport {
     pub layer: String,
@@ -266,8 +275,7 @@ pub struct LayerReport {
     pub bytes_p99: u64,
 }
 
-// Bake only: one row per (label layer, zoom), summed over its tiles: candidates, those that are paths and
-// their points, names and their bytes per language tag, codes, and the layer's unpacked bytes.
+// Bake only: per label layer and zoom, summed over its tiles.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelReport {
     pub layer: String,
@@ -281,9 +289,7 @@ pub struct LabelReport {
     pub bytes: u64,
 }
 
-// Bake only: per layer, summed over zooms and units, what each profile stage dropped: class runs
-// skipped whole, failed evaluations of `where` and of a feature zoom (a feature is evaluated in
-// every unit that reads it, a line per stroke and per range tuple), points over the label grid.
+// Bake only: per layer, summed over zooms and units, what each profile stage dropped.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DropReport {
     pub layer: String,

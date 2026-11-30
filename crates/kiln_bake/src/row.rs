@@ -11,7 +11,6 @@ use kiln_store::{Column, DatasetView, Value as Stored};
 pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
 const CLASS: Slot = ClassSchema::CLASS;
 const SUBTYPE: Slot = ClassSchema::SUBTYPE;
-// The key's roles, subtype then class, by name and slot.
 const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
 // The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 pub(crate) const FACT: Slot = Slot(3);
@@ -24,15 +23,11 @@ const ID_LEN: usize = 36;
 pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
 pub(crate) const ROW_LEVEL: Level = Level(2);
 
-// The names a layer's expressions read: the union of its datasets' facts, key columns and stored
-// paths, and which of them the expressions do read. A key column reads as its role, at the class
-// level, and in its dataset hides an attribute of the same path.
+// Datasets' facts, key columns (hiding a same-path attribute) and stored paths.
 pub(crate) struct LayerSchema {
     kind: GeomKind,
     datasets: Vec<DatasetId>,
-    // Per dataset, the listed attribute paths no file of the release had.
     absent: Vec<Vec<String>>,
-    // The fact names, then the key columns and the paths.
     names: Vec<Name>,
     facts: usize,
     used: Vec<Cell<bool>>,
@@ -40,13 +35,11 @@ pub(crate) struct LayerSchema {
 
 struct Name {
     name: String,
-    // Per dataset, how it holds the name; None where the dataset lacks it.
     held: Vec<Option<Held>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Held {
-    // A key column, read as the role's slot.
     Key(Slot),
     Value(Type),
 }
@@ -73,7 +66,6 @@ impl Display for Held {
 }
 
 impl Name {
-    // None when the datasets hold it differently.
     fn held(&self) -> Option<Held> {
         let mut held = self.held.iter().flatten();
         let first = *held.next()?;
@@ -184,7 +176,6 @@ impl LayerSchema {
                 if i < self.facts {
                     return Some((FACT, ty, ROW_LEVEL));
                 }
-                // A line's paths are its range tuples' fields, a level below the stroke row.
                 let level = match self.kind {
                     GeomKind::Line => Level(3),
                     _ => ROW_LEVEL,
@@ -194,7 +185,6 @@ impl LayerSchema {
         })
     }
 
-    // A name the profile's vocabulary knows but the store does not hold as one type.
     fn missing_name(&self, name: &str) -> String {
         self.conflict(name).unwrap_or_else(|| {
             let list = |ds: Vec<&DatasetId>| {
@@ -262,7 +252,6 @@ impl Schema for DatasetSchema<'_> {
     }
 }
 
-// `path` is one of `paths`, or a field under one.
 fn covers(paths: &[String], path: &str) -> bool {
     paths.iter().any(|x| {
         path == x

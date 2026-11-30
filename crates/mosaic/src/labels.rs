@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tessera::{GRID, LabelLayer, NO_LANGUAGE, anchor_every};
 
 use crate::camera::{Camera, View};
-use crate::globe::{TileKey, tile_point};
+use crate::globe::{Pick, TileKey, tile_point};
 use crate::gpu::{Gpu, Sprite};
 use crate::look::LabelLook;
 use crate::pins::{Pins, Shown, widened};
@@ -31,10 +31,9 @@ const VENUE_SPACING: Spacing = Spacing {
     tracking: 0,
     wrap: Some(8000),
 };
-// At most 2^8 positions per path anchor, eight zooms past the tile's.
 const SPLITS: u32 = 8;
 
-// Counts from the last placement pass, and work summed since the last call to `Map::stats`; times are 0 where the platform has no clock.
+// The last pass's counts and work summed since `Map::stats`; times are 0 where there is no clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
     pub candidates: usize,
@@ -49,7 +48,6 @@ pub struct Stats {
 pub(crate) struct TileLabels {
     layer: LabelLayer,
     places: Vec<Vec3>,
-    // Per candidate, where its points start in `path` and its anchor's index among them.
     paths: Vec<(usize, usize)>,
     path: Vec<Vec3>,
 }
@@ -87,10 +85,6 @@ impl TileLabels {
         }
     }
 
-    pub(crate) fn layer(&self) -> u16 {
-        self.layer.layer
-    }
-
     fn text(&self, column: usize, i: usize) -> Option<&str> {
         let texts = self.layer.texts.get(column)?;
         let j = texts.at.binary_search(&u16::try_from(i).ok()?).ok()?;
@@ -102,7 +96,6 @@ impl TileLabels {
         self.text(column, i)
     }
 
-    // Where on a candidate's path lies the point `along` grid steps from its anchor, back when negative: between points j - 1 and j, at fraction t.
     fn locate(&self, i: usize, along: f64) -> Option<(usize, f64)> {
         let (start, anchor) = self.paths[i];
         let points = self
@@ -134,7 +127,6 @@ impl TileLabels {
         }
     }
 
-    // The point on the sphere `along` grid steps from a candidate's anchor on its path.
     fn point_at(&self, i: usize, along: f64) -> Option<Vec3> {
         let (j, t) = self.locate(i, along)?;
         let start = self.paths[i].0;
@@ -142,7 +134,6 @@ impl TileLabels {
         Some((a * (1.0 - t) + b * t).normalised())
     }
 
-    // A candidate's path with a point `along` grid steps from its anchor, and that point's index on it.
     fn path_at(&self, i: usize, along: f64) -> Option<(Vec<Vec3>, usize)> {
         let (j, t) = self.locate(i, along)?;
         let start = self.paths[i].0;
@@ -164,7 +155,6 @@ fn step(a: [i16; 2], b: [i16; 2]) -> f64 {
     (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
 }
 
-// Grid steps of a zoom `z` tile for `every` along units at `at`.
 fn grid_steps(every: u64, z: u8, at: Vec3) -> f64 {
     every as f64 * f64::from(GRID) * 2f64.powi(i32::from(z) - 28) / at.x.hypot(at.y)
 }
@@ -172,7 +162,7 @@ fn grid_steps(every: u64, z: u8, at: Vec3) -> f64 {
 // One label layer's look and its chosen tiles, deepest first.
 pub(crate) struct Source<'a> {
     pub look: &'a LabelLook,
-    pub tiles: Vec<(TileKey, &'a TileLabels)>,
+    pub tiles: Vec<(Pick, &'a TileLabels)>,
 }
 
 pub(crate) struct Scene<'a> {
@@ -195,8 +185,8 @@ impl<'a> Scene<'a> {
         camera.tilt.to_bits().hash(&mut h);
         for s in &self.sources {
             s.look.layer.hash(&mut h);
-            for (key, _) in &s.tiles {
-                key.hash(&mut h);
+            for (pick, _) in &s.tiles {
+                pick.hash(&mut h);
             }
         }
         for d in self.pins.drawn() {
@@ -206,7 +196,6 @@ impl<'a> Scene<'a> {
         h.finish()
     }
 
-    // The name in the first matched language that has one, else the local name, with the language to shape it in; an empty name in a language is the local name.
     fn name(&self, tile: &'a TileLabels, i: usize) -> (&'a str, Option<&'a str>) {
         let local = tile.text(0, i).unwrap_or_default();
         for &c in self.columns {
@@ -225,7 +214,6 @@ impl<'a> Scene<'a> {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
-    // A map label by layer, id, and its position in its anchor's stretch, in along units from the anchor.
     Map(usize, u64, i64),
     Venue(String),
 }
@@ -273,7 +261,6 @@ impl Styled {
     }
 }
 
-// Where a point label's text sits beside its icon, or, without one, on its point or a block below or above it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Right,
@@ -293,7 +280,6 @@ enum Align {
     End,
 }
 
-// Text parts stacked top to bottom; ems.
 struct Block {
     parts: Vec<Arc<Shaped>>,
     width: f32,
@@ -317,7 +303,6 @@ impl Block {
     }
 }
 
-// A label's icon by name, read from the kind atlas when drawn, its size in pixels, and the code drawn centred on it.
 struct Badge {
     icon: String,
     size: [u16; 2],
@@ -325,7 +310,6 @@ struct Badge {
 }
 
 impl Badge {
-    // Device pixels: a code widens the icon to fit it with 0.3 em clear on each side.
     fn size(&self, px: f64) -> [f64; 2] {
         let width = f64::from(self.size[0]);
         let width = match &self.code {
@@ -336,7 +320,6 @@ impl Badge {
     }
 }
 
-// Lines drawn as one: a line across, or Mongolian lines as columns side by side, each line with its top in its part; ems.
 struct Row<'a> {
     lines: Vec<(&'a ShapedLine, f32)>,
     vertical: bool,
@@ -375,7 +358,6 @@ enum Form {
         badge: Option<Badge>,
         side: Side,
     },
-    // A venue name: from its pin's place on screen to the bottom centre of the pin's picture.
     Under {
         block: Block,
         under: [f64; 2],
@@ -426,7 +408,6 @@ struct Offer<'a> {
     source: usize,
     tile: &'a TileLabels,
     i: usize,
-    // A path label's position: its key, and grid steps from its anchor along its path.
     position: i64,
     along: f64,
     place: Vec3,
@@ -434,19 +415,18 @@ struct Offer<'a> {
     look: &'a Arc<LabelStyle>,
 }
 
-// A map label's text parts in the style's order, each with the language to shape it in; its icon at this zoom; sizes in device pixels; the side its text took last time; its offer's place in the pass.
 struct Fit<'f> {
     parts: Vec<(Part, &'f str, Option<&'f str>)>,
     icon: Option<&'f IconLook>,
     px: f64,
     pad: f64,
+    spacing: Spacing,
     side: Option<Side>,
     order: u32,
     priorities: &'f [f32],
     kinds: &'f [u32],
 }
 
-// `Waiting` for a font or icon the host was asked for; `Later` for this frame's budget, holding the boxes it would take.
 enum Placing {
     Placed(Form),
     Waiting,
@@ -465,7 +445,6 @@ enum Icon {
     Missing,
 }
 
-// Colours in the target's format, an outline width in device pixels, and the fade.
 struct Paint {
     fill: [f32; 4],
     halo: [f32; 4],
@@ -500,7 +479,7 @@ impl Labels {
         self.due = true;
     }
 
-    // Another frame is wanted: a fade runs, a pass is due, or labels wait for the frame's budget or atlas room; an answer from the host makes a pass due.
+    // A fade runs, a pass is due, or labels wait for budget or atlas room; a host answer makes a pass due.
     pub(crate) fn busy(&self) -> bool {
         self.fading || self.due || self.later || self.unfinished
     }
@@ -567,7 +546,6 @@ impl Labels {
         self.draw(scene, text, gpu, now)
     }
 
-    // Whether the view's centre has moved more than the margin from where the last pass placed labels.
     fn panned(&self, view: &View) -> bool {
         let Some(c) = self.placed_at else {
             return false;
@@ -673,10 +651,14 @@ impl Labels {
         let mut seen = HashSet::new();
         let mut candidates = 0;
         for (s, source) in scene.sources.iter().enumerate() {
-            for &(key, tile) in &source.tiles {
+            for &(pick, tile) in &source.tiles {
+                let key = pick.key;
                 let past = (view.camera().zoom - f64::from(key.z)).floor();
                 let split = 1i32 << past.clamp(0.0, f64::from(SPLITS)) as u32;
                 for (i, c) in tile.layer.candidates.iter().enumerate() {
+                    if !pick.holds(c.at) {
+                        continue;
+                    }
                     candidates += 1;
                     let Some(look) = source.look.class(c.class) else {
                         continue;
@@ -805,6 +787,7 @@ impl Labels {
                 icon,
                 px,
                 pad,
+                spacing: o.look.spacing(zoom),
                 side,
                 order: k as u32,
                 priorities: &priorities,
@@ -884,7 +867,7 @@ impl Labels {
         let (_, s, language) = &fit.parts[0];
         let spacing = Spacing {
             wrap: None,
-            ..o.look.spacing
+            ..fit.spacing
         };
         let shaped = match self.shape(text, s, *language, o.look.face, spacing, o.look.upper) {
             Shape::Ready(s) => s,
@@ -952,10 +935,10 @@ impl Labels {
         for (part, s, language) in &fit.parts {
             let part = *part;
             let spacing = match part {
-                Part::Name => o.look.spacing,
+                Part::Name => fit.spacing,
                 Part::Code => Spacing {
                     wrap: None,
-                    ..o.look.spacing
+                    ..fit.spacing
                 },
             };
             match self.shape(text, s, *language, o.look.face, spacing, o.look.upper) {
@@ -1232,7 +1215,6 @@ impl Labels {
         shape
     }
 
-    // Whether every glyph has its image, making those it lacks within this frame's budget.
     fn ready<'g>(
         &mut self,
         text: &mut Text,
@@ -1258,7 +1240,6 @@ fn glyphs_of(shaped: &Shaped) -> impl Iterator<Item = &ShapedGlyph> {
     shaped.lines.iter().flat_map(|l| &l.glyphs)
 }
 
-// Where a point label's text block and icon fall around its point on screen, in device pixels; text alone is centred on it, or a block and its padding below or above.
 fn point_boxes(
     at: [f64; 2],
     px: f64,
@@ -1290,7 +1271,6 @@ fn point_boxes(
     (text, Some(icon))
 }
 
-// Upright glyphs for text parts stacked from `corner`, each row aligned within `width`, a Mongolian line turned a quarter clockwise to read down; false when a glyph has no image yet.
 #[expect(clippy::too_many_arguments)]
 fn upright(
     out: &mut Vec<GlyphInstance>,
@@ -1346,7 +1326,6 @@ fn upright(
     true
 }
 
-// A path label's glyphs on its projected path, and whether they fit it; `None` beyond the horizon.
 fn lay_path(
     view: &View,
     path: &[Vec3],
@@ -1365,7 +1344,6 @@ fn lay_path(
     }
 }
 
-// Glyphs turned along a path label's laid places; false when a glyph has no image yet.
 fn along(
     out: &mut Vec<GlyphInstance>,
     text: &mut Text,

@@ -1,5 +1,4 @@
-// Line datasets: the line records of one shard's join cells joined into strokes per z8 join cell, tuples interned per
-// join cell, each stroke simplified once and cut into z13 pieces, written as one shard of whole join cells in Hilbert order.
+// Line records joined into strokes per z8 join cell, simplified, cut into z13 pieces, in Hilbert order.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -28,8 +27,7 @@ use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, check};
 
 pub(crate) const EARTH_RADIUS_M: f64 = 6_371_008.8;
 pub(crate) const NONE: u32 = u32::MAX;
-// Lines per prepared block, strokes per output chunk, ends per pairing or walking slice and tuple partitions per
-// join cell: fixed, so the store does not depend on the thread count.
+// Fixed sizes, so the store does not depend on the thread count.
 const PREP: usize = 1024;
 const BATCH: usize = 1024;
 const SLICE: usize = 8192;
@@ -38,7 +36,7 @@ const PARTS: usize = 16;
 // Peak bytes a line shard in flight holds per input vertex of its join cells.
 pub(crate) const BYTES_PER_VERTEX: u64 = 140;
 // Bytes an input vertex counts toward `shard_bytes` when line shards are cut.
-const LINE_SHARD_BYTES_PER_VERTEX: u64 = 16; // ph
+const LINE_SHARD_BYTES_PER_VERTEX: u64 = 16;
 
 // Whole join cells: their range, input vertices and the row groups (group numbering) with lines in them.
 pub(crate) struct LineShard {
@@ -48,7 +46,7 @@ pub(crate) struct LineShard {
     pub rgs: Vec<usize>,
 }
 
-// Join cells in order, cut once their input vertices reach `shard_bytes`, from each row group's sorted (join cell, vertices).
+// Cut once their input vertices reach `shard_bytes`.
 pub(crate) fn cut(hists: &[&[(u32, u64)]], shard_bytes: u64) -> Vec<LineShard> {
     let mut all: Vec<(u32, u64)> = hists.iter().flat_map(|h| h.iter().copied()).collect();
     all.sort_unstable_by_key(|c| c.0);
@@ -111,7 +109,6 @@ struct LineKey {
     index: u32,
 }
 
-// An inserted range boundary: after source vertex `after`.
 #[derive(Clone, Copy)]
 struct Ins {
     after: u32,
@@ -123,13 +120,12 @@ struct Ins {
 struct Prep {
     ins_end: u32,
     range_end: u32,
-    // Vertices with the boundaries inserted.
     n: u32,
     class: u16,
     away: [[i32; 2]; 2],
 }
 
-// PREP consecutive lines prepared: inserted boundaries, and per range its start (line numbering) and its tuple in `table`.
+// Per range its start in line numbering and its tuple in `table`.
 #[derive(Default)]
 struct PrepBlock {
     lines: Vec<Prep>,
@@ -175,8 +171,7 @@ struct PrepScratch {
     tuple: Vec<u8>,
 }
 
-// The tuples of one join cell: every tuple of the blocks its lines are in, interned by bytes in PARTS partitions by
-// hash, and the cell id of each block tuple. Equal bytes have equal ids.
+// The tuples of one join cell, interned by bytes in PARTS partitions by hash; equal bytes have equal ids.
 pub(crate) struct CellTuples {
     first_block: usize,
     // Per block from `first_block`: where its tuples start in `ids`.
@@ -242,15 +237,13 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    // The class code of a chain entry's line.
     #[inline]
     pub(crate) fn class(&self, entry: u32) -> u16 {
         let (block, j) = self.prep((entry >> 1) as usize);
         block.lines[j].class
     }
 
-    // The way of a chain entry's line, and its travel along the entry as matching sees it: 1 with it,
-    // -1 against, 0 either way or on a ramp.
+    // Travel along the entry as matching sees it: 1 with it, -1 against, 0 either way or on a ramp.
     #[inline]
     pub(crate) fn way(&self, entry: u32) -> (Way, i8) {
         let k = &self.keys[(entry >> 1) as usize];
@@ -307,7 +300,6 @@ pub(crate) struct Written {
     pub cut_ends: Vec<(DatasetId, Vec<CutEnd>)>,
 }
 
-// Joins, simplifies and writes the lines of join cells `joins` as shard `name`, from the row groups holding them, in order.
 pub(crate) fn run(
     ctx: &IngestCtx,
     ds: &LineDataset,
@@ -326,7 +318,6 @@ pub(crate) fn run(
     let fields = ds.fields();
     let ranged: Vec<AttrKind> = ds.ranged.iter().map(|a| a.kind).collect();
     let mut counts = Counts::default();
-    // CPU of one piece of work with no parallel work inside it.
     let timed = |cpu: f64| clock.cpu(ds.ds.id, Stage::Strokes, thread_cpu_s() - cpu);
 
     let classes = Classes::of(chunks.iter().map(|c| &c.classes))?;
@@ -373,7 +364,6 @@ pub(crate) fn run(
         cells
     };
 
-    // An end on a join cell border gets a node of its own: rejoin pairs it.
     let level = limits.stroke_join_level;
     let mut ends = vec![0u128; 2 * keys.len()];
     let blocks: Vec<PrepBlock> = keys
@@ -423,8 +413,6 @@ pub(crate) fn run(
     counts[Counter::LineBoundaries] = blocks.iter().map(|b| b.ins.len() as u64).sum();
     ends.par_sort_unstable();
 
-    // Per cell, its ends paired and its strokes walked, side by side with its tuples interned; then
-    // with centre lines, the two sides of its divided roads matched.
     let cos_limit = math::cos(limits.stroke_max_deflection_deg.to_radians());
     let c = Ctx {
         chunks: &chunks,
@@ -463,7 +451,6 @@ pub(crate) fn run(
         .collect();
     drop(ends);
 
-    // Strokes in batches of BATCH per cell, each an output chunk; the cell's ranges are then numbered in order.
     let units = batches(per_cell.iter().map(|(w, ..)| w.strokes()));
     let tagged = rules.is_some();
     let class_hashes: Vec<u64> = classes.keys().map(check::class_hash).collect();
@@ -488,7 +475,11 @@ pub(crate) fn run(
                 let splits = matched.as_ref().map_or(&[][..], |m| m.splits(st as u32));
                 let chain = w.chain(st);
                 let tags = tagged.then_some(&mut tags);
-                a.stroke(&c, ct, chain, splits, limits, rule, &mut chunk, tags)?;
+                let sink = Sink {
+                    chunk: &mut chunk,
+                    tags,
+                };
+                a.stroke(&c, ct, chain, splits, Shaping { limits, rule }, sink)?;
                 let row = chunk.features.len() - 1;
                 let f = &chunk.features[row];
                 ends.extend(
@@ -505,7 +496,6 @@ pub(crate) fn run(
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .unzip();
-    // Centre lines likewise, each range tagged with its line's index in the cell.
     let centre_units = batches(
         per_cell
             .iter()
@@ -529,14 +519,11 @@ pub(crate) fn run(
                 a.ranges.clone_from(&line.ranges);
                 a.tags.clear();
                 a.tags.resize(line.ranges.len(), i as u32);
-                a.put(
-                    line.key,
-                    line.class,
-                    limits,
-                    rule,
-                    &mut chunk,
-                    Some(&mut tags),
-                )?;
+                let sink = Sink {
+                    chunk: &mut chunk,
+                    tags: Some(&mut tags),
+                };
+                a.put(line.key, line.class, Shaping { limits, rule }, sink)?;
                 let row = chunk.features.len() - 1;
                 let f = &chunk.features[row];
                 ends.extend(
@@ -610,8 +597,10 @@ pub(crate) fn run(
             write::write_shard(
                 builder,
                 id,
-                &[],
-                fields,
+                write::Columns {
+                    attrs: &[],
+                    tuples: fields,
+                },
                 name,
                 &chunks,
                 ctx.opts.verify,
@@ -649,7 +638,6 @@ pub(crate) fn run(
     })
 }
 
-// (cell, range of items) per cell in batches of BATCH, from each cell's item count.
 fn batches(counts: impl Iterator<Item = usize>) -> Vec<(usize, Range<usize>)> {
     counts
         .enumerate()
@@ -661,7 +649,6 @@ fn batches(counts: impl Iterator<Item = usize>) -> Vec<(usize, Range<usize>)> {
         .collect()
 }
 
-// An Int tuple field: null, or a value.
 fn put_int(out: &mut Vec<u8>, v: Option<u32>) {
     match v {
         None => out.push(0),
@@ -672,7 +659,6 @@ fn put_int(out: &mut Vec<u8>, v: Option<u32>) {
     }
 }
 
-// Each cell's output chunks numbered, from the cell's item count (`items`, batched as `batches` does).
 fn number_cells(
     out: &mut [(Chunk, Vec<u32>)],
     per_cell: &[(Walked, CellTuples, Option<Matched>)],
@@ -697,8 +683,7 @@ fn number_cells(
         .sum()
 }
 
-// Every tuple of the cell's blocks interned by bytes; partition p takes the tuples whose hash starts with p, in
-// block order, so ids do not depend on the thread count.
+// Partition p takes the tuples hashing to p, in block order, so ids do not depend on the thread count.
 fn cell_tuples(
     blocks: &[PrepBlock],
     first_block: usize,
@@ -752,8 +737,7 @@ fn cell_tuples(
     }
 }
 
-// The cell's ranges get tuple rows in order of first use, past `base` fields one per distinct (tuple, tag) with the
-// fields after `base` written by `suffix` from the tag; the cell's first chunk holds the tuple table.
+// Tuple rows in order of first use, one per distinct (tuple, tag) past `base`; the first chunk holds the table.
 fn number(
     cell: &mut [(Chunk, Vec<u32>)],
     ct: &CellTuples,
@@ -814,15 +798,12 @@ fn number(
     u64::from(len)
 }
 
-// A range value's extent as fractions of the line, when it has a finite `between`.
 fn span(r: &RangedRec) -> Option<[f64; 2]> {
     let [a, b] = r.between;
     (r.whole == 0 && a.is_finite() && b.is_finite())
         .then(|| [a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)])
 }
 
-// One line: its range boundaries inserted, its ranges (equal neighbours coalesced) with their tuples interned in the
-// block's table, its ends.
 fn prepare(
     lc: &LineChunk,
     i: usize,
@@ -898,7 +879,6 @@ fn prepare(
                 .filter(|e| e.attr == a && e.from <= from && to <= e.to);
             let value = |e: &Extent| lc.value(&values[e.rec as usize]);
             if kind == AttrKind::Flags {
-                // The flags in effect on the stretch, whole-line and part-of-line alike.
                 items.clear();
                 for e in covering {
                     let r = &values[e.rec as usize];
@@ -980,8 +960,7 @@ pub(crate) fn on_border(p: Pos, level: u8) -> bool {
     p[0].is_multiple_of(side) || p[1].is_multiple_of(side)
 }
 
-// A vertex at each fraction (cos-latitude-scaled length, on the grid) into `ins`, and in `s.at` the vertex position
-// of each fraction; a boundary on an existing vertex or on an earlier boundary uses it. Returns the vertex count.
+// A boundary on an existing vertex or an earlier boundary reuses it; returns the vertex count.
 fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usize {
     s.at.clear();
     if s.fractions.is_empty() {
@@ -1023,8 +1002,7 @@ fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usi
     len as usize + 1
 }
 
-// For each end of the cell's lines (2 per line, numbered from the cell's first line) its partner end, or NONE.
-// Ends of one class at one point pair: two join; more pair greedily by straightest continuation under the limit, ties by id.
+// Ends of one class at one point: two join, more pair by straightest continuation under the limit, ties by id.
 fn pair_ends(
     c: &Ctx,
     ends: &[u128],
@@ -1034,7 +1012,6 @@ fn pair_ends(
 ) -> Vec<u32> {
     let node = |k: u128| k >> 32;
     let local = |k: u128| (k as u32) - 2 * first;
-    // Slices of about SLICE ends, cut between groups.
     let mut cuts = vec![0];
     while let Some(&at) = cuts.last().filter(|&&at| at < ends.len()) {
         let mut e = (at + SLICE).min(ends.len());
@@ -1140,12 +1117,10 @@ pub(crate) fn cut_ends(c: &Ctx, chain: &[u32]) -> [Option<CutEnd>; 2] {
     ]
 }
 
-// Open strokes run from the smaller end; a closed stroke starts at its smallest-id line, forward. In the order a
-// walk over the ends in turn finds them: open strokes by their first free end, then closed ones by their first line.
+// Open strokes from the smaller end, closed ones forward from their smallest-id line.
 fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> Walked {
     let lines = partner.len() / 2;
     let line = |l: u32| first + l;
-    // Appends the entries of the chain entered at local end `entry`; returns the end it leaves by.
     let follow = |entry: u32, out: &mut Vec<u32>| {
         let start = entry / 2;
         let mut e = entry;
@@ -1170,7 +1145,6 @@ fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> 
             e % 2,
         )
     };
-    // An open chain is walked from both of its free ends and kept from the smaller.
     let open: Vec<Walked> = (0..partner.len().div_ceil(SLICE))
         .into_par_iter()
         .map(|s| {
@@ -1275,28 +1249,22 @@ impl Assembly {
         }
     }
 
-    // One stroke gathered, its ranges cut where `splits` (ascending, disjoint) give them a split
-    // zoom, simplified and cut into `chunk`; with `tags`, each range's split zoom or NO_TAG.
-    #[expect(clippy::too_many_arguments)]
     fn stroke(
         &mut self,
         c: &Ctx,
         ct: &CellTuples,
         chain: &[u32],
         splits: &[Split],
-        limits: &kiln_settings::Limits,
-        rule: KeepRule,
-        chunk: &mut Chunk,
-        tags: Option<&mut Vec<u32>>,
+        shaping: Shaping,
+        sink: Sink,
     ) -> Result<()> {
         self.gather(c, ct, chain);
         self.split(splits);
         let key = stroke_key(c, chain);
         let class = c.class(chain[0]);
-        self.put(key, class, limits, rule, chunk, tags)
+        self.put(key, class, shaping, sink)
     }
 
-    // Tags every range with the zoom of the split covering it, cutting ranges at split ends.
     fn split(&mut self, splits: &[Split]) {
         self.tags.clear();
         if splits.is_empty() {
@@ -1330,11 +1298,11 @@ impl Assembly {
         &mut self,
         key: (u64, u64, u32, u32),
         class: u16,
-        limits: &kiln_settings::Limits,
-        rule: KeepRule,
-        chunk: &mut Chunk,
-        tags: Option<&mut Vec<u32>>,
+        shaping: Shaping,
+        sink: Sink,
     ) -> Result<()> {
+        let Shaping { limits, rule } = shaping;
+        let Sink { chunk, tags } = sink;
         let xy = &self.xy;
         let length_m = length_m(xy);
         let size: f64 = xy
@@ -1407,6 +1375,16 @@ impl Assembly {
     }
 }
 
+pub(crate) struct Shaping<'a> {
+    pub limits: &'a kiln_settings::Limits,
+    pub rule: KeepRule,
+}
+
+pub(crate) struct Sink<'a> {
+    pub chunk: &'a mut Chunk,
+    pub tags: Option<&'a mut Vec<u32>>,
+}
+
 pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32, u32) {
     chain
         .iter()
@@ -1415,7 +1393,6 @@ pub(crate) fn stroke_key(c: &Ctx, chain: &[u32]) -> (u64, u64, u32, u32) {
         .expect("a chain has a line")
 }
 
-// A line's vertices with its boundaries inserted, in source direction, less the first or last.
 fn emit(out: &mut Vec<Pos>, xy: &[Pos], ins: &[Ins], drop_first: bool, drop_last: bool) {
     let mut k = 0;
     let n = xy.len();

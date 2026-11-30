@@ -93,7 +93,7 @@ pub(crate) fn list_files(
         .collect()
 }
 
-// A source file with its footer read once; strings and binaries read as views of the pages, the key columns as dictionaries.
+// Strings and binaries read as views of the pages, the key columns as dictionaries.
 pub(crate) struct OpenFile {
     pub file: SourceFile,
     meta: ArrowReaderMetadata,
@@ -235,7 +235,6 @@ impl OpenFile {
     }
 }
 
-// The field with every string read as Utf8View and every binary as BinaryView, at any depth.
 fn viewed(f: &Field) -> Field {
     let dt = match f.data_type() {
         DataType::Utf8 => DataType::Utf8View,
@@ -248,7 +247,6 @@ fn viewed(f: &Field) -> Field {
     f.clone().with_data_type(dt)
 }
 
-// The field viewed, with the Utf8 leaves at `paths` below it read as dictionaries.
 fn dictionary(f: &Field, paths: &[&[String]]) -> Field {
     let dt = match f.data_type() {
         DataType::Utf8 if paths.iter().any(|p| p.is_empty()) => {
@@ -347,7 +345,6 @@ impl Prefetcher {
 pub(crate) struct Fetched(Vec<(u64, Bytes)>);
 
 impl Fetched {
-    // The bytes from `start` to the end of the range holding it.
     fn tail(&self, start: u64) -> Option<Bytes> {
         let i = self
             .0

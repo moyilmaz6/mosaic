@@ -87,7 +87,6 @@ fn corner(u: GridXY, v: GridXY, w: GridXY, radius: f64, tol: f64, push: &mut imp
 mod tests {
     use super::*;
 
-    // `clip_close` reads a repeated vertex as a ring leaving the square and drops the ring.
     #[test]
     fn corners_that_meet_on_an_edge_leave_no_repeated_vertex() {
         let p = |x, y| GridXY { x, y };

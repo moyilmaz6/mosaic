@@ -8,9 +8,9 @@ use std::ptr::{NonNull, null_mut};
 use jni_sys::{
     JNI_EDETACHED, JNI_OK, JNI_VERSION_1_6, JNIEnv, JNINativeInterface_, JavaVM, jarray, jboolean,
     jbyteArray, jclass, jdouble, jdoubleArray, jfloat, jfloatArray, jint, jintArray, jlong,
-    jlongArray, jobject, jsize, jstring,
+    jlongArray, jobject, jsize,
 };
-use mosaic_sdk::{Camera, DeviceFont, Event, FontData, Image, MapView, Range};
+use mosaic_sdk::{Camera, DeviceFont, Event, Fetch, FontData, MapView};
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const BACKENDS: &[(&str, wgpu::Backends)] = &[
@@ -37,7 +37,6 @@ impl Drop for View {
     }
 }
 
-// A window acquired from a Java Surface, released when dropped; any wgpu surface made from it is dropped first.
 struct Window(NonNull<ndk_sys::ANativeWindow>);
 
 impl Window {
@@ -69,7 +68,6 @@ impl Drop for Window {
     }
 }
 
-// The bytes of a direct ByteBuffer, kept alive by a global reference until the core drops them.
 struct Held {
     vm: *mut JavaVM,
     buffer: jobject,
@@ -77,7 +75,7 @@ struct Held {
     len: usize,
 }
 
-// SAFETY: nothing writes the bytes while they are held, and a global reference and the JavaVM are valid on every thread.
+// SAFETY: nothing writes the bytes while held; a global reference and the JavaVM are valid on any thread.
 unsafe impl Send for Held {}
 unsafe impl Sync for Held {}
 
@@ -177,25 +175,8 @@ impl Env {
         String::from_utf8_lossy(&self.bytes(array)).into_owned()
     }
 
-    fn string(self, string: jstring) -> String {
-        let api = self.api();
-        let (Some(chars), Some(utf), Some(get)) = (
-            api.GetStringLength,
-            api.GetStringUTFLength,
-            api.GetStringUTFRegion,
-        ) else {
-            return String::new();
-        };
-        if string.is_null() {
-            return String::new();
-        }
-        // SAFETY: string is a live String reference this call handed over.
-        let (chars, len) = unsafe { (chars(self.0, string), utf(self.0, string)) };
-        let mut out = vec![0u8; usize::try_from(len).unwrap_or(0) + 1];
-        // SAFETY: out has room for the string's modified UTF-8 and a closing zero.
-        unsafe { get(self.0, string, 0, chars, out.as_mut_ptr().cast()) };
-        out.truncate(out.len() - 1);
-        String::from_utf8_lossy(&out).into_owned()
+    fn url(self, array: jbyteArray) -> Option<String> {
+        (!array.is_null()).then(|| self.text(array))
     }
 
     fn held(self, buffer: jobject) -> Option<Held> {
@@ -295,7 +276,7 @@ fn view<'a>(handle: jlong) -> Option<&'a mut View> {
     unsafe { (handle as *mut View).as_mut() }
 }
 
-// `backend` is "auto" (Vulkan, else GL) or "gles"; 0 and the reason in `reason` when the device has no GPU for the surface.
+// 0 and the reason in `reason` when the device has no GPU for the surface.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_create(
     env: *mut JNIEnv,
@@ -304,12 +285,11 @@ extern "system" fn Java_mosaic_Native_create(
     width: jint,
     height: jint,
     scale: jfloat,
-    backend: jstring,
     reason: jbyteArray,
 ) -> jlong {
     let env = Env(env);
     let size = [width, height].map(|v| u32::try_from(v).unwrap_or(0).max(1));
-    match create(env, surface, size, scale, &env.string(backend)) {
+    match create(env, surface, size, scale) {
         Ok(view) => Box::into_raw(Box::new(view)) as jlong,
         Err(why) => {
             env.put_bytes(reason, why.as_bytes());
@@ -318,21 +298,10 @@ extern "system" fn Java_mosaic_Native_create(
     }
 }
 
-fn create(
-    env: Env,
-    surface: jobject,
-    size: [u32; 2],
-    scale: f32,
-    backend: &str,
-) -> Result<View, String> {
-    let tries = match backend {
-        "auto" => BACKENDS,
-        "gles" => &BACKENDS[1..],
-        other => return Err(format!("backend {other:?} is neither auto nor gles")),
-    };
+fn create(env: Env, surface: jobject, size: [u32; 2], scale: f32) -> Result<View, String> {
     let window = Window::new(env, surface).ok_or("the surface has no window")?;
     let mut why = Vec::new();
-    for &(name, backends) in tries {
+    for &(name, backends) in BACKENDS {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = backends;
         let instance = wgpu::Instance::new(desc);
@@ -409,20 +378,60 @@ extern "system" fn Java_mosaic_Native_frame(
     u8::from(view(handle).is_some_and(|view| view.map.frame(now)))
 }
 
-// Offset and length pairs.
+// Seconds on the clock of `frame`; NaN when nothing is due.
 #[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_requests(
+extern "system" fn Java_mosaic_Native_wakeAt(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) -> jdouble {
+    view(handle)
+        .and_then(|view| view.map.wake_at())
+        .unwrap_or(f64::NAN)
+}
+
+// Little-endian: id, offset, length (i64), ranged, fresh (u8), URL length (i32), UTF-8 URL.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_fetches(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) -> jbyteArray {
+    let fetches = view(handle)
+        .map(|view| view.map.fetches())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for Fetch {
+        id,
+        url,
+        range,
+        fresh,
+    } in fetches
+    {
+        let (offset, len) = range.map_or((0, 0), |r| (r.offset, r.len));
+        for value in [id, offset, len] {
+            out.extend_from_slice(&i64::try_from(value).unwrap_or(i64::MAX).to_le_bytes());
+        }
+        out.extend([u8::from(range.is_some()), u8::from(fresh)]);
+        out.extend_from_slice(&i32::try_from(url.len()).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(url.as_bytes());
+    }
+    Env(env).new_bytes(&out)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_cancels(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
 ) -> jlongArray {
-    let pairs: Vec<i64> = view(handle)
-        .map(|view| view.map.requests())
+    let ids: Vec<i64> = view(handle)
+        .map(|view| view.map.cancels())
         .unwrap_or_default()
         .into_iter()
-        .flat_map(|r| [r.offset as i64, r.len as i64])
+        .map(|id| i64::try_from(id).unwrap_or(i64::MAX))
         .collect();
-    Env(env).new_longs(&pairs)
+    Env(env).new_longs(&ids)
 }
 
 #[unsafe(no_mangle)]
@@ -430,44 +439,51 @@ extern "system" fn Java_mosaic_Native_deliver(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
-    offset: jlong,
-    len: jlong,
+    id: jlong,
     bytes: jbyteArray,
 ) {
-    if let Some(view) = view(handle) {
-        view.map.deliver(range(offset, len), &Env(env).bytes(bytes));
+    if let (Some(view), Ok(id)) = (view(handle), u64::try_from(id)) {
+        view.map.deliver(id, &Env(env).bytes(bytes));
     }
 }
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_fail(
-    _env: *mut JNIEnv,
-    _class: jclass,
-    handle: jlong,
-    offset: jlong,
-    len: jlong,
-) {
-    if let Some(view) = view(handle) {
-        view.map.fail(range(offset, len));
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_resetTiles(_env: *mut JNIEnv, _class: jclass, handle: jlong) {
-    if let Some(view) = view(handle) {
-        view.map.reset_tiles();
-    }
-}
-
-#[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_setStyle(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
-    text: jbyteArray,
+    id: jlong,
+    retry: jboolean,
+    why: jbyteArray,
+) {
+    if let (Some(view), Ok(id)) = (view(handle), u64::try_from(id)) {
+        view.map.fail(id, retry != 0, &Env(env).text(why));
+    }
+}
+
+// A null URL: none.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setTiles(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    url: jbyteArray,
 ) {
     if let Some(view) = view(handle) {
-        view.map.set_style(&Env(env).text(text));
+        view.map.set_tiles(Env(env).url(url).as_deref());
+    }
+}
+
+// A null URL: no look.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setLook(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    url: jbyteArray,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_look(Env(env).url(url).as_deref());
     }
 }
 
@@ -691,59 +707,7 @@ extern "system" fn Java_mosaic_Native_setLanguages(
     }
 }
 
-// `data` is a direct ByteBuffer, held until the core drops it; null or not direct: it could not be read.
-#[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_setFont(
-    env: *mut JNIEnv,
-    _class: jclass,
-    handle: jlong,
-    name: jbyteArray,
-    data: jobject,
-) {
-    let Some(view) = view(handle) else { return };
-    let env = Env(env);
-    let data = env.held(data).map(FontData::new);
-    view.map.set_font(&env.text(name), data);
-}
-
-// Null data: the model file could not be read.
-#[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_setModel(
-    env: *mut JNIEnv,
-    _class: jclass,
-    handle: jlong,
-    name: jbyteArray,
-    data: jbyteArray,
-) {
-    let Some(view) = view(handle) else { return };
-    let env = Env(env);
-    let bytes = (!data.is_null()).then(|| env.bytes(data));
-    view.map.set_model(&env.text(name), bytes.as_deref());
-}
-
-// Null pixels: the icon is missing.
-#[unsafe(no_mangle)]
-extern "system" fn Java_mosaic_Native_setIcon(
-    env: *mut JNIEnv,
-    _class: jclass,
-    handle: jlong,
-    name: jbyteArray,
-    width: jint,
-    height: jint,
-    pixels: jbyteArray,
-) {
-    let Some(view) = view(handle) else { return };
-    let env = Env(env);
-    let image = (!pixels.is_null()).then(|| Image {
-        width: u32::try_from(width).unwrap_or(0),
-        height: u32::try_from(height).unwrap_or(0),
-        pixels: env.bytes(pixels),
-        anchor: [0.5, 0.5],
-    });
-    view.map.set_icon(&env.text(name), image);
-}
-
-// `data` as for setFont, with the face's index in a collection and its axis values, each tag four ASCII bytes, the first highest; null: none.
+// `data` a direct ByteBuffer held until released; axis tags four ASCII bytes, first highest; null: none.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setDeviceFont(
     env: *mut JNIEnv,
@@ -830,7 +794,7 @@ extern "system" fn Java_mosaic_Native_cancel(
     }
 }
 
-// Null when there is no event; else the kind (as `Event::into_parts` numbers it), the UTF-8 text, a 0 byte and the UTF-8 detail, with the five numbers written to `numbers`.
+// Null when none; else kind (`Event::into_parts`), UTF-8 text, a 0 byte, UTF-8 detail; numbers to `numbers`.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_nextEvent(
     env: *mut JNIEnv,
@@ -868,11 +832,4 @@ extern "system" fn Java_mosaic_Native_backend(
 ) -> jbyteArray {
     let name = view(handle).map_or("", |view| view.map.backend());
     Env(env).new_bytes(name.as_bytes())
-}
-
-fn range(offset: jlong, len: jlong) -> Range {
-    Range {
-        offset: u64::try_from(offset).unwrap_or(0),
-        len: u64::try_from(len).unwrap_or(0),
-    }
 }

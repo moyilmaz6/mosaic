@@ -1,6 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
-use mosaic::Map;
+use mosaic::{Camera, Map};
 
 const WHEEL_ZOOM: f64 = 1.0 / 450.0;
 const PINCH_ZOOM: f64 = 1.0 / 100.0;
@@ -22,7 +22,7 @@ pub(crate) struct Input {
     gesture: Option<[f64; 2]>,
     press: Option<Press>,
     map_tap: Option<(f64, [f64; 2])>,
-    trail: Vec<(f64, [f64; 2])>,
+    trail: Vec<(f64, [f64; 2], Camera)>,
     pinched: bool,
     pair: Pair,
 }
@@ -43,7 +43,7 @@ struct Press {
 
 pub(crate) enum Lift {
     Tap { pressed: f64 },
-    Fling([f64; 2]),
+    Fling { speed: f64, glide: [f64; 2] },
     Rest,
 }
 
@@ -98,9 +98,14 @@ impl Input {
         {
             self.press = None;
         }
-        if self.down.len() == 1 && !self.turning {
-            self.trail.retain(|&(t, _)| t >= now - TRAIL);
-            self.trail.push((now, to));
+        let panning = self.down.len() == 1 && !self.turning;
+        if panning {
+            if from != to {
+                map.set_camera(map.view().pan(from, to));
+            }
+            self.trail.retain(|&(t, _, _)| t >= now - TRAIL);
+            self.trail.push((now, to, map.view().camera()));
+            return from != to;
         }
         if from == to {
             return false;
@@ -119,7 +124,6 @@ impl Input {
                 }
                 map.set_camera(map.view().tilt_by(-(to[1] - from[1]) / scale * TILT_RATE));
             }
-            (1, _) => map.set_camera(map.view().pan(from, to)),
             (_, 0 | 1) => match self.pair {
                 Pair::Undecided(starts) => {
                     let now_at = [self.down[0].1, self.down[1].1];
@@ -184,15 +188,26 @@ impl Input {
         if let Some(p) = tap {
             return Lift::Tap { pressed: p.time };
         }
-        let (Some(&(t0, p0)), Some(&(t1, p1))) =
-            (trail.iter().find(|&&(t, _)| t >= now - TRAIL), trail.last())
-        else {
+        let recent = &trail[trail.partition_point(|&(t, _, _)| t < now - TRAIL)..];
+        let (Some(&(t0, p0, _)), Some(&(t1, p1, _))) = (recent.first(), recent.last()) else {
             return Lift::Rest;
         };
         if !panning || self.pinched || t1 <= t0 {
             return Lift::Rest;
         }
-        Lift::Fling([(p1[0] - p0[0]) / (t1 - t0), (p1[1] - p0[1]) / (t1 - t0)])
+        let glide = recent.windows(2).fold([0.0; 2], |sum, w| {
+            let (a, b) = (w[0].2, w[1].2);
+            let east = (b.lon - a.lon + 540.0).rem_euclid(360.0) - 180.0;
+            let north = b.lat - a.lat;
+            [
+                sum[0] + east * ((a.lat + b.lat) / 2.0).to_radians().cos(),
+                sum[1] + north,
+            ]
+        });
+        Lift::Fling {
+            speed: distance(p0, p1) / (t1 - t0) / scale,
+            glide: glide.map(|d| d / (t1 - t0)),
+        }
     }
 
     pub(crate) fn cancel(&mut self, pointer: u32) {

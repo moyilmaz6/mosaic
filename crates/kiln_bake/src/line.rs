@@ -25,13 +25,11 @@ pub(crate) struct LineScratch {
     hits: Vec<Hit>,
     seq: Vec<Hit>,
     links: Vec<bool>,
-    // Every kept chain of the unit in frame grid steps, and each vertex's stroke vertex index and along.
     chains: Chains,
     index: Vec<u32>,
     along: Vec<u32>,
     metas: Vec<ChainMeta>,
     bounds: Vec<Bound>,
-    // `row_key`s of the ranges the chains show; sorted and distinct once gathered.
     tuples: Vec<u128>,
     drawn: Vec<Option<Drawn>>,
     out: Drawing,
@@ -54,7 +52,7 @@ pub(crate) struct Drawn {
     pub class: u8,
 }
 
-// One kept chain in frame grid steps: each vertex's along, and whether the stroke goes on before its first vertex and after its last.
+// Each vertex's along, and whether the stroke goes on before the first vertex and after the last.
 #[derive(Clone, Copy)]
 pub(crate) struct ChainRef<'a> {
     pub xy: &'a [GridXY],
@@ -62,8 +60,7 @@ pub(crate) struct ChainRef<'a> {
     pub goes_on: [bool; 2],
 }
 
-// A piece of a stroke the unit reads, sorted so that a stroke's pieces of one world copy follow the
-// stroke: by first inside vertex, a piece with no inside vertex before the one it leads to.
+// Ordered so a stroke's pieces of one world copy follow the stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Hit {
     src: u8,
@@ -72,14 +69,11 @@ struct Hit {
     copy: i64,
     part: u32,
     offset: u32,
-    // Inside vertices.
     count: u32,
-    // Index into the dataset window's cells.
     at: u32,
     piece: u32,
 }
 
-// One kept chain with two or more vertices.
 struct ChainMeta {
     src: u8,
     shard: u16,
@@ -87,12 +81,11 @@ struct ChainMeta {
     prog: u32,
     xy: Range<u32>,
     bounds: Range<u32>,
-    // The stroke's range in effect at the chain's start.
     first: u32,
     goes_on: [bool; 2],
 }
 
-// Where range `range` starts on a chain: at its kept vertex k, or at parameter `on` of the kept segment ending at vertex k.
+// A range start: at kept vertex k, or at parameter `on` of the kept segment ending at k.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bound {
     pub range: u32,
@@ -100,7 +93,6 @@ pub(crate) struct Bound {
     pub on: Option<(i64, i64)>,
 }
 
-// What a scan of one dataset measures against.
 struct Scan<'a, 's> {
     rule: &'a Rule<'s>,
     si: usize,
@@ -171,8 +163,7 @@ pub(crate) fn unit(
     Ok(Unit::Data)
 }
 
-// The kept chains of the strokes whose pieces meet the tile grown by the rule's buffer, in frame grid
-// steps; false when there are none.
+// In frame grid steps, the tile grown by the rule's buffer; false when no stroke meets it.
 pub(crate) fn gather(
     rule: &Rule<'_>,
     tile: Node,
@@ -255,9 +246,6 @@ impl LineScratch {
     }
 }
 
-// The stroke pieces of one window cell that are present at the part threshold and may meet the
-// square: a stroke wholly in the cell (one ordinary piece) becomes its chain at once, other pieces
-// are gathered for `strokes`.
 fn scan_cell(
     sc: &Scan<'_, '_>,
     wi: usize,
@@ -331,9 +319,6 @@ fn scan_cell(
     l.found = found;
 }
 
-// The gathered pieces by stroke and world copy: a stroke whose hit pieces skip pieces of it reads
-// every piece of it in the read cells between its first and last hit, so that its chains are those
-// of the read cells.
 fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, frame: &mut ExprFrame, counts: &mut Counts) {
     let mut hits = std::mem::take(&mut l.hits);
     hits.sort_unstable();
@@ -362,8 +347,6 @@ fn strokes(sc: &Scan<'_, '_>, l: &mut LineScratch, frame: &mut ExprFrame, counts
     l.hits = hits;
 }
 
-// Every piece of the group's stroke and world copy in the read cells from its first hit to its last,
-// in stroke order.
 fn look_up(sc: &Scan<'_, '_>, group: &[Hit], class: u16, seq: &mut Vec<Hit>) {
     let (h, last) = (group[0], group[group.len() - 1]);
     let (lo, hi) = ((h.offset, h.count), (last.offset, last.count));
@@ -404,8 +387,6 @@ fn look_up(sc: &Scan<'_, '_>, group: &[Hit], class: u16, seq: &mut Vec<Hit>) {
     seq.sort_unstable();
 }
 
-// The kept chains of the stroke pieces in `l.seq` (one stroke, one world copy, stroke order), each
-// with the starts of the ranges it shows located on it.
 fn stroke(
     sc: &Scan<'_, '_>,
     shard: &ShardRule<'_>,
@@ -488,7 +469,7 @@ fn stroke(
     }
 }
 
-// The range in effect at a chain's first vertex, and each later range start inside `end` located on the chain; `at` is a stroke vertex's position where the chain's pieces hold it.
+// The range at the chain's first vertex and each later start inside `end`; `at` holds stroke vertex positions.
 pub(crate) fn locate(
     ranges: &[RangeRow],
     ix: &[u32],
@@ -497,8 +478,7 @@ pub(crate) fn locate(
     at: impl Fn(u32) -> Option<GridXY>,
     mut found: impl FnMut(Bound),
 ) -> usize {
-    // Range starts outside the run's inside vertices lie in pieces the unit does not read, whose
-    // projections fall outside the square: they are absorbed at the chain's ends.
+    // Range starts outside the run's inside vertices lie in unread pieces: they are absorbed at the chain's ends.
     let j0 = ranges.partition_point(|r| r.start <= ix[0]).max(1) - 1;
     let mut last: Option<Bound> = None;
     let mut k = 0;
@@ -535,7 +515,7 @@ pub(crate) fn locate(
     j0
 }
 
-// Where the vertex at `p`, dropped by the keep filter, lies on the kept segment a-b over it: its parameter along the segment's longer axis, clamped to 0..=1.
+// The parameter along a-b's longer axis, clamped to 0..=1.
 fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> (i64, i64) {
     let d = |u: i32, v: i32| i64::from(u) - i64::from(v);
     let (dx, dy) = (d(b.x, a.x), d(b.y, a.y));
@@ -551,7 +531,6 @@ fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> (i64, i64) {
     (n.clamp(0, den), den)
 }
 
-// Each distinct row the chains show evaluated once: its gate on the range, then its columns.
 fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
     let UnitScratch {
         line,
@@ -654,7 +633,6 @@ fn drawn(
     Ok(())
 }
 
-// One line per run of a chain's ranges with equal shown rows, snapped then clipped; a hidden run is a gap.
 fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Counts) {
     let LineScratch {
         chains,
@@ -691,7 +669,7 @@ fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Cou
 }
 
 impl Drawing {
-    // `first` is what the chain draws from its first vertex, each of `starts` what it draws from there on; None is hidden.
+    // `first` is what the chain draws from its first vertex, each of `starts` from there on; None is hidden.
     pub(crate) fn chain(
         &mut self,
         grid: &TileGrid,
@@ -773,7 +751,7 @@ impl Drawing {
         lines.extend((before..clipped.lines.len()).map(|_| d));
     }
 
-    // The lines in tile order, each split at the shape cells with its along spread between its ends by drawn ground length.
+    // The lines in tile order, each split at the shape cells, its along spread between its ends by drawn ground length.
     pub(crate) fn write(&mut self, tile: Node) -> Vec<LinePoint> {
         let Drawing {
             clipped,

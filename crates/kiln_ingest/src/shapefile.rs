@@ -274,7 +274,6 @@ impl<'a> Shapefile<'a> {
     }
 }
 
-// Checks a PolyLine record's parts into `record`: each at least 2 finite points.
 fn parts<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     spans(c, record)?;
     for k in 0..record.parts.len() / 4 {
@@ -290,8 +289,7 @@ fn parts<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     Ok(())
 }
 
-// Checks a Polygon record's parts and rings into `record`: the first and each later clockwise ring start a polygon,
-// any other is a hole of the smallest one holding its first vertex, else of the one before it.
+// The first and each clockwise ring start a polygon; others are holes of the smallest holding them.
 fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     let parts = spans(c, record)?;
     let mut outers: Vec<(u32, f64)> = Vec::new();
@@ -351,7 +349,6 @@ fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     Ok(())
 }
 
-// Checks the part starts and point count of a PolyLine or Polygon record into `record`; returns the part count.
 fn spans<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<usize, String> {
     if c.len() < POLYGON_HEAD {
         return Err(format!("{} bytes, shorter than its header", c.len()));
@@ -405,8 +402,7 @@ impl Record<'_> {
         self.point
     }
 
-    // A Polygon record's polygons in file order: each a run of rings, the first its outer ring, each ring a
-    // closed run of (lon, lat).
+    // In file order, each a run of closed (lon, lat) rings, the outer first.
     pub fn polygons(
         &self,
     ) -> impl Iterator<Item = impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>>> + '_

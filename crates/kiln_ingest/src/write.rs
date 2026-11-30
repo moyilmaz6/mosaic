@@ -10,7 +10,6 @@ use rayon::prelude::*;
 use crate::chunk::{AttrColumn, AttrValues, Chunk, ClassDict, PieceDesc};
 use crate::{IngestError, Result, check};
 
-// Rows or pieces per parallel gather block.
 const GATHER: usize = 16 * 1024;
 pub(crate) const DROPPED: u32 = u32::MAX;
 
@@ -38,18 +37,21 @@ pub(crate) fn tuple_bases(chunks: &[Chunk]) -> (Vec<u32>, usize) {
     (bases, total as usize)
 }
 
-// Sorts one shard's chunks once on small keys, gathers every section straight into the file buffer, then hashes and writes it.
-#[expect(clippy::too_many_arguments)]
+pub(crate) struct Columns<'a> {
+    pub attrs: &'a [AttrKind],
+    pub tuples: &'a [AttrKind],
+}
+
 pub(crate) fn write_shard(
     builder: &StoreBuilder,
     ds: DatasetId,
-    attrs: &[AttrKind],
-    tuples: &[AttrKind],
+    columns: Columns,
     name: &str,
     chunks: &[Chunk],
     verify: bool,
     want: &[[u32; 2]],
 ) -> Result<Written> {
+    let Columns { attrs, tuples } = columns;
     let mut counts = Counts::default();
     let classes = Classes::new(chunks)?;
     let features = FeatureOrder::new(chunks);
@@ -263,7 +265,6 @@ pub(crate) fn write_shard(
     })
 }
 
-// Splits `s` into consecutive slices of the given lengths.
 fn split_mut<T>(mut s: &mut [T], lens: impl Iterator<Item = usize>) -> Vec<&mut [T]> {
     lens.map(|n| {
         let (a, b) = std::mem::take(&mut s).split_at_mut(n);
@@ -440,7 +441,7 @@ impl FeatureOrder {
     }
 }
 
-// [cell << 17 | class << 1 | not ordinary, row << 32 | part, offset << 32 | chunk piece index]; the row gives the chunk.
+// [cell << 17 | class << 1 | not ordinary, row << 32 | part, offset << 32 | piece index].
 type PieceKey = [u64; 3];
 // [key, row << 32 | part], and the node's winding.
 type InteriorKey = ([u64; 2], i8);
@@ -519,7 +520,6 @@ fn piece_order(
     (pieces, interiors, vertices)
 }
 
-// The kept features' boxes by feature row.
 fn wide_rows(chunks: &[Chunk], f: &FeatureOrder) -> Vec<WideRow> {
     let mut rows: Vec<WideRow> = chunks
         .iter()
@@ -659,7 +659,7 @@ struct PieceOut<'a> {
     block_keep: &'a mut [KeepZoom],
 }
 
-// Piece rows, bbox, piece keep, cells, class runs and block rows in one pass; returns the first vertex of every GATHER pieces.
+// Returns the first vertex of every GATHER pieces.
 fn walk_pieces(
     chunks: &[Chunk],
     f: &FeatureOrder,
@@ -789,7 +789,6 @@ fn copy_vertices(
         });
 }
 
-// One chunk's attribute column with the prefix tables a random read needs.
 struct SrcCol<'a> {
     valid: &'a [u64],
     // Set bits before each word.
@@ -835,7 +834,6 @@ struct SrcCols<'a> {
 }
 
 impl<'a> SrcCols<'a> {
-    // Columns of the given kinds, one set per source in order.
     fn new(kinds: &[AttrKind], sources: impl Iterator<Item = &'a [AttrColumn]>) -> SrcCols<'a> {
         let sources: Vec<&[AttrColumn]> = sources.collect();
         let m = sources.len();
@@ -887,7 +885,6 @@ impl<'a> SrcCols<'a> {
         &self.cols[a * self.chunks..(a + 1) * self.chunks]
     }
 
-    // The column's stored size: the chunks' values less those of dropped copies.
     fn size(&self, a: usize, dropped: &[[u32; 2]]) -> Result<AttrSize> {
         let (mut values, mut items, mut bytes) = (0usize, 0usize, 0usize);
         for s in self.col(a) {

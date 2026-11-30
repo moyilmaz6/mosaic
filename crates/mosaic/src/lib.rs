@@ -22,7 +22,7 @@ pub use globe::{MAX_LAT, TileKey};
 pub use labels::Stats;
 pub use map::{Map, Raised};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
-pub use source::Range;
+pub use source::{Range, Wanted};
 pub use style::StyleError;
 pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, covers, faces};
 
@@ -53,7 +53,7 @@ pub fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-// The device every host asks for: WebGL2's limits and no optional features, except the largest 2D texture, which is the adapter's.
+// WebGL2's limits and no optional features, but the adapter's largest 2D texture.
 pub fn device_descriptor(adapter: &wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
     let floor = wgpu::Limits::downlevel_webgl2_defaults();
     wgpu::DeviceDescriptor {

@@ -63,8 +63,7 @@ pub struct DatasetManifest {
     pub shards: Vec<ShardEntry>,
 }
 
-// hilbert: first and last z13 cell; cell_box: min x, min y, max x, max y of its z13 cells, inclusive;
-// bounds: min x, min y, max x, max y of its piece boxes in grid steps, inclusive.
+// hilbert: first and last z13 cell; cell_box: min x, y, max x, y inclusive; bounds: the same in grid steps.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShardEntry {
     pub name: String,
@@ -159,7 +158,6 @@ pub(crate) fn read(dir: &Path) -> Result<Manifest> {
         path: path.clone(),
         message,
     };
-    // The format first, so that an older store is named as such rather than as a parse error.
     let format = toml::from_str::<Format>(&text)
         .map_err(|e| bad(e.to_string()))?
         .format;

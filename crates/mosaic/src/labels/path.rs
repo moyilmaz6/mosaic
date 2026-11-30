@@ -4,7 +4,7 @@ use crate::text::ShapedLine;
 
 const BEND: f64 = PI / 6.0;
 
-// A glyph laid on a path: its centre on screen in device pixels, and the path's direction there, in radians from the screen's x axis with y down.
+// Centre in device pixels; direction in radians from the screen's x axis, y down.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Laid {
     pub at: [f64; 2],
@@ -40,7 +40,6 @@ impl Polyline {
         self.along.iter_mut().for_each(|a| *a = length - *a);
     }
 
-    // The point `s` along, carried on straight past either end.
     fn at(&self, s: f64) -> [f64; 2] {
         let n = self.points.len();
         let i = self.along.partition_point(|&a| a <= s).clamp(1, n - 1);
@@ -51,7 +50,7 @@ impl Polyline {
     }
 }
 
-// Lays a line of glyphs along a projected path, centred at its point `anchor` and read left to right; when `strict`, `None` if the text runs off the path or two neighbouring glyphs turn by more than 30°.
+// Centred at `anchor`, left to right; strict: None if text runs off or neighbours turn by over 30°.
 pub(crate) fn lay(
     points: &[[f64; 2]],
     anchor: usize,

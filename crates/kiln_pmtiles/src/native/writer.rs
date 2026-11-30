@@ -15,13 +15,10 @@ const MAX_POINTERS: usize = 4064;
 const FIRST_LEAF: usize = 4096;
 // The root directory is padded to here; tile data follows.
 const DATA_OFF: u64 = (HEADER_LEN + ROOT_MAX) as u64;
-// Data tiles up to this size are deduped through a direct-mapped cache of this many slots (24 MiB).
 const DEDUPE_MAX_LEN: u32 = 1024;
 const DEDUPE_SLOTS: usize = 1 << 20;
 
-// Writes the archive as tasks finish: tile data at the first free spot in append order, each distinct
-// fill once and small data tiles once while their hash stays cached; gzipped directories, metadata
-// and the header at the end. Not clustered: data is in append order.
+// In append order: each fill once, small tiles deduped by a 24 MiB hash cache, directories gzipped last.
 pub struct ArchiveWriter {
     out: PathBuf,
     part: PathBuf,
@@ -65,7 +62,6 @@ fn slot(hash: &[u8; 16]) -> usize {
     u64::from_le_bytes(hash[..8].try_into().expect("8 bytes")) as usize & (DEDUPE_SLOTS - 1)
 }
 
-// `len` bytes at `src` of a task's bytes go to `dst` of the data section.
 struct Span {
     src: u64,
     dst: u64,
@@ -301,7 +297,6 @@ fn zoom(tile_id: u64) -> u8 {
     Node::from_tile_id(tile_id).z
 }
 
-// The root directory and the leaf directories after it.
 fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
     if entries.len() <= MAX_POINTERS {
         let root = gzip(&encode_dir(entries));
@@ -370,7 +365,6 @@ mod tests {
     use super::*;
     use crate::Archive;
 
-    // Enough distinct runs for leaf directories; every tile's bytes repeat elsewhere in the archive.
     #[test]
     fn gzipped_directories_and_deduped_tiles_read_back() {
         let out = std::env::temp_dir().join(format!("kiln-pmtiles-{}.pmtiles", std::process::id()));

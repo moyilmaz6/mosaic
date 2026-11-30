@@ -48,6 +48,13 @@ pub(crate) struct Globals {
 pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
     pub cap: [f32; 4],
+    pub clip: [f32; 4],
+}
+
+impl DrawUniform {
+    fn clipped(&self) -> bool {
+        self.clip[2] > 0.0
+    }
 }
 
 #[repr(C)]
@@ -205,6 +212,26 @@ pub(crate) enum Geometry<'a> {
     Screen,
 }
 
+// One pipeline built twice: for whole draws, and for parents kept to some quadrants, the only one that discards.
+pub(crate) struct Clippable([wgpu::RenderPipeline; 2]);
+
+impl Clippable {
+    fn new(make: impl Fn(bool) -> wgpu::RenderPipeline) -> Self {
+        Self([make(false), make(true)])
+    }
+
+    fn get(&self, clipped: bool) -> &wgpu::RenderPipeline {
+        &self.0[usize::from(clipped)]
+    }
+}
+
+fn clipping(clipped: bool) -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions {
+        constants: if clipped { &[("CLIPPED", 1.0)] } else { &[] },
+        ..Default::default()
+    }
+}
+
 pub(crate) struct DrawCall<'a> {
     pub pipe: Pipe,
     // `None` for the ground shade, which reads no table; the shading for relief, the sky for the sky.
@@ -243,20 +270,20 @@ pub(crate) struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
-    tile: wgpu::RenderPipeline,
-    cap: wgpu::RenderPipeline,
-    edge: wgpu::RenderPipeline,
-    line: wgpu::RenderPipeline,
-    shade: wgpu::RenderPipeline,
-    roof: wgpu::RenderPipeline,
-    wall: wgpu::RenderPipeline,
-    model: wgpu::RenderPipeline,
+    tile: Clippable,
+    cap: Clippable,
+    edge: Clippable,
+    line: Clippable,
+    shade: Clippable,
+    roof: Clippable,
+    wall: Clippable,
+    model: Clippable,
     roof_cast: wgpu::RenderPipeline,
     wall_cast: wgpu::RenderPipeline,
     model_cast: wgpu::RenderPipeline,
     roof_cover: wgpu::RenderPipeline,
     model_cover: wgpu::RenderPipeline,
-    relief: wgpu::RenderPipeline,
+    relief: Clippable,
     stars: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     template: wgpu::Buffer,
@@ -465,7 +492,7 @@ impl Gpu {
                 attributes: &wgpu::vertex_attr_array![7 => Uint16x2],
             }),
         ];
-        let pipeline = |entry: &str, stroke: bool| {
+        let pipeline = |entry: &str, stroke: bool, clipped: bool| {
             let (layout, buffers, fragment): (_, &[_], _) = match stroke {
                 false => (&shapes, &corner, "fill"),
                 true => (&strokes, &segment, "stroke"),
@@ -494,7 +521,7 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fragment),
-                    compilation_options: Default::default(),
+                    compilation_options: clipping(clipped),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: stroke.then_some(wgpu::BlendState {
@@ -589,7 +616,8 @@ impl Gpu {
         let shaded = |entry: &str,
                       layout: &wgpu::PipelineLayout,
                       buffers: &[Option<wgpu::VertexBufferLayout>],
-                      front_face: wgpu::FrontFace| {
+                      front_face: wgpu::FrontFace,
+                      clipped: bool| {
             let ground = entry == "shade";
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
@@ -614,7 +642,7 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(if ground { "darken" } else { "shaded" }),
-                    compilation_options: Default::default(),
+                    compilation_options: clipping(clipped),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: ground.then_some(shade_blend),
@@ -699,15 +727,13 @@ impl Gpu {
             })
         };
         let cw = wgpu::FrontFace::Cw;
-        let shade = shaded("shade", &shaded_ground, &corner, cw);
-        let roof = shaded("roof", &shaded_volumes, &roof_buffers, cw);
-        let wall = shaded("wall", &shaded_volumes, &wall_buffers, cw);
-        let model = shaded(
-            "model",
-            &shaded_models,
-            &model_buffers,
-            wgpu::FrontFace::Ccw,
-        );
+        let shade = Clippable::new(|c| shaded("shade", &shaded_ground, &corner, cw, c));
+        let roof = Clippable::new(|c| shaded("roof", &shaded_volumes, &roof_buffers, cw, c));
+        let wall = Clippable::new(|c| shaded("wall", &shaded_volumes, &wall_buffers, cw, c));
+        let model = Clippable::new(|c| {
+            let ccw = wgpu::FrontFace::Ccw;
+            shaded("model", &shaded_models, &model_buffers, ccw, c)
+        });
         let roof_cast = cast("roof_cast", &tinted, &roof_buffers);
         let wall_cast = cast("wall_cast", &tinted, &wall_buffers);
         let model_cast = cast("model_cast", &shapes, &model_buffers);
@@ -757,7 +783,8 @@ impl Gpu {
                        vertex: &str,
                        buffers: &[Option<wgpu::VertexBufferLayout>],
                        fragment: &str,
-                       blend: wgpu::BlendState| {
+                       blend: wgpu::BlendState,
+                       clipped: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -781,7 +808,7 @@ impl Gpu {
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
                     entry_point: Some(fragment),
-                    compilation_options: Default::default(),
+                    compilation_options: clipping(clipped),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(blend),
@@ -792,16 +819,19 @@ impl Gpu {
                 cache: None,
             })
         };
-        let relief = blended(
-            "relief",
-            &lit_ground,
-            "relief",
-            &corner,
-            "relief_light",
-            multiply,
-        );
-        let stars = blended("stars", &sky, "sky", &[], "stars", blend);
-        let glow = blended("glow", &sky, "sky", &[], "glow", blend);
+        let relief = Clippable::new(|c| {
+            blended(
+                "relief",
+                &lit_ground,
+                "relief",
+                &corner,
+                "relief_light",
+                multiply,
+                c,
+            )
+        });
+        let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
+        let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
             entries: &[picture(2), picture(3), filtering(4)],
@@ -929,10 +959,10 @@ impl Gpu {
             device: device.clone(),
             queue: queue.clone(),
             format,
-            tile: pipeline("tile", false),
-            cap: pipeline("cap", false),
-            edge: pipeline("edge", true),
-            line: pipeline("line", true),
+            tile: Clippable::new(|c| pipeline("tile", false, c)),
+            cap: Clippable::new(|c| pipeline("cap", false, c)),
+            edge: Clippable::new(|c| pipeline("edge", true, c)),
+            line: Clippable::new(|c| pipeline("line", true, c)),
             shade,
             roof,
             wall,
@@ -1107,7 +1137,7 @@ impl Gpu {
         }
     }
 
-    // `points` sorted by level, as a tile holds them; the buffer holds one point more, so every segment can read the point after its own.
+    // Sorted by level; the buffer holds one point more, so every segment can read the next point.
     pub(crate) fn lines(&self, points: &[LinePoint]) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
         for (i, p) in points.iter().enumerate() {
@@ -1221,7 +1251,7 @@ impl Gpu {
         }
     }
 
-    // With a shadow strength in `globals.sun`, the raised calls are drawn into the shadow map first, and with an occlusion in `lighting` roofs and models into the cover map, for the main pass to read.
+    // The shadow map and cover map are drawn first when `globals.sun` and `lighting` ask for them.
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
@@ -1372,18 +1402,19 @@ impl Gpu {
             });
             let mut pipe = None;
             for (i, call) in calls.iter().enumerate() {
-                if pipe != Some(call.pipe) {
-                    pipe = Some(call.pipe);
+                let clipped = call.uniform.clipped();
+                if pipe != Some((call.pipe, clipped)) {
+                    pipe = Some((call.pipe, clipped));
                     pass.set_pipeline(match call.pipe {
-                        Pipe::Cap => &self.cap,
-                        Pipe::Tile => &self.tile,
-                        Pipe::Edge => &self.edge,
-                        Pipe::Line => &self.line,
-                        Pipe::Shade => &self.shade,
-                        Pipe::Roof => &self.roof,
-                        Pipe::Wall => &self.wall,
-                        Pipe::Model => &self.model,
-                        Pipe::Relief => &self.relief,
+                        Pipe::Cap => self.cap.get(clipped),
+                        Pipe::Tile => self.tile.get(clipped),
+                        Pipe::Edge => self.edge.get(clipped),
+                        Pipe::Line => self.line.get(clipped),
+                        Pipe::Shade => self.shade.get(clipped),
+                        Pipe::Roof => self.roof.get(clipped),
+                        Pipe::Wall => self.wall.get(clipped),
+                        Pipe::Model => self.model.get(clipped),
+                        Pipe::Relief => self.relief.get(clipped),
                         Pipe::Sky(SkyPass::Stars) => &self.stars,
                         Pipe::Sky(SkyPass::Glow) => &self.glow,
                     });
@@ -1580,7 +1611,6 @@ pub(crate) fn depth(raised: bool) -> Option<wgpu::DepthStencilState> {
     })
 }
 
-// Per vertex: which end (0 at the first point, 1 at the next; 2 more on a cap), then the offset along and across the segment in half widths.
 fn capsule() -> Vec<[f32; 3]> {
     let mut out = vec![
         [0.0, 0.0, -1.0],

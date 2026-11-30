@@ -21,7 +21,7 @@ pub fn holds_cell(lo: Pos, hi: Pos, level: u8) -> bool {
     (0..2).all(|i| lo[i].div_ceil(size) < hi[i] / size)
 }
 
-// Maximal nodes at levels <= max_level (<= 28) that no boundary of the rings ending at `ends` touches, with their nonzero winding; appends.
+// Maximal untouched nodes at levels <= max_level (<= 28), with their nonzero winding; appends.
 pub fn interior_nodes(
     xy: &[Pos],
     ends: &[u32],
@@ -38,8 +38,6 @@ pub fn interior_nodes(
         })
     };
 
-    // Cells of max_level the boundary has a point in, as Morton keys; a node is touched when one
-    // of its cells is.
     s.touched.clear();
     for ring in rings() {
         for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
@@ -114,7 +112,6 @@ mod tests {
     use super::*;
     use crate::winding_at;
 
-    // The windings the store writes are the ones the bake reads.
     #[test]
     fn interior_reference_equals_winding_at_for_self_overlapping_rings() {
         let cell = 1u32 << (32 - GRID_SHIFT - u32::from(BASE_LEVEL));

@@ -1,4 +1,4 @@
-import init, { MapViewCore, type CoreEvent } from "./mosaic_web.js";
+import init, { MapViewCore, type CoreEvent, type CoreFetch } from "./mosaic_web.js";
 
 export interface Camera {
   lon: number;
@@ -29,10 +29,6 @@ export interface Bubble {
   digits: string[];
 }
 
-export interface MapViewOptions {
-  backend?: "auto" | "webgl2";
-}
-
 interface ImageColumns {
   names: Uint8Array;
   nameEnds: Uint32Array;
@@ -53,13 +49,9 @@ const MAP_TAP = 2;
 const CAMERA = 3;
 const REPORT = 4;
 const PICTURE_WANTED = 5;
-const FONT_WANTED = 6;
-const ICON_WANTED = 7;
-const DEVICE_FONT_WANTED = 8;
-const MODEL_WANTED = 9;
-const MAX_ICON_SCALE = 3;
+const DEVICE_FONT_WANTED = 6;
+const LOST = 7;
 const LINE_POINTS = 16;
-const RETRY_MS = 1000;
 
 let loaded: Promise<unknown> | undefined;
 const encoder = new TextEncoder();
@@ -73,28 +65,27 @@ export class MapView {
 
   readonly #canvas: HTMLCanvasElement;
   readonly #touchAction: string;
-  readonly #backendOption: string;
   readonly #stop = new AbortController();
   readonly #resizes: ResizeObserver;
   readonly #down = new Set<number>();
+  readonly #fetching = new Map<number, AbortController>();
   #core: MapViewCore | null = null;
   #backend = "";
   #starting = false;
   #failedSize: [number, number, number] | null = null;
+  #contextLost = false;
   #destroyed = false;
+  #paused: boolean;
   #frame = 0;
+  #wake = 0;
   #resized = true;
   #size: [number, number, number] = [0, 0, 0];
   #scratch: OffscreenCanvasRenderingContext2D | null = null;
 
   #tiles: string | null = null;
-  #tilesUrl: URL | null = null;
-  #tilesGeneration = 0;
-  #tilesReported = false;
+  #tilesUrl: string | null = null;
   #look: string | null = null;
-  #lookFolder: URL | null = null;
-  #lookGeneration = 0;
-  #style: string | null = null;
+  #lookUrl: string | null = null;
   #borderView: string | null = null;
   #light = 1;
   #camera: Camera | null = null;
@@ -105,15 +96,15 @@ export class MapView {
   #pinsFromZoom = 0;
   #languages: string[] = [];
 
-  constructor(canvas: HTMLCanvasElement, options: MapViewOptions = {}) {
+  constructor(canvas: HTMLCanvasElement) {
     this.#canvas = canvas;
     this.#touchAction = canvas.style.touchAction;
-    this.#backendOption = options.backend ?? "auto";
     canvas.style.touchAction = "none";
     this.#listen();
     this.#watchScale();
     this.#resizes = new ResizeObserver(() => this.#sized());
     this.#resizes.observe(canvas);
+    this.#paused = this.#hidden();
     void this.#start();
   }
 
@@ -128,10 +119,8 @@ export class MapView {
 
   set tiles(url: string | null) {
     this.#tiles = url;
-    this.#tilesGeneration += 1;
-    this.#tilesReported = false;
-    this.#tilesUrl = url === null ? null : this.#url(url, "tiles");
-    this.#core?.resetTiles();
+    this.#tilesUrl = url === null ? null : this.#absolute(url, "tiles");
+    this.#core?.setTiles(this.#tilesUrl);
     this.#request();
   }
 
@@ -141,8 +130,9 @@ export class MapView {
 
   set look(url: string | null) {
     this.#look = url;
-    this.#lookGeneration += 1;
-    if (url !== null) void this.#loadLook(url, this.#lookGeneration);
+    this.#lookUrl = url === null ? null : this.#absolute(url, "look");
+    this.#core?.setLook(this.#lookUrl);
+    this.#request();
   }
 
   get borderView(): string | null {
@@ -252,12 +242,7 @@ export class MapView {
     this.#destroyed = true;
     this.#stop.abort();
     this.#resizes.disconnect();
-    if (this.#frame !== 0) cancelAnimationFrame(this.#frame);
-    this.#frame = 0;
-    this.#tilesGeneration += 1;
-    this.#lookGeneration += 1;
-    this.#core?.free();
-    this.#core = null;
+    this.#drop();
     this.#canvas.style.touchAction = this.#touchAction;
   }
 
@@ -269,7 +254,7 @@ export class MapView {
     let core: MapViewCore;
     try {
       await (loaded ??= init());
-      core = await MapViewCore.create(this.#canvas, this.#backendOption);
+      core = await MapViewCore.create(this.#canvas);
     } catch (e) {
       this.#starting = false;
       this.#failedSize = size;
@@ -278,13 +263,15 @@ export class MapView {
     }
     this.#starting = false;
     this.#failedSize = null;
-    if (this.#destroyed) {
+    if (this.#destroyed || this.#contextLost) {
       core.free();
       return;
     }
     this.#core = core;
     this.#backend = core.backend();
-    if (this.#style !== null) core.setStyle(this.#style);
+    this.#size = [0, 0, 0];
+    core.setTiles(this.#tilesUrl);
+    core.setLook(this.#lookUrl);
     core.setBorderView(this.#borderView);
     core.setLight(this.#light);
     const camera = this.#camera;
@@ -295,6 +282,23 @@ export class MapView {
     this.#sendBubble();
     this.#sendPins();
     this.#sized();
+  }
+
+  #drop(): void {
+    const core = this.#core;
+    if (core === null) return;
+    this.#camera = this.camera;
+    this.#halt();
+    for (const fetching of this.#fetching.values()) fetching.abort();
+    this.#fetching.clear();
+    this.#core = null;
+    this.#backend = "";
+    core.free();
+  }
+
+  #lost(): void {
+    this.#drop();
+    if (!this.#destroyed && !this.#contextLost && !this.#starting) void this.#start();
   }
 
   #sendLanguages(): void {
@@ -398,112 +402,49 @@ export class MapView {
     }
   }
 
-  async #loadLook(url: string, generation: number): Promise<void> {
-    let text: string;
-    try {
-      const folder = new URL(url, document.baseURI);
-      if (!folder.pathname.endsWith("/")) folder.pathname += "/";
-      this.#lookFolder = folder;
-      const res = await fetch(new URL("style.toml", folder), { cache: "no-cache" });
-      if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-      text = await res.text();
-    } catch (e) {
-      if (generation === this.#lookGeneration) this.#report(`look ${url}: ${message(e)}`);
-      return;
-    }
-    if (generation !== this.#lookGeneration) return;
-    this.#style = text;
-    this.#core?.setStyle(text);
-    this.#request();
-  }
-
-  async #answerFont(name: string, generation: number): Promise<void> {
-    const folder = this.#lookFolder;
-    let bytes: Uint8Array | undefined;
-    if (folder !== null) {
+  #run(core: MapViewCore, { id, url, range, fresh }: CoreFetch): void {
+    const fetching = new AbortController();
+    const signal = fetching.signal;
+    this.#fetching.set(id, fetching);
+    const headers: Record<string, string> = {};
+    if (range !== null) headers.Range = `bytes=${range.offset}-${range.offset + range.len - 1}`;
+    const finish = (answer: () => void): void => {
+      if (signal.aborted || this.#core !== core) return;
+      this.#fetching.delete(id);
+      answer();
+      this.#request();
+    };
+    void (async () => {
       try {
-        const res = await fetch(new URL(`fonts/${encodeURIComponent(name)}`, folder));
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        bytes = new Uint8Array(await res.arrayBuffer());
-      } catch {
-        bytes = undefined;
-      }
-    }
-    if (generation !== this.#lookGeneration) return;
-    this.#core?.setFont(name, bytes);
-    this.#request();
-  }
-
-  async #answerModel(name: string, generation: number): Promise<void> {
-    const folder = this.#lookFolder;
-    let bytes: Uint8Array | undefined;
-    if (folder !== null) {
-      try {
-        const res = await fetch(new URL(`models/${encodeURIComponent(name)}`, folder));
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        bytes = new Uint8Array(await res.arrayBuffer());
-      } catch {
-        bytes = undefined;
-      }
-    }
-    if (generation !== this.#lookGeneration) return;
-    this.#core?.setModel(name, bytes);
-    this.#request();
-  }
-
-  async #answerIcon(name: string, generation: number): Promise<void> {
-    const folder = this.#lookFolder;
-    let pixels: Uint8Array | undefined;
-    let size = [0, 0];
-    if (folder !== null) {
-      const scale = Math.round(this.#size[2] || devicePixelRatio || 1);
-      const n = Math.min(MAX_ICON_SCALE, Math.max(1, scale));
-      try {
-        const res = await fetch(new URL(`icons/${name}@${n}x.png`, folder));
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        const image = await createImageBitmap(await res.blob(), { premultiplyAlpha: "none" });
-        pixels = this.#pixelsOf(image) ?? undefined;
-        size = [image.width, image.height];
-        image.close();
-      } catch {
-        pixels = undefined;
-      }
-    }
-    if (generation !== this.#lookGeneration) return;
-    this.#core?.setIcon(name, size[0] ?? 0, size[1] ?? 0, pixels);
-    this.#request();
-  }
-
-  async #fetchRange(url: URL, offset: number, len: number, generation: number): Promise<void> {
-    let bytes = new Uint8Array(0);
-    if (len > 0) {
-      try {
-        const res = await fetch(url, { headers: { Range: `bytes=${offset}-${offset + len - 1}` } });
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        bytes = new Uint8Array(await res.arrayBuffer());
-        if (res.status !== 206) bytes = bytes.subarray(offset, offset + len);
-      } catch (e) {
-        if (generation !== this.#tilesGeneration) return;
-        if (!this.#tilesReported) {
-          this.#tilesReported = true;
-          this.#report(`tiles ${url.href} bytes ${offset}+${len}: ${message(e)}`);
+        const res = await fetch(url, { headers, signal, cache: fresh ? "no-cache" : "default" });
+        if (range !== null && res.status === 200) {
+          void res.body?.cancel();
+          finish(() => core.fail(id, false, "the server ignores byte ranges"));
+        } else if (!res.ok) {
+          void res.body?.cancel();
+          const lasting = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
+          const why = `${res.status} ${res.statusText}`.trim();
+          finish(() => core.fail(id, !lasting, why));
+        } else {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          finish(() => core.deliver(id, bytes));
         }
-        setTimeout(() => {
-          if (generation !== this.#tilesGeneration) return;
-          this.#core?.fail(offset, len);
-          this.#request();
-        }, RETRY_MS);
-        return;
+      } catch (e) {
+        finish(() => core.fail(id, true, message(e)));
       }
-    }
-    if (generation !== this.#tilesGeneration) return;
-    this.#core?.deliver(offset, len, bytes);
-    this.#request();
+    })();
   }
 
   #request(): void {
-    if (this.#frame !== 0 || this.#core === null) return;
+    if (this.#frame !== 0 || this.#core === null || this.#paused) return;
     this.#frame = requestAnimationFrame((time) => this.#tick(time));
+  }
+
+  #halt(): void {
+    if (this.#frame !== 0) cancelAnimationFrame(this.#frame);
+    this.#frame = 0;
+    clearTimeout(this.#wake);
+    this.#wake = 0;
   }
 
   #tick(time: number): void {
@@ -519,13 +460,25 @@ export class MapView {
       }
     }
     if (core.frame(time / 1000)) this.#request();
-    const ranges = core.requests();
-    const url = this.#tilesUrl;
-    for (let i = 0; url !== null && i + 1 < ranges.length; i += 2) {
-      void this.#fetchRange(url, ranges[i] ?? 0, ranges[i + 1] ?? 0, this.#tilesGeneration);
+    for (const f of core.fetches()) this.#run(core, f);
+    for (const id of core.cancels()) {
+      this.#fetching.get(id)?.abort();
+      this.#fetching.delete(id);
     }
-    for (let e = this.#core?.nextEvent(); e !== undefined; e = this.#core?.nextEvent()) {
+    while (this.#core === core) {
+      const e = core.nextEvent();
+      if (e === undefined) break;
       this.#dispatch(e);
+    }
+    if (this.#core !== core || this.#paused) return;
+    clearTimeout(this.#wake);
+    this.#wake = 0;
+    const at = core.wakeAt();
+    if (at !== undefined) {
+      this.#wake = setTimeout(() => {
+        this.#wake = 0;
+        this.#request();
+      }, Math.max(0, at * 1000 - performance.now()));
     }
   }
 
@@ -546,18 +499,12 @@ export class MapView {
       case PICTURE_WANTED:
         this.onPictureWanted?.(e.text);
         break;
-      case FONT_WANTED:
-        void this.#answerFont(e.text, this.#lookGeneration);
-        break;
-      case ICON_WANTED:
-        void this.#answerIcon(e.text, this.#lookGeneration);
-        break;
-      case MODEL_WANTED:
-        void this.#answerModel(e.text, this.#lookGeneration);
-        break;
       case DEVICE_FONT_WANTED:
         this.#core?.setDeviceFont(e.lon);
         this.#request();
+        break;
+      case LOST:
+        this.#lost();
         break;
     }
   }
@@ -567,17 +514,30 @@ export class MapView {
     else this.onReport(text);
   }
 
-  #url(url: string, what: string): URL | null {
+  #absolute(url: string, what: string): string | null {
     try {
-      return new URL(url, document.baseURI);
+      return new URL(url, document.baseURI).href;
     } catch {
       this.#report(`${what}: ${url} is not a URL`);
       return null;
     }
   }
 
+  #hidden(): boolean {
+    return document.visibilityState !== "visible" || !this.#canvas.isConnected;
+  }
+
+  #pauseOrResume(): void {
+    const paused = this.#hidden();
+    if (paused === this.#paused) return;
+    this.#paused = paused;
+    if (paused) this.#halt();
+    else this.#request();
+  }
+
   #sized(): void {
     this.#resized = true;
+    this.#pauseOrResume();
     this.#request();
     const failed = this.#failedSize;
     if (this.#core !== null || this.#starting || this.#destroyed || failed === null) return;
@@ -704,6 +664,24 @@ export class MapView {
       },
       options,
     );
+    canvas.addEventListener(
+      "webglcontextlost",
+      (e) => {
+        e.preventDefault();
+        this.#contextLost = true;
+        this.#drop();
+      },
+      options,
+    );
+    canvas.addEventListener(
+      "webglcontextrestored",
+      () => {
+        this.#contextLost = false;
+        this.#lost();
+      },
+      options,
+    );
+    document.addEventListener("visibilitychange", () => this.#pauseOrResume(), { signal: this.#stop.signal });
     addEventListener("resize", () => this.#sized(), { signal: this.#stop.signal });
   }
 }

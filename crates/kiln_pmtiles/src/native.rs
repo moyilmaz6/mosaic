@@ -16,8 +16,7 @@ pub struct ArchiveMeta {
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: Bbox,
-    // The deepest zoom at which `bounds` fits one tile; the archive opens at its middle at this zoom,
-    // held to the archive's zooms.
+    // The deepest zoom at which `bounds` fits one tile, held to the archive's zooms; the archive opens at its middle.
     pub center_zoom: u8,
     // The profile's [metadata] table, passed through as is.
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -34,13 +33,13 @@ pub struct TaskOut {
     fills: Vec<Fill>,
 }
 
-// fill: 1 + index into TaskOut.fills, or 0 for a data tile.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     tile_id: u64,
     offset: u64,
     len: u32,
     run: u32,
+    // 1 + index into TaskOut.fills, or 0 for a data tile.
     fill: u32,
 }
 
@@ -52,8 +51,7 @@ struct Fill {
 }
 
 impl TaskOut {
-    // The tile is `bytes[start..]`, the same for `run` tiles from `tile_id`; `fill` when every layer
-    // of it is a fill. An empty tile is not written.
+    // The tile is `bytes[start..]` for `run` tiles from `tile_id`; `fill` when every layer is a fill.
     pub fn push(&mut self, tile_id: u64, run: u64, start: usize, fill: bool) {
         let len = (self.bytes.len() - start) as u32;
         if len == 0 {
@@ -156,6 +154,9 @@ pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> PmtilesError
 #[allow(unsafe_code)]
 pub(crate) fn map_file(path: &Path) -> Result<memmap2::Mmap> {
     let file = File::open(path).map_err(io_err(path))?;
+    // SAFETY: archives are replaced by rename, never modified in place.
+    // SAFETY: archives are replaced by rename, never modified in place.
+    // SAFETY: archives are replaced by rename, never modified in place.
     // SAFETY: archives are replaced by rename, never modified in place.
     unsafe { memmap2::Mmap::map(&file) }.map_err(io_err(path))
 }

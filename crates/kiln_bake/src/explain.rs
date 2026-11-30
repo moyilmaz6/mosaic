@@ -8,7 +8,6 @@ use kiln_profile::Raised;
 use crate::bind::BoundProfile;
 use crate::rule::{NONE, Outputs};
 
-// The per-zoom rows `explain` prints, in this order.
 const TRACKS: [&str; 10] = [
     "tolerance_px",
     "min_size_px",
@@ -221,7 +220,6 @@ impl Display for Explain<'_, '_> {
     }
 }
 
-// The track's consecutive zooms with the same text, as (first zoom, last zoom, text).
 fn runs(note: &LayerNote, track: usize) -> Vec<(u8, u8, &str)> {
     let mut runs: Vec<(u8, u8, &str)> = Vec::new();
     for (z, zoom) in (note.min_zoom..).zip(&note.zooms) {

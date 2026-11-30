@@ -27,11 +27,7 @@ pub struct TypeSpec {
     pub divided: Option<Divided>,
 }
 
-// The columns that tell the two one-way sides of a divided road, read for matching only: `rules`, access
-// rules of which a whole-row denial by `when.heading` alone makes a row one-way; `name`, which both sides
-// share when named alike; `routes`, a list of routes whose `network` and `ref` both sides share
-// otherwise; and what marks a ramp, which never pairs: `link`, a column and its value, that value as a
-// whole-row rule of `link_rules`, or `link_flag`, a flags column and a flag set on the whole row.
+// Read for matching only: what tells a divided road's sides apart, and what marks a ramp, which never pairs.
 #[derive(Clone, Copy, Debug)]
 pub struct Divided {
     pub rules: &'static str,
@@ -74,8 +70,7 @@ pub fn of(ty: DataType) -> &'static TypeSpec {
 pub const LANDCOVER_CLASSES: &[&str] =
     &["trees", "shrub", "grass", "crop", "urban", "barren", "snow"];
 
-// Natural Earth's `featurecla` in lower case, `/`, space and `-` as `_`, parentheses dropped: the marine polygons',
-// the regions', the lakes', then the rivers'.
+// Lower case, `/`, space and `-` as `_`, no parentheses: marine polygons, regions, lakes, then rivers.
 pub const NATURAL_EARTH_CLASSES: &[&str] = &[
     "ocean",
     "sea",

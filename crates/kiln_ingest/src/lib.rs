@@ -59,9 +59,9 @@ use crate::spill::{BUCKETS, Buckets, Frame, Frames};
 use crate::strokes::LineShard;
 use rayon::prelude::*;
 
-pub use elevation::fetch_elevation;
-pub use landcover::fetch_landcover;
-pub use natural_earth::fetch_natural_earth;
+pub use elevation::{ELEVATION_URL, fetch_elevation};
+pub use landcover::{LANDCOVER_URL, fetch_landcover};
+pub use natural_earth::{NATURAL_EARTH_URL, fetch_natural_earth};
 pub use remote::{Release, latest_release};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,8 +78,7 @@ pub struct IngestOptions {
     pub resources: Resources,
     // The folder of the land cover files, read when the settings hold `daylight_landcover.polygon`.
     pub landcover: PathBuf,
-    // The folder of the Natural Earth archives, read when the settings hold `natural_earth.polygon` or a
-    // `natural_earth` column.
+    // Read when the settings hold `natural_earth.polygon` or a `natural_earth` column.
     pub natural_earth: PathBuf,
 }
 
@@ -141,8 +140,7 @@ const GAP: (&str, AttrKind) = (GAP_M, AttrKind::Float);
 // A written shard's counts, entry (None when it holds nothing) and check.
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
-// The ingest settings at `path` (None = the embedded default), every dataset's key, `where` and
-// centre classes checked against the Overture vocabulary.
+// None = the embedded default; keys, `where` and centre classes checked against the Overture vocabulary.
 pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
     IngestSettings::load_with(path, |settings| {
         for (&id, ds) in &settings.datasets {
@@ -303,6 +301,7 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
         let _stage = run.stage("ingest.natural_earth.places");
         ctx.places = Some(Places::load(&opts.natural_earth)?);
     }
+    run.set_release(plan.release.clone());
     if plan.release != kiln_overture::RELEASE {
         run.add_note(format!(
             "release {:?}: `where` class and subtype names were checked against the vocabulary of {}",
@@ -381,7 +380,6 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
                 .iter()
                 .map(|(&id, absent)| {
                     let s = &ctx.opts.settings.datasets[&id.source()];
-                    // A line dataset's attributes are its tuple fields, with centre lines then the derived ones.
                     let ranged = s
                         .range_attributes
                         .iter()
@@ -531,11 +529,11 @@ fn dataset_reports(per: &BTreeMap<DatasetId, Counts>, times: &StageTimes) -> Vec
 }
 
 // Peak bytes a held row-group job holds per estimated raw vertex (map::vertices_in).
-const HELD_BYTES_PER_VERTEX: u64 = 64; // ph
+const HELD_BYTES_PER_VERTEX: u64 = 64;
 const SEG_BYTES: u64 = size_of::<SegRec>() as u64;
 const VER_BYTES: u64 = size_of::<VerRec>() as u64;
 // Peak bytes a plain shard job holds per uncompressed input byte of its row groups.
-const PLAIN_BYTES_PER_INPUT_BYTE: u64 = 3; // ph
+const PLAIN_BYTES_PER_INPUT_BYTE: u64 = 3;
 
 fn plain_bytes(plan: &plan::IngestPlan, shard: &plan::PlannedShard) -> u64 {
     let file = &plan.files[shard.file];
@@ -618,11 +616,9 @@ struct Held<'p> {
     marks: Frames,
     segs: Option<Buckets>,
     verify: Option<Buckets>,
-    // Bytes of line frames read across all line shards.
     lines_read: AtomicU64,
     // Points some ring of the main dataset passes more than once.
     touches: Mutex<Vec<u64>>,
-    // The line dataset's centre line matching, over all its shards.
     centre: Mutex<centre::Tally>,
     cut_ends: Mutex<BTreeMap<DatasetId, Vec<CutEnd>>>,
 }
@@ -633,11 +629,9 @@ impl Held<'_> {
     }
 }
 
-// A held row group in the work files and the bytes each frame decodes to; joins: its lines' (join cell, vertices);
-// counts: its line dataset's, reported once.
+// joins: its lines' (join cell, vertices); counts: its line dataset's, reported once.
 #[derive(Default)]
 struct HeldRg {
-    // Per main dataset.
     chunks: Vec<(Frame, u64)>,
     lines: Option<Frame>,
     lines_bytes: u64,
@@ -658,7 +652,6 @@ enum WriteJob {
     },
 }
 
-// Maps and writes every shard in budgeted phases (map, twins, write, verify); dataset-level counts as one entry per dataset.
 fn write_store(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
@@ -690,7 +683,6 @@ fn write_store(
         |f| (&plan.files[f].open, &plan.files[f].mask),
         reserved,
     );
-    // Plain shards share the budget with the held phases instead of waiting at their barriers.
     let (plain, held_done) = std::thread::scope(|s| {
         let plain = s.spawn(|| {
             budget.each(
@@ -699,7 +691,18 @@ fn write_store(
                 |&i| map_plain(ctx, plan, builder, &clock, &io, &plan.shards[i]),
             )
         });
-        let held_done = write_held_types(ctx, plan, builder, run, &budget, &clock, &io, &held);
+        let held_done = write_held_types(
+            ctx,
+            plan,
+            builder,
+            run,
+            Pass {
+                budget: &budget,
+                clock: &clock,
+                io: &io,
+            },
+            &held,
+        );
         let plain = plain
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e));
@@ -735,18 +738,21 @@ fn write_store(
     Ok((done.into_iter().map(|(ds, _, r)| (ds, r)).collect(), times))
 }
 
-// The held types' phases (map, twins, write, verify), each one `each`; dataset-level counts as one entry per dataset.
-#[expect(clippy::too_many_arguments)]
+struct Pass<'a> {
+    budget: &'a Budget,
+    clock: &'a Clock,
+    io: &'a Prefetcher,
+}
+
 fn write_held_types(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
     builder: &StoreBuilder,
     run: &Run,
-    budget: &Budget,
-    clock: &Clock,
-    io: &Prefetcher,
+    pass: Pass,
     held: &[Held],
 ) -> Result<Vec<(DatasetId, String, Shard)>> {
+    let Pass { budget, clock, io } = pass;
     let mut done: Vec<(DatasetId, String, Shard)> = Vec::new();
     let mut per_ds = BTreeMap::<DatasetId, Counts>::new();
     let jobs: Vec<(usize, usize)> = (0..held.len())
@@ -852,8 +858,7 @@ fn write_held_types(
                 &held[group],
                 &rgs[group],
                 &marks[group][shard],
-                shard,
-                main,
+                Slot { shard, main },
             )
             .map(|w| vec![w]),
             WriteJob::Line { group, shard } => write_lines(
@@ -1053,7 +1058,6 @@ fn held_groups<'p>(
     Ok((held, is_held))
 }
 
-// One shard of a plain file: mapped once, written once per main dataset.
 fn map_plain(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
@@ -1089,8 +1093,10 @@ fn write_plain(
         write::write_shard(
             builder,
             ds.id,
-            &kinds,
-            &[],
+            write::Columns {
+                attrs: &kinds,
+                tuples: &[],
+            },
             name,
             chunks,
             ctx.opts.verify,
@@ -1118,7 +1124,6 @@ fn map_held(
     let cpu = thread_cpu_s();
     let map::Mapped { chunks, raw, lines } =
         map::map_row_group(ctx, file, rg, fetched, s, h.shared.is_some())?;
-    // One pass maps every dataset of a type: its time goes to the file's lead.
     clock.mapped(file.lead(), thread_cpu_s() - cpu);
     let mut out = HeldRg::default();
     if let Some(segs) = &h.segs {
@@ -1154,7 +1159,6 @@ fn map_held(
     Ok(out)
 }
 
-// One bucket's twins: their count and, per main shard with marks, the frame of them.
 fn twin_bucket(
     h: &Held,
     b: usize,
@@ -1182,8 +1186,12 @@ fn twin_bucket(
     Ok((twins, out))
 }
 
+struct Slot {
+    shard: usize,
+    main: usize,
+}
+
 // One shard of a held type's main dataset: its chunks decoded, shaped from its marks when shared, and written.
-#[expect(clippy::too_many_arguments)]
 fn write_held(
     ctx: &IngestCtx,
     builder: &StoreBuilder,
@@ -1191,9 +1199,9 @@ fn write_held(
     h: &Held,
     rgs: &[HeldRg],
     marks: &[Frame],
-    shard: usize,
-    main: usize,
+    slot: Slot,
 ) -> Result<(DatasetId, String, Shard)> {
+    let Slot { shard, main } = slot;
     clock.write_start.get_or_init(Instant::now);
     let (name, range) = &h.shards[shard];
     let ds = &h.mains[main];
@@ -1271,8 +1279,7 @@ fn write_lines(
         .collect())
 }
 
-// The per-dataset stages of the report: map, shared and strokes in thread CPU seconds of their
-// work, write in wall seconds of each shard's write call (which runs parallel work inside).
+// map, shared and strokes in thread CPU seconds; write in wall seconds of each shard's write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Stage {
     Map,
