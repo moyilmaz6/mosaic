@@ -178,3 +178,9 @@ public struct Marker: Equatable, Sendable {
         self.accessibilityLabel = accessibilityLabel
     }
 }
+
+// One source's credit, from the archive: its text and an https link.
+public struct Credit: Equatable, Sendable {
+    public var text: String
+    public var link: String
+}

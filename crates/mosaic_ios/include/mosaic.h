@@ -37,6 +37,8 @@ typedef struct {
     uint32_t count;
     double lon, lat, zoom;
 } MosaicAccessible;
+// One source's credit: its text and an https link.
+typedef struct { MosaicText text; MosaicText link; } MosaicCredit;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
 typedef void (*MosaicRelease)(void *keep);
 
@@ -135,6 +137,10 @@ MosaicEvent mosaic_event(const MosaicView *view, size_t at);
 // the next call that returns true.
 bool mosaic_accessibles(MosaicView *view, size_t *count);
 MosaicAccessible mosaic_accessible(const MosaicView *view, size_t at);
+// True when the archive's credits changed since the last call: `count` items, each read with mosaic_credit until
+// the next call that returns true.
+bool mosaic_credits(MosaicView *view, size_t *count);
+MosaicCredit mosaic_credit(const MosaicView *view, size_t at);
 // Activating a bubble: the camera flies to where it opens.
 void mosaic_open_bubble(MosaicView *view, double lon, double lat, double zoom);
 MosaicText mosaic_backend(const MosaicView *view);

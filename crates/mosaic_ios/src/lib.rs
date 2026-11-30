@@ -6,8 +6,8 @@
 use std::ffi::c_void;
 
 use mosaic_sdk::{
-    Accessed, Accessible, Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits,
-    MapView, Range, ReportKind,
+    Accessed, Accessible, Bounds, Camera, Credit, DeviceAsk, DeviceFont, Event, Fetch, FontData,
+    Limits, MapView, Range, ReportKind,
 };
 
 pub struct MosaicView {
@@ -17,6 +17,7 @@ pub struct MosaicView {
     cancels: Vec<u64>,
     device_font_asks: Vec<DeviceAsk>,
     accessibles: Vec<Accessible>,
+    credits: Vec<Credit>,
 }
 
 #[repr(C)]
@@ -82,6 +83,12 @@ pub struct MosaicAccessible {
     lon: f64,
     lat: f64,
     zoom: f64,
+}
+
+#[repr(C)]
+pub struct MosaicCredit {
+    text: MosaicText,
+    link: MosaicText,
 }
 
 #[repr(C)]
@@ -153,6 +160,7 @@ pub unsafe extern "C" fn mosaic_create(
             cancels: Vec::new(),
             device_font_asks: Vec::new(),
             accessibles: Vec::new(),
+            credits: Vec::new(),
         })),
         Err(why) => {
             if !reason.is_null() && reason_cap > 0 {
@@ -879,6 +887,33 @@ pub unsafe extern "C" fn mosaic_accessible(view: *const MosaicView, at: usize) -
         lon,
         lat,
         zoom,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_credits(view: *mut MosaicView, count: *mut usize) -> bool {
+    let (Some(view), Some(count)) = (unsafe { view.as_mut() }, unsafe { count.as_mut() }) else {
+        return false;
+    };
+    let Some(credits) = view.map.credits() else {
+        return false;
+    };
+    view.credits = credits;
+    *count = view.credits.len();
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_credit(view: *const MosaicView, at: usize) -> MosaicCredit {
+    match unsafe { view.as_ref() }.and_then(|view| view.credits.get(at)) {
+        Some(c) => MosaicCredit {
+            text: MosaicText::of(&c.text),
+            link: MosaicText::of(&c.link),
+        },
+        None => MosaicCredit {
+            text: MosaicText::NONE,
+            link: MosaicText::NONE,
+        },
     }
 }
 

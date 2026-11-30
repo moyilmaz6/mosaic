@@ -422,6 +422,11 @@ impl Map {
         }
     }
 
+    // The archive's credits, one per source its bake used; none before its manifest arrives.
+    pub fn credits(&self) -> &[tessera::Credit] {
+        self.manifest.as_ref().map_or(&[], |m| &m.credits)
+    }
+
     // Every pin, bubble and marker the last frame drew on screen, pins and bubbles first, with no cap.
     pub fn accessibles(&self) -> Vec<Accessible> {
         let [w, h] = self.size.map(f64::from);

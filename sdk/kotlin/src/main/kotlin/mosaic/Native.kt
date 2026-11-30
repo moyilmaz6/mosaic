@@ -128,6 +128,8 @@ internal object Native {
 
     @JvmStatic external fun accessibles(view: Long): ByteArray?
 
+    @JvmStatic external fun credits(view: Long): ByteArray?
+
     @JvmStatic external fun openBubble(view: Long, lon: Double, lat: Double, zoom: Double)
 
     @JvmStatic external fun backend(view: Long): ByteArray

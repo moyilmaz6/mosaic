@@ -61,3 +61,6 @@ data class Marker(
     val glides: Boolean = false,
     val accessibilityLabel: String? = null,
 )
+
+// One source's credit, from the archive: its text and an https link.
+data class Credit(val text: String, val link: String)

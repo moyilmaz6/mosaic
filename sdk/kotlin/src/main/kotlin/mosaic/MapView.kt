@@ -30,6 +30,11 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     var onMapTap: ((Double, Double) -> Unit)? = null
     var onCameraMove: ((CameraMove) -> Unit)? = null
     var onPictureWanted: ((String) -> Unit)? = null
+    var onCredits: ((List<Credit>) -> Unit)? = null
+
+    // The archive's credits, one per source its bake used; empty until it arrives.
+    var credits: List<Credit> = emptyList()
+        private set
     var onReport: ((ReportKind, String) -> Unit)? = null
 
     // What the device gave: "vulkan" or "gles"; empty until the GPU is ready.
@@ -414,6 +419,10 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         }
         for (id in Native.cancels(view)) flying.remove(id)?.cancel()
         for (ask in deviceFontAsksOf(Native.deviceFontAsks(view))) answerDeviceFont(ask)
+        Native.credits(view)?.let {
+            credits = creditsOf(it)
+            onCredits?.invoke(credits)
+        }
         Native.accessibles(view)?.let { access.update(accessiblesOf(it)) }
         drain()
         main.removeCallbacks(wake)

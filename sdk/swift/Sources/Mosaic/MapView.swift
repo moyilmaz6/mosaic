@@ -91,6 +91,10 @@ public final class MapView: UIView {
     public var onMapTap: ((Double, Double) -> Void)?
     public var onCameraMove: ((CameraMove) -> Void)?
     public var onPictureWanted: ((String) -> Void)?
+    public var onCredits: (([Credit]) -> Void)?
+
+    // The archive's credits, one per source its bake used; empty until it arrives.
+    public private(set) var credits: [Credit] = []
     public var onReport: ((ReportKind, String) -> Void)?
 
     public var backend: String {
@@ -331,6 +335,13 @@ public final class MapView: UIView {
         for at in 0..<mosaic_cancels(core) { loader.cancel(mosaic_cancelled(core, at)) }
         for at in 0..<mosaic_device_font_asks(core) { answerDeviceFont(core, mosaic_device_font_ask(core, at)) }
         var count = 0
+        if mosaic_credits(core, &count) {
+            credits = (0..<count).map { at in
+                let c = mosaic_credit(core, at)
+                return Credit(text: string(c.text), link: string(c.link))
+            }
+            onCredits?(credits)
+        }
         if mosaic_accessibles(core, &count) { updateElements(core, count) }
         handEvents(core)
         guard self.core == core else { return }
