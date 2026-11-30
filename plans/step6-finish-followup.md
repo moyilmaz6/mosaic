@@ -108,3 +108,17 @@ Verified by the main session:
   its header, the tileset's id, which follows the engine's build. Two bakes of the world by one build: all 5,461
   tiles and the metadata equal, the archive files 86 bytes apart (the order tiles are written in).
 - Archives now: `world.pmtiles` 222,974,215 bytes, `rome-region.pmtiles` 148,322,264, `rome.pmtiles` 24,544,150.
+
+## Taps, run in the iOS simulator after the pass
+
+The demo rebuilt at `4970d8f`; one subagent tapped, the main session looked at its sheet
+(`work/step6/devices/tap/sheet.jpg`).
+
+- A bubble of 5 at zoom 15, flat: the map moves to it and zooms in; it comes apart into single pins and one bubble
+  of 2 at the centre. A bubble of 97 at zoom 12: the map zooms in and it splits into smaller bubbles. Both are the
+  tree's flight, one split a tap, as in step 4.
+- A bubble of 2 in a view tilted 60 degrees: the map moves and zooms in with the tilt kept. Which pins were its two
+  could not be told from the picture.
+- A single pin: the status line shows `pin v01792`.
+- The closest pair in the venue set, 2.19 m apart, at zoom 21: two pins, no bubble.
+- Not shown by a picture: that every member of a tapped bubble is on screen after the flight.
