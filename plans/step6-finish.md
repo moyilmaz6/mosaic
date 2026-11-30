@@ -358,3 +358,79 @@ ingest, not kept):
 - None needs the join: Santiago, Lima, Kinshasa and Brasília are capitals and are in the tiles from zoom 2;
   Perth and Auckland are first cities from 2, Guadalajara and Monterrey from 3, on Overture's own population.
 - Nothing built. Natural Earth question 2 is closed: no name match.
+
+## MOY's answers of 29 November, second round
+
+Each asked alone, with the main session's advice; the words are MOY's.
+
+- **Capitals before their country's name** in a continent view (16 to 22 more capitals for 11 to 28 fewer country
+  names): "Yes, keep it as it is". The country name stays first.
+- **Small cities at the continent** (Natural Earth question 3; Saskatoon, Regina, Boise, Mexicali, Laredo beside
+  the large cities): "Yes, thin them out". The small ones arrive one zoom later.
+- **Night streets up close** darker than the ground, as Apple's, with a second set of night road colours from zoom
+  16, at a small cost in Elegance: "Yes, match Apple's night streets".
+- **Rome's municipi** named among neighbourhoods, with no clean rule to hide them: "Yes, leave them".
+- **Oklahoma City** as large as Atlanta, by Natural Earth's rank: "Yes, leave it".
+- **Place badges the same colour by day and night**, asked whether they bother him: "No, leave them". The tint
+  stays a replacement.
+
+## T9, fewer small cities at the continent
+
+MOY: "Yes, thin them out". Seen at `-105,40,3.5` against Apple's `a03` and `a16`: Apple shows only large cities
+there (Vancouver to San Diego, Las Vegas, Phoenix, Salt Lake City, Albuquerque, Calgary, Edmonton, Winnipeg,
+Minneapolis, Kansas City, Chicago); ours adds Saskatoon, Regina, Victoria, Boise, Fresno, Oxnard, Mexicali,
+Tucson, Hermosillo, Tulsa, Corpus Christi, Jackson. In that window tile zoom 3 holds 25 `city_1`, 46 `city_2`
+and 15 `city_3`.
+
+- The rule, in both profiles' `places` layer: a locality with a Natural Earth row that is not a `city_1` enters
+  the tiles at Natural Earth's zoom less 1 (was less 2); a `city_1` stays at less 2. `place_min_zoom.city_2`
+  becomes 4 (was 3), so a `city_2` without a Natural Earth row waits with the others.
+- Nothing else moves: classes, ranks, sizes, capitals.
+- Owner: the main session (profiles, the three bakes on the server).
+- Check: tile zoom 3 over North America holds no `city_2` or `city_3`; pictures at `-105,40,3.5`, `-105,40,4.5`
+  and `12,44,4` and `12,44,4.6` against `a03` and `a16`; the 64 final views reshot.
+
+## T10, night streets darker than the ground up close
+
+MOY: "Yes, match Apple's night streets". Apple by night: streets lighter than the ground at zoom 14 (`a07`,
+5A607E on 455266) and darker from about zoom 17 (`a10` 2E3440, `a13` 2F3541 on ground 3F5262). Ours are lighter
+at every zoom.
+
+- Style only, `examples/look/style.toml`. A line's `colour` already takes zoom stops of colour names.
+- Four new colour names, fixed: `road_close`, `road_close_edge`, `minor_close`, `minor_close_edge`. By day each
+  equals its far twin (`road`, `road_edge`, `minor`, `minor_edge`), so day pictures do not change. By night they
+  are Apple's dark street tones.
+- The road classes drawn in `road` and `minor` (and their bridges) take `[[z0, far], [z1, close]]` for fill and
+  edge; `z0` and `z1` are read off `a08`, `a09`, `a10`. Motorway and trunk change only if Apple's captures show
+  them dark too; tunnels do not change.
+- Street names must still read on the dark streets; their night colour or outline moves only if they do not.
+- Check: day stills byte-identical before and after; night stills at zoom 14.5, 16, 17 and 18 against `a07`,
+  `a09`, `a10`, `a13`, patch colours listed.
+
+### T10, what was built
+
+Style only. By night a street's fill and edge blend from the far colour at zoom 15.5 to the close one at 17:
+Apple's `a08` (zoom 15) still has light streets, `a09` (16) is mixed, `a10` (17) is dark.
+
+- Night values: `road_close` 2E3441, `road_close_edge` 262B36, `minor_close` 303643, `minor_close_edge` 272C37, on
+  a ground that renders 384A5C (Apple: 2B313D to 2E3440 on 384A60). The edges are the builder's choice, a little
+  darker than the fill; Apple's were not sampled.
+- Classes: primary, secondary, tertiary, residential, living street and service with their bridges; a pedestrian
+  street's edge only (its fill is its own colour). Motorways and trunks stay light, as the Bay Bridge does in `a08`.
+  Tunnels and label colours unchanged; street names read on the dark streets.
+- Day stills at 14.5, 16, 17 and 18 are byte-identical before and after. Picture: `work/step6/t10/night.jpg`.
+
+### T9, what was built
+
+The rule as planned, in both profiles; the three jobs rebaked (`world.pmtiles` 222,974,280 bytes, `rome-region`
+144,257,221, `rome` 23,767,172).
+
+- Tile zoom 3 over North America: 46 `city_2` and 15 `city_3` before, none after in the United States' window.
+  Worldwide tile zoom 3 keeps 11 `city_2` and 21 `city_3`, all places Natural Earth shows early in empty country
+  (Anchorage, Fairbanks, Juneau, Nuuk, Yellowknife, Murmansk, Yakutsk, Lhasa, Darwin, the Antarctic stations);
+  Apple's `a16` names Anchorage, Fairbanks and Juneau at that distance too.
+- `-105,40,3.5` shows only large cities, as `a03` and `a16` (137 names shown before, 120 after); at 4.5 Boise,
+  Billings, Cheyenne, Sioux Falls and Amarillo arrive in the small size. Europe at 4 shows capitals and the
+  largest cities; Lyon's neighbours, Venice, Florence and Genoa arrive by 4.6.
+- Pictures: `work/step6/thin/ours-before.jpg`, `after.jpg`. The 64 final views were reshot and the sheets rebuilt,
+  with a night sheet (`work/step6/final/sheet-night.jpg`).

@@ -17,8 +17,8 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   baseline stills (`light-before/`), the view list of the picture checks (`views.sh`), the latest pictures
   (`final/`, shot at the commit that holds this note), and a tile label dump program (`dump/`, built outside the repository against the workspace
   crates). The session scratchpad the plans name may be gone; use these copies.
-- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 223,345,910 bytes, `rome-region.pmtiles`
-  144,257,296, `rome.pmtiles` 23,767,249, baked at `cf9438f`.
+- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 222,974,280 bytes, `rome-region.pmtiles`
+  144,257,221, `rome.pmtiles` 23,767,172, baked at the commit that holds this note.
 
 ## Built, checked and committed
 
@@ -51,15 +51,13 @@ web viewer ran once, on WebGL2, for the light.
 
 One at a time, briefly; ask for attention first.
 
-- **Ask: Natural Earth question 3**, small cities at the continent (`work/step6/names/final/cont.jpg`): every
-  matched city from Natural Earth's zoom, as built, or only the larger ones.
 - **Settled with MOY on 29 November** (`plans/step6-finish.md` holds each one's words and what was built): pins
   regroup with tilt; the world's rivers and lakes from Natural Earth; a SemiBold face; streams; Apple's warm walls;
-  the default Deflate level; no name match for the cities without a Natural Earth id.
-- **Still open from the polish round:** capitals placed before their country's name (16 to 22 more capitals, 11 to
-  28 fewer country names in a continent view); an icon's tint multiplying rather than replacing; Rome's municipi
-  named as districts; Oklahoma City drawn as a first city; natural ground turning grey from zoom 11; night streets
-  darker than the ground when close; a lake's native-script name below tile zoom 5.
+  the default Deflate level; no name match for the cities without a Natural Earth id; country names stay before
+  capitals; small cities one zoom later at the continent; night streets dark up close; Rome's municipi, Oklahoma
+  City and the badges' night colour left as they are.
+- **Owed with numbers:** green natural ground at city zooms (ours turns grey from zoom 11) and finer relief; a
+  lake's native-script name below tile zoom 5.
 - **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
   so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
 - **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the

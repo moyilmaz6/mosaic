@@ -53,6 +53,10 @@ road_tunnel = "#f2f3f5"
 road_tunnel_edge = "#dde0e5"
 minor = "#ffffff"
 minor_edge = "#d9dce2"
+road_close = "#ffffff"
+road_close_edge = "#d2d6dd"
+minor_close = "#ffffff"
+minor_close_edge = "#d9dce2"
 pedestrian = "#f3f4f6"
 path = "#bcc1c8"
 path_tunnel = "#cfd3d9"
@@ -143,6 +147,10 @@ road_tunnel = "#465166"
 road_tunnel_edge = "#2f394a"
 minor = "#535d76"
 minor_edge = "#2f3848"
+road_close = "#2e3441"
+road_close_edge = "#262b36"
+minor_close = "#303643"
+minor_close_edge = "#272c37"
 pedestrian = "#45506a"
 path = "#65708a"
 path_tunnel = "#4e586c"
@@ -444,14 +452,14 @@ end = "round"
 
 [layer.line.primary]
 width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
-colour = "road"
-edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "round"
 
 [layer.line.primary_bridge]
 width = [[9, 0.8], [12, 3.0], [15, 8.0], [18, 24.0]]
-colour = "road"
-edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[9, 0.3], [12, 0.8], [15, 1.2], [18, 2.5]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "butt"
 
 [layer.line.primary_tunnel]
@@ -462,14 +470,14 @@ end = "round"
 
 [layer.line.secondary]
 width = [[12, 2.2], [15, 7.0], [18, 21.0]]
-colour = "road"
-edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "round"
 
 [layer.line.secondary_bridge]
 width = [[12, 2.2], [15, 7.0], [18, 21.0]]
-colour = "road"
-edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[12, 0.6], [15, 1.0], [18, 2.0]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "butt"
 
 [layer.line.secondary_tunnel]
@@ -480,14 +488,14 @@ end = "round"
 
 [layer.line.tertiary]
 width = [[12, 1.8], [15, 6.0], [18, 19.0]]
-colour = "road"
-edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "round"
 
 [layer.line.tertiary_bridge]
 width = [[12, 1.8], [15, 6.0], [18, 19.0]]
-colour = "road"
-edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = "road_edge" }
+colour = [[15.5, "road"], [17, "road_close"]]
+edge = { width = [[12, 0.5], [15, 1.0], [18, 2.0]], colour = [[15.5, "road_edge"], [17, "road_close_edge"]] }
 end = "butt"
 
 [layer.line.tertiary_tunnel]
@@ -498,14 +506,14 @@ end = "round"
 
 [layer.line.residential]
 width = [[14, 1.6], [15, 4.0], [18, 16.0]]
-colour = "minor"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "round"
 
 [layer.line.residential_bridge]
 width = [[14, 1.6], [15, 4.0], [18, 16.0]]
-colour = "minor"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "butt"
 
 [layer.line.residential_tunnel]
@@ -516,14 +524,14 @@ end = "round"
 
 [layer.line.living_street]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
-colour = "minor"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "round"
 
 [layer.line.living_street_bridge]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
-colour = "minor"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "butt"
 
 [layer.line.living_street_tunnel]
@@ -535,13 +543,13 @@ end = "round"
 [layer.line.pedestrian]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
 colour = "pedestrian"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "round"
 
 [layer.line.pedestrian_bridge]
 width = [[14, 1.4], [15, 3.5], [18, 14.0]]
 colour = "pedestrian"
-edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = "minor_edge" }
+edge = { width = [[14, 0.5], [15, 0.8], [18, 1.5]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "butt"
 
 [layer.line.pedestrian_tunnel]
@@ -552,14 +560,14 @@ end = "round"
 
 [layer.line.service]
 width = [[15, 2.0], [18, 9.0]]
-colour = "minor"
-edge = { width = [[15, 0.6], [18, 1.2]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[15, 0.6], [18, 1.2]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "round"
 
 [layer.line.service_bridge]
 width = [[15, 2.0], [18, 9.0]]
-colour = "minor"
-edge = { width = [[15, 0.6], [18, 1.2]], colour = "minor_edge" }
+colour = [[15.5, "minor"], [17, "minor_close"]]
+edge = { width = [[15, 0.6], [18, 1.2]], colour = [[15.5, "minor_edge"], [17, "minor_close_edge"]] }
 end = "butt"
 
 [layer.line.service_tunnel]
