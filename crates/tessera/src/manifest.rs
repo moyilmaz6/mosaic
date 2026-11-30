@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 // A height step of a volume, in metres.
 pub const HEIGHT_STEP_M: f32 = 0.1;
 // The `size` of a model drawn as it is.
@@ -71,6 +71,28 @@ pub struct Manifest {
     pub views: Views,
     // The profile's language tags; a label layer has one text column per entry.
     pub languages: Vec<String>,
+    // One per source the bake used.
+    pub credits: Vec<Credit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Credit {
+    pub text: String,
+    pub link: String,
+}
+
+impl Credit {
+    // Refuses an empty text or a link that is not https.
+    pub fn check(&self) -> Result<(), Error> {
+        if self.text.trim().is_empty() || !self.link.starts_with("https://") {
+            return Err(Error::ManifestCredit {
+                text: self.text.clone(),
+                link: self.link.clone(),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -87,6 +109,7 @@ impl Manifest {
             layers,
             views: Views::new(),
             languages: Vec::new(),
+            credits: Vec::new(),
         }
     }
 
@@ -121,6 +144,9 @@ impl Manifest {
             return Err(Error::ManifestLanguages {
                 found: self.languages.len(),
             });
+        }
+        for c in &self.credits {
+            c.check()?;
         }
         for l in &self.layers {
             if l.classes.len() > MAX_CLASSES || l.min_zoom > l.max_zoom {
@@ -264,6 +290,10 @@ mod tests {
         );
         let table = [(VIEW.to_owned(), Some("country".to_owned()))].into();
         m.views = [("IN".to_owned(), [("borders".to_owned(), table)].into())].into();
+        m.credits = vec![Credit {
+            text: "© Overture Maps Foundation".to_owned(),
+            link: "https://overturemaps.org".to_owned(),
+        }];
         m
     }
 
@@ -276,7 +306,7 @@ mod tests {
 
     // The manifest is the contract between Kiln and Mosaic.
     #[test]
-    fn manifest_refuses_bad_view_tables() {
+    fn manifest_refuses_bad_views_and_credits() {
         let bytes = good().to_json().unwrap();
         assert_eq!(Manifest::from_json(&bytes).unwrap(), good());
 
@@ -330,5 +360,13 @@ mod tests {
             refused(&m),
             Error::ManifestLayer { classes: 257, .. }
         ));
+
+        let mut m = good();
+        m.credits[0].text.clear();
+        assert!(matches!(refused(&m), Error::ManifestCredit { .. }));
+
+        let mut m = good();
+        m.credits[0].link = "javascript:alert(1)".to_owned();
+        assert!(matches!(refused(&m), Error::ManifestCredit { .. }));
     }
 }

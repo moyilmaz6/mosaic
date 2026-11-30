@@ -92,6 +92,12 @@ export interface Marker {
   accessibilityLabel?: string;
 }
 
+// One source's credit, from the archive: its text and an https link.
+export interface Credit {
+  text: string;
+  link: string;
+}
+
 export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "markers" | "gpu" | "map";
 
 interface ImageColumns {
@@ -127,6 +133,7 @@ export class MapView {
   onMapTap: ((lon: number, lat: number) => void) | null = null;
   onCameraMove: ((move: CameraMove) => void) | null = null;
   onPictureWanted: ((name: string) => void) | null = null;
+  onCredits: ((credits: Credit[]) => void) | null = null;
   onReport: ((kind: ReportKind, message: string) => void) | null = null;
 
   readonly #canvas: HTMLCanvasElement;
@@ -138,6 +145,7 @@ export class MapView {
   readonly #overlay: HTMLDivElement;
   readonly #buttons = new Map<string, HTMLButtonElement>();
   #accessibilityLabel = "";
+  #credits: Credit[] = [];
   #core: MapViewCore | null = null;
   #backend = "";
   #starting = false;
@@ -418,6 +426,11 @@ export class MapView {
     }
     core.setPicture(name, image.width, image.height, pixels);
     this.#request();
+  }
+
+  // The archive's credits, one per source its bake used; empty until it arrives.
+  get credits(): Credit[] {
+    return this.#credits;
   }
 
   // What assistive technology reads for the map as a whole.
@@ -764,6 +777,11 @@ export class MapView {
     for (const id of core.cancels()) {
       this.#fetching.get(id)?.abort();
       this.#fetching.delete(id);
+    }
+    const credits = core.credits();
+    if (credits !== undefined) {
+      this.#credits = credits.map(({ text, link }) => ({ text, link }));
+      this.onCredits?.(this.#credits);
     }
     const accessibles = core.accessibles();
     if (accessibles !== undefined) this.#accessibles(accessibles);

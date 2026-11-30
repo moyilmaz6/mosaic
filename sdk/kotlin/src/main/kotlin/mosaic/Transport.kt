@@ -47,6 +47,16 @@ internal sealed interface Answer {
     class Failed(val retry: Boolean, val why: String) : Answer
 }
 
+internal fun creditsOf(bytes: ByteArray): List<Credit> {
+    val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val out = ArrayList<Credit>()
+    while (b.hasRemaining()) {
+        val (text, link) = List(2) { ByteArray(b.int).also { b.get(it) }.decodeToString() }
+        out += Credit(text, link)
+    }
+    return out
+}
+
 internal fun fetchesOf(bytes: ByteArray): List<Fetch> {
     val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     val out = ArrayList<Fetch>()

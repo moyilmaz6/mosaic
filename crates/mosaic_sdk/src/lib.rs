@@ -13,8 +13,8 @@ pub use columns::{
 };
 pub use load::Fetch;
 pub use mosaic::{
-    Accessed, Accessible, Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits,
-    Marker, MarkerShape, Pin, Range, Region, ReportKind,
+    Accessed, Accessible, Bounds, Bubble, Camera, Credit, DeviceAsk, DeviceFont, FontData, Image,
+    Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind,
 };
 use mosaic::{Map, Picked, points};
 
@@ -113,6 +113,7 @@ pub struct MapView {
     events: Vec<Event>,
     device_font_asks: Vec<DeviceAsk>,
     accessibles: Vec<Accessible>,
+    credits: Vec<Credit>,
     shown: Option<Camera>,
     cause: Cause,
     settled: bool,
@@ -204,6 +205,7 @@ impl MapView {
             events: Vec::new(),
             device_font_asks: Vec::new(),
             accessibles: Vec::new(),
+            credits: Vec::new(),
             shown: None,
             cause: Cause::App,
             settled: true,
@@ -527,6 +529,15 @@ impl MapView {
         (now != self.accessibles).then(|| {
             self.accessibles = now.clone();
             now
+        })
+    }
+
+    // The archive's credits, read-only, for the app to show as it likes; `None` when unchanged since the last call.
+    pub fn credits(&mut self) -> Option<Vec<Credit>> {
+        let now = self.map.credits();
+        (now != self.credits).then(|| {
+            self.credits = now.to_vec();
+            self.credits.clone()
         })
     }
 

@@ -100,6 +100,35 @@ impl DataType {
     pub fn is_overture(self) -> bool {
         !matches!(self, DataType::DaylightLandcover | DataType::NaturalEarth)
     }
+
+    pub fn data_source(self) -> DataSource {
+        match self {
+            DataType::DaylightLandcover => DataSource::Daylight,
+            DataType::NaturalEarth => DataSource::NaturalEarth,
+            _ => DataSource::Overture,
+        }
+    }
+}
+
+// A provider whose data a bake may use; the profile's `credits` key, in the archive's credit order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataSource {
+    Overture,
+    TerrainTiles,
+    NaturalEarth,
+    Daylight,
+}
+
+impl DataSource {
+    pub fn name(self) -> &'static str {
+        match self {
+            DataSource::Overture => "overture",
+            DataSource::TerrainTiles => "terrain_tiles",
+            DataSource::NaturalEarth => "natural_earth",
+            DataSource::Daylight => "daylight",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

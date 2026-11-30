@@ -28,6 +28,7 @@ pub use markers::{Marker, MarkerError, MarkerShape};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::{Range, Wanted};
 pub use style::StyleError;
+pub use tessera::Credit;
 pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};
 
 // What a report is about, so an app tells a tile failure from a bad pin without reading text.

@@ -2,18 +2,21 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 
-use kiln_core::DatasetId;
+use kiln_core::{DataSource, DatasetId};
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{Error, MapAccess, Visitor};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use tessera::Credit;
 
 // A profile as written, from TOML or a `Builder`; expressions are source strings, checked by `Profile::compile`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSource {
     pub name: String,
-    pub attribution: String,
+    // Each source the profile reads needs one; a bake writes those of the sources it used.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub credits: BTreeMap<DataSource, Credit>,
     pub max_zoom: u8,
     // Overture's tags (`en`, `zh-Hans`, `pt-BR`); each adds `name:<tag>` to every label layer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -17,6 +17,7 @@ fn start() {
 #[wasm_bindgen(typescript_custom_section)]
 const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; numbers: Float64Array; }
 export interface CoreAccessible { kind: number; id: string; label: string; rect: Float64Array; count: number; lon: number; lat: number; zoom: number; }
+export interface CoreCredit { text: string; link: string; }
 export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }";
 
 #[wasm_bindgen]
@@ -438,6 +439,19 @@ impl MapViewCore {
                 ("lat", lat.into()),
                 ("zoom", zoom.into()),
             ]));
+        }
+        out.into()
+    }
+
+    // The archive's credits; undefined when unchanged.
+    #[wasm_bindgen(unchecked_return_type = "CoreCredit[] | undefined")]
+    pub fn credits(&mut self) -> JsValue {
+        let Some(credits) = self.view.credits() else {
+            return JsValue::UNDEFINED;
+        };
+        let out = js_sys::Array::new();
+        for c in credits {
+            out.push(&object([("text", c.text.into()), ("link", c.link.into())]));
         }
         out.into()
     }

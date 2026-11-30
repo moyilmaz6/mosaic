@@ -144,6 +144,8 @@ The map is `MapView`, a view the app places on screen.
 | `onCameraMove(move)` | After a frame that shows a new camera, and once more when the move settles; `move` is a `CameraMove` |
 | `onPictureWanted(name)` | The map wants a venue's own picture |
 | `onReport(kind, message)` | Something went wrong; the map keeps what it had. `kind` is a `ReportKind` |
+| `onCredits(credits)` | The archive's credits arrived or changed |
+| `credits` (read) | The archive's credits, each a `Credit`, one per source its bake used; empty until the archive's manifest arrives |
 | `backend` (read) | Which graphics system the device gave: `metal`, `vulkan`, `gles`, `webgpu` or `webgl2` |
 
 | Value | Holds |
@@ -162,6 +164,7 @@ The map is `MapView`, a view the app places on screen.
 | `Place` | `lon`, `lat` |
 | `ScreenPoint` | `x`, `y` in points |
 | `Padding` | `top`, `left`, `bottom`, `right` in points |
+| `Credit` | `text` and `link` (https) |
 | `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `markers`, `gpu` or `map` (in Kotlin in capitals) |
 
 - No call throws. Everything that goes wrong arrives through `onReport`.

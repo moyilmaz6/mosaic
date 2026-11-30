@@ -9,7 +9,7 @@ pub use check::check_tile;
 pub use codec::{Decoder, HEADER_LEN, MARK, encode};
 pub use error::{Error, LabelFault, LineFault, ModelFault, SeamError, VolumeFault};
 pub use manifest::{
-    GRID, HEIGHT_STEP_M, Kind, LayerInfo, MAX_CELLS, MAX_CLASSES, MAX_LANGUAGES, Manifest,
+    Credit, GRID, HEIGHT_STEP_M, Kind, LayerInfo, MAX_CELLS, MAX_CLASSES, MAX_LANGUAGES, Manifest,
     SIZE_ONE, VERSION, Views, anchor_every, relief_side,
 };
 pub use seam::{Side, check_corner, check_relief_seam, check_seam};

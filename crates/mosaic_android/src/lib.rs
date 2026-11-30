@@ -1107,6 +1107,24 @@ extern "system" fn Java_mosaic_Native_accessibles(
     Env(env).new_bytes(&out)
 }
 
+// Null when unchanged; else each credit's text and link, each an i32 length and UTF-8.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_credits(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) -> jbyteArray {
+    let Some(credits) = view(handle).and_then(|view| view.map.credits()) else {
+        return null_mut();
+    };
+    let mut out = Vec::new();
+    for text in credits.iter().flat_map(|c| [&c.text, &c.link]) {
+        out.extend_from_slice(&i32::try_from(text.len()).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    }
+    Env(env).new_bytes(&out)
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_openBubble(
     _env: *mut JNIEnv,
