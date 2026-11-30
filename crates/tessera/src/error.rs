@@ -52,6 +52,8 @@ pub enum Error {
     ManifestCells { layer: String, cells: Option<u16> },
     #[error("manifest has {found} languages (at most 255)")]
     ManifestLanguages { found: usize },
+    #[error("manifest credit {text:?} with link {link:?}: needs a text and an https link")]
+    ManifestCredit { text: String, link: String },
     #[error("bad tile mark")]
     Mark,
     #[error("version {found}, expected {expected}")]

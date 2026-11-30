@@ -790,7 +790,7 @@ mod tests {
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &5u32.to_le_bytes(),
+            &6u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]

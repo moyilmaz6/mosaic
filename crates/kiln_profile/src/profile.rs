@@ -2,13 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM};
+use kiln_core::{DataSource, DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
+use kiln_overture::NE_PLACE;
+use tessera::Credit;
 
 use crate::source::{
     Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, ReliefSource, Scalar,
     TransliterationSource, ZoomValue,
 };
+use crate::typed::Compiled;
 use crate::{ProfileError, example, names, typed};
 
 const MAX_ZOOM: u8 = 30;
@@ -22,7 +25,7 @@ pub type Keys = BTreeMap<DatasetId, [Option<String>; 2]>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub name: String,
-    pub attribution: String,
+    pub credits: BTreeMap<DataSource, Credit>,
     pub max_zoom: u8,
     // The tags a label layer carries a name for, in manifest order.
     pub languages: Vec<String>,
@@ -54,6 +57,8 @@ pub struct Table {
 pub struct Layer {
     pub name: String,
     pub from: Vec<DatasetId>,
+    // Its datasets' sources, and Natural Earth where it reads a division's joined Natural Earth columns.
+    pub sources: BTreeSet<DataSource>,
     pub kind: GeomKind,
     // The static envelope: task planning and TileJSON; feature zooms only narrow it.
     pub min_zoom: u8,
@@ -244,14 +249,35 @@ impl Profile {
                             keys,
                         )?;
                         example::check(&layer, &compiled, &examples)?;
+                        layer.sources = sources(&compiled);
                         Ok(layer)
                     })
                     .map_err(|e| invalid(format!("layer {name:?}: {e}")))
             })
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<Vec<Layer>, _>>()?;
+        let uncredited = layers
+            .iter()
+            .flat_map(|l| l.sources.iter().map(move |s| (*s, l.name.as_str())))
+            .chain(
+                relief
+                    .iter()
+                    .map(|r| (DataSource::TerrainTiles, r.name.as_str())),
+            )
+            .find(|(s, _)| !source.credits.contains_key(s));
+        if let Some((s, layer)) = uncredited {
+            return Err(invalid(format!(
+                "credits.{} is missing: layer {layer:?} reads it",
+                s.name()
+            )));
+        }
+        for (s, credit) in &source.credits {
+            credit
+                .check()
+                .map_err(|e| invalid(format!("credits.{}: {e}", s.name())))?;
+        }
         Ok(Profile {
             name: source.name,
-            attribution: source.attribution,
+            credits: source.credits,
             max_zoom: source.max_zoom,
             languages,
             metadata: source.metadata,
@@ -522,6 +548,20 @@ fn relief(r: ReliefSource, max_zoom: u8, layers: &[LayerSource]) -> Result<Relie
     })
 }
 
+fn sources(compiled: &[Compiled]) -> BTreeSet<DataSource> {
+    compiled
+        .iter()
+        .flat_map(|c| {
+            let joined = NE_PLACE.iter().any(|(n, _)| c.reads.contains(n));
+            [
+                Some(c.dataset.ty.data_source()),
+                joined.then_some(DataSource::NaturalEarth),
+            ]
+        })
+        .flatten()
+        .collect()
+}
+
 fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if let Some((name, _)) = l
         .lets
@@ -763,6 +803,7 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     Ok(Layer {
         name: l.name,
         from: l.from,
+        sources: BTreeSet::new(),
         kind,
         min_zoom: l.min_zoom,
         max_zoom: l.max_zoom,

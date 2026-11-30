@@ -1,5 +1,6 @@
-use kiln_core::DatasetId;
+use kiln_core::{DataSource, DatasetId};
 use kiln_expr::Registry;
+use tessera::Credit;
 
 use crate::source::{
     Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource,
@@ -13,7 +14,7 @@ impl Profile {
         Builder {
             source: ProfileSource {
                 name: name.into(),
-                attribution: "© Overture Maps Foundation".to_owned(),
+                credits: Default::default(),
                 max_zoom: 15,
                 languages: Vec::new(),
                 metadata: toml::Table::new(),
@@ -33,8 +34,14 @@ pub struct Builder {
 }
 
 impl Builder {
-    pub fn attribution(mut self, attribution: impl Into<String>) -> Self {
-        self.source.attribution = attribution.into();
+    pub fn credit(
+        mut self,
+        source: DataSource,
+        text: impl Into<String>,
+        link: impl Into<String>,
+    ) -> Self {
+        let (text, link) = (text.into(), link.into());
+        self.source.credits.insert(source, Credit { text, link });
         self
     }
 

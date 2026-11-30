@@ -19,13 +19,15 @@ mod views;
 mod volume;
 mod window;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::{DropReport, LabelReport, LayerReport, PhaseReport, Run, ZoomReport};
-use kiln_core::{Bbox, Budget, Counter, Counts, GeomKind, Node, Resources, ZoomRange, project};
+use kiln_core::{
+    Bbox, Budget, Counter, Counts, DataSource, GeomKind, Node, Resources, ZoomRange, project,
+};
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
 use kiln_profile::{Profile, Raised};
@@ -323,6 +325,19 @@ fn manifest(
         });
     }
     manifest.languages = rules.languages.clone();
+    let used: BTreeSet<DataSource> = profile
+        .layers
+        .iter()
+        .filter(|l| rules.layers.iter().any(|o| o.name == l.name))
+        .flat_map(|l| l.sources.iter().copied())
+        .chain(rules.relief.map(|_| DataSource::TerrainTiles))
+        .collect();
+    manifest.credits = profile
+        .credits
+        .iter()
+        .filter(|(s, _)| used.contains(s))
+        .map(|(_, c)| c.clone())
+        .collect();
     manifest
 }
 
@@ -506,7 +521,6 @@ fn archive_meta(
     }
     ArchiveMeta {
         name: profile.name.clone(),
-        attribution: profile.attribution.clone(),
         min_zoom: zooms.min,
         max_zoom: zooms.max,
         bounds,

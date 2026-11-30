@@ -2,12 +2,28 @@
 # country and region border.
 
 name = "World land"
-attribution = "© Overture Maps Foundation"
 max_zoom = 6
 languages = [
   "en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "hi", "it", "ja", "ko", "pl", "pt", "ru", "es",
   "th", "tr", "uk",
 ]
+
+# The credit of each source the profile reads; the archive carries those of the sources a bake used.
+[credits.overture]
+text = "© Overture Maps Foundation"
+link = "https://overturemaps.org"
+
+[credits.terrain_tiles]
+text = "AWS Terrain Tiles"
+link = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+
+[credits.natural_earth]
+text = "Made with Natural Earth"
+link = "https://www.naturalearthdata.com"
+
+[credits.daylight]
+text = "Daylight Map Distribution landcover, ODbL; derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium"
+link = "https://daylightmap.org/attribution.html"
 
 # The language of a local name, where it changes the letterforms; everywhere else it is unknown.
 [tables.local_language]
@@ -85,7 +101,7 @@ Circonvallazione = 1
 Arco = 1
 Fontana = 1
 
-# Shaded relief from AWS Terrain Tiles, terrarium. Credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
+# Shaded relief from AWS Terrain Tiles, terrarium.
 [relief]
 name = "relief"
 min_zoom = 0
@@ -104,7 +120,7 @@ where = "subtype in ['country', 'dependency'] && is_land"
 class = "country == 'AQ' ? 'ice' : 'land'"
 classes = ["land", "ice"]
 
-# Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+# Land cover from Daylight, derived from ESA WorldCover 2020.
 [[layer]]
 name = "cover"
 from = "daylight_landcover.polygon"

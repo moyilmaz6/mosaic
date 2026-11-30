@@ -12,7 +12,6 @@ pub use writer::ArchiveWriter;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchiveMeta {
     pub name: String,
-    pub attribution: String,
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: Bbox,

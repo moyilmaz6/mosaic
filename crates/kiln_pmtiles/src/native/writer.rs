@@ -332,7 +332,6 @@ fn directories(entries: &[DirEntry]) -> (Vec<u8>, Vec<u8>) {
 fn metadata_json(meta: &ArchiveMeta, center_zoom: u8) -> Vec<u8> {
     let mut m = meta.extra.clone();
     m.insert("name".into(), meta.name.clone().into());
-    m.insert("attribution".into(), meta.attribution.clone().into());
     let b = &meta.bounds;
     let center = center(b);
     m.insert(
@@ -388,7 +387,6 @@ mod tests {
         };
         let meta = ArchiveMeta {
             name: "t".into(),
-            attribution: String::new(),
             min_zoom: 8,
             max_zoom: 8,
             bounds,
