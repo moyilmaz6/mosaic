@@ -36,9 +36,10 @@ pub struct DeviceFont {
     pub axes: Vec<([u8; 4], f32)>,
 }
 
+// `id` is unique in the process; the answer names it, and one to an ask no longer open is dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceAsk {
-    pub id: u32,
+    pub id: u64,
     pub script: String,
     pub language: Option<String>,
     pub sample: String,
@@ -46,14 +47,21 @@ pub struct DeviceAsk {
     pub italic: bool,
 }
 
+// A look file by name; its answer names the same `generation`, and one for an older look is dropped.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookFile {
+    pub name: String,
+    pub generation: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
     Picture(String),
-    Font(String),
-    Icon(String),
+    Font(LookFile),
+    Icon(LookFile),
     DeviceFont(DeviceAsk),
     // A model file by its name in the style, from the look's `models/`.
-    Model(String),
+    Model(LookFile),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,7 +167,8 @@ pub(crate) struct Fonts {
     faces: Vec<FaceSpec>,
     files: HashMap<String, File>,
     devices: HashMap<DeviceKey, Device>,
-    device_ids: Vec<DeviceKey>,
+    device_ids: HashMap<u64, DeviceKey>,
+    generation: u64,
     slots: Vec<Option<Loaded>>,
     looks: HashMap<(String, u16), u16>,
     asks: Vec<Ask>,
@@ -173,12 +182,15 @@ impl Fonts {
     }
 
     // A new look asks again for its files; slots are never reused, so old glyph images stay unread.
-    pub fn set_faces(&mut self, faces: Vec<FaceSpec>) {
+    pub fn set_faces(&mut self, faces: Vec<FaceSpec>, generation: u64) {
+        self.generation = generation;
         self.files.clear();
         for (_, slot) in self.looks.drain() {
             self.slots[usize::from(slot)] = None;
         }
         self.devices.retain(|_, d| !matches!(d, Device::Asked));
+        let devices = &self.devices;
+        self.device_ids.retain(|_, key| devices.contains_key(key));
         self.asks.clear();
         self.faces = faces;
     }
@@ -217,8 +229,10 @@ impl Fonts {
             slots,
             looks,
             asks,
+            generation,
             ..
         } = self;
+        let generation = *generation;
         let Some(spec) = faces.get(face) else {
             return Pick::None;
         };
@@ -240,7 +254,10 @@ impl Fonts {
             let base = match files.get(name) {
                 None => {
                     files.insert(name.clone(), File::Asked);
-                    asks.push(Ask::Font(name.clone()));
+                    asks.push(Ask::Font(LookFile {
+                        name: name.clone(),
+                        generation,
+                    }));
                     return Pick::Wait;
                 }
                 Some(File::Asked) => return Pick::Wait,
@@ -274,15 +291,16 @@ impl Fonts {
         };
         match devices.get(&key) {
             None => {
+                let id = crate::generation();
                 asks.push(Ask::DeviceFont(DeviceAsk {
-                    id: device_ids.len() as u32,
+                    id,
                     script: script_name(script),
                     language: key.language.clone(),
                     sample: sample(),
                     weight,
                     italic,
                 }));
-                device_ids.push(key.clone());
+                device_ids.insert(id, key.clone());
                 devices.insert(key, Device::Asked);
                 Pick::Wait
             }
@@ -310,8 +328,8 @@ impl Fonts {
         self.files.insert(name.to_owned(), file);
     }
 
-    pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
-        let Some(key) = self.device_ids.get(id as usize).cloned() else {
+    pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
+        let Some(key) = self.device_ids.get(&id).cloned() else {
             return;
         };
         if !matches!(self.devices.get(&key), Some(Device::Asked)) {

@@ -23,6 +23,21 @@ private const val FVAR = 0x66766172
 private const val WGHT = 0x77676874
 private const val ITAL = 0x6974616c
 
+internal class DeviceFontAsk(val id: Long, val script: String, val language: String?, val sample: String, val weight: Int, val italic: Boolean)
+
+internal fun deviceFontAsksOf(bytes: ByteArray): List<DeviceFontAsk> {
+    val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val out = ArrayList<DeviceFontAsk>()
+    while (b.hasRemaining()) {
+        val id = b.long
+        val weight = b.short.toInt() and 0xffff
+        val italic = b.get() != 0.toByte()
+        val (script, language, sample) = List(3) { ByteArray(b.int).also { b.get(it) }.decodeToString() }
+        out += DeviceFontAsk(id, script, language.ifEmpty { null }, sample, weight, italic)
+    }
+    return out
+}
+
 internal class SystemFont(val buffer: ByteBuffer, val index: Int, val axisTags: IntArray, val axisValues: FloatArray)
 
 internal fun systemFont(sample: String, script: String, language: String?, weight: Int, italic: Boolean): SystemFont? {

@@ -5,14 +5,16 @@
 
 use std::ffi::c_void;
 
-use mosaic_sdk::{Camera, DeviceFont, Event, Fetch, FontData, MapView, Range};
+use mosaic_sdk::{
+    Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, MapView, Range, ReportKind,
+};
 
 pub struct MosaicView {
     map: MapView,
-    refused: Vec<Event>,
     events: Vec<(u32, String, String, [f64; 5])>,
     fetches: Vec<Fetch>,
     cancels: Vec<u64>,
+    device_font_asks: Vec<DeviceAsk>,
 }
 
 #[repr(C)]
@@ -46,6 +48,16 @@ pub struct MosaicFetch {
     range: MosaicRange,
     ranged: bool,
     fresh: bool,
+}
+
+#[repr(C)]
+pub struct MosaicDeviceFontAsk {
+    id: u64,
+    script: MosaicText,
+    language: MosaicText,
+    sample: MosaicText,
+    weight: u16,
+    italic: bool,
 }
 
 #[repr(C)]
@@ -112,10 +124,10 @@ pub unsafe extern "C" fn mosaic_create(
     match made {
         Ok(map) => Box::into_raw(Box::new(MosaicView {
             map,
-            refused: Vec::new(),
             events: Vec::new(),
             fetches: Vec::new(),
             cancels: Vec::new(),
+            device_font_asks: Vec::new(),
         })),
         Err(why) => {
             if !reason.is_null() && reason_cap > 0 {
@@ -298,13 +310,13 @@ pub unsafe extern "C" fn mosaic_set_images(
     };
     let total = match mosaic_sdk::pixels_len(sizes) {
         Ok(total) => total,
-        Err(why) => return view.refuse(why),
+        Err(why) => return view.map.report(ReportKind::Pins, why),
     };
     let names_len = mosaic_sdk::text_len(name_ends);
     let (names, pixels) = unsafe { (slice(names, names_len), slice(pixels, total)) };
     match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
         Ok(images) => view.map.set_images(images),
-        Err(why) => view.refuse(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -363,7 +375,7 @@ pub unsafe extern "C" fn mosaic_set_pins(
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),
-        Err(why) => view.refuse(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -388,7 +400,7 @@ pub unsafe extern "C" fn mosaic_set_bubble(
     };
     match mosaic_sdk::bubble_from_columns(image, digits, digit_ends) {
         Ok(bubble) => view.map.set_bubble(bubble),
-        Err(why) => view.refuse(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -413,7 +425,7 @@ pub unsafe extern "C" fn mosaic_set_picture(
     let name = unsafe { string(name) };
     let len = match mosaic_sdk::pixels_len(&[width, height]) {
         Ok(len) => len,
-        Err(why) => return view.refuse(why),
+        Err(why) => return view.map.report(ReportKind::Pins, why),
     };
     let pixels = unsafe { slice(pixels, len) };
     view.map.set_picture(&name, width, height, pixels);
@@ -435,14 +447,54 @@ pub unsafe extern "C" fn mosaic_set_languages(
     };
     match mosaic_sdk::split(tags, tag_ends) {
         Ok(order) => view.map.set_languages(&order),
-        Err(why) => view.refuse(format!("languages: {why}")),
+        Err(why) => view
+            .map
+            .report(ReportKind::Languages, format!("languages: {why}")),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_device_font_asks(view: *mut MosaicView) -> usize {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return 0;
+    };
+    view.device_font_asks = view.map.device_font_asks();
+    view.device_font_asks.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_device_font_ask(
+    view: *const MosaicView,
+    at: usize,
+) -> MosaicDeviceFontAsk {
+    let ask = unsafe { view.as_ref() }.and_then(|view| view.device_font_asks.get(at));
+    match ask {
+        Some(ask) => MosaicDeviceFontAsk {
+            id: ask.id,
+            script: MosaicText::of(&ask.script),
+            language: ask
+                .language
+                .as_deref()
+                .map_or(MosaicText::NONE, MosaicText::of),
+            sample: MosaicText::of(&ask.sample),
+            weight: ask.weight,
+            italic: ask.italic,
+        },
+        None => MosaicDeviceFontAsk {
+            id: 0,
+            script: MosaicText::NONE,
+            language: MosaicText::NONE,
+            sample: MosaicText::NONE,
+            weight: 0,
+            italic: false,
+        },
     }
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_device_font(
     view: *mut MosaicView,
-    id: u32,
+    id: u64,
     bytes: *const u8,
     len: usize,
     index: u32,
@@ -538,9 +590,12 @@ pub unsafe extern "C" fn mosaic_events(view: *mut MosaicView) -> usize {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return 0;
     };
-    let mut events = std::mem::take(&mut view.refused);
-    events.extend(view.map.events());
-    view.events = events.into_iter().map(Event::into_parts).collect();
+    view.events = view
+        .map
+        .events()
+        .into_iter()
+        .map(Event::into_parts)
+        .collect();
     view.events.len()
 }
 
@@ -580,12 +635,6 @@ impl MosaicText {
             ptr: text.as_ptr(),
             len: text.len(),
         }
-    }
-}
-
-impl MosaicView {
-    fn refuse(&mut self, why: String) {
-        self.refused.push(Event::Report(why));
     }
 }
 

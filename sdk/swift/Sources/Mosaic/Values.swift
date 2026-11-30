@@ -71,3 +71,7 @@ extension Camera {
         MosaicCamera(lon: lon, lat: lat, zoom: zoom, bearing: bearing, tilt: tilt)
     }
 }
+
+public enum ReportKind: String, Sendable {
+    case tiles, look, view, languages, camera, pins, gpu, map
+}

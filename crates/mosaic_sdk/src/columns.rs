@@ -125,11 +125,11 @@ pub fn pins_from_columns(
             "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles and importance"
         ));
     }
-    if let Some((i, _)) = titles
-        .iter()
-        .enumerate()
-        .find(|(_, t)| t.chars().any(char::is_control))
-    {
+    let control = |text: &String| text.chars().any(char::is_control);
+    if let Some(id) = ids.iter().find(|id| control(id)) {
+        return Err(format!("pins: the id {id:?} has a control character"));
+    }
+    if let Some((i, _)) = titles.iter().enumerate().find(|(_, t)| control(t)) {
         return Err(format!(
             "pins: the title of pin {:?} has a control character",
             ids[i]

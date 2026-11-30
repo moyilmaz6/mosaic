@@ -5,11 +5,12 @@ use tessera::Manifest;
 
 use crate::globe::TileKey;
 
-// A span of the archive's bytes the map needs from the host.
+// A span of the archive's bytes the map needs from the host; bytes for an older `generation` are dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Range {
     pub offset: u64,
     pub len: u64,
+    pub generation: u64,
 }
 
 // The first `structure` ranges are the archive's header, root, metadata and leaf directories.
@@ -19,10 +20,7 @@ pub struct Wanted {
     pub structure: usize,
 }
 
-const START: Range = Range {
-    offset: 0,
-    len: 16_384,
-};
+const START: u64 = 16_384;
 const ASKED: usize = 1024;
 
 enum Want {
@@ -42,8 +40,8 @@ pub(crate) enum Lookup {
     Missing,
 }
 
-#[derive(Default)]
 pub(crate) struct Source {
+    generation: u64,
     head: Option<Header>,
     root: Option<Vec<DirEntry>>,
     meta: bool,
@@ -53,6 +51,18 @@ pub(crate) struct Source {
 }
 
 impl Source {
+    pub(crate) fn new() -> Source {
+        Source {
+            generation: crate::generation(),
+            head: None,
+            root: None,
+            meta: false,
+            broken: false,
+            leaves: HashMap::new(),
+            asked: HashMap::new(),
+        }
+    }
+
     pub(crate) fn header(&self) -> Option<&Header> {
         self.head.as_ref()
     }
@@ -62,14 +72,14 @@ impl Source {
             return Vec::new();
         }
         let Some(head) = self.head else {
-            return vec![START];
+            return vec![self.range(0, START)];
         };
         let mut out = Vec::new();
         if self.root.is_none() {
-            out.push(root_range(&head));
+            out.push(self.range(head.root_off, head.root_len));
         }
         if !self.meta {
-            out.push(meta_range(&head));
+            out.push(self.range(head.meta_off, head.meta_len));
         }
         out
     }
@@ -84,10 +94,10 @@ impl Source {
         };
         if entry.run == 0 {
             let Some(leaf) = self.leaves.get(&entry.offset) else {
-                let range = Range {
-                    offset: head.leaf_off.saturating_add(entry.offset),
-                    len: u64::from(entry.len),
-                };
+                let range = self.range(
+                    head.leaf_off.saturating_add(entry.offset),
+                    u64::from(entry.len),
+                );
                 return Lookup::Leaf(range, entry.offset);
             };
             match find(leaf, id) {
@@ -95,10 +105,10 @@ impl Source {
                 _ => return Lookup::Missing,
             }
         }
-        Lookup::Tile(Range {
-            offset: head.data_off.saturating_add(entry.offset),
-            len: u64::from(entry.len),
-        })
+        Lookup::Tile(self.range(
+            head.data_off.saturating_add(entry.offset),
+            u64::from(entry.len),
+        ))
     }
 
     pub(crate) fn ask_leaf(&mut self, range: Range, at: u64) {
@@ -125,12 +135,19 @@ impl Source {
 
     pub(crate) fn deliver<'a>(&mut self, range: Range, bytes: &'a [u8]) -> Vec<Got<'a>> {
         let mut got = Vec::new();
+        if range.generation != self.generation {
+            return got;
+        }
         match self.head {
-            None if range == START => self.started(bytes, &mut got),
-            Some(head) if self.root.is_none() && range == root_range(&head) => {
+            None if range == self.range(0, START) => self.started(bytes, &mut got),
+            Some(head)
+                if self.root.is_none() && range == self.range(head.root_off, head.root_len) =>
+            {
                 self.root(bytes, &mut got)
             }
-            Some(head) if !self.meta && range == meta_range(&head) => got.push(self.meta(bytes)),
+            Some(head) if !self.meta && range == self.range(head.meta_off, head.meta_len) => {
+                got.push(self.meta(bytes))
+            }
             _ => match self.asked.remove(&range) {
                 Some(Want::Leaf(at)) => {
                     let leaf = self.unpacked(bytes).and_then(|b| decode_dir(&b));
@@ -157,14 +174,14 @@ impl Source {
             }
         };
         self.head = Some(head);
-        let held = |r: Range| {
-            let end = r.offset.checked_add(r.len)?;
-            bytes.get(usize::try_from(r.offset).ok()?..usize::try_from(end).ok()?)
+        let held = |offset: u64, len: u64| {
+            let end = offset.checked_add(len)?;
+            bytes.get(usize::try_from(offset).ok()?..usize::try_from(end).ok()?)
         };
-        if let Some(root) = held(root_range(&head)) {
+        if let Some(root) = held(head.root_off, head.root_len) {
             self.root(root, got);
         }
-        if let Some(meta) = held(meta_range(&head)) {
+        if let Some(meta) = held(head.meta_off, head.meta_len) {
             got.push(self.meta(meta));
         }
     }
@@ -194,21 +211,15 @@ impl Source {
         read
     }
 
+    fn range(&self, offset: u64, len: u64) -> Range {
+        Range {
+            offset,
+            len,
+            generation: self.generation,
+        }
+    }
+
     fn unpacked(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         Some(unpack(self.head?.gzipped, bytes)?.into_owned())
-    }
-}
-
-fn root_range(head: &Header) -> Range {
-    Range {
-        offset: head.root_off,
-        len: head.root_len,
-    }
-}
-
-fn meta_range(head: &Header) -> Range {
-    Range {
-        offset: head.meta_off,
-        len: head.meta_len,
     }
 }

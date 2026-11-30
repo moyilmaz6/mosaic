@@ -79,7 +79,9 @@ internal object Native {
 
     @JvmStatic external fun setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)
 
-    @JvmStatic external fun setDeviceFont(view: Long, id: Int, data: ByteBuffer?, index: Int, axisTags: IntArray, axisValues: FloatArray)
+    @JvmStatic external fun deviceFontAsks(view: Long): ByteArray
+
+    @JvmStatic external fun setDeviceFont(view: Long, id: Long, data: ByteBuffer?, index: Int, axisTags: IntArray, axisValues: FloatArray)
 
     @JvmStatic external fun press(view: Long, pointer: Int, x: Double, y: Double, now: Double)
 

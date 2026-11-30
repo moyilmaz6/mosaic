@@ -10,7 +10,7 @@ use jni_sys::{
     jbyteArray, jclass, jdouble, jdoubleArray, jfloat, jfloatArray, jint, jintArray, jlong,
     jlongArray, jobject, jsize,
 };
-use mosaic_sdk::{Camera, DeviceFont, Event, Fetch, FontData, MapView};
+use mosaic_sdk::{Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, MapView, ReportKind};
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const BACKENDS: &[(&str, wgpu::Backends)] = &[
@@ -22,12 +22,6 @@ struct View {
     map: MapView,
     window: Option<Window>,
     events: VecDeque<Event>,
-}
-
-impl View {
-    fn report(&mut self, text: String) {
-        self.events.push_back(Event::Report(text));
-    }
 }
 
 impl Drop for View {
@@ -349,7 +343,7 @@ extern "system" fn Java_mosaic_Native_setSurface(
             view.map.set_surface(Some(surface));
             view.window = Some(window);
         }
-        Err(e) => view.report(format!("surface: {e}")),
+        Err(e) => view.map.report(ReportKind::Gpu, format!("surface: {e}")),
     }
 }
 
@@ -593,7 +587,7 @@ extern "system" fn Java_mosaic_Native_setImages(
     );
     match images {
         Ok(images) => view.map.set_images(images),
-        Err(why) => view.report(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -635,7 +629,7 @@ extern "system" fn Java_mosaic_Native_setPins(
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),
-        Err(why) => view.report(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -657,7 +651,7 @@ extern "system" fn Java_mosaic_Native_setBubble(
         &env.ints(digit_ends),
     ) {
         Ok(bubble) => view.map.set_bubble(bubble),
-        Err(why) => view.report(why),
+        Err(why) => view.map.report(ReportKind::Pins, why),
     }
 }
 
@@ -703,8 +697,41 @@ extern "system" fn Java_mosaic_Native_setLanguages(
     let env = Env(env);
     match mosaic_sdk::split(&env.bytes(tags), &env.ints(tag_ends)) {
         Ok(tags) => view.map.set_languages(&tags),
-        Err(why) => view.report(format!("languages: {why}")),
+        Err(why) => view
+            .map
+            .report(ReportKind::Languages, format!("languages: {why}")),
     }
+}
+
+// Each ask: id i64, weight u16, italic u8, then script, language (empty: none) and sample, each an i32 length and UTF-8.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_deviceFontAsks(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) -> jbyteArray {
+    let asks = view(handle)
+        .map(|view| view.map.device_font_asks())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for DeviceAsk {
+        id,
+        script,
+        language,
+        sample,
+        weight,
+        italic,
+    } in asks
+    {
+        out.extend_from_slice(&i64::try_from(id).unwrap_or(i64::MAX).to_le_bytes());
+        out.extend_from_slice(&weight.to_le_bytes());
+        out.push(u8::from(italic));
+        for text in [script, language.unwrap_or_default(), sample] {
+            out.extend_from_slice(&i32::try_from(text.len()).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+    }
+    Env(env).new_bytes(&out)
 }
 
 // `data` a direct ByteBuffer held until released; axis tags four ASCII bytes, first highest; null: none.
@@ -713,14 +740,14 @@ extern "system" fn Java_mosaic_Native_setDeviceFont(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
-    id: jint,
+    id: jlong,
     data: jobject,
     index: jint,
     axis_tags: jintArray,
     axis_values: jfloatArray,
 ) {
     let Some(view) = view(handle) else { return };
-    let Ok(id) = u32::try_from(id) else { return };
+    let Ok(id) = u64::try_from(id) else { return };
     let env = Env(env);
     let font = env.held(data).map(|held| DeviceFont {
         data: FontData::new(held),

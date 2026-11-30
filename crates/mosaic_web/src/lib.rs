@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Camera, Event, MapView};
+use mosaic_sdk::{Camera, Event, MapView, ReportKind};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -49,8 +49,14 @@ impl MapViewCore {
         self.view.resize(width, height, scale);
     }
 
+    // A browser has no device fonts: each ask is answered with none at once.
     pub fn frame(&mut self, now: f64) -> bool {
-        self.view.frame(now)
+        let more = self.view.frame(now);
+        let asks = self.view.device_font_asks();
+        for ask in &asks {
+            self.view.set_device_font(ask.id, None);
+        }
+        more || !asks.is_empty()
     }
 
     #[wasm_bindgen(js_name = wakeAt)]
@@ -157,7 +163,7 @@ impl MapViewCore {
         let count = name_ends.len();
         match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
             Ok(images) => self.view.set_images(images),
-            Err(why) => self.report(why),
+            Err(why) => self.view.report(ReportKind::Pins, why),
         }
     }
 
@@ -194,7 +200,7 @@ impl MapViewCore {
         );
         match pins {
             Ok(pins) => self.view.set_pins(pins),
-            Err(why) => self.report(why),
+            Err(why) => self.view.report(ReportKind::Pins, why),
         }
     }
 
@@ -203,7 +209,7 @@ impl MapViewCore {
     pub fn set_bubble(&mut self, image: String, digits: &[u8], digit_ends: &[u32]) {
         match mosaic_sdk::bubble_from_columns(image, digits, digit_ends) {
             Ok(bubble) => self.view.set_bubble(bubble),
-            Err(why) => self.report(why),
+            Err(why) => self.view.report(ReportKind::Pins, why),
         }
     }
 
@@ -222,14 +228,10 @@ impl MapViewCore {
     pub fn set_languages(&mut self, tags: &[u8], ends: &[u32]) {
         match mosaic_sdk::split(tags, ends) {
             Ok(order) => self.view.set_languages(&order),
-            Err(why) => self.report(format!("languages: {why}")),
+            Err(why) => self
+                .view
+                .report(ReportKind::Languages, format!("languages: {why}")),
         }
-    }
-
-    // A browser has no device fonts: the answer is always none.
-    #[wasm_bindgen(js_name = setDeviceFont)]
-    pub fn set_device_font(&mut self, id: u32) {
-        self.view.set_device_font(id, None);
     }
 
     pub fn press(&mut self, pointer: u32, x: f64, y: f64, turning: bool, now: f64) {
@@ -278,12 +280,6 @@ impl MapViewCore {
 
     pub fn backend(&self) -> String {
         self.view.backend().into()
-    }
-}
-
-impl MapViewCore {
-    fn report(&mut self, text: String) {
-        self.events.push_back(Event::Report(text));
     }
 }
 

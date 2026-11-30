@@ -1,5 +1,7 @@
 // Draws Tessera tiles on one sphere; the host hands it the device, the bytes and the style.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 mod camera;
 mod globe;
 mod gpu;
@@ -24,7 +26,35 @@ pub use map::{Map, Raised};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::{Range, Wanted};
 pub use style::StyleError;
-pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, covers, faces};
+pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};
+
+// What a report is about, so an app tells a tile failure from a bad pin without reading text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ReportKind {
+    Tiles,
+    Look,
+    View,
+    Languages,
+    Camera,
+    Pins,
+    Gpu,
+    Map,
+}
+
+impl ReportKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            ReportKind::Tiles => "tiles",
+            ReportKind::Look => "look",
+            ReportKind::View => "view",
+            ReportKind::Languages => "languages",
+            ReportKind::Camera => "camera",
+            ReportKind::Pins => "pins",
+            ReportKind::Gpu => "gpu",
+            ReportKind::Map => "map",
+        }
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Report {
@@ -46,6 +76,24 @@ pub enum Report {
     // A missing model file or one outside the read subset: its name, then why.
     #[error("model {0}")]
     Model(String),
+}
+
+impl Report {
+    pub fn kind(&self) -> ReportKind {
+        match self {
+            Report::Archive(_) | Report::Tile { .. } => ReportKind::Tiles,
+            Report::Style(_) | Report::Text(_) | Report::Model(_) => ReportKind::Look,
+            Report::View(_) => ReportKind::View,
+            Report::Gpu(_) => ReportKind::Gpu,
+            Report::Pins(_) => ReportKind::Pins,
+        }
+    }
+}
+
+// Unique in the process, so a reply to an ask of an older archive, look or map is never taken.
+pub(crate) fn generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 pub fn smoothstep(t: f64) -> f64 {

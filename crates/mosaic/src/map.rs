@@ -14,11 +14,11 @@ use crate::gpu::{
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::{LayerLook, Look};
 use crate::model;
-use crate::pins::{Bubble, Image, Picked, Pin, PinError, Pins};
+use crate::pins::{Bubble, Image, Picked, Pin, Pins};
 use crate::relief;
 use crate::source::{Got, Lookup, Range, Source, Wanted};
-use crate::style::{Style, StyleError};
-use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, Text};
+use crate::style::Style;
+use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, LookFile, Text};
 use crate::vec::Vec3;
 
 const HELD: usize = 768;
@@ -47,6 +47,7 @@ pub struct Map {
     scratch: Tile,
     manifest: Option<Manifest>,
     look: Option<Look>,
+    generation: u64,
     view: Option<String>,
     light: f32,
     camera: Camera,
@@ -126,11 +127,12 @@ impl Map {
         let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
         Map {
             gpu,
-            source: Source::default(),
+            source: Source::new(),
             decoder: Decoder::default(),
             scratch: Tile::default(),
             manifest: None,
             look: None,
+            generation: crate::generation(),
             view: None,
             light: 1.0,
             camera: Camera {
@@ -160,25 +162,38 @@ impl Map {
         }
     }
 
-    // Refused if it misses the tileset, keeping the old look; a new look asks again for its files.
-    pub fn set_style(&mut self, text: &str) -> Result<(), StyleError> {
-        let mut look = Look::new(&self.gpu, Style::parse(text)?);
-        if let Some(manifest) = &self.manifest {
-            look.bind(&self.gpu, manifest, self.view.as_deref())?;
-        }
-        self.text.set_faces(look.faces().to_vec());
+    // Refused and reported if it misses the tileset, keeping the old look; a new look asks again for its files.
+    pub fn set_style(&mut self, text: &str) {
+        let look = Style::parse(text).and_then(|style| {
+            let mut look = Look::new(&self.gpu, style);
+            if let Some(manifest) = &self.manifest {
+                look.bind(&self.gpu, manifest, self.view.as_deref())?;
+            }
+            Ok(look)
+        });
+        let look = match look {
+            Ok(look) => look,
+            Err(e) => return self.reports.push(Report::Style(e)),
+        };
+        self.generation = crate::generation();
+        self.text.set_faces(look.faces().to_vec(), self.generation);
         self.asked.clear();
         self.models.clear();
         self.labels.forget_icons();
         self.pins.forget_icons();
         self.look = Some(look);
         self.labels.invalidate();
-        Ok(())
+    }
+
+    // Changes with every look taken, and with `clear_look`; look asks carry it.
+    pub fn look_generation(&self) -> u64 {
+        self.generation
     }
 
     // No look: the map draws as it does before any style is set.
     pub fn clear_look(&mut self) {
-        self.text.set_faces(Vec::new());
+        self.generation = crate::generation();
+        self.text.set_faces(Vec::new(), self.generation);
         self.asked.clear();
         self.models.clear();
         self.labels.forget_icons();
@@ -195,19 +210,25 @@ impl Map {
     }
 
     // A look font the map asked for; `None`: it could not be read.
-    pub fn set_font(&mut self, name: &str, data: Option<FontData>) {
-        self.text.set_font(name, data);
-        self.labels.invalidate();
+    pub fn set_font(&mut self, file: &LookFile, data: Option<FontData>) {
+        if file.generation == self.generation {
+            self.text.set_font(&file.name, data);
+            self.labels.invalidate();
+        }
     }
 
     // The device font for an ask by its id; `None`: the device has none.
-    pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
+    pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
         self.text.set_device_font(id, font);
         self.labels.invalidate();
     }
 
     // An image as for pins, drawn centred; `None`: it could not be read, which the host reports.
-    pub fn set_icon(&mut self, name: &str, image: Option<Image>) {
+    pub fn set_icon(&mut self, file: &LookFile, image: Option<Image>) {
+        if file.generation != self.generation {
+            return;
+        }
+        let name = file.name.as_str();
         let refused = image.map(|image| self.pins.set_icon(&mut self.gpu, name, image));
         self.labels
             .icon_answered(name, matches!(refused, Some(Ok(()))));
@@ -218,8 +239,11 @@ impl Map {
     }
 
     // Copied; `None`: it could not be read, which the host reports; one not asked for is dropped.
-    pub fn set_model(&mut self, name: &str, bytes: Option<&[u8]>) {
-        if !matches!(self.models.get(name), Some(ModelSlot::Asked)) {
+    pub fn set_model(&mut self, file: &LookFile, bytes: Option<&[u8]>) {
+        let name = file.name.as_str();
+        if file.generation != self.generation
+            || !matches!(self.models.get(name), Some(ModelSlot::Asked))
+        {
             return;
         }
         let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
@@ -242,7 +266,13 @@ impl Map {
         self.gather();
         let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
         out.append(&mut self.asked);
-        out.extend(self.labels.icon_asks().into_iter().map(Ask::Icon));
+        let generation = self.generation;
+        out.extend(
+            self.labels
+                .icon_asks()
+                .into_iter()
+                .map(|name| Ask::Icon(LookFile { name, generation })),
+        );
         out
     }
 
@@ -295,16 +325,20 @@ impl Map {
         View::new(self.camera, self.size[0], self.size[1], self.scale)
     }
 
-    // The whole set of kind pictures by name; a refused set keeps the one before.
-    pub fn set_images(&mut self, images: Vec<(String, Image)>) -> Result<(), PinError> {
+    // The whole set of kind pictures by name; a refused set is reported and keeps the one before.
+    pub fn set_images(&mut self, images: Vec<(String, Image)>) {
         self.labels.invalidate();
-        self.pins.set_images(&mut self.gpu, images)
+        if let Err(e) = self.pins.set_images(&mut self.gpu, images) {
+            self.reports.push(Report::Pins(e));
+        }
     }
 
-    // The whole set of pins; a refused set keeps the one before.
-    pub fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
+    // The whole set of pins; a refused set is reported and keeps the one before.
+    pub fn set_pins(&mut self, pins: Vec<Pin>) {
         self.labels.invalidate();
-        self.pins.set_pins(pins)
+        if let Err(e) = self.pins.set_pins(pins) {
+            self.reports.push(Report::Pins(e));
+        }
     }
 
     pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
@@ -316,16 +350,14 @@ impl Map {
         self.pins.set_from(zoom);
     }
 
-    // One own picture: `Ok` when held or quietly dropped, `Err` when refused for its size.
-    pub fn set_picture(
-        &mut self,
-        name: &str,
-        width: u32,
-        height: u32,
-        pixels: &[u8],
-    ) -> Result<(), PinError> {
-        self.pins
+    // One own picture, held or quietly dropped; one refused for its size is reported.
+    pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
+        if let Err(e) = self
+            .pins
             .set_picture(&mut self.gpu, name, [width, height], pixels)
+        {
+            self.reports.push(Report::Pins(e));
+        }
     }
 
     // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
@@ -342,7 +374,7 @@ impl Map {
 
     // Forgets the archive; `wanted` starts again from its first bytes.
     pub fn reset_archive(&mut self) {
-        self.source = Source::default();
+        self.source = Source::new();
         self.manifest = None;
         self.cache = Cache::default();
         self.planned = None;
@@ -482,7 +514,10 @@ impl Map {
         wanted.dedup();
         for file in wanted {
             self.models.insert(file.to_owned(), ModelSlot::Asked);
-            self.asked.push(Ask::Model(file.to_owned()));
+            self.asked.push(Ask::Model(LookFile {
+                name: file.to_owned(),
+                generation: self.generation,
+            }));
         }
         let casts = !found.is_empty() && light.shadow > 0.0;
         globals.sun = light.sun(casts);

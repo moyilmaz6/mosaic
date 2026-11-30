@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use mosaic::{FontData, Image, Map, Range, Report, Wanted};
+use mosaic::{FontData, Image, LookFile, Map, Range, ReportKind, Wanted};
 
 const IN_FLIGHT: usize = 8;
 const LONGEST_WAIT: f64 = 32.0;
@@ -25,9 +25,9 @@ enum Item {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum File {
     Style,
-    Font(String),
-    Icon(String),
-    Model(String),
+    Font(LookFile),
+    Icon(LookFile),
+    Model(LookFile),
 }
 
 struct Wait {
@@ -39,8 +39,7 @@ struct Wait {
 pub(crate) struct Load {
     tiles: Option<String>,
     look: Option<String>,
-    generation: u64,
-    drawn: u64,
+    style: Option<u64>,
     icon_scale: u32,
     next: u64,
     flying: Vec<(u64, Item)>,
@@ -50,7 +49,7 @@ pub(crate) struct Load {
     cancelled: Vec<u64>,
     tiles_failing: bool,
     look_failing: bool,
-    reports: Vec<String>,
+    reports: Vec<(ReportKind, String)>,
 }
 
 impl Load {
@@ -76,7 +75,7 @@ impl Load {
             true => url.to_owned(),
             false => format!("{url}/"),
         });
-        self.generation += 1;
+        self.style = None;
         self.queue.clear();
         if self.look.is_some() {
             self.queue.push(File::Style);
@@ -84,10 +83,11 @@ impl Load {
         self.look_failing = false;
     }
 
+    // An ask for a look this loader did not deliver the style of is left unanswered.
     pub(crate) fn ask(&mut self, map: &mut Map, file: File) {
         match self.look {
             None => answer_missing(map, &file),
-            Some(_) if self.drawn == self.generation => self.queue.push(file),
+            Some(_) if file.generation() == self.style => self.queue.push(file),
             Some(_) => {}
         }
     }
@@ -171,7 +171,7 @@ impl Load {
         };
         if !std::mem::replace(failing, true) {
             let place = self.place(&item);
-            self.reports.push(format!("{place}: {why}"));
+            self.reports.push((item.kind(), format!("{place}: {why}")));
         }
         if retry {
             let wait = self.waits.entry(item.clone()).or_insert(Wait {
@@ -211,7 +211,7 @@ impl Load {
             .min_by(f64::total_cmp)
     }
 
-    pub(crate) fn reports(&mut self) -> Vec<String> {
+    pub(crate) fn reports(&mut self) -> Vec<(ReportKind, String)> {
         std::mem::take(&mut self.reports)
     }
 
@@ -286,10 +286,14 @@ impl Load {
         match item {
             Item::Tile(_) => self.tiles.clone().unwrap_or_default(),
             Item::Look(File::Style) => format!("{look}style.toml"),
-            Item::Look(File::Font(name)) => format!("{look}fonts/{}", segment(name)),
-            Item::Look(File::Model(name)) => format!("{look}models/{}", segment(name)),
-            Item::Look(File::Icon(name)) => {
-                format!("{look}icons/{}@{}x.png", segment(name), self.icon_scale)
+            Item::Look(File::Font(file)) => format!("{look}fonts/{}", segment(&file.name)),
+            Item::Look(File::Model(file)) => format!("{look}models/{}", segment(&file.name)),
+            Item::Look(File::Icon(file)) => {
+                format!(
+                    "{look}icons/{}@{}x.png",
+                    segment(&file.name),
+                    self.icon_scale
+                )
             }
         }
     }
@@ -309,20 +313,24 @@ impl Load {
     fn answer(&mut self, map: &mut Map, file: File, bytes: &[u8]) {
         match file {
             File::Style => match std::str::from_utf8(bytes) {
-                Ok(text) => match map.set_style(text) {
-                    Ok(()) => self.drawn = self.generation,
-                    Err(e) => self.reports.push(Report::Style(e).to_string()),
-                },
+                Ok(text) => {
+                    let before = map.look_generation();
+                    map.set_style(text);
+                    if map.look_generation() != before {
+                        self.style = Some(map.look_generation());
+                    }
+                }
                 Err(_) => {
                     let place = self.place(&Item::Look(File::Style));
-                    self.reports.push(format!("{place}: not UTF-8"));
+                    self.reports
+                        .push((ReportKind::Look, format!("{place}: not UTF-8")));
                 }
             },
-            File::Font(name) => map.set_font(&name, Some(FontData::new(bytes.to_vec()))),
-            File::Model(name) => map.set_model(&name, Some(bytes)),
-            File::Icon(name) => match kiln_png::decode(bytes, ICON_SIDE) {
+            File::Font(file) => map.set_font(&file, Some(FontData::new(bytes.to_vec()))),
+            File::Model(file) => map.set_model(&file, Some(bytes)),
+            File::Icon(file) => match kiln_png::decode(bytes, ICON_SIDE) {
                 Ok((width, height, pixels)) => map.set_icon(
-                    &name,
+                    &file,
                     Some(Image {
                         width,
                         height,
@@ -331,11 +339,21 @@ impl Load {
                     }),
                 ),
                 Err(why) => {
-                    let place = self.place(&Item::Look(File::Icon(name.clone())));
-                    self.reports.push(format!("{place}: {why}"));
-                    map.set_icon(&name, None);
+                    let place = self.place(&Item::Look(File::Icon(file.clone())));
+                    self.reports
+                        .push((ReportKind::Look, format!("{place}: {why}")));
+                    map.set_icon(&file, None);
                 }
             },
+        }
+    }
+}
+
+impl Item {
+    fn kind(&self) -> ReportKind {
+        match self {
+            Item::Tile(_) => ReportKind::Tiles,
+            Item::Look(_) => ReportKind::Look,
         }
     }
 }
@@ -343,10 +361,17 @@ impl Load {
 impl File {
     pub(crate) fn of(ask: mosaic::Ask) -> Result<File, mosaic::Ask> {
         match ask {
-            mosaic::Ask::Font(name) => Ok(File::Font(name)),
-            mosaic::Ask::Icon(name) => Ok(File::Icon(name)),
-            mosaic::Ask::Model(name) => Ok(File::Model(name)),
+            mosaic::Ask::Font(file) => Ok(File::Font(file)),
+            mosaic::Ask::Icon(file) => Ok(File::Icon(file)),
+            mosaic::Ask::Model(file) => Ok(File::Model(file)),
             other => Err(other),
+        }
+    }
+
+    fn generation(&self) -> Option<u64> {
+        match self {
+            File::Style => None,
+            File::Font(file) | File::Icon(file) | File::Model(file) => Some(file.generation),
         }
     }
 }
@@ -354,9 +379,9 @@ impl File {
 fn answer_missing(map: &mut Map, file: &File) {
     match file {
         File::Style => {}
-        File::Font(name) => map.set_font(name, None),
-        File::Icon(name) => map.set_icon(name, None),
-        File::Model(name) => map.set_model(name, None),
+        File::Font(file) => map.set_font(file, None),
+        File::Icon(file) => map.set_icon(file, None),
+        File::Model(file) => map.set_model(file, None),
     }
 }
 

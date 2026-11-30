@@ -35,7 +35,7 @@ public final class MapView: UIView {
 
     public var images: [String: PinImage] = [:] {
         didSet {
-            guard let columns = ImageColumns(images, refused: report) else { return }
+            guard let columns = ImageColumns(images, refused: { self.report(.pins, $0) }) else { return }
             imageColumns = columns
             applyImages()
         }
@@ -57,7 +57,7 @@ public final class MapView: UIView {
     public var onMapTap: ((Double, Double) -> Void)?
     public var onCameraMove: ((Camera) -> Void)?
     public var onPictureWanted: ((String) -> Void)?
-    public var onReport: ((String) -> Void)?
+    public var onReport: ((ReportKind, String) -> Void)?
 
     public var backend: String {
         core.map { string(mosaic_backend($0)) } ?? ""
@@ -100,7 +100,7 @@ public final class MapView: UIView {
     public func setPicture(_ name: String, _ image: UIImage) {
         guard let core else { return }
         guard let (width, height, pixels) = straightPixels(image) else {
-            return report("picture: \(name) has no pixels")
+            return report(.pins, "picture: \(name) has no pixels")
         }
         withText(name) { mosaic_set_picture(core, $0, width, height, pixels) }
         wake()
@@ -211,7 +211,7 @@ public final class MapView: UIView {
         let layer = Unmanaged.passUnretained(self.layer).toOpaque()
         guard let made = mosaic_create(layer, width, height, scale, &reason, reason.count) else {
             failedSize = (width, height)
-            return report("map: " + String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self))
+            return report(.gpu, "map: " + String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self))
         }
         failedSize = nil
         core = made
@@ -252,6 +252,7 @@ public final class MapView: UIView {
         link.isPaused = !mosaic_frame(core, link.timestamp) || window == nil
         for at in 0..<mosaic_fetches(core) { loader.start(mosaic_fetch(core, at)) }
         for at in 0..<mosaic_cancels(core) { loader.cancel(mosaic_cancelled(core, at)) }
+        for at in 0..<mosaic_device_font_asks(core) { answerDeviceFont(core, mosaic_device_font_ask(core, at)) }
         handEvents(core)
         guard self.core == core else { return }
         scheduleWake(core)
@@ -283,11 +284,8 @@ public final class MapView: UIView {
             case MOSAIC_CAMERA:
                 held = Camera(lon: n.0, lat: n.1, zoom: n.2, bearing: n.3, tilt: n.4)
                 onCameraMove?(held)
-            case MOSAIC_REPORT: report(text)
+            case MOSAIC_REPORT: report(ReportKind(rawValue: string(event.detail)) ?? .map, text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
-            case MOSAIC_DEVICE_FONT_WANTED:
-                answerDeviceFont(
-                    core, UInt32(n.0), sample: text, detail: string(event.detail), weight: n.1, italic: n.2 == 1)
             case MOSAIC_LOST: restart()
             default: break
             }
@@ -305,14 +303,13 @@ public final class MapView: UIView {
         wake()
     }
 
-    private func answerDeviceFont(
-        _ core: OpaquePointer, _ id: UInt32, sample: String, detail: String, weight: Double, italic: Bool
-    ) {
-        let parts = detail.split(separator: " ", maxSplits: 1)
-        let language = parts.count > 1 ? String(parts[1]) as CFString : nil
-        let base = UIFont.systemFont(ofSize: 17, weight: systemWeight(weight)) as CTFont
+    private func answerDeviceFont(_ core: OpaquePointer, _ ask: MosaicDeviceFontAsk) {
+        let id = ask.id
+        let sample = string(ask.sample)
+        let language = ask.language.ptr == nil ? nil : string(ask.language) as CFString
+        let base = UIFont.systemFont(ofSize: 17, weight: systemWeight(Double(ask.weight))) as CTFont
         let traits = CTFontSymbolicTraits.traitItalic
-        let styled = italic ? CTFontCreateCopyWithSymbolicTraits(base, 0, nil, traits, traits) ?? base : base
+        let styled = ask.italic ? CTFontCreateCopyWithSymbolicTraits(base, 0, nil, traits, traits) ?? base : base
         let range = CFRange(location: 0, length: (sample as NSString).length)
         let font = CTFontCreateForStringWithLanguage(styled, sample as CFString, range, language)
         let name = CTFontCopyPostScriptName(font) as String
@@ -405,9 +402,9 @@ public final class MapView: UIView {
         wake()
     }
 
-    private func report(_ message: String) {
+    private func report(_ kind: ReportKind, _ message: String) {
         guard let onReport else { return os_log("mosaic: %{public}@", type: .error, message) }
-        onReport(message)
+        onReport(kind, message)
     }
 
     private func position(_ touch: UITouch) -> (x: Double, y: Double) {

@@ -131,9 +131,12 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let n = shot.scale.round().clamp(1.0, 3.0) as u32;
     if let Some(dir) = &shot.venues {
         let venues = Venues::load(dir, n)?;
-        map.set_images(venues.images)?;
+        map.set_images(venues.images);
         map.set_bubble(venues.bubble);
-        map.set_pins(venues.pins)?;
+        map.set_pins(venues.pins);
+        if let Some(refused) = map.reports().into_iter().next() {
+            return Err(refused.to_string().into());
+        }
     }
     map.set_pins_from_zoom(shot.pins_from);
     map.set_camera(Camera {
@@ -143,7 +146,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         bearing: shot.bearing,
         tilt: shot.tilt,
     });
-    map.set_style(&style)?;
+    map.set_style(&style);
     map.set_border_view(shot.view.as_deref());
     map.set_light(shot.light);
     map.set_languages(&shot.languages);
@@ -177,19 +180,20 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                         continue;
                     }
                     let (width, height, pixels) = read_png(&path)?;
-                    match map.set_picture(&name, width, height, &pixels) {
-                        Ok(()) => held += 1,
-                        Err(e) => {
-                            refused += 1;
-                            eprintln!("mosaic: {}", Report::Pins(e));
-                        }
+                    map.set_picture(&name, width, height, &pixels);
+                    let reports = map.reports();
+                    match reports.iter().any(|r| matches!(r, Report::Pins(_))) {
+                        true => refused += 1,
+                        false => held += 1,
                     }
+                    check(reports)?;
                 }
-                Ask::Font(name) => {
-                    let data = fs::read(look.join("fonts").join(&name)).ok();
-                    map.set_font(&name, data.map(FontData::new));
+                Ask::Font(file) => {
+                    let data = fs::read(look.join("fonts").join(&file.name)).ok();
+                    map.set_font(&file, data.map(FontData::new));
                 }
-                Ask::Icon(name) => {
+                Ask::Icon(file) => {
+                    let name = &file.name;
                     let path = look.join("icons").join(format!("{name}@{n}x.png"));
                     let image = read_png(&path).ok().map(|(width, height, pixels)| Image {
                         width,
@@ -197,15 +201,15 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                         pixels,
                         anchor: [0.5, 0.5],
                     });
-                    map.set_icon(&name, image);
+                    map.set_icon(&file, image);
                 }
                 Ask::DeviceFont(ask) => {
                     let id = ask.id;
                     map.set_device_font(id, device_fonts.find(&ask));
                 }
-                Ask::Model(name) => {
-                    let bytes = fs::read(look.join("models").join(&name)).ok();
-                    map.set_model(&name, bytes.as_deref());
+                Ask::Model(file) => {
+                    let bytes = fs::read(look.join("models").join(&file.name)).ok();
+                    map.set_model(&file, bytes.as_deref());
                 }
             }
         }
