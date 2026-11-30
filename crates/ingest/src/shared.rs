@@ -224,14 +224,16 @@ fn get_pos(bytes: &mut &[u8], from: u64) -> u64 {
 }
 
 // The twin count and marks of one bucket, sorted by (rg, vertex): each set of equal segments from more than one ring,
-// and a pin at every segment start that some ring passes more than once.
+// a pin at every segment start that some ring passes more than once, and a pin at both ends of a twin in each ring
+// that walks it more than once, so a ring turning back on it pins its tip as the rings going on do.
 pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     let mut keyed: Vec<(u64, u32)> = (0u32..)
         .zip(segs)
         .map(|(i, s)| (key(s.u, s.w), i))
         .collect();
     keyed.sort_unstable_by_key(|k| k.0);
-    let (mut occ, mut rings, mut marks) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut occ, mut rings, mut marks, mut turns) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for run in keyed.chunk_by(|x, y| x.0 == y.0).filter(|r| r.len() > 1) {
         occ.clear();
         occ.extend(run.iter().map(|&(_, i)| {
@@ -257,9 +259,22 @@ pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
                 rg: o.rg,
                 vertex: o.vertex,
             }));
+            if rings.len() < same.len() {
+                turns.extend(
+                    same.chunk_by(|x, y| x.ring == y.ring)
+                        .filter(|r| r.len() > 1)
+                        .flatten()
+                        .map(|o| Mark {
+                            token: 0,
+                            rg: o.rg,
+                            vertex: o.vertex | PIN,
+                        }),
+                );
+            }
         }
     }
     let twins = marks.len() as u64;
+    marks.append(&mut turns);
     if !touches.points.is_empty() {
         marks.extend(segs.iter().filter(|s| touches.contains(s.u)).map(|s| Mark {
             token: 0,

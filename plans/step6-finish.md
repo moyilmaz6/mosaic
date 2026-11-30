@@ -328,9 +328,15 @@ Kiln crates until then, and measured again on the three jobs, cool.
 - **Final archives:** world 223,328,189, rome-region 144,257,242, rome 23,767,249, baked at this commit.
 - The style: `stream`; rivers 0.7 pt from zoom 3; lake names from zoom 3 at priority 78 (was 58), above towns, so
   Victoria, Albert, Turkana and Tanganyika show at zoom 4.5. Chosen by the main session.
-- **Found, not from this work:** the world ingest with `verify = true` fails on the code before T7 as well:
-  `division_area.polygon: 351199775 twin segments, 4452 keep-zoom mismatches`. Rome's region passes. The world was
-  never ingested with `verify` before. Open.
+- **Found, not from this work, and fixed:** the world ingest with `verify = true` failed on the code before T7
+  as well: `division_area.polygon: 351199775 twin segments, 4452 keep-zoom mismatches`; the world had never been
+  ingested with `verify`. A diagnostic ingest printed every one: 2,217 segments, 4,300 of the mismatches in New
+  Zealand, none on the antimeridian, and each the same vertex marked as a pin in its neighbours and as a ring's
+  own fallback anchor in a sliver ring that walks the border segment there and back. Both are kept at every zoom,
+  so no tile was wrong; only smoothing would tell them apart. Fixed at the source, not in the check: a ring that
+  walks a twin segment more than once pins both its ends (`twins` in `crates/ingest/src/shared.rs`). The world
+  ingest with `verify` now passes with 0 mismatches over the same 351,199,775 segments, in 435 s; the store is the
+  same size and Rome's region store is byte-identical.
 - **The Great Lakes' names.** Not placement: a view reads tiles of zoom `floor(zoom + log2(cos lat))`, so at
   latitude 46 a view at 3.5 reads zoom-2 tiles, and a lake's name entered the tiles at its label zoom, 3. Lake
   names now enter one zoom earlier (`max(floor(min_label) - 1, 0)`); the style still shows them from view zoom 3.
