@@ -390,6 +390,8 @@ struct Quad {
     @location(4) opacity: f32,
     @location(5) texture: u32,
     @location(6) tint: vec4<f32>,
+    @location(7) turn: vec2<f32>,
+    @location(8) pivot: vec2<f32>,
 }
 
 struct Picture {
@@ -402,7 +404,8 @@ struct Picture {
 
 @vertex
 fn sprite(q: Quad) -> Picture {
-    let at = q.at + q.corner * q.size;
+    let d = q.corner * q.size - q.pivot;
+    let at = q.at + q.pivot + vec2<f32>(d.x * q.turn.x - d.y * q.turn.y, d.x * q.turn.y + d.y * q.turn.x);
     let half = globals.pixels.xy;
     var out: Picture;
     out.position = vec4<f32>(at.x / half.x - 1.0, 1.0 - at.y / half.y, 0.0, 1.0);
@@ -515,7 +518,7 @@ fn model_surface(v: ModelVertex) -> Surface {
     let turn = f32(v.bits.x) * TURN_STEP;
     let s = sin(turn);
     let c = cos(turn);
-    let size = f32(v.bits.y >> 8u) / SIZE_ONE;
+    let size = f32(v.bits.y >> 8u) / SIZE_ONE * draw.cap.x;
     let k = size * globals.tilt.w;
     let q = v.position;
     let p = p0 + vec3<f32>(q.x * c - q.z * s, -q.x * s - q.z * c, 0.0) * k + n0 * (q.y * k);

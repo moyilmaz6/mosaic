@@ -45,6 +45,15 @@ public final class MapView: UIView {
         didSet { applyPins() }
     }
 
+    public var markers: [Marker] = [] {
+        didSet { applyMarkers() }
+    }
+
+    // Binary glTF files by name, for model markers.
+    public var models: [String: Data] = [:] {
+        didSet { applyModels() }
+    }
+
     public var bubble: Bubble? {
         didSet { applyBubble() }
     }
@@ -78,6 +87,7 @@ public final class MapView: UIView {
     }
 
     public var onPinTap: ((String) -> Void)?
+    public var onMarkerTap: ((String) -> Void)?
     public var onMapTap: ((Double, Double) -> Void)?
     public var onCameraMove: ((CameraMove) -> Void)?
     public var onPictureWanted: ((String) -> Void)?
@@ -283,6 +293,8 @@ public final class MapView: UIView {
         applyImages()
         applyPins()
         applyBubble()
+        applyModels()
+        applyMarkers()
         wake()
     }
 
@@ -350,6 +362,7 @@ public final class MapView: UIView {
                         settled: flags & 4 != 0))
             case MOSAIC_REPORT: report(ReportKind(rawValue: string(event.detail)) ?? .map, text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
+            case MOSAIC_MARKER_TAP: onMarkerTap?(text)
             case MOSAIC_LOST: restart()
             default: break
             }
@@ -452,6 +465,55 @@ public final class MapView: UIView {
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
             pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) })
+        wake()
+    }
+
+    private func applyMarkers() {
+        guard let core else { return }
+        var ids = Strings()
+        var names = Strings()
+        var fills = Strings()
+        var outlines = Strings()
+        var numbers: [Double] = []
+        for marker in markers {
+            ids.append(marker.id)
+            var (kind, radius, width) = (0, 0.0, 0.0)
+            switch marker.shape {
+            case .image(let name):
+                names.append(name)
+                fills.append("")
+                outlines.append("")
+            case .model(let name):
+                kind = 1
+                names.append(name)
+                fills.append("")
+                outlines.append("")
+            case .circle(let r, let fill, let outline, let outlineWidth):
+                (kind, radius, width) = (2, r, outlineWidth)
+                names.append("")
+                fills.append(fill)
+                outlines.append(outline)
+            }
+            let flags = kind | (marker.unit == .metres ? 4 : 0) | (marker.glides ? 8 : 0)
+            numbers += [marker.lon, marker.lat, marker.size ?? .nan, marker.heading, radius, width, Double(flags)]
+        }
+        mosaic_set_markers(
+            core, markers.count, ids.bytes, ids.ends, names.bytes, names.ends, fills.bytes, fills.ends, outlines.bytes,
+            outlines.ends, numbers)
+        wake()
+    }
+
+    private func applyModels() {
+        guard let core else { return }
+        var names = Strings()
+        var bytes: [UInt8] = []
+        var ends: [UInt32] = []
+        for (name, data) in models.sorted(by: { $0.key < $1.key }) {
+            names.append(name)
+            bytes += data
+            ends.append(UInt32(bytes.count))
+        }
+        mosaic_set_marker_models(core, ends.count, names.bytes, names.ends, bytes, ends)
         wake()
     }
 

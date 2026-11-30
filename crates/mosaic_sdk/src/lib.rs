@@ -8,12 +8,13 @@ mod motion;
 use std::sync::{Arc, Mutex};
 
 pub use columns::{
-    bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
+    MARKER_GLIDES, MARKER_METRES, MARKER_NUMBERS, bubble_from_columns, images_from_columns,
+    markers_from_columns, models_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
 pub use load::Fetch;
 pub use mosaic::{
-    Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits, Pin, Range, Region,
-    ReportKind,
+    Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits, Marker, MarkerShape,
+    Pin, Range, Region, ReportKind,
 };
 use mosaic::{Map, Picked, points};
 
@@ -47,6 +48,7 @@ pub enum Event {
     Report { kind: ReportKind, message: String },
     PictureWanted(String),
     Lost,
+    MarkerTap(String),
 }
 
 impl Event {
@@ -86,6 +88,7 @@ impl Event {
             Event::Report { kind, message } => (4, message, kind.name().to_owned()),
             Event::PictureWanted(name) => (5, name, none),
             Event::Lost => (6, none.clone(), none),
+            Event::MarkerTap(id) => (7, id, none),
         };
         (kind, text, detail, numbers)
     }
@@ -479,6 +482,16 @@ impl MapView {
         self.dirty = true;
     }
 
+    pub fn set_markers(&mut self, markers: Vec<Marker>) {
+        self.map.set_markers(markers);
+        self.dirty = true;
+    }
+
+    pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
+        self.map.set_marker_models(models);
+        self.dirty = true;
+    }
+
     pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
         self.map.set_bubble(bubble);
         self.dirty = true;
@@ -608,6 +621,10 @@ impl MapView {
             Some(Picked::Pin(id)) => {
                 self.input.sprite_tap();
                 self.events.push(Event::PinTap(id));
+            }
+            Some(Picked::Marker(id)) => {
+                self.input.sprite_tap();
+                self.events.push(Event::MarkerTap(id));
             }
             Some(Picked::Bubble { lon, lat, zoom }) => {
                 self.input.sprite_tap();

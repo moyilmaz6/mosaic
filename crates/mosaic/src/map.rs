@@ -13,6 +13,7 @@ use crate::gpu::{
 };
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
 use crate::look::{LayerLook, Look};
+use crate::markers::{Marker, Markers};
 use crate::model;
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
 use crate::relief;
@@ -55,6 +56,7 @@ pub struct Map {
     size: [u32; 2],
     scale: f32,
     pins: Pins,
+    markers: Markers,
     cache: Cache,
     plan: Plan,
     planned: Option<(Camera, [u32; 2], f32)>,
@@ -147,6 +149,7 @@ impl Map {
             size: [1, 1],
             scale: 1.0,
             pins: Pins::new(),
+            markers: Markers::new(),
             cache: Cache::default(),
             plan: Plan::default(),
             planned: None,
@@ -355,6 +358,20 @@ impl Map {
         if let Err(e) = self.pins.set_images(&mut self.gpu, images) {
             self.reports.push(Report::Pins(e));
         }
+        self.markers.check(&self.pins);
+    }
+
+    // The whole set of markers; a refused set is reported and keeps the one before.
+    pub fn set_markers(&mut self, markers: Vec<Marker>) {
+        self.labels.invalidate();
+        if let Err(e) = self.markers.set_markers(markers, &self.pins) {
+            self.reports.push(Report::Markers(e));
+        }
+    }
+
+    // The markers' models by name, binary glTF read as the look's are; one that cannot be read is reported.
+    pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
+        self.markers.set_models(&self.gpu, models, &self.pins);
     }
 
     // The whole set of pins; a refused set is reported and keeps the one before.
@@ -386,14 +403,16 @@ impl Map {
 
     // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
     pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
-        self.pins
-            .pick(at)
+        self.markers
+            .pick(&self.view(), at)
+            .map(Picked::Marker)
+            .or_else(|| self.pins.pick(at))
             .or_else(|| self.labels.pick(at).map(Picked::Pin))
     }
 
     // A slide, a fade or a placement is running, so another frame is wanted.
     pub fn busy(&self) -> bool {
-        self.pins.busy() || (self.look.is_some() && self.labels.busy())
+        self.pins.busy() || self.markers.busy() || (self.look.is_some() && self.labels.busy())
     }
 
     // Forgets the archive; `wanted` starts again from its first bytes.
@@ -469,6 +488,8 @@ impl Map {
     pub fn reports(&mut self) -> Vec<Report> {
         let pins = self.pins.reports().into_iter().map(Report::Pins);
         self.reports.extend(pins);
+        let markers = self.markers.reports().into_iter().map(Report::Markers);
+        self.reports.extend(markers);
         let gpu = self.gpu.errors().into_iter().map(Report::Gpu);
         self.reports.extend(gpu);
         let text = self.text.reports().into_iter().map(Report::Text);
@@ -481,7 +502,8 @@ impl Map {
         self.frame += 1;
         let view = self.view();
         let mut globals = view.globals();
-        let sprites = self.pins.frame(&view, now);
+        let mut sprites = self.pins.frame(&view, now);
+        sprites.extend(self.markers.frame(&self.gpu, &self.pins, &view, now));
         self.text.begin();
         self.raised = Raised::default();
         let Some(look) = &self.look else {
@@ -491,14 +513,10 @@ impl Map {
                 text: None,
             };
             let lighting = Lighting::default();
+            let mut calls = Vec::new();
+            self.markers.circles(&mut calls);
             self.gpu.draw(
-                target,
-                self.size,
-                [0.0; 4],
-                &globals,
-                &lighting,
-                &[],
-                overlay,
+                target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
             );
             return;
         };
@@ -543,12 +561,13 @@ impl Map {
                 generation: self.generation,
             }));
         }
-        let casts = !found.is_empty() && light.shadow > 0.0;
+        let raising = !found.is_empty() || self.markers.raised();
+        let casts = raising && light.shadow > 0.0;
         globals.sun = light.sun(casts);
         if casts {
             [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
         }
-        let shades = !found.is_empty() && (light.shadow > 0.0 || light.occlusion > 0.0);
+        let shades = raising && (light.shadow > 0.0 || light.occlusion > 0.0);
         let lighting = light.lighting(&view, self.gpu.gamma());
         let mut calls = Vec::new();
         let sky = |pass| DrawCall {
@@ -649,6 +668,7 @@ impl Map {
                 });
             }
         }
+        self.markers.circles(&mut calls);
         for (i, layer) in look.layers.iter().enumerate() {
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
                 for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
@@ -657,7 +677,10 @@ impl Map {
                             pipe,
                             paint: Some(&layer.table.group),
                             geometry,
-                            uniform: uniform(pick),
+                            uniform: DrawUniform {
+                                cap: [1.0, 0.0, 0.0, 0.0],
+                                ..uniform(pick)
+                            },
                         });
                     };
                     match (pipe, drawn) {
@@ -675,6 +698,7 @@ impl Map {
                 }
             }
         }
+        self.markers.models(&mut calls);
         if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
             calls.push(sky(SkyPass::Glow));
         }
@@ -720,6 +744,7 @@ impl Map {
             languages: self.manifest.as_ref().map_or(&[], |m| &m.languages[..]),
             columns: &self.columns,
             pins: &self.pins,
+            blocks: self.markers.blocks(),
             title: look.title(),
             light: self.light,
         };

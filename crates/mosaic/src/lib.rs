@@ -10,6 +10,7 @@ mod labels;
 mod light;
 mod look;
 mod map;
+mod markers;
 mod model;
 mod pictures;
 mod pins;
@@ -23,6 +24,7 @@ pub use camera::{Bounds, Camera, Limits, Region, View, points};
 pub use globe::TileKey;
 pub use labels::Stats;
 pub use map::{Map, Raised};
+pub use markers::{Marker, MarkerError, MarkerShape};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::{Range, Wanted};
 pub use style::StyleError;
@@ -37,6 +39,7 @@ pub enum ReportKind {
     Languages,
     Camera,
     Pins,
+    Markers,
     Gpu,
     Map,
 }
@@ -50,6 +53,7 @@ impl ReportKind {
             ReportKind::Languages => "languages",
             ReportKind::Camera => "camera",
             ReportKind::Pins => "pins",
+            ReportKind::Markers => "markers",
             ReportKind::Gpu => "gpu",
             ReportKind::Map => "map",
         }
@@ -78,6 +82,8 @@ pub enum Report {
     Model(String),
     #[error("camera: {0}")]
     Camera(String),
+    #[error("markers: {0}")]
+    Markers(MarkerError),
 }
 
 impl Report {
@@ -89,6 +95,7 @@ impl Report {
             Report::Gpu(_) => ReportKind::Gpu,
             Report::Pins(_) => ReportKind::Pins,
             Report::Camera(_) => ReportKind::Camera,
+            Report::Markers(_) => ReportKind::Markers,
         }
     }
 }

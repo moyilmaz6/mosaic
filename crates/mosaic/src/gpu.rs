@@ -93,6 +93,9 @@ pub(crate) struct Sprite {
     pub texture: u32,
     // Alpha 0 draws the picture as given; otherwise its alpha in this colour.
     pub tint: [f32; 4],
+    // Cosine and sine of a clockwise turn about `pivot`, a point from the top left.
+    pub turn: [f32; 2],
+    pub pivot: [f32; 2],
 }
 
 // What draws over the map's layers: the first `icons` sprites, then the text, then the other sprites.
@@ -172,6 +175,8 @@ impl ModelMesh {
 pub(crate) enum Pipe {
     Cap,
     Tile,
+    // A shape filled with a colour that may be translucent: a circle marker.
+    Mark,
     Edge,
     Line,
     Shade,
@@ -274,6 +279,7 @@ pub(crate) struct Gpu {
     cap: Clippable,
     edge: Clippable,
     line: Clippable,
+    mark: wgpu::RenderPipeline,
     shade: Clippable,
     roof: Clippable,
     wall: Clippable,
@@ -492,7 +498,7 @@ impl Gpu {
                 attributes: &wgpu::vertex_attr_array![7 => Uint16x2],
             }),
         ];
-        let pipeline = |entry: &str, stroke: bool, clipped: bool| {
+        let pipeline = |entry: &str, stroke: bool, clipped: bool, translucent: bool| {
             let (layout, buffers, fragment): (_, &[_], _) = match stroke {
                 false => (&shapes, &corner, "fill"),
                 true => (&strokes, &segment, "stroke"),
@@ -524,8 +530,15 @@ impl Gpu {
                     compilation_options: clipping(clipped),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: stroke.then_some(wgpu::BlendState {
-                            color: wgpu::BlendComponent::REPLACE,
+                        blend: (stroke || translucent).then_some(wgpu::BlendState {
+                            color: match translucent {
+                                true => wgpu::BlendComponent {
+                                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                                    operation: wgpu::BlendOperation::Add,
+                                },
+                                false => wgpu::BlendComponent::REPLACE,
+                            },
                             alpha: wgpu::BlendComponent {
                                 src_factor: wgpu::BlendFactor::Zero,
                                 dst_factor: wgpu::BlendFactor::One,
@@ -859,6 +872,8 @@ impl Gpu {
                             4 => Float32,
                             5 => Uint32,
                             6 => Float32x4,
+                            7 => Float32x2,
+                            8 => Float32x2,
                         ],
                     }),
                 ],
@@ -959,10 +974,11 @@ impl Gpu {
             device: device.clone(),
             queue: queue.clone(),
             format,
-            tile: Clippable::new(|c| pipeline("tile", false, c)),
-            cap: Clippable::new(|c| pipeline("cap", false, c)),
-            edge: Clippable::new(|c| pipeline("edge", true, c)),
-            line: Clippable::new(|c| pipeline("line", true, c)),
+            tile: Clippable::new(|c| pipeline("tile", false, c, false)),
+            cap: Clippable::new(|c| pipeline("cap", false, c, false)),
+            edge: Clippable::new(|c| pipeline("edge", true, c, false)),
+            line: Clippable::new(|c| pipeline("line", true, c, false)),
+            mark: pipeline("tile", false, false, true),
             shade,
             roof,
             wall,
@@ -1191,6 +1207,13 @@ impl Gpu {
             .write_buffer(&table.buffer, 0, bytemuck::cast_slice(rows));
     }
 
+    // An app's sRGB colour with straight alpha as the target format stores it.
+    pub(crate) fn colour_bytes(&self, rgba: [u8; 4]) -> [f32; 4] {
+        let [r, g, b, a] = rgba.map(|v| f32::from(v) / 255.0);
+        let [r, g, b, _] = self.colour([r, g, b]);
+        [r, g, b, a]
+    }
+
     // An authored colour as the target format stores it.
     pub(crate) fn colour(&self, rgb: Rgb) -> [f32; 4] {
         let [r, g, b] = match self.format.is_srgb() {
@@ -1408,6 +1431,7 @@ impl Gpu {
                     pass.set_pipeline(match call.pipe {
                         Pipe::Cap => self.cap.get(clipped),
                         Pipe::Tile => self.tile.get(clipped),
+                        Pipe::Mark => &self.mark,
                         Pipe::Edge => self.edge.get(clipped),
                         Pipe::Line => self.line.get(clipped),
                         Pipe::Shade => self.shade.get(clipped),

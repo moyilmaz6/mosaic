@@ -69,7 +69,28 @@ export interface Padding {
   right: number;
 }
 
-export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "gpu" | "map";
+// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+export type MarkerShape =
+  | { kind: "image"; name: string }
+  | { kind: "model"; name: string }
+  | { kind: "circle"; radius: number; fill: string; outline: string; outlineWidth: number };
+
+export type MarkerUnit = "points" | "metres";
+
+// `size`: an image's width or a model's widest side in `unit`, or its own size when absent; `heading` in degrees
+// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+export interface Marker {
+  id: string;
+  lon: number;
+  lat: number;
+  shape: MarkerShape;
+  size?: number;
+  unit?: MarkerUnit;
+  heading?: number;
+  glides?: boolean;
+}
+
+export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "markers" | "gpu" | "map";
 
 interface ImageColumns {
   names: Uint8Array;
@@ -92,6 +113,7 @@ const CAMERA = 3;
 const REPORT = 4;
 const PICTURE_WANTED = 5;
 const LOST = 6;
+const MARKER_TAP = 7;
 const LINE_POINTS = 16;
 
 let loaded: Promise<unknown> | undefined;
@@ -99,6 +121,7 @@ const encoder = new TextEncoder();
 
 export class MapView {
   onPinTap: ((id: string) => void) | null = null;
+  onMarkerTap: ((id: string) => void) | null = null;
   onMapTap: ((lon: number, lat: number) => void) | null = null;
   onCameraMove: ((move: CameraMove) => void) | null = null;
   onPictureWanted: ((name: string) => void) | null = null;
@@ -139,6 +162,8 @@ export class MapView {
   #images = new Map<string, PinImage>();
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
+  #markers: Marker[] = [];
+  #models = new Map<string, Uint8Array>();
   #bubble: Bubble | null = null;
   #pinsFromZoom = 0;
   #languages: string[] = [];
@@ -327,6 +352,25 @@ export class MapView {
     this.#sendPins();
   }
 
+  get markers(): Marker[] {
+    return this.#markers;
+  }
+
+  set markers(markers: Marker[]) {
+    this.#markers = markers;
+    this.#sendMarkers();
+  }
+
+  // Binary glTF files by name, for model markers.
+  get models(): Map<string, Uint8Array> {
+    return this.#models;
+  }
+
+  set models(models: Map<string, Uint8Array>) {
+    this.#models = models;
+    this.#sendModels();
+  }
+
   get bubble(): Bubble | null {
     return this.#bubble;
   }
@@ -418,6 +462,8 @@ export class MapView {
     this.#sendImages();
     this.#sendBubble();
     this.#sendPins();
+    this.#sendModels();
+    this.#sendMarkers();
     this.#sized();
   }
 
@@ -491,6 +537,42 @@ export class MapView {
       titleEnds,
       importance,
     );
+    this.#request();
+  }
+
+  #sendMarkers(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const markers = this.#markers;
+    const numbers = new Float64Array(markers.length * 7);
+    markers.forEach((m, i) => {
+      const s = m.shape;
+      const kind = s.kind === "image" ? 0 : s.kind === "model" ? 1 : 2;
+      const flags = kind | (m.unit === "metres" ? 4 : 0) | (m.glides === true ? 8 : 0);
+      const circle = s.kind === "circle" ? [s.radius, s.outlineWidth] : [0, 0];
+      numbers.set([m.lon, m.lat, m.size ?? NaN, m.heading ?? 0, ...circle, flags], i * 7);
+    });
+    const [ids, idEnds] = strings(markers.map((m) => m.id));
+    const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
+    const [fills, fillEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.fill : "")));
+    const [outlines, outlineEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.outline : "")));
+    core.setMarkers(ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, numbers);
+    this.#request();
+  }
+
+  #sendModels(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const files = [...this.#models.values()];
+    const bytes = new Uint8Array(files.reduce((n, f) => n + f.length, 0));
+    const ends = new Uint32Array(files.length);
+    files.reduce((at, f, i) => {
+      bytes.set(f, at);
+      ends[i] = at + f.length;
+      return at + f.length;
+    }, 0);
+    const [names, nameEnds] = strings([...this.#models.keys()]);
+    core.setMarkerModels(names, nameEnds, bytes, ends);
     this.#request();
   }
 
@@ -654,6 +736,9 @@ export class MapView {
         break;
       case PICTURE_WANTED:
         this.onPictureWanted?.(e.text);
+        break;
+      case MARKER_TAP:
+        this.onMarkerTap?.(e.text);
         break;
       case LOST:
         this.#lost();

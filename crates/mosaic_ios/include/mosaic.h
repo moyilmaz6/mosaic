@@ -14,7 +14,7 @@ typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
 // `range` holds only when `ranged`; `fresh`: revalidate with the server; `if_range`: the If-Range header, or none.
 typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; MosaicText if_range; } MosaicFetch;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
-enum { MOSAIC_LOST = 6 };
+enum { MOSAIC_LOST = 6, MOSAIC_MARKER_TAP = 7 };
 // `numbers` for a map tap: lon, lat; for a camera: lon, lat, zoom, bearing, tilt, then the visible box's west, south,
 // east, north, then flags: 1 the whole globe shows, 2 the app moved it, 4 settled. A report's `detail` is its kind's name.
 typedef struct { uint32_t kind; MosaicText text; MosaicText detail; double numbers[10]; } MosaicEvent;
@@ -87,6 +87,16 @@ void mosaic_set_pins(MosaicView *view, size_t count, const uint8_t *ids, const u
 // `digit_ends` has `count` items, ten for 0 to 9, and `digits` up to the last end; an empty image is no bubble.
 void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const uint8_t *digits,
                        const uint32_t *digit_ends);
+// Every `_ends` has `count` items, each string column up to its last end; `numbers` has 7 * `count`: lon, lat,
+// size (NaN: its own), heading, radius, outline width, flags (shape 0 image, 1 model, 2 circle; 4 metres; 8 glides).
+// Names are an image's or a model's, empty for a circle; colours "#rrggbb" or "#rrggbbaa", empty but for a circle.
+void mosaic_set_markers(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
+                        const uint8_t *names, const uint32_t *name_ends, const uint8_t *fills,
+                        const uint32_t *fill_ends, const uint8_t *outlines, const uint32_t *outline_ends,
+                        const double *numbers);
+// `name_ends` and `byte_ends` have `count` items; `bytes` holds every binary glTF file in turn.
+void mosaic_set_marker_models(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
+                              const uint8_t *bytes, const uint32_t *byte_ends);
 void mosaic_set_pins_from_zoom(MosaicView *view, double zoom);
 // `pixels` has width * height * 4 readable bytes.
 void mosaic_set_picture(MosaicView *view, MosaicText name, uint32_t width, uint32_t height,

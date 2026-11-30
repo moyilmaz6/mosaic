@@ -85,6 +85,21 @@ internal object Native {
         importance: FloatArray,
     )
 
+    @JvmStatic external fun setMarkers(
+        view: Long,
+        ids: ByteArray,
+        idEnds: IntArray,
+        names: ByteArray,
+        nameEnds: IntArray,
+        fills: ByteArray,
+        fillEnds: IntArray,
+        outlines: ByteArray,
+        outlineEnds: IntArray,
+        numbers: DoubleArray,
+    )
+
+    @JvmStatic external fun setMarkerModels(view: Long, names: ByteArray, nameEnds: IntArray, bytes: ByteArray, byteEnds: IntArray)
+
     @JvmStatic external fun setBubble(view: Long, image: ByteArray, digits: ByteArray, digitEnds: IntArray)
 
     @JvmStatic external fun setPinsFromZoom(view: Long, zoom: Double)
