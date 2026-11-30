@@ -282,9 +282,9 @@ impl MapView {
         self.load.cancels()
     }
 
-    // For a ranged fetch, fewer bytes than asked means the archive ends early.
-    pub fn deliver(&mut self, id: u64, bytes: &[u8]) {
-        self.load.deliver(&mut self.map, id, bytes);
+    // For a ranged fetch, fewer bytes than asked means the archive ends early; `tag` is the answer's ETag header.
+    pub fn deliver(&mut self, id: u64, bytes: &[u8], tag: Option<&str>) {
+        self.load.deliver(&mut self.map, id, bytes, tag);
         self.dirty = true;
     }
 

@@ -169,7 +169,7 @@ impl Env {
         String::from_utf8_lossy(&self.bytes(array)).into_owned()
     }
 
-    fn url(self, array: jbyteArray) -> Option<String> {
+    fn optional_text(self, array: jbyteArray) -> Option<String> {
         (!array.is_null()).then(|| self.text(array))
     }
 
@@ -384,7 +384,7 @@ extern "system" fn Java_mosaic_Native_wakeAt(
         .unwrap_or(f64::NAN)
 }
 
-// Little-endian: id, offset, length (i64), ranged, fresh (u8), URL length (i32), UTF-8 URL.
+// Little-endian: id, offset, length (i64), ranged, fresh (u8), then the URL and If-Range (empty: none), each an i32 length and UTF-8.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_fetches(
     env: *mut JNIEnv,
@@ -400,6 +400,7 @@ extern "system" fn Java_mosaic_Native_fetches(
         url,
         range,
         fresh,
+        if_range,
     } in fetches
     {
         let (offset, len) = range.map_or((0, 0), |r| (r.offset, r.len));
@@ -407,8 +408,10 @@ extern "system" fn Java_mosaic_Native_fetches(
             out.extend_from_slice(&i64::try_from(value).unwrap_or(i64::MAX).to_le_bytes());
         }
         out.extend([u8::from(range.is_some()), u8::from(fresh)]);
-        out.extend_from_slice(&i32::try_from(url.len()).unwrap_or(0).to_le_bytes());
-        out.extend_from_slice(url.as_bytes());
+        for text in [url, if_range.unwrap_or_default()] {
+            out.extend_from_slice(&i32::try_from(text.len()).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
     }
     Env(env).new_bytes(&out)
 }
@@ -435,9 +438,12 @@ extern "system" fn Java_mosaic_Native_deliver(
     handle: jlong,
     id: jlong,
     bytes: jbyteArray,
+    tag: jbyteArray,
 ) {
     if let (Some(view), Ok(id)) = (view(handle), u64::try_from(id)) {
-        view.map.deliver(id, &Env(env).bytes(bytes));
+        let env = Env(env);
+        view.map
+            .deliver(id, &env.bytes(bytes), env.optional_text(tag).as_deref());
     }
 }
 
@@ -464,7 +470,7 @@ extern "system" fn Java_mosaic_Native_setTiles(
     url: jbyteArray,
 ) {
     if let Some(view) = view(handle) {
-        view.map.set_tiles(Env(env).url(url).as_deref());
+        view.map.set_tiles(Env(env).optional_text(url).as_deref());
     }
 }
 
@@ -477,7 +483,7 @@ extern "system" fn Java_mosaic_Native_setLook(
     url: jbyteArray,
 ) {
     if let Some(view) = view(handle) {
-        view.map.set_look(Env(env).url(url).as_deref());
+        view.map.set_look(Env(env).optional_text(url).as_deref());
     }
 }
 

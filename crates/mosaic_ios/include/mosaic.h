@@ -9,8 +9,8 @@ typedef struct MosaicView MosaicView;
 typedef struct { double lon, lat, zoom, bearing, tilt; } MosaicCamera;
 typedef struct { uint64_t offset, len; } MosaicRange;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
-// `range` holds only when `ranged`; `fresh`: revalidate with the server.
-typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; } MosaicFetch;
+// `range` holds only when `ranged`; `fresh`: revalidate with the server; `if_range`: the If-Range header, or none.
+typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; MosaicText if_range; } MosaicFetch;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
 enum { MOSAIC_LOST = 6 };
 // `numbers`: lon, lat, zoom, bearing, tilt. A report's `detail` is its kind's name.
@@ -44,8 +44,8 @@ MosaicFetch mosaic_fetch(const MosaicView *view, size_t at);
 // Takes the ids of fetches to abort; each is read with mosaic_cancelled until the next mosaic_cancels.
 size_t mosaic_cancels(MosaicView *view);
 uint64_t mosaic_cancelled(const MosaicView *view, size_t at);
-// `bytes` has `len` readable bytes.
-void mosaic_deliver(MosaicView *view, uint64_t id, const uint8_t *bytes, size_t len);
+// `bytes` has `len` readable bytes; `tag` is the answer's ETag header, or none (NULL `ptr`).
+void mosaic_deliver(MosaicView *view, uint64_t id, const uint8_t *bytes, size_t len, MosaicText tag);
 // `retry`: the failure may pass.
 void mosaic_fail(MosaicView *view, uint64_t id, bool retry, MosaicText why);
 // An absolute URL; an empty one means none.

@@ -295,8 +295,11 @@ public final class MapView: UIView {
     private func arrived(_ id: UInt64, _ outcome: Outcome) {
         guard let core else { return }
         switch outcome {
-        case .bytes(let data):
-            data.withUnsafeBytes { mosaic_deliver(core, id, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
+        case .bytes(let data, let tag):
+            let deliver = { (tag: MosaicText) in
+                data.withUnsafeBytes { mosaic_deliver(core, id, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, tag) }
+            }
+            if let tag { withText(tag, deliver) } else { deliver(MosaicText(ptr: nil, len: 0)) }
         case .failed(let retry, let why):
             withText(why) { mosaic_fail(core, id, retry, $0) }
         }
@@ -427,7 +430,7 @@ private final class Ticker: NSObject {
 }
 
 private enum Outcome: Sendable {
-    case bytes(Data)
+    case bytes(Data, tag: String?)
     case failed(retry: Bool, why: String)
 }
 
@@ -436,6 +439,7 @@ private final class Flight {
     let id: UInt64
     let ranged: Bool
     var data = Data()
+    var tag: String?
     var task: URLSessionTask?
 
     init(id: UInt64, ranged: Bool) {
@@ -472,6 +476,7 @@ private final class Loader: NSObject, URLSessionDataDelegate {
             request.setValue("bytes=\(range.offset)-\(range.offset + range.len - 1)", forHTTPHeaderField: "Range")
         }
         if fetch.fresh { request.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
+        if fetch.if_range.ptr != nil { request.setValue(string(fetch.if_range), forHTTPHeaderField: "If-Range") }
         let session = self.session ?? URLSession(configuration: .default, delegate: self, delegateQueue: .main)
         self.session = session
         let task = session.dataTask(with: request)
@@ -503,10 +508,13 @@ private final class Loader: NSObject, URLSessionDataDelegate {
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
         let task = dataTask.taskIdentifier
-        let status = (response as? HTTPURLResponse)?.statusCode
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode
+        let tag = http?.value(forHTTPHeaderField: "ETag")
         MainActor.assumeIsolated {
             guard let flight = tasks[task] else { return completionHandler(.cancel) }
             guard let status, let refused = refusal(status, ranged: flight.ranged) else {
+                flight.tag = tag
                 return completionHandler(.allow)
             }
             tasks[task] = nil
@@ -525,7 +533,7 @@ private final class Loader: NSObject, URLSessionDataDelegate {
         let why = error?.localizedDescription
         MainActor.assumeIsolated {
             guard let flight = tasks.removeValue(forKey: task) else { return }
-            finish(flight, why.map { .failed(retry: true, why: $0) } ?? .bytes(flight.data))
+            finish(flight, why.map { .failed(retry: true, why: $0) } ?? .bytes(flight.data, tag: flight.tag))
         }
     }
 
@@ -538,7 +546,7 @@ private final class Loader: NSObject, URLSessionDataDelegate {
 
 private func refusal(_ status: Int, ranged: Bool) -> Outcome? {
     switch status {
-    case 200 where ranged: .failed(retry: false, why: "the server ignores byte ranges")
+    case 200 where ranged: .failed(retry: false, why: "the server answered a range with the whole file")
     case 200..<300: nil
     case 408, 429: .failed(retry: true, why: "status \(status)")
     case 400..<500: .failed(retry: false, why: "status \(status)")
@@ -548,11 +556,11 @@ private func refusal(_ status: Int, ranged: Bool) -> Outcome? {
 
 private func readFile(_ url: URL, _ range: (offset: UInt64, len: UInt64)?) -> Outcome {
     do {
-        guard let range else { return .bytes(try Data(contentsOf: url, options: .alwaysMapped)) }
+        guard let range else { return .bytes(try Data(contentsOf: url, options: .alwaysMapped), tag: nil) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         try file.seek(toOffset: range.offset)
-        return .bytes(try file.read(upToCount: Int(clamping: range.len)) ?? Data())
+        return .bytes(try file.read(upToCount: Int(clamping: range.len)) ?? Data(), tag: nil)
     } catch {
         let missing = [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code)
         return .failed(retry: !missing, why: error.localizedDescription)

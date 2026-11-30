@@ -8,12 +8,23 @@ const LONGEST_WAIT: f64 = 32.0;
 const ICON_SIDE: u32 = 512;
 
 // One fetch for the platform: the whole file at `url`, or only `range` of it; `fresh` asks the server to revalidate.
+// `if_range` is sent as the `If-Range` header, so a changed archive is answered whole and refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     pub id: u64,
     pub url: String,
     pub range: Option<Range>,
     pub fresh: bool,
+    pub if_range: Option<String>,
+}
+
+// The archive's strong ETag, from the answer to its first range.
+#[derive(Default)]
+enum Tag {
+    #[default]
+    Unknown,
+    Absent,
+    Held(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +58,7 @@ pub(crate) struct Load {
     waits: HashMap<Item, Wait>,
     refused: HashSet<Item>,
     cancelled: Vec<u64>,
+    tag: Tag,
     tiles_failing: bool,
     look_failing: bool,
     reports: Vec<(ReportKind, String)>,
@@ -66,6 +78,7 @@ impl Load {
     pub(crate) fn set_tiles(&mut self, url: Option<&str>) {
         self.drop_where(|item| matches!(item, Item::Tile(_)));
         self.tiles = url.map(str::to_owned);
+        self.tag = Tag::Unknown;
         self.tiles_failing = false;
     }
 
@@ -144,10 +157,21 @@ impl Load {
         std::mem::take(&mut self.cancelled)
     }
 
-    pub(crate) fn deliver(&mut self, map: &mut Map, id: u64, bytes: &[u8]) {
+    // `tag` is the answer's ETag, if it has one.
+    pub(crate) fn deliver(&mut self, map: &mut Map, id: u64, bytes: &[u8], tag: Option<&str>) {
         let Some(item) = self.land(id) else {
             return;
         };
+        if let Item::Tile(_) = item {
+            let tag = tag.filter(|t| !t.starts_with("W/"));
+            match &self.tag {
+                Tag::Unknown => self.tag = tag.map_or(Tag::Absent, |t| Tag::Held(t.to_owned())),
+                Tag::Held(held) if tag.is_some_and(|t| t != held) => {
+                    return self.failed(map, item, false, "the archive changed on the server");
+                }
+                Tag::Held(_) | Tag::Absent => {}
+            }
+        }
         self.waits.remove(&item);
         match item {
             Item::Tile(range) => {
@@ -162,9 +186,12 @@ impl Load {
     }
 
     pub(crate) fn fail(&mut self, map: &mut Map, id: u64, retry: bool, why: &str) {
-        let Some(item) = self.land(id) else {
-            return;
-        };
+        if let Some(item) = self.land(id) {
+            self.failed(map, item, retry, why);
+        }
+    }
+
+    fn failed(&mut self, map: &mut Map, item: Item, retry: bool, why: &str) {
         let failing = match item {
             Item::Tile(_) => &mut self.tiles_failing,
             Item::Look(_) => &mut self.look_failing,
@@ -271,6 +298,10 @@ impl Load {
                 Item::Look(_) => None,
             },
             fresh: item == Item::Look(File::Style),
+            if_range: match (&item, &self.tag) {
+                (Item::Tile(_), Tag::Held(tag)) => Some(tag.clone()),
+                _ => None,
+            },
         };
         self.flying.push((fetch.id, item));
         fetch

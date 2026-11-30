@@ -48,6 +48,17 @@ pub struct MosaicFetch {
     range: MosaicRange,
     ranged: bool,
     fresh: bool,
+    if_range: MosaicText,
+}
+
+#[repr(C)]
+pub struct MosaicDeviceFontAsk {
+    id: u64,
+    script: MosaicText,
+    language: MosaicText,
+    sample: MosaicText,
+    weight: u16,
+    italic: bool,
 }
 
 #[repr(C)]
@@ -190,6 +201,10 @@ pub unsafe extern "C" fn mosaic_fetch(view: *const MosaicView, at: usize) -> Mos
             range: fetch.range.map(Into::into).unwrap_or_default(),
             ranged: fetch.range.is_some(),
             fresh: fetch.fresh,
+            if_range: fetch
+                .if_range
+                .as_deref()
+                .map_or(MosaicText::NONE, MosaicText::of),
         },
         None => MosaicFetch {
             id: 0,
@@ -197,6 +212,7 @@ pub unsafe extern "C" fn mosaic_fetch(view: *const MosaicView, at: usize) -> Mos
             range: MosaicRange::default(),
             ranged: false,
             fresh: false,
+            if_range: MosaicText::NONE,
         },
     }
 }
@@ -223,9 +239,12 @@ pub unsafe extern "C" fn mosaic_deliver(
     id: u64,
     bytes: *const u8,
     len: usize,
+    tag: MosaicText,
 ) {
     if let Some(view) = unsafe { view.as_mut() } {
-        view.map.deliver(id, unsafe { slice(bytes, len) });
+        let tag = (!tag.ptr.is_null()).then(|| unsafe { string(tag) });
+        view.map
+            .deliver(id, unsafe { slice(bytes, len) }, tag.as_deref());
     }
 }
 
