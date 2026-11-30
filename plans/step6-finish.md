@@ -434,3 +434,19 @@ The rule as planned, in both profiles; the three jobs rebaked (`world.pmtiles` 2
   largest cities; Lyon's neighbours, Venice, Florence and Genoa arrive by 4.6.
 - Pictures: `work/step6/thin/ours-before.jpg`, `after.jpg`. The 64 final views were reshot and the sheets rebuilt,
   with a night sheet (`work/step6/final/sheet-night.jpg`).
+
+## Measured for MOY: relief's weight and green ground at city zooms
+
+Scratch bakes on the server, removed after; nothing built.
+
+- **Relief's weight.** The world archive without its relief layer is 42,354,709 bytes against 222,974,280 with it:
+  relief is 180.6 MB, 81% of the archive, about 33 kB a tile over 5,461 tiles (zooms 0 to 6, 256 cells). Rome's
+  region: 2.0 MB of 144.3. Relief twice as fine (512 cells, or one zoom deeper) is four times the bytes: about
+  540 MB more for the world archive. `tessera::MAX_CELLS` is 256 and "256 relief cells" is settled with MOY, so
+  finer relief reopens that. Heights are stored to the metre with planar prediction and Deflate; whether a coarser
+  height step at far zooms would shrink it was not measured.
+- **Green ground at city zooms.** Overture's land use cannot mark the built-up ground: with `residential` and
+  `developed` as an `urban` class (rome-region +5.3 MB, 3.7%), the suburbs are covered and Rome's historic centre
+  is not (`work/step6/measure/t_z12.jpg`, urban in orange). The data that holds it is Overture's `land_cover`
+  (from ESA WorldCover, with a tier for zooms 8 to 15): 128 files, 109,055,329,537 bytes worldwide in release
+  2026-11-18.0. Not downloaded; a read of Rome's region needs MOY's word.
