@@ -343,3 +343,18 @@ Kiln crates until then, and measured again on the three jobs, cool.
   Simulated in the renderer before the rebake: ten more lake names in that view (Superior, Huron, Winnipeg, Great
   Salt Lake among them), Rocky Mountains lost; Michigan, Erie and Ontario stay behind Chicago, Detroit and Toronto,
   which is the priority order as meant.
+
+## The eight cities without a Natural Earth match
+
+MOY, asked about matching them by name within 25 km: "What's the most elegant solution? I don't want quick
+hacks!" So the join stays exact, by Wikidata id, and the cause was looked up in the data (a diagnostic world
+ingest, not kept):
+
+- Of the 591 unmatched ids, 469 are on no Overture division row at all and 122 only on a row that is not a
+  locality (86 counties, 9 regions, 11 neighbourhoods and others).
+- The eight: Overture's city row carries a different Wikidata item than Natural Earth's for Santiago, Lima,
+  Monterrey, Guadalajara and Perth (the city proper against the urban area); Kinshasa's id is on its region row;
+  Auckland's city row has no id; Brasília's city row is named Plano Piloto, with Brasília as its English name.
+- None needs the join: Santiago, Lima, Kinshasa and Brasília are capitals and are in the tiles from zoom 2;
+  Perth and Auckland are first cities from 2, Guadalajara and Monterrey from 3, on Overture's own population.
+- Nothing built. Natural Earth question 2 is closed: no name match.

@@ -17,8 +17,8 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   baseline stills (`light-before/`), the view list of the picture checks (`views.sh`), the latest pictures
   (`final/`, shot at the commit that holds this note), and a tile label dump program (`dump/`, built outside the repository against the workspace
   crates). The session scratchpad the plans name may be gone; use these copies.
-- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 217,337,279 bytes, `rome-region.pmtiles`
-  139,324,368, `rome.pmtiles` 23,218,604, baked at `f0635ca`.
+- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 223,345,910 bytes, `rome-region.pmtiles`
+  144,257,296, `rome.pmtiles` 23,767,249, baked at `cf9438f`.
 
 ## Built, checked and committed
 
@@ -32,8 +32,9 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
 - Natural Earth, pieces K, S, E, V and the fix round (`plans/step6-names.md` "What the fix round showed").
 - The polish round MOY asked for (`plans/step6-finish.md`): the palette, type and icons reworked against Apple's
   captures (`plans/step6-theme.md`); the line gap between moved names; disputed areas, capitals, maritime borders,
-  rivers and main roads at regional zooms; road joins without beads, bubble digits, sunlit walls, pins clear of
-  bubbles in a flat view.
+  rivers and main roads at regional zooms; road joins without beads, bubble digits, pins clear of bubbles;
+  then pins merging on screen when tilted, the world's rivers and lakes from Natural Earth, streams, a SemiBold
+  face, warm sunlit walls, the default Deflate level, and the world passing `verify`.
 
 Each: static checks (format, clippy on the workspace and the wasm target, 40 tests), server bakes with tile and
 seam checks, `mosaic shot` pictures. Not run for any of step 6: the iOS simulator and the Android emulators; the
@@ -50,30 +51,27 @@ web viewer ran once, on WebGL2, for the light.
 
 One at a time, briefly; ask for attention first.
 
-- **Ask: Natural Earth question 2**, the eight important cities Overture gives no Wikidata id (Santiago, Lima,
-  Monterrey, Kinshasa, Auckland, Guadalajara, Brasília, Perth; 591 of 7,183 ids unmatched in all): a name match
-  within 25 km, or leave them on Overture's own population.
 - **Ask: Natural Earth question 3**, small cities at the continent (`work/step6/names/final/cont.jpg`): every
   matched city from Natural Earth's zoom, as built, or only the larger ones.
-- **Ask, from the polish round** (`plans/step6-finish.md` holds each one's measurements): a SemiBold face, a
-  pinned font download, to close the type-weight gap; the world's rivers and lakes, about 27 GB to read from
-  Overture; streams at zooms 12 to 15, 6.9 MB more in a region's archive; capitals placed before their country's
-  name (16 to 22 more capitals, 11 to 28 fewer country names in a continent view); pins that pile up when tilted
-  (regroup with tilt, or leave); Apple's warm walls (out of reach while a roof is exactly its colour); an icon's
-  tint multiplying rather than replacing; Rome's municipi named as districts; Oklahoma City drawn as a first city.
+- **Settled with MOY on 29 November** (`plans/step6-finish.md` holds each one's words and what was built): pins
+  regroup with tilt; the world's rivers and lakes from Natural Earth; a SemiBold face; streams; Apple's warm walls;
+  the default Deflate level; no name match for the cities without a Natural Earth id.
+- **Still open from the polish round:** capitals placed before their country's name (16 to 22 more capitals, 11 to
+  28 fewer country names in a continent view); an icon's tint multiplying rather than replacing; Rome's municipi
+  named as districts; Oklahoma City drawn as a first city; natural ground turning grey from zoom 11; night streets
+  darker than the ground when close; a lake's native-script name below tile zoom 5.
 - **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
   so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
 - **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the
   0.9 confidence floor for points of interest; the tuned light values; small countries and capitals waiting; the
   `label_only` settings flag; land cover at 0.5 px; every value of the theme pass; Antarctica and the disputed areas
-  at tile zoom 6, a label cell of 32 up to zoom 3, the subtler ferry; a pin near a bubble joining it; a code on an icon drawn without an outline in the outline's colour; and the
+  at tile zoom 6, a label cell of 32 up to zoom 3, the subtler ferry; a pin near a bubble joining it; a code on an icon drawn without an outline in the outline's colour; the screen pass for pins running in a flat view too; lake names by Natural Earth's `name` only and at priority 78; rivers' store cost of 45 MB; the values of the warm light; and the
   earlier list (the palette's values; relief to zoom 10 in
   `green-menu`; the depth tint follows height; dependencies named as countries; tinted light; `OvertureType` renamed
   `DataType`; no coast clip; the three tests chosen under "choose minimal").
 - **Relief sharpness.** Ours is 2 to 3 times coarser than Apple's; finer relief costs archive bytes; measure before
   asking.
-- **Deflate level.** Measured before land cover: the default level bakes 31% faster for 0.8% more archive. Bake
-  times on the server swing with its heat (49 s cool, 75 s hot for the same world bake): measure it cool.
+- **Bake times** on the server swing with its heat (49 s cool, 75 s hot for the same world bake): measure it cool.
 - **Daylight's licence** is unclear and the file is a frozen 2020 snapshot. Whether baked tiles from Overture's ODbL
   themes are a derived database needs counsel.
 
@@ -81,6 +79,6 @@ One at a time, briefly; ask for attention first.
 
 - The tree is clean at the commit that holds this note. No agent, bake or background command is running; nothing
   runs on the server. The in-app preview server `viewer` (port 8765) may be up; it holds no work.
-- The server's tree `~/Projects/.worktrees/map-baker/step6` matches `f0635ca` in its profiles; its stores are current for the three
+- The server's tree `~/Projects/.worktrees/map-baker/step6` matches the commit that holds this note; its stores are current for the three
   jobs. The server restarted on 29 November around 11:35 (not by this work).
 - The single next step: MOY's answers, then closing the step.
