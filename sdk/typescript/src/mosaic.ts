@@ -671,6 +671,7 @@ export class MapView {
         e.preventDefault();
         this.#contextLost = true;
         this.#drop();
+        this.#report("gpu", "gpu: the WebGL context is lost");
       },
       options,
     );

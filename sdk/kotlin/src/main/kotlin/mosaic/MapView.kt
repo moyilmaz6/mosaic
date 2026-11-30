@@ -44,6 +44,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private var posted = false
     private var shown = false
     private var blank = false
+    private var failedSize: Pair<Int, Int>? = null
     private var destroyed = false
     private var stored: Camera? = null
     private var imageColumns: ImageColumns? = null
@@ -246,12 +247,15 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             return report(ReportKind.MAP, "map: the native library cannot be loaded: $it")
         }
         val frame = holder.surfaceFrame
+        val size = frame.width() to frame.height()
+        if (size == failedSize) return
         val reason = ByteArray(REASON_BYTES)
-        val view = Native.create(surface, frame.width(), frame.height(), resources.displayMetrics.density, reason)
+        val view = Native.create(surface, size.first, size.second, resources.displayMetrics.density, reason)
         if (view == 0L) {
-            blank = true
+            failedSize = size
             return report(ReportKind.GPU, "map: " + reason.decodeToString().trimEnd('\u0000'))
         }
+        failedSize = null
         handle = view
         device = Native.backend(view).decodeToString()
         Native.setTiles(view, tiles?.encodeToByteArray())
