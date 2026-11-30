@@ -1,3 +1,0 @@
-# One target directory for the workspace, from any directory.
-[build]
-target-dir = "target"

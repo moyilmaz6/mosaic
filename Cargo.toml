@@ -11,21 +11,19 @@ publish = false
 [workspace.lints.rust]
 unsafe_code = "deny"
 
-[workspace.lints.clippy]
-
 [workspace.dependencies]
-kiln_core = { path = "crates/core" }
-kiln_math = { path = "crates/math" }
-kiln_settings = { path = "crates/settings" }
-kiln_geom = { path = "crates/geom" }
-kiln_store = { path = "crates/store" }
-kiln_ingest = { path = "crates/ingest" }
-kiln_pmtiles = { path = "crates/pmtiles" }
-kiln_bake = { path = "crates/bake" }
-kiln_expr = { path = "crates/expr" }
-kiln_overture = { path = "crates/overture" }
-kiln_png = { path = "crates/png" }
-kiln_profile = { path = "crates/profile" }
+kiln_core = { path = "crates/kiln_core" }
+kiln_math = { path = "crates/kiln_math" }
+kiln_settings = { path = "crates/kiln_settings" }
+kiln_geom = { path = "crates/kiln_geom" }
+kiln_store = { path = "crates/kiln_store" }
+kiln_ingest = { path = "crates/kiln_ingest" }
+kiln_pmtiles = { path = "crates/kiln_pmtiles" }
+kiln_bake = { path = "crates/kiln_bake" }
+kiln_expr = { path = "crates/kiln_expr" }
+kiln_overture = { path = "crates/kiln_overture" }
+kiln_png = { path = "crates/kiln_png" }
+kiln_profile = { path = "crates/kiln_profile" }
 tessera = { path = "crates/tessera" }
 mosaic = { path = "crates/mosaic" }
 mosaic_sdk = { path = "crates/mosaic_sdk" }

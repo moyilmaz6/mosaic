@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Regenerates crates/overture/src/taxonomy.rs from the places of kiln_overture::RELEASE, with duckdb.
+# Regenerates crates/kiln_overture/src/taxonomy.rs from the places of kiln_overture::RELEASE, with duckdb.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-out=crates/overture/src/taxonomy.rs
-release=$(sed -n 's/^pub const RELEASE: &str = "\(.*\)";$/\1/p' crates/overture/src/lib.rs)
-[[ -n $release ]] || { echo "no RELEASE in crates/overture/src/lib.rs" >&2; exit 1; }
+out=crates/kiln_overture/src/taxonomy.rs
+release=$(sed -n 's/^pub const RELEASE: &str = "\(.*\)";$/\1/p' crates/kiln_overture/src/lib.rs)
+[[ -n $release ]] || { echo "no RELEASE in crates/kiln_overture/src/lib.rs" >&2; exit 1; }
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

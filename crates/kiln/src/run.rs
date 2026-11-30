@@ -374,7 +374,7 @@ fn with_report(target: &Path, f: impl FnOnce(&mut Run) -> Result<()>) -> Result<
 mod tests {
     use super::*;
 
-    // green-menu's examples encode the national transliteration standards; nothing else in cargo test runs them.
+    // The profile's `[[layer.example]]` rows are its own tests; nothing else in cargo test runs them.
     #[test]
     fn green_menu_examples_pass() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/green-menu.toml");
