@@ -45,8 +45,8 @@ Mosaic groups pins that crowd together into count bubbles.
 ## Exact calls
 
 Signed off by MOY on 28 November 2026 as built in step 3, on the web, the iOS simulator and the Android emulator.
-The names are the same in Swift, Kotlin and TypeScript. `plans/step3.md` "How each language spells it" holds each
-language's types. `languages` and a pin's `title` were signed off by MOY on 28 November 2026 as built in step 4
+The names are the same in Swift, Kotlin and TypeScript. Each language's types are in its SDK:
+`sdk/swift/Sources/Mosaic`, `sdk/kotlin/src/main/kotlin/mosaic` and `sdk/typescript/src/mosaic.ts`. `languages` and a pin's `title` were signed off by MOY on 28 November 2026 as built in step 4
 ("Yes, you can."), on the web, the iOS simulator and the Android emulators.
 
 The map is `MapView`, a view the app places on screen.

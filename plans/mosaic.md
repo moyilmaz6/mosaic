@@ -6,8 +6,7 @@ This file, `plans/tessera.md` (the tile format), `plans/look.md` (the look), `pl
 `AGENTS.md` are the only sources of decisions for Mosaic. The board
 (https://claude.ai/artifact/BP9oU9A4VhWhEvtv4cZGA2) shows the same thing as a picture and holds the Apple Maps
 reference captures; where they differ, this file wins. Anything not written here is not decided. It goes to MOY as a
-question and is never assumed, however reasonable it seems. The other files in `plans/` are Kiln's history and say
-nothing about Mosaic.
+question and is never assumed, however reasonable it seems.
 
 ## What we are building
 
@@ -49,8 +48,8 @@ the renderer, draws those tiles with the look and the app config.
 - Kiln bakes tiles and nothing else. The bake is the slow, heavy part, so nothing that changes often passes
   through it. All art belongs to the look.
 - There are no modes, no alternatives and no second way of doing anything.
-- On this branch Kiln writes Tessera only. MLT is removed as part of building the Tessera writer, with no switch
-  and no second output. `main` stays the working MLT pipeline for today's apps.
+- Kiln writes Tessera only. MLT was removed with the Tessera writer, with no switch and no second output. MOY,
+  29 November 2026, told that `main` then no longer bakes MLT: "we should merge it".
 
 ## The renderer
 
@@ -91,6 +90,9 @@ The renderer draws kinds of things, not specific things. Each is built once.
 - Experiments.
 
 ## Build order
+
+All six steps are built and signed off by MOY, the last on 29 November 2026. The step plans and their reviews are
+in the repository's history, not in its tree.
 
 Each step is one slice through the whole pipeline: Kiln writes one more kind into Tessera and Mosaic draws it. There
 is never a format without a renderer, or the reverse, and every step ends in something MOY can look at.
