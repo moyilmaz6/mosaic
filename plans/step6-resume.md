@@ -17,8 +17,8 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   baseline stills (`light-before/`), the view list of the picture checks (`views.sh`), the latest pictures
   (`final/`, shot at the commit that holds this note), and a tile label dump program (`dump/`, built outside the repository against the workspace
   crates). The session scratchpad the plans name may be gone; use these copies.
-- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 222,974,280 bytes, `rome-region.pmtiles`
-  144,257,221, `rome.pmtiles` 23,767,172, baked at the commit that holds this note.
+- Archives on the Mac, `tools/viewer/tiles/`: `world.pmtiles` 222,974,383 bytes, `rome-region.pmtiles`
+  148,322,247, `rome.pmtiles` 24,544,150, baked at the commit that holds this note.
 
 ## Built, checked and committed
 
@@ -56,8 +56,9 @@ One at a time, briefly; ask for attention first.
   the default Deflate level; no name match for the cities without a Natural Earth id; country names stay before
   capitals; small cities one zoom later at the continent; night streets dark up close; Rome's municipi, Oklahoma
   City and the badges' night colour left as they are.
-- **Owed with numbers:** green natural ground at city zooms (ours turns grey from zoom 11) and finer relief; a
-  lake's native-script name below tile zoom 5.
+  Also settled that day: relief stays as it is (it is 81% of the world archive); green ground at city zooms from
+  Overture's land cover, built-up ground only (`T11`).
+- **Owed with numbers:** a lake's native-script name below tile zoom 5.
 - **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
   so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
 - **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the
@@ -67,8 +68,6 @@ One at a time, briefly; ask for attention first.
   earlier list (the palette's values; relief to zoom 10 in
   `green-menu`; the depth tint follows height; dependencies named as countries; tinted light; `OvertureType` renamed
   `DataType`; no coast clip; the three tests chosen under "choose minimal").
-- **Relief sharpness.** Ours is 2 to 3 times coarser than Apple's; finer relief costs archive bytes; measure before
-  asking.
 - **Bake times** on the server swing with its heat (49 s cool, 75 s hot for the same world bake): measure it cool.
 - **Daylight's licence** is unclear and the file is a frozen 2020 snapshot. Whether baked tiles from Overture's ODbL
   themes are a derived database needs counsel.

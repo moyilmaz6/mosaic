@@ -155,7 +155,8 @@ attributes = [
   { path = "elevation", kind = "int" },
 ]
 
-[dataset."land_cover.polygon"]          # two level-of-detail tiers: z0-7 and z8-15
+[dataset."land_cover.polygon"]          # built-up ground only; two level-of-detail tiers: z0-7 and z8-15
+where = "subtype == 'urban'"
 attributes = [
   { path = "cartography.min_zoom", kind = "int" },
   { path = "cartography.max_zoom", kind = "int" },

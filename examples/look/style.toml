@@ -338,19 +338,24 @@ padding = 2.0
 [[layer]]
 name = "earth"
 [layer.fill]
-land = [[3, "land_far"], [6, "land"], [9, "land"], [11, "ground"]]
-ice = [[9, "cover_snow"], [11, "ground"]]
+land = [[3, "land_far"], [6, "land"]]
+ice = "cover_snow"
 
 [[layer]]
 name = "cover"
 [layer.fill]
-trees = [[3, "cover_trees_far"], [6, "cover_trees"], [7, "cover_trees"], [9, "land"], [11, "ground"]]
-shrub = [[3, "cover_shrub_far"], [6, "cover_shrub"], [7, "cover_shrub"], [9, "land"], [11, "ground"]]
-grass = [[3, "cover_grass_far"], [6, "cover_grass"], [7, "cover_grass"], [9, "land"], [11, "ground"]]
-crop = [[3, "cover_crop_far"], [6, "cover_crop"], [7, "cover_crop"], [9, "land"], [11, "ground"]]
-urban = [[3, "cover_urban_far"], [6, "cover_urban"], [7, "cover_urban"], [9, "land"], [11, "ground"]]
-barren = [[3, "cover_barren_far"], [6, "cover_barren"], [7, "cover_barren"], [9, "land"], [11, "ground"]]
-snow = [[9, "cover_snow"], [11, "ground"]]
+trees = [[3, "cover_trees_far"], [6, "cover_trees"], [7, "cover_trees"], [9, "land"]]
+shrub = [[3, "cover_shrub_far"], [6, "cover_shrub"], [7, "cover_shrub"], [9, "land"]]
+grass = [[3, "cover_grass_far"], [6, "cover_grass"], [7, "cover_grass"], [9, "land"]]
+crop = [[3, "cover_crop_far"], [6, "cover_crop"], [7, "cover_crop"], [9, "land"]]
+urban = [[3, "cover_urban_far"], [6, "cover_urban"], [7, "cover_urban"], [9, "land"]]
+barren = [[3, "cover_barren_far"], [6, "cover_barren"], [7, "cover_barren"], [9, "land"]]
+snow = "cover_snow"
+
+[[layer]]
+name = "built"
+[layer.fill]
+built = [[9, "land"], [11, "ground"]]
 
 [[layer]]
 name = "landcover"

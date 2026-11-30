@@ -471,3 +471,34 @@ archives removed after; the pieces stay in the server's cache.
 - The renderer already draws a layer's last zoom beyond it (Daylight's cover, baked to 6, was what painted the
   ground grey at 12), so the look needs no renderer change: one profile layer and the style's fills.
 - The world: 128 files, 109 GB to read in a full ingest. Not measured beyond Rome's region.
+
+## T11, green ground at city zooms
+
+MOY, shown `work/step6/measure/green.jpg` and the four trade-offs (archive +2.8% on Rome's region, a 109 GB read
+in a full world ingest): "Yes, build it".
+
+- Names, fixed: profile layer `built`, class `built`, from `land_cover.polygon`.
+- Ingest default: `land_cover.polygon` keeps only `subtype == 'urban'`, so the store holds what is drawn.
+- `examples/green-menu.toml`: layer `built` after `cover`, tile zooms 9 to 13, each feature within its
+  `cartography` zooms, merged, tolerance 0.1 px. `examples/land.toml` does not change (zooms 0 to 6).
+- `examples/look/style.toml`: `earth` and `cover` fills no longer turn to `ground` at zoom 11 (land stays `land`,
+  snow and ice stay snow); `built` is `[[9, "land"], [11, "ground"]]`, so the city's grey fades in where the land
+  turned grey before. Past tile zoom 13 the renderer draws the zoom 13 shapes, as it does for `cover`.
+- Owner: the main session. Server: rebuild `kiln`, run rome-region and rome; run world to see its store stays
+  current.
+- Check: format, clippy, tests; Rome by day and night at zooms 10, 11, 12, 13, 15 against the measured picture
+  and Apple's `a06` and `a18`; the final views reshot.
+
+### T11, what was built
+
+As planned. Format, clippy (workspace and wasm) and the 40 tests pass.
+
+- Store: `rome-region` 389,809,495 to 392,614,352 bytes; its `land_cover.polygon` is 2.7 MB with only `urban` kept
+  (46 MB with every class). No new download: the pieces were in the cache from the measurement (82 MB).
+- Archives: `rome-region.pmtiles` 148,322,247 bytes (+4.07 MB, 2.8%), `rome.pmtiles` 24,544,150 (+0.78 MB, 3.3%).
+  The world's store stayed current and its archive is 222,974,383 bytes (103 more; its profile did not change).
+- Day stills at zooms 11, 12 and 13 are byte-identical to the measured picture. By night the countryside is teal
+  and the built-up ground slate, as Apple's `a06` (`work/step6/t11/green.jpg`, day left, night right, zooms 10,
+  11, 12, 13, 15).
+- Snow and ice no longer turn to the ground's grey at zoom 11; they stay snow.
+- A world archive baked with `land.toml` alone has no `built` layer, so its land is green at every zoom.

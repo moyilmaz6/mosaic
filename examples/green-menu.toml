@@ -279,6 +279,20 @@ merge = true
 class = "class"
 classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
 
+# Built-up ground from Overture's land cover, its tier for zooms 8 to 15; past zoom 13 the zoom 13 shapes are drawn.
+[[layer]]
+name = "built"
+from = "land_cover.polygon"
+min_zoom = 9
+max_zoom = 13
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+feature_min_zoom = "cartography.min_zoom ?? 0"
+feature_max_zoom = "cartography.max_zoom ?? 15"
+class = "'built'"
+classes = ["built"]
+
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
 # Below zoom 5 Natural Earth's lakes and reservoirs, from its zoom less 1 (the rows with `min_zoom`); from 5 Overture's
 # water.
