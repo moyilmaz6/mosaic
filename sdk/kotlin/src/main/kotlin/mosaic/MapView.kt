@@ -19,8 +19,7 @@ private const val MAP_TAP = 2
 private const val CAMERA = 3
 private const val REPORT = 4
 private const val PICTURE_WANTED = 5
-private const val DEVICE_FONT_WANTED = 6
-private const val LOST = 7
+private const val LOST = 6
 private const val REASON_BYTES = 1024
 
 class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
@@ -28,7 +27,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     var onMapTap: ((Double, Double) -> Unit)? = null
     var onCameraMove: ((Camera) -> Unit)? = null
     var onPictureWanted: ((String) -> Unit)? = null
-    var onReport: ((String) -> Unit)? = null
+    var onReport: ((ReportKind, String) -> Unit)? = null
 
     // What the device gave: "vulkan" or "gles"; empty until the GPU is ready.
     val backend: String
@@ -41,7 +40,6 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private val wake = Runnable { request() }
     private val flying = HashMap<Long, Loading>()
     private var handle = 0L
-    private var core = 0
     private var device = ""
     private var posted = false
     private var shown = false
@@ -173,7 +171,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
     fun setPicture(name: String, image: Bitmap) {
         if (offMain("setPicture") || handle == 0L) return
-        val pixels = pixelsOf(image) ?: return report("picture $name: the image cannot be read")
+        val pixels = pixelsOf(image) ?: return report(ReportKind.PINS, "picture $name: the image cannot be read")
         Native.setPicture(handle, name.encodeToByteArray(), image.width, image.height, pixels)
         request()
     }
@@ -223,7 +221,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (destroyed) report("map: destroy() was called, so it stays blank")
+        if (destroyed) report(ReportKind.MAP, "map: destroy() was called, so it stays blank")
     }
 
     override fun onDetachedFromWindow() {
@@ -245,17 +243,16 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         if (destroyed || blank) return
         Native.missing?.let {
             blank = true
-            return report("map: the native library cannot be loaded: $it")
+            return report(ReportKind.MAP, "map: the native library cannot be loaded: $it")
         }
         val frame = holder.surfaceFrame
         val reason = ByteArray(REASON_BYTES)
         val view = Native.create(surface, frame.width(), frame.height(), resources.displayMetrics.density, reason)
         if (view == 0L) {
             blank = true
-            return report("map: " + reason.decodeToString().trimEnd('\u0000'))
+            return report(ReportKind.GPU, "map: " + reason.decodeToString().trimEnd('\u0000'))
         }
         handle = view
-        core += 1
         device = Native.backend(view).decodeToString()
         Native.setTiles(view, tiles?.encodeToByteArray())
         Native.setLook(view, look?.encodeToByteArray())
@@ -312,6 +309,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             flying[fetch.id] = Loading(fetch, app, ::answered).also(Loading::start)
         }
         for (id in Native.cancels(view)) flying.remove(id)?.cancel()
+        for (ask in deviceFontAsksOf(Native.deviceFontAsks(view))) answerDeviceFont(ask)
         drain()
         main.removeCallbacks(wake)
         if (handle == 0L) return
@@ -341,27 +339,23 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
                 PIN_TAP -> onPinTap?.invoke(text)
                 MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
                 CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]))
-                REPORT -> report(text)
+                REPORT -> report(ReportKind.entries.firstOrNull { it.name.equals(detail, ignoreCase = true) } ?: ReportKind.MAP, text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
-                DEVICE_FONT_WANTED -> answerDeviceFont(numbers[0].toInt(), text, detail, numbers[1].toInt(), numbers[2] != 0.0)
                 LOST -> restart()
             }
         }
     }
 
-    private fun answerDeviceFont(id: Int, sample: String, detail: String, weight: Int, italic: Boolean) {
-        val asked = core
-        val script = detail.substringBefore(' ')
-        val language = detail.substringAfter(' ', "").ifEmpty { null }
+    private fun answerDeviceFont(ask: DeviceFontAsk) {
         pool.execute {
             val font = try {
-                systemFont(sample, script, language, weight, italic)
+                systemFont(ask.sample, ask.script, ask.language, ask.weight, ask.italic)
             } catch (e: Exception) {
                 null
             }
             main.post {
-                if (handle == 0L || core != asked) return@post
-                Native.setDeviceFont(handle, id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
+                if (handle == 0L) return@post
+                Native.setDeviceFont(handle, ask.id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
                 request()
             }
         }
@@ -409,7 +403,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val pixels = ByteArrayOutputStream()
         for ((i, entry) in images.entries.withIndex()) {
             val (name, image) = entry
-            val bytes = pixelsOf(image.image) ?: return null.also { report("images: $name cannot be read") }
+            val bytes = pixelsOf(image.image) ?: return null.also { report(ReportKind.PINS, "images: $name cannot be read") }
             pixels.write(bytes)
             sizes[2 * i] = image.image.width
             sizes[2 * i + 1] = image.image.height
@@ -420,14 +414,14 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         return ImageColumns(images.size, names, nameEnds, sizes, anchors, pixels.toByteArray())
     }
 
-    private fun report(text: String) {
+    private fun report(kind: ReportKind, text: String) {
         val handler = onReport
-        if (handler == null) Log.w("mosaic", text) else handler(text)
+        if (handler == null) Log.w("mosaic", text) else handler(kind, text)
     }
 
     private fun offMain(call: String): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) return false
-        main.post { report("$call: called off the main thread, so it did nothing") }
+        main.post { report(ReportKind.MAP, "$call: called off the main thread, so it did nothing") }
         return true
     }
 

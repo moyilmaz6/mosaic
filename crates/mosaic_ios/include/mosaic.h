@@ -12,9 +12,18 @@ typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
 // `range` holds only when `ranged`; `fresh`: revalidate with the server.
 typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; } MosaicFetch;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
-enum { MOSAIC_DEVICE_FONT_WANTED = 6, MOSAIC_LOST = 7 };
-// `numbers`: lon, lat, zoom, bearing, tilt; for kind 6 the ask id, weight, 1 if italic. Kind 6 `detail`: "<script>[ <language>]".
+enum { MOSAIC_LOST = 6 };
+// `numbers`: lon, lat, zoom, bearing, tilt. A report's `detail` is its kind's name.
 typedef struct { uint32_t kind; MosaicText text; MosaicText detail; double numbers[5]; } MosaicEvent;
+// `script` is an ISO 15924 code; `language` a language tag, or none (NULL `ptr`); `sample` text the font must draw.
+typedef struct {
+    uint64_t id;
+    MosaicText script;
+    MosaicText language;
+    MosaicText sample;
+    uint16_t weight;
+    bool italic;
+} MosaicDeviceFontAsk;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
 typedef void (*MosaicRelease)(void *keep);
 
@@ -66,8 +75,12 @@ void mosaic_set_picture(MosaicView *view, MosaicText name, uint32_t width, uint3
                         const uint8_t *pixels);
 // `tag_ends` has `count` items and `tags` up to the last end; most preferred first, none: local names.
 void mosaic_set_languages(MosaicView *view, size_t count, const uint8_t *tags, const uint32_t *tag_ends);
-// `bytes` has `len` bytes unchanged until `release(keep)`, NULL: none; `axis_tags` and `axis_values` have `axis_count` items.
-void mosaic_set_device_font(MosaicView *view, uint32_t id, const uint8_t *bytes, size_t len, uint32_t index,
+// Takes the device font asks since the last call; each is read with mosaic_device_font_ask, valid until the next call.
+size_t mosaic_device_font_asks(MosaicView *view);
+MosaicDeviceFontAsk mosaic_device_font_ask(const MosaicView *view, size_t at);
+// The answer to an ask by its id. `bytes` has `len` bytes unchanged until `release(keep)`, NULL: none;
+// `axis_tags` and `axis_values` have `axis_count` items.
+void mosaic_set_device_font(MosaicView *view, uint64_t id, const uint8_t *bytes, size_t len, uint32_t index,
                             MosaicText postscript_name, size_t axis_count, const uint32_t *axis_tags,
                             const float *axis_values, void *keep, MosaicRelease release);
 void mosaic_press(MosaicView *view, uint32_t pointer, double x, double y, double now);

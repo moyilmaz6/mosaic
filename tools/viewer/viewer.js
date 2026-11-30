@@ -47,7 +47,7 @@ const report = (/** @type {string} */ text) => {
   show();
 };
 
-view.onReport = report;
+view.onReport = (/** @type {string} */ _kind, /** @type {string} */ message) => report(message);
 view.onPinTap = (id) => {
   notes.tap = `tap: pin ${id}`;
   show();

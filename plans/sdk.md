@@ -134,7 +134,7 @@ The map is `MapView`, a view the app places on screen.
 | `onMapTap(lon, lat)` | The map was tapped at a place, not on a pin or a bubble |
 | `onCameraMove(camera)` | After a frame that shows a new camera |
 | `onPictureWanted(name)` | The map wants a venue's own picture |
-| `onReport(message)` | Something went wrong; the map keeps what it had |
+| `onReport(kind, message)` | Something went wrong; the map keeps what it had. `kind` is a `ReportKind` |
 | `backend` (read) | Which graphics system the device gave: `metal`, `vulkan`, `gles`, `webgpu` or `webgl2` |
 
 | Value | Holds |
@@ -143,6 +143,7 @@ The map is `MapView`, a view the app places on screen.
 | `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance` |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9 |
+| `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `gpu` or `map` (in Kotlin in capitals) |
 
 - No call throws. Everything that goes wrong arrives through `onReport`.
 - Tapping a bubble flies the camera to where it splits. The app hears only that the camera moved.

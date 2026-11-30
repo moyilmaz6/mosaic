@@ -17,3 +17,5 @@ data class Pin(
 class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
 
 data class Bubble(val image: String, val digits: List<String>)
+
+enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, GPU, MAP }

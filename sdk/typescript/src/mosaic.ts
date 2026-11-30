@@ -29,6 +29,8 @@ export interface Bubble {
   digits: string[];
 }
 
+export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "gpu" | "map";
+
 interface ImageColumns {
   names: Uint8Array;
   nameEnds: Uint32Array;
@@ -49,8 +51,7 @@ const MAP_TAP = 2;
 const CAMERA = 3;
 const REPORT = 4;
 const PICTURE_WANTED = 5;
-const DEVICE_FONT_WANTED = 6;
-const LOST = 7;
+const LOST = 6;
 const LINE_POINTS = 16;
 
 let loaded: Promise<unknown> | undefined;
@@ -61,7 +62,7 @@ export class MapView {
   onMapTap: ((lon: number, lat: number) => void) | null = null;
   onCameraMove: ((camera: Camera) => void) | null = null;
   onPictureWanted: ((name: string) => void) | null = null;
-  onReport: ((message: string) => void) | null = null;
+  onReport: ((kind: ReportKind, message: string) => void) | null = null;
 
   readonly #canvas: HTMLCanvasElement;
   readonly #touchAction: string;
@@ -230,7 +231,7 @@ export class MapView {
     if (core === null) return;
     const pixels = this.#pixelsOf(image);
     if (pixels === null) {
-      this.#report(`picture ${name}: the image cannot be read`);
+      this.#report("pins", `picture ${name}: the image cannot be read`);
       return;
     }
     core.setPicture(name, image.width, image.height, pixels);
@@ -252,13 +253,15 @@ export class MapView {
     this.#canvas.height = size[1];
     this.#starting = true;
     let core: MapViewCore;
+    let kind: ReportKind = "map";
     try {
       await (loaded ??= init());
+      kind = "gpu";
       core = await MapViewCore.create(this.#canvas);
     } catch (e) {
       this.#starting = false;
       this.#failedSize = size;
-      if (!this.#destroyed) this.#report(`map: ${message(e)}`);
+      if (!this.#destroyed) this.#report(kind, `map: ${message(e)}`);
       return;
     }
     this.#starting = false;
@@ -365,7 +368,7 @@ export class MapView {
     for (const [name, { image, anchorX, anchorY }] of images) {
       const pixels = this.#pixelsOf(image);
       if (pixels === null) {
-        this.#report(`images: ${name} cannot be read`);
+        this.#report("pins", `images: ${name} cannot be read`);
         return null;
       }
       all.push(pixels);
@@ -494,14 +497,10 @@ export class MapView {
         this.onCameraMove?.({ lon: e.lon, lat: e.lat, zoom: e.zoom, bearing: e.bearing, tilt: e.tilt });
         break;
       case REPORT:
-        this.#report(e.text);
+        this.#report(e.detail as ReportKind, e.text);
         break;
       case PICTURE_WANTED:
         this.onPictureWanted?.(e.text);
-        break;
-      case DEVICE_FONT_WANTED:
-        this.#core?.setDeviceFont(e.lon);
-        this.#request();
         break;
       case LOST:
         this.#lost();
@@ -509,16 +508,16 @@ export class MapView {
     }
   }
 
-  #report(text: string): void {
+  #report(kind: ReportKind, text: string): void {
     if (this.onReport === null) console.warn(`mosaic: ${text}`);
-    else this.onReport(text);
+    else this.onReport(kind, text);
   }
 
-  #absolute(url: string, what: string): string | null {
+  #absolute(url: string, what: "tiles" | "look"): string | null {
     try {
       return new URL(url, document.baseURI).href;
     } catch {
-      this.#report(`${what}: ${url} is not a URL`);
+      this.#report(what, `${what}: ${url} is not a URL`);
       return null;
     }
   }

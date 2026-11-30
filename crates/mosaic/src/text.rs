@@ -15,7 +15,7 @@ use fonts::Fonts;
 use gpu::Glyphs;
 use shape::{Cache, Itemized};
 
-pub use fonts::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, covers, faces};
+pub use fonts::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};
 pub(crate) use shape::LINE;
 
 const BUDGET: f32 = 4000.0;
@@ -136,8 +136,8 @@ impl Text {
         }
     }
 
-    pub(crate) fn set_faces(&mut self, faces: Vec<FaceSpec>) {
-        self.fonts.set_faces(faces);
+    pub(crate) fn set_faces(&mut self, faces: Vec<FaceSpec>, generation: u64) {
+        self.fonts.set_faces(faces, generation);
         self.cache.clear();
     }
 
@@ -262,7 +262,7 @@ impl Text {
         self.fonts.set_font(name, data);
     }
 
-    pub(crate) fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
+    pub(crate) fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
         self.fonts.set_device_font(id, font);
     }
 

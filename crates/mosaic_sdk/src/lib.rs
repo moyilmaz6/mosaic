@@ -11,8 +11,8 @@ pub use columns::{
     bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
 pub use load::Fetch;
-pub use mosaic::{Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Pin, Range};
-use mosaic::{Map, Picked, Report, points};
+pub use mosaic::{Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Pin, Range, ReportKind};
+use mosaic::{Map, Picked, points};
 
 use crate::input::{Input, Lift};
 use crate::load::{File, Load};
@@ -23,14 +23,13 @@ pub enum Event {
     PinTap(String),
     MapTap { lon: f64, lat: f64 },
     Camera(Camera),
-    Report(String),
+    Report { kind: ReportKind, message: String },
     PictureWanted(String),
-    DeviceFontWanted(DeviceAsk),
     Lost,
 }
 
 impl Event {
-    // Kind, text, detail, then lon, lat, zoom, bearing, tilt; kind 6: id, weight, italic 1/0, 0, 0.
+    // Kind, text, detail, then lon, lat, zoom, bearing, tilt; a report's detail is its kind's name.
     pub fn into_parts(self) -> (u32, String, String, [f64; 5]) {
         let none = String::new();
         match self {
@@ -42,23 +41,9 @@ impl Event {
                 none,
                 [c.lon, c.lat, c.zoom, c.bearing, c.tilt],
             ),
-            Event::Report(text) => (4, text, none, [0.0; 5]),
+            Event::Report { kind, message } => (4, message, kind.name().to_owned(), [0.0; 5]),
             Event::PictureWanted(name) => (5, name, none, [0.0; 5]),
-            Event::Lost => (7, none.clone(), none, [0.0; 5]),
-            Event::DeviceFontWanted(ask) => {
-                let detail = match &ask.language {
-                    Some(language) => format!("{} {language}", ask.script),
-                    None => ask.script,
-                };
-                let numbers = [
-                    f64::from(ask.id),
-                    f64::from(ask.weight),
-                    f64::from(u8::from(ask.italic)),
-                    0.0,
-                    0.0,
-                ];
-                (6, ask.sample, detail, numbers)
-            }
+            Event::Lost => (6, none.clone(), none, [0.0; 5]),
         }
     }
 }
@@ -80,6 +65,7 @@ pub struct MapView {
     load: Load,
     now: f64,
     events: Vec<Event>,
+    device_font_asks: Vec<DeviceAsk>,
     shown: Option<Camera>,
     dirty: bool,
     surface_lost: bool,
@@ -166,6 +152,7 @@ impl MapView {
             load,
             now: 0.0,
             events: Vec::new(),
+            device_font_asks: Vec::new(),
             shown: None,
             dirty: true,
             surface_lost: false,
@@ -185,10 +172,10 @@ impl MapView {
             let fits = caps.formats.contains(&self.config.format)
                 && caps.alpha_modes.contains(&self.config.alpha_mode);
             if !fits {
-                self.events.push(Event::Report(format!(
-                    "surface: it cannot draw in {:?}",
-                    self.config.format
-                )));
+                self.events.push(Event::Report {
+                    kind: ReportKind::Gpu,
+                    message: format!("surface: it cannot draw in {:?}", self.config.format),
+                });
             }
             fits
         });
@@ -253,13 +240,20 @@ impl MapView {
             match File::of(ask) {
                 Ok(file) => self.load.ask(&mut self.map, file),
                 Err(mosaic::Ask::Picture(name)) => self.events.push(Event::PictureWanted(name)),
-                Err(mosaic::Ask::DeviceFont(ask)) => self.events.push(Event::DeviceFontWanted(ask)),
+                Err(mosaic::Ask::DeviceFont(ask)) => self.device_font_asks.push(ask),
                 Err(_) => {}
             }
         }
-        let reports = self.map.reports().into_iter().map(|r| r.to_string());
-        self.events
-            .extend(reports.chain(self.load.reports()).map(Event::Report));
+        let reports = self
+            .map
+            .reports()
+            .into_iter()
+            .map(|r| (r.kind(), r.to_string()));
+        self.events.extend(
+            reports
+                .chain(self.load.reports())
+                .map(|(kind, message)| Event::Report { kind, message }),
+        );
         let camera = self.map.camera();
         if drawn && self.shown.replace(camera) != Some(camera) {
             self.events.push(Event::Camera(camera));
@@ -352,17 +346,13 @@ impl MapView {
     }
 
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
-        match self.map.set_images(images) {
-            Ok(()) => self.dirty = true,
-            Err(e) => self.report(Report::Pins(e)),
-        }
+        self.map.set_images(images);
+        self.dirty = true;
     }
 
     pub fn set_pins(&mut self, pins: Vec<Pin>) {
-        match self.map.set_pins(pins) {
-            Ok(()) => self.dirty = true,
-            Err(e) => self.report(Report::Pins(e)),
-        }
+        self.map.set_pins(pins);
+        self.dirty = true;
     }
 
     pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
@@ -382,18 +372,26 @@ impl MapView {
         self.dirty = true;
     }
 
-    // The answer to a device font event, by its id; `None`: the device has none.
-    pub fn set_device_font(&mut self, id: u32, font: Option<DeviceFont>) {
+    // The device fonts the map wants, each asked once; the platform answers each with `set_device_font`.
+    pub fn device_font_asks(&mut self) -> Vec<DeviceAsk> {
+        std::mem::take(&mut self.device_font_asks)
+    }
+
+    // The answer to a device font ask, by its id; `None`: the device has none.
+    pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
         self.map.set_device_font(id, font);
         self.dirty = true;
     }
 
     // An own picture, RGBA8 sRGB with straight alpha, top row first, the size of its kind's picture.
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
-        match self.map.set_picture(name, width, height, pixels) {
-            Ok(()) => self.dirty = true,
-            Err(e) => self.report(Report::Pins(e)),
-        }
+        self.map.set_picture(name, width, height, pixels);
+        self.dirty = true;
+    }
+
+    // A refusal by the platform's binding, such as columns that do not add up; it arrives as a report event.
+    pub fn report(&mut self, kind: ReportKind, message: String) {
+        self.events.push(Event::Report { kind, message });
     }
 
     // Device pixels; `turning` makes a one-pointer drag turn the map; a press that stops a move is no tap.
@@ -533,7 +531,7 @@ impl MapView {
     fn lose(&mut self, why: String) {
         if !std::mem::replace(&mut self.gone, true) {
             self.surface = None;
-            self.events.push(Event::Report(format!("gpu: {why}")));
+            self.report(ReportKind::Gpu, format!("gpu: {why}"));
             self.events.push(Event::Lost);
         }
     }
@@ -554,14 +552,12 @@ impl MapView {
             .iter()
             .all(|v| v.is_finite());
         if !finite {
-            self.events
-                .push(Event::Report(format!("camera: {camera:?} is not finite")));
+            self.report(
+                ReportKind::Camera,
+                format!("camera: {camera:?} is not finite"),
+            );
         }
         finite
-    }
-
-    fn report(&mut self, report: Report) {
-        self.events.push(Event::Report(report.to_string()));
     }
 }
 
