@@ -53,9 +53,33 @@ public final class MapView: UIView {
         didSet { applyPinsFromZoom() }
     }
 
+    public var interactive = true {
+        didSet { applySwitches() }
+    }
+
+    public var rotates = true {
+        didSet { applySwitches() }
+    }
+
+    public var tilts = true {
+        didSet { applySwitches() }
+    }
+
+    public var minZoom: Double = 0 {
+        didSet { applyLimits() }
+    }
+
+    public var maxZoom: Double = 22 {
+        didSet { applyLimits() }
+    }
+
+    public var bounds: Bounds? {
+        didSet { applyLimits() }
+    }
+
     public var onPinTap: ((String) -> Void)?
     public var onMapTap: ((Double, Double) -> Void)?
-    public var onCameraMove: ((Camera) -> Void)?
+    public var onCameraMove: ((CameraMove) -> Void)?
     public var onPictureWanted: ((String) -> Void)?
     public var onReport: ((ReportKind, String) -> Void)?
 
@@ -91,10 +115,42 @@ public final class MapView: UIView {
         destroy()
     }
 
-    public func flyTo(_ camera: Camera) {
+    // `duration` in seconds, at most 4; 0 moves at once; nil takes a time from the distance.
+    public func flyTo(_ camera: Camera, duration: Double? = nil) {
         held = camera
-        if let core { mosaic_fly_to(core, camera.core) }
+        if let core {
+            if var duration { mosaic_fly_to(core, camera.core, &duration) } else { mosaic_fly_to(core, camera.core, nil) }
+        }
         wake()
+    }
+
+    // In points from the top left, with the camera the map draws with; nil off the globe or before the map is ready.
+    public func placeAt(x: Double, y: Double) -> Place? {
+        guard let core else { return nil }
+        var (lon, lat) = (0.0, 0.0)
+        return mosaic_place_at(core, x, y, &lon, &lat) ? Place(lon: lon, lat: lat) : nil
+    }
+
+    // In points from the top left; nil out of sight or before the map is ready.
+    public func pointOf(lon: Double, lat: Double) -> ScreenPoint? {
+        guard let core else { return nil }
+        var (x, y) = (0.0, 0.0)
+        return mosaic_point_of(core, lon, lat, &x, &y) ? ScreenPoint(x: x, y: y) : nil
+    }
+
+    // The camera that shows the box inside the view less `padding`, at the current bearing and tilt unless given.
+    public func cameraFor(
+        _ bounds: Bounds, padding: Padding = Padding(), bearing: Double? = nil, tilt: Double? = nil
+    ) -> Camera? {
+        var box = MosaicBounds(west: bounds.west, south: bounds.south, east: bounds.east, north: bounds.north)
+        return cameraFor([], &box, padding, bearing, tilt)
+    }
+
+    // The camera that shows the places inside the view less `padding`, at the current bearing and tilt unless given.
+    public func cameraFor(
+        _ places: [Place], padding: Padding = Padding(), bearing: Double? = nil, tilt: Double? = nil
+    ) -> Camera? {
+        cameraFor(places, nil, padding, bearing, tilt)
     }
 
     public func setPicture(_ name: String, _ image: UIImage) {
@@ -220,6 +276,8 @@ public final class MapView: UIView {
         applyBorderView()
         applyLight()
         applyLanguages()
+        applySwitches()
+        applyLimits()
         mosaic_set_camera(made, held.core)
         applyPinsFromZoom()
         applyImages()
@@ -283,7 +341,13 @@ public final class MapView: UIView {
             case MOSAIC_MAP_TAP: onMapTap?(n.0, n.1)
             case MOSAIC_CAMERA:
                 held = Camera(lon: n.0, lat: n.1, zoom: n.2, bearing: n.3, tilt: n.4)
-                onCameraMove?(held)
+                let flags = Int(n.9)
+                let region = Region(
+                    bounds: Bounds(west: n.5, south: n.6, east: n.7, north: n.8), whole: flags & 1 != 0)
+                onCameraMove?(
+                    CameraMove(
+                        camera: held, region: region, cause: flags & 2 != 0 ? .app : .person,
+                        settled: flags & 4 != 0))
             case MOSAIC_REPORT: report(ReportKind(rawValue: string(event.detail)) ?? .map, text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
             case MOSAIC_LOST: restart()
@@ -397,6 +461,42 @@ public final class MapView: UIView {
         bubble?.digits.forEach { digits.append($0) }
         withText(bubble?.image ?? "") { mosaic_set_bubble(core, $0, digits.ends.count, digits.bytes, digits.ends) }
         wake()
+    }
+
+    private func applySwitches() {
+        guard let core else { return }
+        mosaic_set_interactive(core, interactive)
+        mosaic_set_rotates(core, rotates)
+        mosaic_set_tilts(core, tilts)
+    }
+
+    private func applyLimits() {
+        guard let core else { return }
+        if let bounds {
+            var box = MosaicBounds(west: bounds.west, south: bounds.south, east: bounds.east, north: bounds.north)
+            mosaic_set_limits(core, minZoom, maxZoom, &box)
+        } else {
+            mosaic_set_limits(core, minZoom, maxZoom, nil)
+        }
+        wake()
+    }
+
+    private func cameraFor(
+        _ places: [Place], _ box: UnsafePointer<MosaicBounds>?, _ padding: Padding, _ bearing: Double?,
+        _ tilt: Double?
+    ) -> Camera? {
+        guard let core else { return nil }
+        let pad = [padding.top, padding.left, padding.bottom, padding.right]
+        var out = MosaicCamera()
+        var (b, t) = (bearing ?? 0, tilt ?? 0)
+        let found = withUnsafePointer(to: &b) { bp in
+            withUnsafePointer(to: &t) { tp in
+                mosaic_camera_for(
+                    core, places.count, places.map(\.lon), places.map(\.lat), box, pad, bearing == nil ? nil : bp,
+                    tilt == nil ? nil : tp, &out)
+            }
+        }
+        return found ? Camera(out) : nil
     }
 
     private func applyPinsFromZoom() {

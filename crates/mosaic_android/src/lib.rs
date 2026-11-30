@@ -10,7 +10,9 @@ use jni_sys::{
     jbyteArray, jclass, jdouble, jdoubleArray, jfloat, jfloatArray, jint, jintArray, jlong,
     jlongArray, jobject, jsize,
 };
-use mosaic_sdk::{Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, MapView, ReportKind};
+use mosaic_sdk::{
+    Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView, ReportKind,
+};
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
 const BACKENDS: &[(&str, wgpu::Backends)] = &[
@@ -556,16 +558,158 @@ extern "system" fn Java_mosaic_Native_flyTo(
     zoom: jdouble,
     bearing: jdouble,
     tilt: jdouble,
+    timed: jboolean,
+    duration: jdouble,
 ) {
     if let Some(view) = view(handle) {
-        view.map.fly_to(Camera {
+        let camera = Camera {
             lon,
             lat,
             zoom,
             bearing,
             tilt,
-        });
+        };
+        view.map.fly_to(camera, (timed != 0).then_some(duration));
     }
+}
+
+// `bounds`: west, south, east and north, or null for none.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setLimits(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    min_zoom: jdouble,
+    max_zoom: jdouble,
+    bounds: jdoubleArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let bounds = (!bounds.is_null()).then(|| Env(env).doubles(bounds));
+    view.map.set_limits(Limits {
+        min_zoom,
+        max_zoom,
+        bounds: bounds.as_deref().and_then(bounds_of),
+    });
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setInteractive(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    on: jboolean,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_interactive(on != 0);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setRotates(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    on: jboolean,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_rotates(on != 0);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setTilts(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    on: jboolean,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_tilts(on != 0);
+    }
+}
+
+// In points; longitude and latitude, or null off the globe.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_placeAt(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    x: jdouble,
+    y: jdouble,
+) -> jdoubleArray {
+    match view(handle).and_then(|view| view.map.place_at([x, y])) {
+        Some((lon, lat)) => Env(env).new_doubles(&[lon, lat]),
+        None => null_mut(),
+    }
+}
+
+// In points, or null out of sight.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_pointOf(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    lon: jdouble,
+    lat: jdouble,
+) -> jdoubleArray {
+    match view(handle).and_then(|view| view.map.point_of(lon, lat)) {
+        Some(at) => Env(env).new_doubles(&at),
+        None => null_mut(),
+    }
+}
+
+// `places` in longitude and latitude pairs, or `bounds` (west, south, east, north) when not null; `padding` top,
+// left, bottom and right in points; `bearing` and `tilt` NaN: the current ones. The camera's five numbers, or null.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+extern "system" fn Java_mosaic_Native_cameraFor(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    places: jdoubleArray,
+    bounds: jdoubleArray,
+    padding: jdoubleArray,
+    bearing: jdouble,
+    tilt: jdouble,
+) -> jdoubleArray {
+    let env = Env(env);
+    let Some(view) = view(handle) else {
+        return null_mut();
+    };
+    let given = (!bounds.is_null()).then(|| env.doubles(bounds));
+    let places = match given.as_deref().and_then(bounds_of) {
+        Some(b) => b.outline(),
+        None => {
+            let values = env.doubles(places);
+            values
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[a, b]| (a, b))
+                .collect()
+        }
+    };
+    let Ok(padding) = <[f64; 4]>::try_from(env.doubles(padding)) else {
+        return null_mut();
+    };
+    let given = |v: f64| (!v.is_nan()).then_some(v);
+    match view
+        .map
+        .camera_for(&places, padding, given(bearing), given(tilt))
+    {
+        Some(c) => env.new_doubles(&[c.lon, c.lat, c.zoom, c.bearing, c.tilt]),
+        None => null_mut(),
+    }
+}
+
+fn bounds_of(values: &[f64]) -> Option<Bounds> {
+    let [west, south, east, north] = <[f64; 4]>::try_from(values).ok()?;
+    Some(Bounds {
+        west,
+        south,
+        east,
+        north,
+    })
 }
 
 // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs; `pixels` the images one after another.

@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 use tessera::{Decoder, GRID, Layer, Manifest, Tile, relief_side};
 
 use crate::Report;
-use crate::camera::{Camera, View, points};
+use crate::camera::{Camera, Limits, View, points};
 use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
@@ -51,6 +51,7 @@ pub struct Map {
     view: Option<String>,
     light: f32,
     camera: Camera,
+    limits: Limits,
     size: [u32; 2],
     scale: f32,
     pins: Pins,
@@ -142,6 +143,7 @@ impl Map {
                 bearing: 0.0,
                 tilt: 0.0,
             },
+            limits: Limits::default(),
             size: [1, 1],
             scale: 1.0,
             pins: Pins::new(),
@@ -305,8 +307,24 @@ impl Map {
         self.camera
     }
 
+    // Clamped to the limits.
     pub fn set_camera(&mut self, camera: Camera) {
-        self.camera = camera.normalised();
+        self.camera = self.limits.clamp(camera);
+    }
+
+    // Limits that are not valid are reported and ignored; the camera is clamped to new ones.
+    pub fn set_limits(&mut self, limits: Limits) {
+        if !limits.is_valid() {
+            return self.reports.push(Report::Camera(format!(
+                "limits: {limits:?} are not a zoom range within 0 to 22 and a box within ±180 and ±90"
+            )));
+        }
+        self.limits = limits;
+        self.camera = limits.clamp(self.camera);
+    }
+
+    pub fn limits(&self) -> Limits {
+        self.limits
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -322,7 +340,13 @@ impl Map {
     }
 
     pub fn view(&self) -> View {
-        View::new(self.camera, self.size[0], self.size[1], self.scale)
+        View::new(
+            self.camera,
+            self.size[0],
+            self.size[1],
+            self.scale,
+            self.limits,
+        )
     }
 
     // The whole set of kind pictures by name; a refused set is reported and keeps the one before.

@@ -121,7 +121,12 @@ The map is `MapView`, a view the app places on screen.
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
 | `languages` | The language order, most preferred first, as the platform's language tags. It starts empty: every label shows its local name |
 | `camera` | Read it; setting it moves at once |
-| `flyTo(camera)` | The animated move to a place, at most 4 seconds |
+| `flyTo(camera, duration)` | The animated move to a place. `duration` in seconds, at most 4; 0 moves at once and stops any move; none takes a time from the distance |
+| `interactive`, `rotates`, `tilts` | Gestures on or off; turning by gesture; tilting by gesture. All start on. With `interactive` off the map takes no pointer input |
+| `minZoom`, `maxZoom`, `bounds` | The least and most zoom (0 and 22 to start), and a `Bounds` the camera's centre may not leave, or none. A camera beyond them is clamped |
+| `placeAt(x, y)` | The `Place` at a point on screen, in points from the top left, or none off the globe |
+| `pointOf(lon, lat)` | The `ScreenPoint` of a place, in points, or none out of sight |
+| `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given. It moves nothing |
 | `pins` | All pins, each a `Pin` |
 | `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
 | `bubble` | The bubble's image and the ten digit images, by name, or none: then nothing groups |
@@ -132,7 +137,7 @@ The map is `MapView`, a view the app places on screen.
 | --- | --- |
 | `onPinTap(id)` | A pin was tapped |
 | `onMapTap(lon, lat)` | The map was tapped at a place, not on a pin or a bubble |
-| `onCameraMove(camera)` | After a frame that shows a new camera |
+| `onCameraMove(move)` | After a frame that shows a new camera, and once more when the move settles; `move` is a `CameraMove` |
 | `onPictureWanted(name)` | The map wants a venue's own picture |
 | `onReport(kind, message)` | Something went wrong; the map keeps what it had. `kind` is a `ReportKind` |
 | `backend` (read) | Which graphics system the device gave: `metal`, `vulkan`, `gles`, `webgpu` or `webgl2` |
@@ -143,6 +148,13 @@ The map is `MapView`, a view the app places on screen.
 | `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance` |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9 |
+| `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |
+| `Region` | `bounds`, a `Bounds` covering what is on screen, and `whole`, true when the whole globe shows. A pole in view reaches ±90 all round |
+| `Bounds` | `west`, `south`, `east`, `north` in degrees; `west` past `east` crosses the date line |
+| `Cause` | `person` or `app` (in Kotlin in capitals) |
+| `Place` | `lon`, `lat` |
+| `ScreenPoint` | `x`, `y` in points |
+| `Padding` | `top`, `left`, `bottom`, `right` in points |
 | `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `gpu` or `map` (in Kotlin in capitals) |
 
 - No call throws. Everything that goes wrong arrives through `onReport`.

@@ -11,40 +11,83 @@ pub use columns::{
     bubble_from_columns, images_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
 pub use load::Fetch;
-pub use mosaic::{Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Pin, Range, ReportKind};
+pub use mosaic::{
+    Bounds, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Limits, Pin, Range, Region,
+    ReportKind,
+};
 use mosaic::{Map, Picked, points};
 
 use crate::input::{Input, Lift};
 use crate::load::{File, Load};
 use crate::motion::{Fling, Fly, Motion, Zoom};
 
+const FLY_MOST: f64 = 4.0;
+
+// Who moved the camera: the person, with a gesture or a tap, or the app, by setting it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cause {
+    Person,
+    App,
+}
+
+// A camera a frame showed, what it shows, why it moved, and whether the move has stopped, glide included.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraMove {
+    pub camera: Camera,
+    pub region: Region,
+    pub cause: Cause,
+    pub settled: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     PinTap(String),
     MapTap { lon: f64, lat: f64 },
-    Camera(Camera),
+    Camera(CameraMove),
     Report { kind: ReportKind, message: String },
     PictureWanted(String),
     Lost,
 }
 
 impl Event {
-    // Kind, text, detail, then lon, lat, zoom, bearing, tilt; a report's detail is its kind's name.
-    pub fn into_parts(self) -> (u32, String, String, [f64; 5]) {
+    // Kind, text, detail and ten numbers; a report's detail is its kind's name. A map tap: lon, lat. A camera:
+    // lon, lat, zoom, bearing, tilt, west, south, east, north, then flags: 1 whole globe, 2 by the app, 4 settled.
+    pub fn into_parts(self) -> (u32, String, String, [f64; 10]) {
         let none = String::new();
-        match self {
-            Event::PinTap(id) => (1, id, none, [0.0; 5]),
-            Event::MapTap { lon, lat } => (2, none.clone(), none, [lon, lat, 0.0, 0.0, 0.0]),
-            Event::Camera(c) => (
-                3,
-                none.clone(),
-                none,
-                [c.lon, c.lat, c.zoom, c.bearing, c.tilt],
-            ),
-            Event::Report { kind, message } => (4, message, kind.name().to_owned(), [0.0; 5]),
-            Event::PictureWanted(name) => (5, name, none, [0.0; 5]),
-            Event::Lost => (6, none.clone(), none, [0.0; 5]),
-        }
+        let mut numbers = [0.0; 10];
+        let (kind, text, detail) = match self {
+            Event::PinTap(id) => (1, id, none),
+            Event::MapTap { lon, lat } => {
+                numbers[..2].copy_from_slice(&[lon, lat]);
+                (2, none.clone(), none)
+            }
+            Event::Camera(CameraMove {
+                camera: c,
+                region: Region { bounds: b, whole },
+                cause,
+                settled,
+            }) => {
+                let flags =
+                    u8::from(whole) | u8::from(cause == Cause::App) << 1 | u8::from(settled) << 2;
+                numbers = [
+                    c.lon,
+                    c.lat,
+                    c.zoom,
+                    c.bearing,
+                    c.tilt,
+                    b.west,
+                    b.south,
+                    b.east,
+                    b.north,
+                    f64::from(flags),
+                ];
+                (3, none.clone(), none)
+            }
+            Event::Report { kind, message } => (4, message, kind.name().to_owned()),
+            Event::PictureWanted(name) => (5, name, none),
+            Event::Lost => (6, none.clone(), none),
+        };
+        (kind, text, detail, numbers)
     }
 }
 
@@ -67,6 +110,9 @@ pub struct MapView {
     events: Vec<Event>,
     device_font_asks: Vec<DeviceAsk>,
     shown: Option<Camera>,
+    cause: Cause,
+    settled: bool,
+    interactive: bool,
     dirty: bool,
     surface_lost: bool,
     device_lost: Arc<Mutex<Option<String>>>,
@@ -154,6 +200,9 @@ impl MapView {
             events: Vec::new(),
             device_font_asks: Vec::new(),
             shown: None,
+            cause: Cause::App,
+            settled: true,
+            interactive: true,
             dirty: true,
             surface_lost: false,
             device_lost,
@@ -255,8 +304,18 @@ impl MapView {
                 .map(|(kind, message)| Event::Report { kind, message }),
         );
         let camera = self.map.camera();
-        if drawn && self.shown.replace(camera) != Some(camera) {
-            self.events.push(Event::Camera(camera));
+        let moving = self.motion.is_some() || self.input.active();
+        let changed = drawn && self.shown.replace(camera) != Some(camera);
+        if let Some(camera) = self.shown
+            && (changed || (!moving && !self.settled))
+        {
+            self.settled = !moving;
+            self.events.push(Event::Camera(CameraMove {
+                camera,
+                region: self.map.view().region(),
+                cause: self.cause,
+                settled: !moving,
+            }));
         }
         self.surface.is_some() && (drawn || self.dirty || self.motion.is_some() || self.map.busy())
     }
@@ -332,17 +391,82 @@ impl MapView {
             return;
         }
         self.motion = None;
+        self.cause = Cause::App;
         self.map.set_camera(camera);
         self.dirty = true;
     }
 
-    // The animated move; it ends exactly at `camera` unless a press or `set_camera` stops it.
-    pub fn fly_to(&mut self, camera: Camera) {
+    // The animated move, ending at `camera` clamped to the limits unless a press or `set_camera` stops it.
+    // `duration` in seconds, at most 4; 0 moves at once; `None` takes a time from the distance.
+    pub fn fly_to(&mut self, camera: Camera, duration: Option<f64>) {
         if !self.finite(camera) {
             return;
         }
-        let span = f64::from(self.config.width.max(self.config.height)) / self.scale;
-        self.motion = Some(Motion::Fly(Fly::new(self.map.camera(), camera, span)));
+        match duration {
+            Some(d) if d.is_nan() || d < 0.0 => self.report(
+                ReportKind::Camera,
+                format!("camera: the duration {d} is not a time"),
+            ),
+            Some(0.0) => self.set_camera(camera),
+            _ => self.fly(camera, duration.map(|d| d.min(FLY_MOST)), Cause::App),
+        }
+    }
+
+    // The zoom range and the box the camera's centre stays in; refused limits are reported.
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.cause = Cause::App;
+        self.map.set_limits(limits);
+        self.dirty = true;
+    }
+
+    // Off: the map takes no pointer input at all; the app still moves the camera.
+    pub fn set_interactive(&mut self, on: bool) {
+        self.interactive = on;
+        if !on {
+            self.input.forget();
+        }
+    }
+
+    // Off: gestures keep the bearing as it is.
+    pub fn set_rotates(&mut self, on: bool) {
+        self.input.fixed_bearing = !on;
+    }
+
+    // Off: gestures keep the tilt as it is.
+    pub fn set_tilts(&mut self, on: bool) {
+        self.input.fixed_tilt = !on;
+    }
+
+    // In points from the top left, with the camera the last frame drew; `None` off the globe.
+    pub fn place_at(&self, at: [f64; 2]) -> Option<(f64, f64)> {
+        self.map.view().unproject(at.map(|v| v * self.scale))
+    }
+
+    // In points from the top left; `None` behind the globe or the eye.
+    pub fn point_of(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
+        let at = self.map.view().project(lon, lat)?;
+        Some(at.map(|v| v / self.scale))
+    }
+
+    // The camera showing every place inside the view less `padding` (top, left, bottom, right, in points), at
+    // the given bearing and tilt or the current ones; `None` without places, or with no room inside the padding.
+    pub fn camera_for(
+        &self,
+        places: &[(f64, f64)],
+        padding: [f64; 4],
+        bearing: Option<f64>,
+        tilt: Option<f64>,
+    ) -> Option<Camera> {
+        if !places.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {
+            return None;
+        }
+        let now = self.map.camera();
+        self.map.view().fit(
+            places,
+            padding.map(|v| v * self.scale),
+            bearing.unwrap_or(now.bearing),
+            tilt.unwrap_or(now.tilt),
+        )
     }
 
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
@@ -396,12 +520,19 @@ impl MapView {
 
     // Device pixels; `turning` makes a one-pointer drag turn the map; a press that stops a move is no tap.
     pub fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
+        if !self.interactive {
+            return;
+        }
+        self.cause = Cause::Person;
         let stops = self.motion.take().is_some();
         let at = self.at(at);
         self.input.press(pointer, at, turning, stops, now);
     }
 
     pub fn drag(&mut self, pointer: u32, at: [f64; 2], now: f64) {
+        if !self.interactive {
+            return;
+        }
         let at = self.at(at);
         if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
             self.dirty = true;
@@ -409,6 +540,9 @@ impl MapView {
     }
 
     pub fn release(&mut self, pointer: u32, at: [f64; 2], now: f64) {
+        if !self.interactive {
+            return;
+        }
         let at = self.at(at);
         if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
             self.dirty = true;
@@ -429,8 +563,12 @@ impl MapView {
 
     // `by` in points, positive away from the user; `pinch` for a trackpad pinch (on the web, a ctrl wheel).
     pub fn wheel(&mut self, at: [f64; 2], by: f64, pinch: bool) {
+        if !self.interactive {
+            return;
+        }
         let at = self.at(at);
         if Input::wheel(&mut self.map, at, by, pinch) {
+            self.cause = Cause::Person;
             self.motion = None;
             self.dirty = true;
         }
@@ -438,12 +576,15 @@ impl MapView {
 
     // Safari's gesture events: a start, then changes with the scale and rotation since the start, then an end.
     pub fn gesture_start(&mut self) {
-        self.input.gesture_start();
+        if self.interactive {
+            self.input.gesture_start();
+        }
     }
 
     pub fn gesture(&mut self, at: [f64; 2], scale: f64, rotation: f64) {
         let at = self.at(at);
         if self.input.gesture(&mut self.map, at, scale, rotation) {
+            self.cause = Cause::Person;
             self.motion = None;
             self.dirty = true;
         }
@@ -471,13 +612,14 @@ impl MapView {
             Some(Picked::Bubble { lon, lat, zoom }) => {
                 self.input.sprite_tap();
                 let Camera { bearing, tilt, .. } = self.map.camera();
-                self.fly_to(Camera {
+                let to = Camera {
                     lon,
                     lat,
                     zoom,
                     bearing,
                     tilt,
-                });
+                };
+                self.fly(to, None, Cause::Person);
             }
             None if self.input.map_tap(at, pressed, now, self.scale) => {
                 self.motion = Some(Motion::Zoom(Zoom::new(self.map.camera(), at, now)));
@@ -488,6 +630,13 @@ impl MapView {
                 }
             }
         }
+    }
+
+    fn fly(&mut self, camera: Camera, duration: Option<f64>, cause: Cause) {
+        let span = f64::from(self.config.width.max(self.config.height)) / self.scale;
+        let to = self.map.limits().clamp(camera);
+        self.cause = cause;
+        self.motion = Some(Motion::Fly(Fly::new(self.map.camera(), to, span, duration)));
     }
 
     fn draw(&mut self, now: f64) -> bool {

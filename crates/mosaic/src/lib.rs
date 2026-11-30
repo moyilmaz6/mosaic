@@ -19,7 +19,7 @@ mod style;
 mod text;
 mod vec;
 
-pub use camera::{Camera, View, points};
+pub use camera::{Bounds, Camera, Limits, Region, View, points};
 pub use globe::TileKey;
 pub use labels::Stats;
 pub use map::{Map, Raised};
@@ -76,6 +76,8 @@ pub enum Report {
     // A missing model file or one outside the read subset: its name, then why.
     #[error("model {0}")]
     Model(String),
+    #[error("camera: {0}")]
+    Camera(String),
 }
 
 impl Report {
@@ -86,6 +88,7 @@ impl Report {
             Report::View(_) => ReportKind::View,
             Report::Gpu(_) => ReportKind::Gpu,
             Report::Pins(_) => ReportKind::Pins,
+            Report::Camera(_) => ReportKind::Camera,
         }
     }
 }

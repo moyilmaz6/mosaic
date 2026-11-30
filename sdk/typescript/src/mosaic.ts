@@ -29,6 +29,46 @@ export interface Bubble {
   digits: string[];
 }
 
+// Degrees; `west` past `east` crosses the date line.
+export interface Bounds {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+// A box covering what is on screen, and whether the whole globe shows; a pole in view reaches ±90 all round.
+export interface Region {
+  bounds: Bounds;
+  whole: boolean;
+}
+
+export type Cause = "person" | "app";
+
+export interface CameraMove {
+  camera: Camera;
+  region: Region;
+  cause: Cause;
+  settled: boolean;
+}
+
+export interface Place {
+  lon: number;
+  lat: number;
+}
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+export interface Padding {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}
+
 export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "gpu" | "map";
 
 interface ImageColumns {
@@ -60,7 +100,7 @@ const encoder = new TextEncoder();
 export class MapView {
   onPinTap: ((id: string) => void) | null = null;
   onMapTap: ((lon: number, lat: number) => void) | null = null;
-  onCameraMove: ((camera: Camera) => void) | null = null;
+  onCameraMove: ((move: CameraMove) => void) | null = null;
   onPictureWanted: ((name: string) => void) | null = null;
   onReport: ((kind: ReportKind, message: string) => void) | null = null;
 
@@ -90,6 +130,12 @@ export class MapView {
   #borderView: string | null = null;
   #light = 1;
   #camera: Camera | null = null;
+  #interactive = true;
+  #rotates = true;
+  #tilts = true;
+  #minZoom = 0;
+  #maxZoom = 22;
+  #bounds: Bounds | null = null;
   #images = new Map<string, PinImage>();
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
@@ -169,11 +215,95 @@ export class MapView {
     this.#request();
   }
 
-  flyTo(camera: Camera): void {
+  // `duration` in seconds, at most 4; 0 moves at once; none takes a time from the distance.
+  flyTo(camera: Camera, duration?: number): void {
     const core = this.#core;
     if (core === null) this.#camera = { ...camera };
-    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
+    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0, duration);
     this.#request();
+  }
+
+  get interactive(): boolean {
+    return this.#interactive;
+  }
+
+  set interactive(on: boolean) {
+    this.#interactive = on;
+    this.#core?.setInteractive(on);
+  }
+
+  get rotates(): boolean {
+    return this.#rotates;
+  }
+
+  set rotates(on: boolean) {
+    this.#rotates = on;
+    this.#core?.setRotates(on);
+  }
+
+  get tilts(): boolean {
+    return this.#tilts;
+  }
+
+  set tilts(on: boolean) {
+    this.#tilts = on;
+    this.#core?.setTilts(on);
+  }
+
+  get minZoom(): number {
+    return this.#minZoom;
+  }
+
+  set minZoom(zoom: number) {
+    this.#minZoom = zoom;
+    this.#sendLimits();
+  }
+
+  get maxZoom(): number {
+    return this.#maxZoom;
+  }
+
+  set maxZoom(zoom: number) {
+    this.#maxZoom = zoom;
+    this.#sendLimits();
+  }
+
+  get bounds(): Bounds | null {
+    return this.#bounds;
+  }
+
+  set bounds(bounds: Bounds | null) {
+    this.#bounds = bounds;
+    this.#sendLimits();
+  }
+
+  // In points from the top left, with the camera the map draws with; null off the globe or before the map is ready.
+  placeAt(x: number, y: number): Place | null {
+    const at = this.#core?.placeAt(x, y);
+    return at === undefined || at[0] === undefined || at[1] === undefined ? null : { lon: at[0], lat: at[1] };
+  }
+
+  // In points from the top left; null out of sight or before the map is ready.
+  pointOf(lon: number, lat: number): ScreenPoint | null {
+    const at = this.#core?.pointOf(lon, lat);
+    return at === undefined || at[0] === undefined || at[1] === undefined ? null : { x: at[0], y: at[1] };
+  }
+
+  // The camera that shows the box or the places inside the view less `padding`, at the current bearing and tilt
+  // unless given; it moves nothing. Null without places or room, or before the map is ready.
+  cameraFor(target: Bounds | Place[], padding?: Padding, bearing?: number, tilt?: number): Camera | null {
+    const core = this.#core;
+    if (core === null) return null;
+    const places = Array.isArray(target) ? new Float64Array(target.flatMap((p) => [p.lon, p.lat])) : new Float64Array(0);
+    const bounds = Array.isArray(target)
+      ? new Float64Array(0)
+      : new Float64Array([target.west, target.south, target.east, target.north]);
+    const p = padding ?? { top: 0, left: 0, bottom: 0, right: 0 };
+    const pad = new Float64Array([p.top, p.left, p.bottom, p.right]);
+    const c = core.cameraFor(places, bounds, pad, bearing, tilt);
+    if (c === undefined) return null;
+    const [lon = 0, lat = 0, zoom = 0, b = 0, t = 0] = c;
+    return { lon, lat, zoom, bearing: b, tilt: t };
   }
 
   get images(): Map<string, PinImage> {
@@ -277,6 +407,10 @@ export class MapView {
     core.setLook(this.#lookUrl);
     core.setBorderView(this.#borderView);
     core.setLight(this.#light);
+    core.setInteractive(this.#interactive);
+    core.setRotates(this.#rotates);
+    core.setTilts(this.#tilts);
+    this.#sendLimits();
     const camera = this.#camera;
     if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
     core.setPinsFromZoom(this.#pinsFromZoom);
@@ -302,6 +436,15 @@ export class MapView {
   #lost(): void {
     this.#drop();
     if (!this.#destroyed && !this.#contextLost && !this.#starting) void this.#start();
+  }
+
+  #sendLimits(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const b = this.#bounds;
+    const bounds = b === null ? new Float64Array(0) : new Float64Array([b.west, b.south, b.east, b.north]);
+    core.setLimits(this.#minZoom, this.#maxZoom, bounds);
+    this.#request();
   }
 
   #sendLanguages(): void {
@@ -488,16 +631,24 @@ export class MapView {
   }
 
   #dispatch(e: CoreEvent): void {
+    const n = e.numbers;
     switch (e.kind) {
       case PIN_TAP:
         this.onPinTap?.(e.text);
         break;
       case MAP_TAP:
-        this.onMapTap?.(e.lon, e.lat);
+        this.onMapTap?.(n[0] ?? 0, n[1] ?? 0);
         break;
-      case CAMERA:
-        this.onCameraMove?.({ lon: e.lon, lat: e.lat, zoom: e.zoom, bearing: e.bearing, tilt: e.tilt });
+      case CAMERA: {
+        const [lon = 0, lat = 0, zoom = 0, bearing = 0, tilt = 0, west = 0, south = 0, east = 0, north = 0, flags = 0] = n;
+        this.onCameraMove?.({
+          camera: { lon, lat, zoom, bearing, tilt },
+          region: { bounds: { west, south, east, north }, whole: (flags & 1) !== 0 },
+          cause: (flags & 2) !== 0 ? "app" : "person",
+          settled: (flags & 4) !== 0,
+        });
         break;
+      }
       case REPORT:
         this.#report(e.detail as ReportKind, e.text);
         break;

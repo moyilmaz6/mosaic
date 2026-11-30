@@ -19,6 +19,9 @@ const COVER_TRIES: u8 = 4;
 const SEEN_FROM: u8 = 3;
 const SAMPLES: u32 = 4;
 const TURN_STEP: f64 = 0.25;
+const REGION_SIDE: u32 = 16;
+const REGION_STEPS: u32 = 24;
+const FIT_STEPS: u32 = 40;
 
 // Degrees; `bearing` is the compass direction at the top of the screen, `tilt` the eye's angle from straight down.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +46,120 @@ impl Camera {
     }
 }
 
+// Degrees; `west` past `east` crosses the date line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub west: f64,
+    pub south: f64,
+    pub east: f64,
+    pub north: f64,
+}
+
+impl Bounds {
+    pub fn is_valid(&self) -> bool {
+        [self.west, self.east]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 180.0)
+            && [self.south, self.north]
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= 90.0)
+            && self.south <= self.north
+    }
+
+    fn width(&self) -> f64 {
+        match self.east - self.west {
+            d if d >= 0.0 => d,
+            d => d + 360.0,
+        }
+    }
+
+    fn holds_lon(&self, lon: f64) -> bool {
+        (lon - self.west).rem_euclid(360.0) <= self.width()
+    }
+
+    // The nearest place inside, the longitude by the shorter way round.
+    fn clamp(&self, lon: f64, lat: f64) -> (f64, f64) {
+        let lat = lat.clamp(self.south, self.north);
+        if self.holds_lon(lon) {
+            return (lon, lat);
+        }
+        let away = |edge: f64| (lon - edge + 540.0).rem_euclid(360.0) - 180.0;
+        match away(self.west).abs() <= away(self.east).abs() {
+            true => (self.west, lat),
+            false => (self.east, lat),
+        }
+    }
+
+    // Points along the edges, for fitting a camera around the box.
+    pub fn outline(&self) -> Vec<(f64, f64)> {
+        const ALONG: u32 = 8;
+        let mut out = Vec::new();
+        for i in 0..=ALONG {
+            let t = f64::from(i) / f64::from(ALONG);
+            let lon = self.west + self.width() * t;
+            let lon = (lon + 180.0).rem_euclid(360.0) - 180.0;
+            let lat = self.south + (self.north - self.south) * t;
+            out.extend([
+                (lon, self.south),
+                (lon, self.north),
+                (self.west, lat),
+                (self.east, lat),
+            ]);
+        }
+        out
+    }
+}
+
+// What the app lets the camera do: a zoom range, and a box the centre may not leave.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub min_zoom: f64,
+    pub max_zoom: f64,
+    pub bounds: Option<Bounds>,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            min_zoom: 0.0,
+            max_zoom: MAX_ZOOM,
+            bounds: None,
+        }
+    }
+}
+
+impl Limits {
+    pub fn is_valid(&self) -> bool {
+        (0.0..=MAX_ZOOM).contains(&self.min_zoom)
+            && (0.0..=MAX_ZOOM).contains(&self.max_zoom)
+            && self.min_zoom <= self.max_zoom
+            && self.bounds.is_none_or(|b| b.is_valid())
+    }
+
+    pub fn clamp(&self, camera: Camera) -> Camera {
+        let camera = camera.normalised();
+        let zoom = camera.zoom.clamp(self.min_zoom, self.max_zoom);
+        let (lon, lat) = match self.bounds {
+            Some(b) => b.clamp(camera.lon, camera.lat),
+            None => (camera.lon, camera.lat),
+        };
+        Camera {
+            lon,
+            lat,
+            zoom,
+            tilt: camera.tilt.min(max_tilt(zoom)),
+            ..camera
+        }
+    }
+}
+
+// What is on screen: a box that covers it, and whether the whole globe shows; a pole in view reaches ±90 all round.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+    pub bounds: Bounds,
+    pub whole: bool,
+}
+
 pub fn max_tilt(zoom: f64) -> f64 {
     if zoom >= 16.0 {
         MAX_TILT
@@ -59,6 +176,7 @@ pub fn max_tilt(zoom: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub struct View {
     camera: Camera,
+    limits: Limits,
     width: f64,
     height: f64,
     scale: f64,
@@ -75,17 +193,18 @@ pub struct View {
 }
 
 impl View {
-    pub fn new(camera: Camera, width: u32, height: u32, scale: f32) -> View {
+    pub fn new(camera: Camera, width: u32, height: u32, scale: f32, limits: Limits) -> View {
         View::sized(
             camera,
             f64::from(width.max(1)),
             f64::from(height.max(1)),
             f64::from(points(scale)),
+            limits,
         )
     }
 
-    fn sized(camera: Camera, width: f64, height: f64, scale: f64) -> View {
-        let camera = camera.normalised();
+    fn sized(camera: Camera, width: f64, height: f64, scale: f64, limits: Limits) -> View {
+        let camera = limits.clamp(camera);
         let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
         let east = Vec3::new(-lon.sin(), lon.cos(), 0.0);
         let north = Vec3::new(-lat.sin() * lon.cos(), -lat.sin() * lon.sin(), lat.cos());
@@ -95,6 +214,7 @@ impl View {
         let orbit = focal / (scale * points_per_radian(camera.zoom));
         View {
             camera,
+            limits,
             width,
             height,
             scale,
@@ -137,7 +257,11 @@ impl View {
             lat,
             ..self.camera
         };
-        View::sized(camera, self.width, self.height, self.scale)
+        self.with(camera)
+    }
+
+    fn with(&self, camera: Camera) -> View {
+        View::sized(camera, self.width, self.height, self.scale, self.limits)
     }
 
     pub fn project(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
@@ -175,7 +299,7 @@ impl View {
         };
         match self.hit(self.ray(at)) {
             Some(place) => self.anchor(moved, place, at),
-            None => moved.normalised(),
+            None => self.limits.clamp(moved),
         }
     }
 
@@ -187,16 +311,135 @@ impl View {
         };
         match self.hit(self.ray(at)) {
             Some(place) => self.anchor(moved, place, at),
-            None => moved.normalised(),
+            None => self.limits.clamp(moved),
         }
     }
 
     pub fn tilt_by(&self, by: f64) -> Camera {
-        Camera {
+        self.limits.clamp(Camera {
             tilt: self.camera.tilt + by,
             ..self.camera
+        })
+    }
+
+    // A box covering what is on screen: the edge, or where it leaves the globe, sampled; poles checked apart.
+    pub fn region(&self) -> Region {
+        let (w, h) = (self.width, self.height);
+        let n = f64::from(REGION_SIDE);
+        let centre = [w / 2.0, h / 2.0];
+        let mut whole = true;
+        let mut places = Vec::new();
+        for k in 0..4 * REGION_SIDE {
+            let t = f64::from(k % REGION_SIDE) / n;
+            let at = match k / REGION_SIDE {
+                0 => [w * t, 0.0],
+                1 => [w, h * t],
+                2 => [w * (1.0 - t), h],
+                _ => [0.0, h * (1.0 - t)],
+            };
+            let towards = |f: f64| [0, 1].map(|i| centre[i] + (at[i] - centre[i]) * f);
+            let place = match self.hit(self.ray(at)) {
+                Some(p) => {
+                    whole = false;
+                    p
+                }
+                None => {
+                    let (mut inside, mut outside) = (0.0, 1.0);
+                    for _ in 0..REGION_STEPS {
+                        let mid = (inside + outside) / 2.0;
+                        match self.hit(self.ray(towards(mid))) {
+                            Some(_) => inside = mid,
+                            None => outside = mid,
+                        }
+                    }
+                    let Some(p) = self.hit(self.ray(towards(inside))) else {
+                        continue;
+                    };
+                    p
+                }
+            };
+            places.push(lon_lat(place));
         }
-        .normalised()
+        let shows = |lat: f64| {
+            self.project(0.0, lat)
+                .is_some_and(|[x, y]| (0.0..=w).contains(&x) && (0.0..=h).contains(&y))
+        };
+        let (north, south) = (shows(90.0), shows(-90.0));
+        let lat =
+            |pick: fn(f64, f64) -> f64, start: f64| places.iter().map(|p| p.1).fold(start, pick);
+        let (mut west, mut east) = covering_lons(places.iter().map(|p| p.0).collect());
+        if north || south {
+            (west, east) = (-180.0, 180.0);
+        }
+        Region {
+            bounds: Bounds {
+                west,
+                south: if south { -90.0 } else { lat(f64::min, 90.0) },
+                east,
+                north: if north { 90.0 } else { lat(f64::max, -90.0) },
+            },
+            whole,
+        }
+    }
+
+    // The camera, at the given bearing and tilt and within the limits, at the most zoom that shows every place
+    // inside `inset` (top, left, bottom, right, device pixels); `None` without places or room.
+    pub fn fit(
+        &self,
+        places: &[(f64, f64)],
+        inset: [f64; 4],
+        bearing: f64,
+        tilt: f64,
+    ) -> Option<Camera> {
+        let [top, left, bottom, right] = inset;
+        let (x0, y0, x1, y1) = (left, top, self.width - right, self.height - bottom);
+        if places.is_empty()
+            || x1 <= x0
+            || y1 <= y0
+            || inset.iter().any(|v| !v.is_finite() || *v < 0.0)
+        {
+            return None;
+        }
+        let units: Vec<Vec3> = places
+            .iter()
+            .map(|&(lon, lat)| point(lon.to_radians(), lat.to_radians()))
+            .collect();
+        let sum = units.iter().fold(Vec3::new(0.0, 0.0, 0.0), |a, &b| a + b);
+        let mid = match sum.length() > 1e-9 {
+            true => sum.normalised(),
+            false => units[0],
+        };
+        let (lon, lat) = lon_lat(mid);
+        let middle = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
+        let camera = |zoom: f64| {
+            let centred = self.with(Camera {
+                lon,
+                lat,
+                zoom,
+                bearing,
+                tilt,
+            });
+            centred.with(centred.pan([self.width / 2.0, self.height / 2.0], middle))
+        };
+        let fits = |zoom: f64| {
+            let view = camera(zoom);
+            units.iter().all(|&p| {
+                view.project_point(p)
+                    .is_some_and(|[x, y]| x >= x0 && x <= x1 && y >= y0 && y <= y1)
+            })
+        };
+        let (mut low, mut high) = (self.limits.min_zoom, self.limits.max_zoom);
+        if fits(high) {
+            low = high;
+        }
+        for _ in 0..FIT_STEPS {
+            let zoom = (low + high) / 2.0;
+            match fits(zoom) {
+                true => low = zoom,
+                false => high = zoom,
+            }
+        }
+        Some(camera(low).camera)
     }
 
     fn turned(&self, place: Vec3, at: [f64; 2]) -> View {
@@ -239,7 +482,7 @@ impl View {
     }
 
     fn anchor(&self, camera: Camera, place: Vec3, at: [f64; 2]) -> Camera {
-        let view = View::sized(camera, self.width, self.height, self.scale);
+        let view = self.with(camera);
         let Some(g) = view.grip(at) else {
             return view.camera;
         };
@@ -258,12 +501,11 @@ impl View {
                 near(*a).total_cmp(&near(*b))
             })
             .unwrap_or_default();
-        Camera {
+        self.limits.clamp(Camera {
             lon: lon.to_degrees(),
             lat: lat.to_degrees(),
             ..view.camera
-        }
-        .normalised()
+        })
     }
 
     fn grip(&self, at: [f64; 2]) -> Option<Vec3> {
@@ -538,6 +780,21 @@ fn bounds(t: TileKey) -> (Vec3, f64) {
         }
     }
     (mid, radius * 1.1)
+}
+
+// The shortest run of longitudes holding them all, as west and east.
+fn covering_lons(mut lons: Vec<f64>) -> (f64, f64) {
+    lons.sort_unstable_by(f64::total_cmp);
+    let (Some(&first), Some(&last)) = (lons.first(), lons.last()) else {
+        return (-180.0, 180.0);
+    };
+    let mut gap = (first + 360.0 - last, first, last);
+    for w in lons.windows(2) {
+        if w[1] - w[0] > gap.0 {
+            gap = (w[1] - w[0], w[1], w[0]);
+        }
+    }
+    (gap.1, gap.2)
 }
 
 fn cross(a: Vec3, b: Vec3) -> Vec3 {

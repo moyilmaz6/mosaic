@@ -8,13 +8,16 @@
 typedef struct MosaicView MosaicView;
 typedef struct { double lon, lat, zoom, bearing, tilt; } MosaicCamera;
 typedef struct { uint64_t offset, len; } MosaicRange;
+// Degrees; `west` past `east` crosses the date line.
+typedef struct { double west, south, east, north; } MosaicBounds;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
 // `range` holds only when `ranged`; `fresh`: revalidate with the server; `if_range`: the If-Range header, or none.
 typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; MosaicText if_range; } MosaicFetch;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
 enum { MOSAIC_LOST = 6 };
-// `numbers`: lon, lat, zoom, bearing, tilt. A report's `detail` is its kind's name.
-typedef struct { uint32_t kind; MosaicText text; MosaicText detail; double numbers[5]; } MosaicEvent;
+// `numbers` for a map tap: lon, lat; for a camera: lon, lat, zoom, bearing, tilt, then the visible box's west, south,
+// east, north, then flags: 1 the whole globe shows, 2 the app moved it, 4 settled. A report's `detail` is its kind's name.
+typedef struct { uint32_t kind; MosaicText text; MosaicText detail; double numbers[10]; } MosaicEvent;
 // `script` is an ISO 15924 code; `language` a language tag, or none (NULL `ptr`); `sample` text the font must draw.
 typedef struct {
     uint64_t id;
@@ -57,7 +60,22 @@ void mosaic_set_border_view(MosaicView *view, MosaicText country);
 void mosaic_set_light(MosaicView *view, float light);
 MosaicCamera mosaic_camera(const MosaicView *view);
 void mosaic_set_camera(MosaicView *view, MosaicCamera camera);
-void mosaic_fly_to(MosaicView *view, MosaicCamera camera);
+// `duration` in seconds, NULL: a time from the distance.
+void mosaic_fly_to(MosaicView *view, MosaicCamera camera, const double *duration);
+// `bounds` NULL: none.
+void mosaic_set_limits(MosaicView *view, double min_zoom, double max_zoom, const MosaicBounds *bounds);
+void mosaic_set_interactive(MosaicView *view, bool on);
+void mosaic_set_rotates(MosaicView *view, bool on);
+void mosaic_set_tilts(MosaicView *view, bool on);
+// Points from the top left; false off the globe.
+bool mosaic_place_at(const MosaicView *view, double x, double y, double *lon, double *lat);
+// Points from the top left; false out of sight.
+bool mosaic_point_of(const MosaicView *view, double lon, double lat, double *x, double *y);
+// The places are `count` items of `lon` and `lat`, or `bounds` when not NULL; `padding` has 4 items: top, left,
+// bottom, right in points; `bearing` and `tilt` NULL: the current ones. False without places or room.
+bool mosaic_camera_for(const MosaicView *view, size_t count, const double *lon, const double *lat,
+                       const MosaicBounds *bounds, const double *padding, const double *bearing,
+                       const double *tilt, MosaicCamera *out);
 // `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `names` up to the last end, `pixels` the sum of width * height * 4.
 void mosaic_set_images(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                        const uint32_t *sizes, const float *anchors, const uint8_t *pixels);

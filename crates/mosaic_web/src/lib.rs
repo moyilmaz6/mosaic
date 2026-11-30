@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Camera, Event, MapView, ReportKind};
+use mosaic_sdk::{Bounds, Camera, Event, Limits, MapView, ReportKind};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -15,7 +15,7 @@ fn start() {
 }
 
 #[wasm_bindgen(typescript_custom_section)]
-const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; lon: number; lat: number; zoom: number; bearing: number; tilt: number; }
+const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; numbers: Float64Array; }
 export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }";
 
 #[wasm_bindgen]
@@ -141,15 +141,88 @@ impl MapViewCore {
         });
     }
 
+    // `duration` in seconds; none takes a time from the distance.
     #[wasm_bindgen(js_name = flyTo)]
-    pub fn fly_to(&mut self, lon: f64, lat: f64, zoom: f64, bearing: f64, tilt: f64) {
-        self.view.fly_to(Camera {
+    pub fn fly_to(
+        &mut self,
+        lon: f64,
+        lat: f64,
+        zoom: f64,
+        bearing: f64,
+        tilt: f64,
+        duration: Option<f64>,
+    ) {
+        let camera = Camera {
             lon,
             lat,
             zoom,
             bearing,
             tilt,
+        };
+        self.view.fly_to(camera, duration);
+    }
+
+    // `bounds`: west, south, east and north, or empty for none.
+    #[wasm_bindgen(js_name = setLimits)]
+    pub fn set_limits(&mut self, min_zoom: f64, max_zoom: f64, bounds: &[f64]) {
+        self.view.set_limits(Limits {
+            min_zoom,
+            max_zoom,
+            bounds: bounds_of(bounds),
         });
+    }
+
+    #[wasm_bindgen(js_name = setInteractive)]
+    pub fn set_interactive(&mut self, on: bool) {
+        self.view.set_interactive(on);
+    }
+
+    #[wasm_bindgen(js_name = setRotates)]
+    pub fn set_rotates(&mut self, on: bool) {
+        self.view.set_rotates(on);
+    }
+
+    #[wasm_bindgen(js_name = setTilts)]
+    pub fn set_tilts(&mut self, on: bool) {
+        self.view.set_tilts(on);
+    }
+
+    // In points; longitude and latitude, or none off the globe.
+    #[wasm_bindgen(js_name = placeAt)]
+    pub fn place_at(&self, x: f64, y: f64) -> Option<Vec<f64>> {
+        let (lon, lat) = self.view.place_at([x, y])?;
+        Some(vec![lon, lat])
+    }
+
+    // In points, or none when the place is out of sight.
+    #[wasm_bindgen(js_name = pointOf)]
+    pub fn point_of(&self, lon: f64, lat: f64) -> Option<Vec<f64>> {
+        self.view.point_of(lon, lat).map(Vec::from)
+    }
+
+    // `places` in longitude and latitude pairs, or empty with `bounds` (west, south, east, north); `padding`
+    // top, left, bottom and right in points. Longitude, latitude, zoom, bearing and tilt, or none.
+    #[wasm_bindgen(js_name = cameraFor)]
+    pub fn camera_for(
+        &self,
+        places: &[f64],
+        bounds: &[f64],
+        padding: &[f64],
+        bearing: Option<f64>,
+        tilt: Option<f64>,
+    ) -> Option<Vec<f64>> {
+        let places = match bounds_of(bounds) {
+            Some(b) => b.outline(),
+            None => places
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&[a, b]| (a, b))
+                .collect(),
+        };
+        let padding = <[f64; 4]>::try_from(padding).ok()?;
+        let c = self.view.camera_for(&places, padding, bearing, tilt)?;
+        Some(vec![c.lon, c.lat, c.zoom, c.bearing, c.tilt])
     }
 
     // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs; `pixels` the images one after another.
@@ -271,7 +344,7 @@ impl MapViewCore {
         self.view.gesture_end();
     }
 
-    // Kind, text, detail and the five numbers as `Event::into_parts` states them, in `lon` to `tilt`.
+    // Kind, text, detail and the ten numbers as `Event::into_parts` states them.
     #[wasm_bindgen(js_name = nextEvent, unchecked_return_type = "CoreEvent | undefined")]
     pub fn next_event(&mut self) -> JsValue {
         if self.events.is_empty() {
@@ -286,17 +359,23 @@ impl MapViewCore {
 }
 
 fn event(event: Event) -> JsValue {
-    let (kind, text, detail, [lon, lat, zoom, bearing, tilt]) = event.into_parts();
+    let (kind, text, detail, numbers) = event.into_parts();
     object([
         ("kind", kind.into()),
         ("text", text.into()),
         ("detail", detail.into()),
-        ("lon", lon.into()),
-        ("lat", lat.into()),
-        ("zoom", zoom.into()),
-        ("bearing", bearing.into()),
-        ("tilt", tilt.into()),
+        ("numbers", js_sys::Float64Array::from(&numbers[..]).into()),
     ])
+}
+
+fn bounds_of(values: &[f64]) -> Option<Bounds> {
+    let [west, south, east, north] = <[f64; 4]>::try_from(values).ok()?;
+    Some(Bounds {
+        west,
+        south,
+        east,
+        north,
+    })
 }
 
 fn object<const N: usize>(fields: [(&str, JsValue); N]) -> JsValue {
