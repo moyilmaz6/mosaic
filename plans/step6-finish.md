@@ -502,3 +502,9 @@ As planned. Format, clippy (workspace and wasm) and the 40 tests pass.
   11, 12, 13, 15).
 - Snow and ice no longer turn to the ground's grey at zoom 11; they stay snow.
 - A world archive baked with `land.toml` alone has no `built` layer, so its land is green at every zoom.
+
+### Lake names in other languages below tile zoom 5
+
+Natural Earth's lakes carry only its own `name`, so a reader in Arabic or Japanese sees Latin lake names far out and
+their own language from tile zoom 5. Joining them to Overture's names needs a world read of Overture's water.
+MOY: "Yes, leave it as it is".

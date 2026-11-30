@@ -58,7 +58,7 @@ One at a time, briefly; ask for attention first.
   City and the badges' night colour left as they are.
   Also settled that day: relief stays as it is (it is 81% of the world archive); green ground at city zooms from
   Overture's land cover, built-up ground only (`T11`).
-- **Owed with numbers:** a lake's native-script name below tile zoom 5.
+  Lake names far out stay Natural Earth's.
 - **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
   so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
 - **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the
