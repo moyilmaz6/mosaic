@@ -56,7 +56,7 @@ final class DemoController: UIViewController {
                 String(
                     format: "camera %.5f,%.5f,%.2f,%.1f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt))
         }
-        map.onReport = { [weak self] message in self?.show("report \(message)") }
+        map.onReport = { [weak self] kind, message in self?.show("report \(kind) \(message)") }
         map.onPictureWanted = { [weak self] name in
             self?.log("picture wanted \(name)")
             self?.answer(name)

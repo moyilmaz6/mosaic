@@ -65,7 +65,7 @@ class DemoActivity : Activity() {
         map.onCameraMove = { c ->
             log(String.format(Locale.ROOT, "camera %.5f,%.5f,%.2f,%.1f,%.1f", c.lon, c.lat, c.zoom, c.bearing, c.tilt))
         }
-        map.onReport = { show("report $it") }
+        map.onReport = { kind, message -> show("report $kind $message") }
         map.onPictureWanted = {
             log("picture wanted $it")
             answer(it)
