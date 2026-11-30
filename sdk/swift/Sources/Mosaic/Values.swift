@@ -54,13 +54,16 @@ public struct PinImage {
     }
 }
 
+// `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; nil: the count.
 public struct Bubble: Equatable, Sendable {
     public var image: String
     public var digits: [String]
+    public var accessibilityLabel: String?
 
-    public init(image: String, digits: [String]) {
+    public init(image: String, digits: [String], accessibilityLabel: String? = nil) {
         self.image = image
         self.digits = digits
+        self.accessibilityLabel = accessibilityLabel
     }
 }
 
@@ -139,19 +142,20 @@ public struct Padding: Equatable, Sendable {
     }
 }
 
-// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+// A circle's radius is in metres and its outline width in points; its colours keep their alpha.
 public enum MarkerShape: Equatable, Sendable {
     case image(String)
     case model(String)
-    case circle(radius: Double, fill: String, outline: String, outlineWidth: Double)
+    case circle(radius: Double, fill: UIColor, outline: UIColor, outlineWidth: Double)
 }
 
 public enum MarkerUnit: Sendable {
     case points, metres
 }
 
-// `size`: an image's width or a model's widest side in `unit`, or its own size when nil; `heading` in degrees
-// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+// `size`: an image's width or a model's widest side in `unit`, or its own size when nil; in metres it lies on the
+// ground, in points it faces the screen. `heading` in degrees clockwise from north; `glides`: a new place is reached
+// in a one-second glide, otherwise at once.
 public struct Marker: Equatable, Sendable {
     public var id: String
     public var lon: Double

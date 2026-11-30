@@ -18,13 +18,14 @@ pub struct Fetch {
     pub if_range: Option<String>,
 }
 
-// The archive's strong ETag, from the answer to its first range.
+// The archive's strong ETag, from the answer to its first range; a hosted archive without one is refused.
 #[derive(Default)]
 enum Tag {
     #[default]
     Unknown,
     Absent,
     Held(String),
+    Refused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -106,9 +107,9 @@ impl Load {
     }
 
     pub(crate) fn fetches(&mut self, map: &mut Map, now: f64) -> Vec<Fetch> {
-        let wanted = match self.tiles {
-            Some(_) => map.wanted(),
-            None => Wanted::default(),
+        let wanted = match (&self.tiles, &self.tag) {
+            (None, _) | (_, Tag::Refused) => Wanted::default(),
+            (Some(_), _) => map.wanted(),
         };
         let listed: HashSet<Range> = wanted.ranges.iter().copied().collect();
         let cancelled = &mut self.cancelled;
@@ -164,12 +165,24 @@ impl Load {
         };
         if let Item::Tile(_) = item {
             let tag = tag.filter(|t| !t.starts_with("W/"));
-            match &self.tag {
-                Tag::Unknown => self.tag = tag.map_or(Tag::Absent, |t| Tag::Held(t.to_owned())),
-                Tag::Held(held) if tag.is_some_and(|t| t != held) => {
-                    return self.failed(map, item, false, "the archive changed on the server");
+            let local = self
+                .tiles
+                .as_deref()
+                .is_some_and(|url| url.starts_with("file:"));
+            match (&self.tag, tag) {
+                (Tag::Unknown, Some(tag)) => self.tag = Tag::Held(tag.to_owned()),
+                (Tag::Unknown, None) if local => self.tag = Tag::Absent,
+                (Tag::Unknown, None) => {
+                    self.tag = Tag::Refused;
+                    let place = self.place(&item);
+                    let why = "the server sends no strong ETag, so a replaced archive could not be told; a web \
+                               page also needs it exposed by CORS";
+                    return self
+                        .reports
+                        .push((ReportKind::Tiles, format!("{place}: {why}")));
                 }
-                Tag::Held(_) | Tag::Absent => {}
+                (Tag::Held(held), Some(tag)) if tag != held => return self.restart(map),
+                _ => {}
             }
         }
         self.waits.remove(&item);
@@ -189,6 +202,33 @@ impl Load {
         if let Some(item) = self.land(id) {
             self.failed(map, item, retry, why);
         }
+    }
+
+    pub(crate) fn whole(&mut self, map: &mut Map, id: u64) {
+        let Some(item) = self.land(id) else {
+            return;
+        };
+        match (&item, &self.tag) {
+            (Item::Tile(_), Tag::Held(_)) => self.restart(map),
+            _ => self.failed(
+                map,
+                item,
+                false,
+                "the server answered a range with the whole file",
+            ),
+        }
+    }
+
+    // The archive was replaced on the server: it is read again from its first bytes.
+    fn restart(&mut self, map: &mut Map) {
+        let tiles = self.tiles.take();
+        let url = tiles.as_deref().unwrap_or_default();
+        self.reports.push((
+            ReportKind::Tiles,
+            format!("tiles {url}: the archive changed on the server, so it starts again"),
+        ));
+        map.reset_archive();
+        self.set_tiles(tiles.as_deref());
     }
 
     fn failed(&mut self, map: &mut Map, item: Item, retry: bool, why: &str) {

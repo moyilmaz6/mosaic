@@ -17,7 +17,8 @@ data class Pin(
 
 class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
 
-data class Bubble(val image: String, val digits: List<String>)
+// `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; null: the count.
+data class Bubble(val image: String, val digits: List<String>, val accessibilityLabel: String? = null)
 
 enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, MARKERS, GPU, MAP }
 
@@ -37,19 +38,20 @@ data class ScreenPoint(val x: Double, val y: Double)
 
 data class Padding(val top: Double = 0.0, val left: Double = 0.0, val bottom: Double = 0.0, val right: Double = 0.0)
 
-// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+// A circle's radius is in metres and its outline width in points; its colours are colour ints and keep their alpha.
 sealed interface MarkerShape {
     data class Image(val name: String) : MarkerShape
 
     data class Model(val name: String) : MarkerShape
 
-    data class Circle(val radius: Double, val fill: String, val outline: String, val outlineWidth: Double) : MarkerShape
+    data class Circle(val radius: Double, val fill: Int, val outline: Int, val outlineWidth: Double) : MarkerShape
 }
 
 enum class MarkerUnit { POINTS, METRES }
 
-// `size`: an image's width or a model's widest side in `unit`, or its own size when null; `heading` in degrees
-// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+// `size`: an image's width or a model's widest side in `unit`, or its own size when null; in metres it lies on the
+// ground, in points it faces the screen. `heading` in degrees clockwise from north; `glides`: a new place is reached
+// in a one-second glide, otherwise at once.
 data class Marker(
     val id: String,
     val lon: Double,

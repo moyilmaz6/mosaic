@@ -14,6 +14,7 @@ import android.view.SurfaceView
 import android.view.accessibility.AccessibilityNodeProvider
 import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
+import kotlin.math.pow
 
 private const val PIN_TAP = 1
 private const val MAP_TAP = 2
@@ -23,6 +24,8 @@ private const val PICTURE_WANTED = 5
 private const val LOST = 6
 private const val MARKER_TAP = 7
 private const val REASON_BYTES = 1024
+private const val LOSS_WINDOW = 60.0
+private const val MOST_LOSSES = 3
 
 class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
     var onPinTap: ((String) -> Unit)? = null
@@ -57,12 +60,20 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private var destroyed = false
     private var stored: Camera? = null
     private var imageColumns: ImageColumns? = null
+    private val losses = ArrayList<Double>()
+    private var resting = false
+    private var rebuilding = false
+    private val rebuild = Runnable {
+        rebuilding = false
+        resting = false
+        restart()
+    }
 
     var tiles: String? = null
         set(url) {
             if (offMain("tiles")) return
             field = url
-            if (handle != 0L) Native.setTiles(handle, url?.encodeToByteArray())
+            if (resting) tryAgain() else if (handle != 0L) Native.setTiles(handle, url?.encodeToByteArray())
             request()
         }
 
@@ -70,7 +81,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         set(url) {
             if (offMain("look")) return
             field = url
-            if (handle != 0L) Native.setLook(handle, url?.encodeToByteArray())
+            if (resting) tryAgain() else if (handle != 0L) Native.setLook(handle, url?.encodeToByteArray())
             request()
         }
 
@@ -185,9 +196,9 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             sendLimits()
         }
 
-    var bounds: Bounds? = null
+    var cameraBounds: Bounds? = null
         set(bounds) {
-            if (offMain("bounds")) return
+            if (offMain("cameraBounds")) return
             field = bounds
             sendLimits()
         }
@@ -236,17 +247,17 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         request()
     }
 
-    // In points (dp) from the top left, with the camera the map draws with; null off the globe or before the map is ready.
+    // In points (dp) from the top left, with the camera the map draws with; null off the globe or before the view has a size.
     fun placeAt(x: Double, y: Double): Place? {
-        if (handle == 0L || offMain("placeAt")) return null
-        val at = Native.placeAt(handle, x, y) ?: return null
+        if (offMain("placeAt")) return null
+        val at = Native.placeAt(handle, sight(), x, y) ?: return null
         return Place(at[0], at[1])
     }
 
-    // In points (dp) from the top left; null out of sight or before the map is ready.
+    // In points (dp) from the top left; null out of sight or before the view has a size.
     fun pointOf(lon: Double, lat: Double): ScreenPoint? {
-        if (handle == 0L || offMain("pointOf")) return null
-        val at = Native.pointOf(handle, lon, lat) ?: return null
+        if (offMain("pointOf")) return null
+        val at = Native.pointOf(handle, sight(), lon, lat) ?: return null
         return ScreenPoint(at[0], at[1])
     }
 
@@ -271,6 +282,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         if (offMain("destroy")) return
         if (handle != 0L) stored = camera
         free()
+        main.removeCallbacks(rebuild)
         holder.removeCallback(surfaceCallback)
         destroyed = true
     }
@@ -320,7 +332,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (destroyed) report(ReportKind.MAP, "map: destroy() was called, so it stays blank")
+        if (destroyed) report(ReportKind.MAP, "map: destroy() was called, so it stays blank") else tryAgain()
     }
 
     override fun onDetachedFromWindow() {
@@ -339,7 +351,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     }
 
     private fun start(surface: Surface) {
-        if (destroyed || blank) return
+        if (destroyed || blank || resting) return
         Native.missing?.let {
             blank = true
             return report(ReportKind.MAP, "map: the native library cannot be loaded: $it")
@@ -379,6 +391,44 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         stored = camera
         free()
         holder.surface.takeIf { it.isValid }?.let(::start)
+    }
+
+    // A lost device rebuilds the map after a wait that doubles from a second; a third loss within a minute stops it.
+    private fun lost() {
+        stored = camera
+        free()
+        val now = System.nanoTime() / 1e9
+        losses.removeAll { now - it >= LOSS_WINDOW }
+        losses += now
+        resting = true
+        if (losses.size >= MOST_LOSSES) {
+            return report(
+                ReportKind.GPU,
+                "gpu: the device was lost ${losses.size} times within a minute, so the map stops until tiles or look is set again or the view comes back to the window",
+            )
+        }
+        rebuilding = true
+        main.postDelayed(rebuild, (1000 * 2.0.pow(losses.size - 1)).toLong())
+    }
+
+    // After a stop for repeated losses: tiles or look set again, or the view back in a window, starts it again.
+    private fun tryAgain() {
+        if (!resting || rebuilding || destroyed) return
+        losses.clear()
+        resting = false
+        restart()
+    }
+
+    // What the view shows when the map is not ready: the camera and limits held, at the view's size; null without a size.
+    private fun sight(): DoubleArray? {
+        if (handle != 0L || width == 0 || height == 0) return null
+        val c = stored ?: Camera(0.0, 0.0, 0.0, 0.0)
+        val b = cameraBounds
+        return doubleArrayOf(
+            c.lon, c.lat, c.zoom, c.bearing, c.tilt, minZoom, maxZoom,
+            b?.west ?: Double.NaN, b?.south ?: 0.0, b?.east ?: 0.0, b?.north ?: 0.0,
+            width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble(),
+        )
     }
 
     private fun free() {
@@ -438,6 +488,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         when (answer) {
             is Answer.Bytes -> Native.deliver(handle, id, answer.bytes, answer.tag?.encodeToByteArray())
             is Answer.Failed -> Native.fail(handle, id, answer.retry, answer.why.encodeToByteArray())
+            Answer.Whole -> Native.whole(handle, id)
         }
         request()
     }
@@ -461,7 +512,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
                 REPORT -> report(ReportKind.entries.firstOrNull { it.name.equals(detail, ignoreCase = true) } ?: ReportKind.MAP, text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
                 MARKER_TAP -> onMarkerTap?.invoke(text)
-                LOST -> restart()
+                LOST -> lost()
             }
         }
     }
@@ -483,15 +534,15 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
 
     private fun sendLimits() {
         if (handle == 0L) return
-        val b = bounds
+        val b = cameraBounds
         Native.setLimits(handle, minZoom, maxZoom, b?.let { doubleArrayOf(it.west, it.south, it.east, it.north) })
         request()
     }
 
     private fun cameraFor(places: DoubleArray, bounds: DoubleArray?, padding: Padding, bearing: Double?, tilt: Double?): Camera? {
-        if (handle == 0L || offMain("cameraFor")) return null
+        if (offMain("cameraFor")) return null
         val pad = doubleArrayOf(padding.top, padding.left, padding.bottom, padding.right)
-        val c = Native.cameraFor(handle, places, bounds, pad, bearing ?: Double.NaN, tilt ?: Double.NaN) ?: return null
+        val c = Native.cameraFor(handle, sight(), places, bounds, pad, bearing ?: Double.NaN, tilt ?: Double.NaN) ?: return null
         return Camera(c[0], c[1], c[2], c[3], c[4])
     }
 
@@ -538,22 +589,25 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private fun sendMarkers() {
         if (handle == 0L) return
         val markers = markers
-        val numbers = DoubleArray(markers.size * 7)
+        val numbers = DoubleArray(markers.size * MARKER_NUMBERS)
         for ((i, m) in markers.withIndex()) {
-            val (kind, radius, width) = when (val s = m.shape) {
-                is MarkerShape.Image -> Triple(0, 0.0, 0.0)
-                is MarkerShape.Model -> Triple(1, 0.0, 0.0)
-                is MarkerShape.Circle -> Triple(2, s.radius, s.outlineWidth)
+            val s = m.shape
+            val kind = when (s) {
+                is MarkerShape.Image -> 0
+                is MarkerShape.Model -> 1
+                is MarkerShape.Circle -> 2
             }
+            val circle = s as? MarkerShape.Circle
             val flags = kind or (if (m.unit == MarkerUnit.METRES) 4 else 0) or (if (m.glides) 8 else 0)
-            doubleArrayOf(m.lon, m.lat, m.size ?: Double.NaN, m.heading, radius, width, flags.toDouble()).copyInto(numbers, i * 7)
+            doubleArrayOf(
+                m.lon, m.lat, m.size ?: Double.NaN, m.heading, circle?.radius ?: 0.0, circle?.outlineWidth ?: 0.0,
+                rgba(circle?.fill ?: 0), rgba(circle?.outline ?: 0), flags.toDouble(),
+            ).copyInto(numbers, i * MARKER_NUMBERS)
         }
         val (ids, idEnds) = strings(markers.map { it.id })
         val (names, nameEnds) = strings(markers.map { (it.shape as? MarkerShape.Image)?.name ?: (it.shape as? MarkerShape.Model)?.name ?: "" })
-        val (fills, fillEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.fill ?: "" })
-        val (outlines, outlineEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.outline ?: "" })
         val (labels, labelEnds) = strings(markers.map { it.accessibilityLabel ?: "" })
-        Native.setMarkers(handle, ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, labels, labelEnds, numbers)
+        Native.setMarkers(handle, ids, idEnds, names, nameEnds, labels, labelEnds, numbers)
         request()
     }
 
@@ -574,7 +628,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         if (handle == 0L) return
         val bubble = bubble
         val (digits, digitEnds) = strings(bubble?.digits ?: emptyList())
-        Native.setBubble(handle, (bubble?.image ?: "").encodeToByteArray(), digits, digitEnds)
+        Native.setBubble(handle, (bubble?.image ?: "").encodeToByteArray(), digits, digitEnds, (bubble?.accessibilityLabel ?: "").encodeToByteArray())
         request()
     }
 
@@ -637,6 +691,11 @@ private fun pixelsOf(bitmap: Bitmap): ByteArray? = try {
 } catch (e: RuntimeException) {
     null
 }
+
+private const val MARKER_NUMBERS = 9
+
+// An Android colour int, 0xAARRGGBB, as 0xRRGGBBAA.
+private fun rgba(colour: Int): Double = ((colour shl 8) or (colour ushr 24)).toUInt().toDouble()
 
 private fun strings(list: List<String>): Pair<ByteArray, IntArray> {
     val out = ByteArrayOutputStream()

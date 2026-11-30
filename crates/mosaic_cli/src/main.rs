@@ -350,6 +350,7 @@ impl Venues {
                     (Some(image), Some(digits)) => Some(Bubble {
                         image: image.to_owned(),
                         digits,
+                        label: None,
                     }),
                     _ => return Err(bad("the bubble is not { image, ten digits }")),
                 }

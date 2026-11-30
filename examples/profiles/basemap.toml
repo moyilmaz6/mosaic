@@ -11,11 +11,11 @@ languages = [
 
 # The credit of each source the profile reads; the archive carries those of the sources a bake used.
 [credits.overture]
-text = "© Overture Maps Foundation"
+text = "© Overture Maps Foundation, © OpenStreetMap contributors"
 link = "https://overturemaps.org"
 
 [credits.terrain_tiles]
-text = "AWS Terrain Tiles"
+text = "Terrain Tiles: 3DEP, SRTM and GMTED2010 data courtesy of the U.S. Geological Survey; ETOPO1 from DOC/NOAA/NESDIS/NCEI; national terrain data from Geoscience Australia, offene Daten Österreichs, the Government of Canada, Copernicus (EU-DEM), INEGI, Land Information New Zealand, Kartverket and the Environment Agency; ArcticDEM from DigitalGlobe, Inc. imagery and the National Science Foundation"
 link = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
 
 [credits.natural_earth]

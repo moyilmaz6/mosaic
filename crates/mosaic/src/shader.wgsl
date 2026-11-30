@@ -390,7 +390,7 @@ struct Quad {
     @location(4) opacity: f32,
     @location(5) texture: u32,
     @location(6) tint: vec4<f32>,
-    @location(7) turn: vec2<f32>,
+    @location(7) axes: vec4<f32>,
     @location(8) pivot: vec2<f32>,
 }
 
@@ -405,7 +405,7 @@ struct Picture {
 @vertex
 fn sprite(q: Quad) -> Picture {
     let d = q.corner * q.size - q.pivot;
-    let at = q.at + q.pivot + vec2<f32>(d.x * q.turn.x - d.y * q.turn.y, d.x * q.turn.y + d.y * q.turn.x);
+    let at = q.at + q.pivot + q.axes.xy * d.x + q.axes.zw * d.y;
     let half = globals.pixels.xy;
     var out: Picture;
     out.position = vec4<f32>(at.x / half.x - 1.0, 1.0 - at.y / half.y, 0.0, 1.0);
@@ -514,16 +514,31 @@ fn wall_surface(v: WallVertex) -> Surface {
 
 fn model_surface(v: ModelVertex) -> Surface {
     let p0 = ground(v.at);
-    let n0 = normalize(up_at(p0));
     let turn = f32(v.bits.x) * TURN_STEP;
     let s = sin(turn);
     let c = cos(turn);
+    var east = vec3<f32>(1.0, 0.0, 0.0);
+    var north = vec3<f32>(0.0, 1.0, 0.0);
+    var up = normalize(up_at(p0));
+    // A marker in points faces the screen: its ground turns up by the tilt, about the screen's horizontal.
+    if draw.cap.y > 0.5 {
+        let g = globals.screen;
+        let t = globals.tilt;
+        let right = vec3<f32>(g.x, -g.y, 0.0);
+        let ahead = vec3<f32>(g.y, g.x, 0.0);
+        let rise = ahead * t.x + vec3<f32>(0.0, 0.0, t.y);
+        east = right * g.x + rise * g.y;
+        north = rise * g.x - right * g.y;
+        up = vec3<f32>(0.0, 0.0, t.x) - ahead * t.y;
+    }
+    let ax = east * c - north * s;
+    let az = -east * s - north * c;
     let size = f32(v.bits.y >> 8u) / SIZE_ONE * draw.cap.x;
     let k = size * globals.tilt.w;
     let q = v.position;
-    let p = p0 + vec3<f32>(q.x * c - q.z * s, -q.x * s - q.z * c, 0.0) * k + n0 * (q.y * k);
+    let p = p0 + (ax * q.x + az * q.z + up * q.y) * k;
     let m = v.normal.xyz;
-    let normal = vec3<f32>(m.x * c - m.z * s, -m.x * s - m.z * c, 0.0) + n0 * m.y;
+    let normal = ax * m.x + az * m.z + up * m.y;
     let metres = q.y * size;
     return Surface(p, normalize(normal), v.colour * palette.colours[v.bits.y & 0xffu], metres, metres, vec2<f32>(v.at));
 }

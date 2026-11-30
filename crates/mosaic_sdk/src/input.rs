@@ -107,13 +107,7 @@ impl Input {
             return false;
         };
         let from = std::mem::replace(&mut self.down[at].1, to);
-        if self
-            .press
-            .as_ref()
-            .is_some_and(|p| p.pointer == pointer && distance(p.at, to) >= TAP_SLOP * scale)
-        {
-            self.press = None;
-        }
+        self.stray(pointer, to, scale);
         let panning = self.down.len() == 1 && !self.turning;
         if panning {
             if from != to {
@@ -188,6 +182,24 @@ impl Input {
             _ => return false,
         }
         true
+    }
+
+    // Follows a pointer without moving the camera, so that a press that strays is no tap.
+    pub(crate) fn track(&mut self, pointer: u32, to: [f64; 2], scale: f64) {
+        if let Some(at) = self.down.iter().position(|&(i, _)| i == pointer) {
+            self.down[at].1 = to;
+            self.stray(pointer, to, scale);
+        }
+    }
+
+    fn stray(&mut self, pointer: u32, to: [f64; 2], scale: f64) {
+        if self
+            .press
+            .as_ref()
+            .is_some_and(|p| p.pointer == pointer && distance(p.at, to) >= TAP_SLOP * scale)
+        {
+            self.press = None;
+        }
     }
 
     pub(crate) fn release(&mut self, pointer: u32, at: [f64; 2], now: f64, scale: f64) -> Lift {

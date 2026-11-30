@@ -45,6 +45,8 @@ internal sealed interface Answer {
     class Bytes(val bytes: ByteArray, val tag: String? = null) : Answer
 
     class Failed(val retry: Boolean, val why: String) : Answer
+
+    data object Whole : Answer
 }
 
 internal fun creditsOf(bytes: ByteArray): List<Credit> {
@@ -146,7 +148,7 @@ internal class Loading(val fetch: Fetch, private val context: Context, private v
                     continue
                 }
                 return when {
-                    range != null && code == HttpURLConnection.HTTP_OK -> Answer.Failed(false, "the server answered a range with the whole file")
+                    range != null && code == HttpURLConnection.HTTP_OK -> Answer.Whole
                     code in 200..299 -> Answer.Bytes(c.inputStream.use { it.readBytes() }, c.getHeaderField("ETag"))
                     code in 400..499 && code != HttpURLConnection.HTTP_CLIENT_TIMEOUT && code != TOO_MANY_REQUESTS -> Answer.Failed(false, status)
                     else -> Answer.Failed(true, status)

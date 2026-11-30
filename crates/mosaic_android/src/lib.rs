@@ -12,7 +12,7 @@ use jni_sys::{
 };
 use mosaic_sdk::{
     Accessed, Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView,
-    ReportKind,
+    ReportKind, Sight,
 };
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
@@ -464,6 +464,18 @@ extern "system" fn Java_mosaic_Native_fail(
     }
 }
 
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_whole(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    id: jlong,
+) {
+    if let (Some(view), Ok(id)) = (view(handle), u64::try_from(id)) {
+        view.map.whole(id);
+    }
+}
+
 // A null URL: none.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setTiles(
@@ -629,17 +641,62 @@ extern "system" fn Java_mosaic_Native_setTilts(
     }
 }
 
+// The view's own sight when `handle` is not 0, else `sight`: lon, lat, zoom, bearing, tilt, min zoom, max zoom,
+// west, south, east and north (NaN: no bounds), width and height in device pixels, and device pixels per point.
+fn sight_of(env: Env, handle: jlong, sight: jdoubleArray) -> Option<Sight> {
+    if let Some(view) = view(handle) {
+        return Some(view.map.sight());
+    }
+    let [
+        lon,
+        lat,
+        zoom,
+        bearing,
+        tilt,
+        min_zoom,
+        max_zoom,
+        w,
+        s,
+        e,
+        n,
+        width,
+        height,
+        scale,
+    ] = <[f64; 14]>::try_from(env.doubles(sight)).ok()?;
+    let camera = Camera {
+        lon,
+        lat,
+        zoom,
+        bearing,
+        tilt,
+    };
+    let limits = Limits {
+        min_zoom,
+        max_zoom,
+        bounds: (!w.is_nan()).then_some(Bounds {
+            west: w,
+            south: s,
+            east: e,
+            north: n,
+        }),
+    };
+    let size = [width, height].map(|v| v as u32);
+    Some(Sight::new(camera, limits, size, scale as f32))
+}
+
 // In points; longitude and latitude, or null off the globe.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_placeAt(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
+    sight: jdoubleArray,
     x: jdouble,
     y: jdouble,
 ) -> jdoubleArray {
-    match view(handle).and_then(|view| view.map.place_at([x, y])) {
-        Some((lon, lat)) => Env(env).new_doubles(&[lon, lat]),
+    let env = Env(env);
+    match sight_of(env, handle, sight).and_then(|sight| sight.place_at([x, y])) {
+        Some((lon, lat)) => env.new_doubles(&[lon, lat]),
         None => null_mut(),
     }
 }
@@ -650,11 +707,13 @@ extern "system" fn Java_mosaic_Native_pointOf(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
+    sight: jdoubleArray,
     lon: jdouble,
     lat: jdouble,
 ) -> jdoubleArray {
-    match view(handle).and_then(|view| view.map.point_of(lon, lat)) {
-        Some(at) => Env(env).new_doubles(&at),
+    let env = Env(env);
+    match sight_of(env, handle, sight).and_then(|sight| sight.point_of(lon, lat)) {
+        Some(at) => env.new_doubles(&at),
         None => null_mut(),
     }
 }
@@ -667,6 +726,7 @@ extern "system" fn Java_mosaic_Native_cameraFor(
     env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
+    sight: jdoubleArray,
     places: jdoubleArray,
     bounds: jdoubleArray,
     padding: jdoubleArray,
@@ -674,7 +734,7 @@ extern "system" fn Java_mosaic_Native_cameraFor(
     tilt: jdouble,
 ) -> jdoubleArray {
     let env = Env(env);
-    let Some(view) = view(handle) else {
+    let Some(sight) = sight_of(env, handle, sight) else {
         return null_mut();
     };
     let given = (!bounds.is_null()).then(|| env.doubles(bounds));
@@ -694,10 +754,7 @@ extern "system" fn Java_mosaic_Native_cameraFor(
         return null_mut();
     };
     let given = |v: f64| (!v.is_nan()).then_some(v);
-    match view
-        .map
-        .camera_for(&places, padding, given(bearing), given(tilt))
-    {
+    match sight.camera_for(&places, padding, given(bearing), given(tilt)) {
         Some(c) => env.new_doubles(&[c.lon, c.lat, c.zoom, c.bearing, c.tilt]),
         None => null_mut(),
     }
@@ -788,7 +845,7 @@ extern "system" fn Java_mosaic_Native_setPins(
     }
 }
 
-// An empty `image` means no bubble; `digits` holds ten names, for 0 to 9.
+// An empty `image` means no bubble; `digits` holds ten names, for 0 to 9; an empty `label` is none.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setBubble(
     env: *mut JNIEnv,
@@ -797,6 +854,7 @@ extern "system" fn Java_mosaic_Native_setBubble(
     image: jbyteArray,
     digits: jbyteArray,
     digit_ends: jintArray,
+    label: jbyteArray,
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
@@ -804,6 +862,7 @@ extern "system" fn Java_mosaic_Native_setBubble(
         env.text(image),
         &env.bytes(digits),
         &env.ints(digit_ends),
+        env.text(label),
     ) {
         Ok(bubble) => view.map.set_bubble(bubble),
         Err(why) => view.map.report(ReportKind::Pins, why),
@@ -821,10 +880,6 @@ extern "system" fn Java_mosaic_Native_setMarkers(
     id_ends: jintArray,
     names: jbyteArray,
     name_ends: jintArray,
-    fills: jbyteArray,
-    fill_ends: jintArray,
-    outlines: jbyteArray,
-    outline_ends: jintArray,
     labels: jbyteArray,
     label_ends: jintArray,
     numbers: jdoubleArray,
@@ -838,10 +893,6 @@ extern "system" fn Java_mosaic_Native_setMarkers(
         &id_ends,
         &env.bytes(names),
         &env.ints(name_ends),
-        &env.bytes(fills),
-        &env.ints(fill_ends),
-        &env.bytes(outlines),
-        &env.ints(outline_ends),
         &env.bytes(labels),
         &env.ints(label_ends),
         &env.doubles(numbers),
@@ -1072,7 +1123,8 @@ extern "system" fn Java_mosaic_Native_nextEvent(
 }
 
 // Null when unchanged; else each: kind u8 (0 pin, 1 bubble, 2 marker), count u32, the box (left, top, right,
-// bottom in points) and a bubble's lon, lat and zoom as f64, then id and label, each an i32 length and UTF-8.
+// bottom in points) and a bubble's lon, lat and zoom as f64, then id (a bubble's is `bubble-` and its most important
+// pin's) and label, each an i32 length and UTF-8.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_accessibles(
     env: *mut JNIEnv,
@@ -1084,22 +1136,22 @@ extern "system" fn Java_mosaic_Native_accessibles(
     };
     let mut out = Vec::new();
     for a in list {
-        let (kind, id, count, place) = match a.what {
-            Accessed::Pin(id) => (0u8, id, 1, [0.0; 3]),
+        let (kind, count, place) = match a.what {
+            Accessed::Pin => (0u8, 1, [0.0; 3]),
             Accessed::Bubble {
                 count,
                 lon,
                 lat,
                 zoom,
-            } => (1, String::new(), count, [lon, lat, zoom]),
-            Accessed::Marker(id) => (2, id, 1, [0.0; 3]),
+            } => (1, count, [lon, lat, zoom]),
+            Accessed::Marker => (2, 1, [0.0; 3]),
         };
         out.push(kind);
         out.extend_from_slice(&count.to_le_bytes());
         for v in a.rect.into_iter().chain(place) {
             out.extend_from_slice(&v.to_le_bytes());
         }
-        for text in [id, a.label] {
+        for text in [a.id, a.label] {
             out.extend_from_slice(&i32::try_from(text.len()).unwrap_or(0).to_le_bytes());
             out.extend_from_slice(text.as_bytes());
         }

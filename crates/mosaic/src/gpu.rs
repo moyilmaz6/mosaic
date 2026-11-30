@@ -93,8 +93,8 @@ pub(crate) struct Sprite {
     pub texture: u32,
     // Alpha 0 draws the picture as given; otherwise its alpha in this colour.
     pub tint: [f32; 4],
-    // Cosine and sine of a clockwise turn about `pivot`, a point from the top left.
-    pub turn: [f32; 2],
+    // Where the picture's x and y axes go on screen, per unit of `size`, about `pivot`, a point from the top left.
+    pub axes: [f32; 4],
     pub pivot: [f32; 2],
 }
 
@@ -872,7 +872,7 @@ impl Gpu {
                             4 => Float32,
                             5 => Uint32,
                             6 => Float32x4,
-                            7 => Float32x2,
+                            7 => Float32x4,
                             8 => Float32x2,
                         ],
                     }),

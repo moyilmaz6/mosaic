@@ -11,6 +11,16 @@ typedef struct { uint64_t offset, len; } MosaicRange;
 // Degrees; `west` past `east` crosses the date line.
 typedef struct { double west, south, east, north; } MosaicBounds;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
+// What a view shows with no map yet: its camera, limits (`bounds` only when `bounded`), size in device pixels and
+// device pixels per point.
+typedef struct {
+    MosaicCamera camera;
+    double min_zoom, max_zoom;
+    MosaicBounds bounds;
+    bool bounded;
+    uint32_t width, height;
+    float scale;
+} MosaicSight;
 // `range` holds only when `ranged`; `fresh`: revalidate with the server; `if_range`: the If-Range header, or none.
 typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; MosaicText if_range; } MosaicFetch;
 enum { MOSAIC_PIN_TAP = 1, MOSAIC_MAP_TAP = 2, MOSAIC_CAMERA = 3, MOSAIC_REPORT = 4, MOSAIC_PICTURE_WANTED = 5 };
@@ -27,8 +37,8 @@ typedef struct {
     uint16_t weight;
     bool italic;
 } MosaicDeviceFontAsk;
-// `kind` 0 a pin, 1 a bubble, 2 a marker; `id` a pin's or marker's; `rect` left, top, right, bottom in points;
-// a bubble's `count`, and the `lon`, `lat` and `zoom` it opens to.
+// `kind` 0 a pin, 1 a bubble, 2 a marker; `id` a pin's or marker's, or `bubble-` and its most important pin's;
+// `rect` left, top, right, bottom in points; a bubble's `count`, and the `lon`, `lat` and `zoom` it opens to.
 typedef struct {
     uint32_t kind;
     MosaicText id;
@@ -63,6 +73,8 @@ uint64_t mosaic_cancelled(const MosaicView *view, size_t at);
 void mosaic_deliver(MosaicView *view, uint64_t id, const uint8_t *bytes, size_t len, MosaicText tag);
 // `retry`: the failure may pass.
 void mosaic_fail(MosaicView *view, uint64_t id, bool retry, MosaicText why);
+// A ranged fetch was answered with the whole file.
+void mosaic_whole(MosaicView *view, uint64_t id);
 // An absolute URL; an empty one means none.
 void mosaic_set_tiles(MosaicView *view, MosaicText url);
 // An absolute folder URL; an empty one means none.
@@ -79,15 +91,18 @@ void mosaic_set_limits(MosaicView *view, double min_zoom, double max_zoom, const
 void mosaic_set_interactive(MosaicView *view, bool on);
 void mosaic_set_rotates(MosaicView *view, bool on);
 void mosaic_set_tilts(MosaicView *view, bool on);
+// These three read `view` when it is not NULL, else `sight`; false with neither.
 // Points from the top left; false off the globe.
-bool mosaic_place_at(const MosaicView *view, double x, double y, double *lon, double *lat);
+bool mosaic_place_at(const MosaicView *view, const MosaicSight *sight, double x, double y, double *lon,
+                     double *lat);
 // Points from the top left; false out of sight.
-bool mosaic_point_of(const MosaicView *view, double lon, double lat, double *x, double *y);
+bool mosaic_point_of(const MosaicView *view, const MosaicSight *sight, double lon, double lat, double *x,
+                     double *y);
 // The places are `count` items of `lon` and `lat`, or `bounds` when not NULL; `padding` has 4 items: top, left,
 // bottom, right in points; `bearing` and `tilt` NULL: the current ones. False without places or room.
-bool mosaic_camera_for(const MosaicView *view, size_t count, const double *lon, const double *lat,
-                       const MosaicBounds *bounds, const double *padding, const double *bearing,
-                       const double *tilt, MosaicCamera *out);
+bool mosaic_camera_for(const MosaicView *view, const MosaicSight *sight, size_t count, const double *lon,
+                       const double *lat, const MosaicBounds *bounds, const double *padding,
+                       const double *bearing, const double *tilt, MosaicCamera *out);
 // `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `names` up to the last end, `pixels` the sum of width * height * 4.
 void mosaic_set_images(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                        const uint32_t *sizes, const float *anchors, const uint8_t *pixels);
@@ -99,16 +114,16 @@ void mosaic_set_pins(MosaicView *view, size_t count, const uint8_t *ids, const u
                      const uint32_t *title_ends, const float *importance, const uint8_t *labels,
                      const uint32_t *label_ends);
 // `digit_ends` has `count` items, ten for 0 to 9, and `digits` up to the last end; an empty image is no bubble.
+// `label` is read for a bubble with `{count}` replaced by its count; an empty one is none.
 void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const uint8_t *digits,
-                       const uint32_t *digit_ends);
-// Every `_ends` has `count` items, each string column up to its last end; `numbers` has 7 * `count`: lon, lat,
-// size (NaN: its own), heading, radius, outline width, flags (shape 0 image, 1 model, 2 circle; 4 metres; 8 glides).
-// Names are an image's or a model's, empty for a circle; colours "#rrggbb" or "#rrggbbaa", empty but for a circle;
+                       const uint32_t *digit_ends, MosaicText label);
+// Every `_ends` has `count` items, each string column up to its last end; `numbers` has 9 * `count`: lon, lat,
+// size (NaN: its own), heading, radius, outline width, fill and outline as 0xRRGGBBAA (sRGB, straight alpha), flags
+// (shape 0 image, 1 model, 2 circle; 4 metres; 8 glides). Names are an image's or a model's, empty for a circle;
 // an empty accessibility label is none.
 void mosaic_set_markers(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
-                        const uint8_t *names, const uint32_t *name_ends, const uint8_t *fills,
-                        const uint32_t *fill_ends, const uint8_t *outlines, const uint32_t *outline_ends,
-                        const uint8_t *labels, const uint32_t *label_ends, const double *numbers);
+                        const uint8_t *names, const uint32_t *name_ends, const uint8_t *labels,
+                        const uint32_t *label_ends, const double *numbers);
 // `name_ends` and `byte_ends` have `count` items; `bytes` holds every binary glTF file in turn.
 void mosaic_set_marker_models(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                               const uint8_t *bytes, const uint32_t *byte_ends);

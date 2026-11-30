@@ -270,6 +270,17 @@ impl Profile {
                 s.name()
             )));
         }
+        let read: BTreeSet<DataSource> = layers
+            .iter()
+            .flat_map(|l| l.sources.iter().copied())
+            .chain(relief.iter().map(|_| DataSource::TerrainTiles))
+            .collect();
+        if let Some(s) = source.credits.keys().find(|s| !read.contains(s)) {
+            return Err(invalid(format!(
+                "credits.{} is unused: no layer reads it",
+                s.name()
+            )));
+        }
         for (s, credit) in &source.credits {
             credit
                 .check()

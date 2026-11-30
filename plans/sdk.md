@@ -104,6 +104,34 @@ carries them"). Their exact calls are signed off as built, like the table below.
 - **The event wire (#39).** The device-font ask is its own typed call. Pin and marker ids refuse control characters,
   as titles do.
 
+## Answers of 30 November 2026
+
+The questions the stacked PRs #40 to #46 raised. MOY: "handle all of this with your recommendations".
+
+- Report kinds are the nine in the table below. Kotlin writes enum values in capitals, as its language does.
+- An archive replaced on the server starts again by itself, and the app hears a report. The archive's host must send
+  a strong ETag; `Last-Modified` never stands in, and an archive without an ETag is refused with a report. On the
+  web the host must also allow `If-Range` and `Range` in CORS and expose `ETag`.
+- After a lost GPU device the map rebuilds after a wait that doubles from one second. After three losses within a
+  minute it stops and reports; setting `tiles` or `look` again, or the view coming back to the window, tries again.
+- With `interactive` off, taps on pins, bubbles, markers and the map still reach the app; only the camera ignores
+  the person.
+- `placeAt`, `pointOf` and `cameraFor` answer as soon as the view has a size, whether or not the GPU is ready.
+- `cameraFor` keeps every place inside the view less its padding, even when tilt makes the fit lopsided.
+- An image or model marker sized in metres lies on the ground and tilts with it; one in points faces the screen.
+- A circle's colours are the platform's colour type: `UIColor` in Swift, a colour `Int` in Kotlin, a CSS colour
+  string in TypeScript. Outlines keep their alpha, as fills do.
+- Markers jump unless they glide; a glide lasts one second.
+- Model markers draw once a look has loaded. Circles do not push labels away; image and model markers do.
+- Accessibility: tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important
+  pin. A bubble reads the app's `accessibilityLabel` on `bubble`, with `{count}` replaced by its count, else the
+  count. An element with no label reads its kind's image name. Assistive technology reaches markers first, then pins
+  and bubbles by importance, the same on every platform.
+- Credits (`plans/tessera.md`): Overture's credit names OpenStreetMap contributors; the elevation credit names the
+  sources Terrain Tiles asks to be named; Natural Earth's is "Made with Natural Earth". A credit for a source the
+  profile never reads is refused, and so is a credit link that is not https. A bake credits only the datasets its
+  store holds, and Kiln writes the manifest only through its checked path.
+
 ## Exact calls
 
 Signed off by MOY on 28 November 2026 as built in step 3, on the web, the iOS simulator and the Android emulator.
@@ -115,25 +143,25 @@ The map is `MapView`, a view the app places on screen.
 
 | The app sets | Meaning |
 | --- | --- |
-| `tiles` | Where the archive is. Setting it, even to the same place, starts the archive again |
+| `tiles` | Where the archive is. Setting it, even to the same place, starts the archive again. Its host sends a strong ETag; an archive replaced on the server starts again by itself |
 | `look` | The look folder. Setting it, even to the same place, loads it again |
 | `light` | 0 is night, 1 is day |
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
 | `languages` | The language order, most preferred first, as the platform's language tags. It starts empty: every label shows its local name |
 | `camera` | Read it; setting it moves at once |
 | `flyTo(camera, duration)` | The animated move to a place. `duration` in seconds, at most 4; 0 moves at once and stops any move; none takes a time from the distance |
-| `interactive`, `rotates`, `tilts` | Gestures on or off; turning by gesture; tilting by gesture. All start on. With `interactive` off the map takes no pointer input |
-| `minZoom`, `maxZoom`, `bounds` | The least and most zoom (0 and 22 to start), and a `Bounds` the camera's centre may not leave, or none. A camera beyond them is clamped |
-| `placeAt(x, y)` | The `Place` at a point on screen, in points from the top left, or none off the globe |
-| `pointOf(lon, lat)` | The `ScreenPoint` of a place, in points, or none out of sight |
-| `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given. It moves nothing |
+| `interactive`, `rotates`, `tilts` | Gestures on or off; turning by gesture; tilting by gesture. All start on. With `interactive` off the camera ignores the person; taps on pins, bubbles, markers and the map still reach the app |
+| `minZoom`, `maxZoom`, `cameraBounds` | The least and most zoom (0 and 22 to start), and a `Bounds` the camera's centre may not leave, or none. A camera beyond them is clamped |
+| `placeAt(x, y)` | The `Place` at a point on screen, in points from the top left, or none off the globe. It answers once the view has a size, GPU or not |
+| `pointOf(lon, lat)` | The `ScreenPoint` of a place, in points, or none out of sight. It answers once the view has a size, GPU or not |
+| `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given, even when tilt makes the fit lopsided. It moves nothing, and answers once the view has a size, GPU or not |
 | `pins` | All pins, each a `Pin` |
 | `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
 | `bubble` | The bubble's image and the ten digit images, by name, or none: then nothing groups |
 | `markers` | All markers, each a `Marker` |
 | `models` | The markers' binary glTF files, by name |
 | `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
-| `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title`, and a bubble reads its count; tests find a pin or marker by its `id` (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. On the web they are real buttons, reachable by keyboard |
+| `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title`, else its kind's image name (a circle: its `id`); a bubble reads `bubble`'s `accessibilityLabel` with `{count}` replaced by its count, else the count. Tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important pin (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. Markers come first, then pins and bubbles by importance. On the web they are real buttons, reachable by keyboard |
 | `setPicture(name, image)` | Hands over one venue's own picture, when the map asked for it |
 
 | The app hears | When |
@@ -153,10 +181,10 @@ The map is `MapView`, a view the app places on screen.
 | `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
 | `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance`, `accessibilityLabel` (optional) |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
-| `Bubble` | `image` and `digits`, ten names for 0 to 9 |
-| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a short glide, or at once; at once to start), `accessibilityLabel` (optional) |
-| `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as `"#rrggbb"` or `"#rrggbbaa"`, `outlineWidth` in points) |
-| `MarkerUnit` | `points` or `metres` (in Kotlin in capitals) |
+| `Bubble` | `image` and `digits`, ten names for 0 to 9, and `accessibilityLabel` (optional, `{count}` is its count) |
+| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a one-second glide, or at once; at once to start), `accessibilityLabel` (optional) |
+| `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as the platform's colour, alpha kept: `UIColor`, a colour `Int`, a CSS colour string; `outlineWidth` in points) |
+| `MarkerUnit` | `points` (an image or model faces the screen) or `metres` (it lies on the ground and tilts with it); in Kotlin in capitals |
 | `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |
 | `Region` | `bounds`, a `Bounds` covering what is on screen, and `whole`, true when the whole globe shows. A pole in view reaches ±90 all round |
 | `Bounds` | `west`, `south`, `east`, `north` in degrees; `west` past `east` crosses the date line |

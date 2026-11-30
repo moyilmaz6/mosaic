@@ -67,6 +67,8 @@ pub enum BakeError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Archive(#[from] PmtilesError),
+    #[error(transparent)]
+    Manifest(#[from] tessera::Error),
     #[error("{path}: {source}")]
     Io {
         path: PathBuf,
@@ -176,6 +178,7 @@ pub fn bake(
     let bound = bake_bound(opts, &store);
     let mut manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
     manifest.views = views;
+    let tileset_meta = tileset_meta(&manifest)?;
     let seams = opts
         .check_seams
         .then(|| Seams::new(&manifest, bound, store_extent(&store)));
@@ -272,7 +275,7 @@ pub fn bake(
          tile checked and encoded) and bake.ns.seams (tile edges kept and every seam checked)."
     ));
 
-    let meta = archive_meta(profile, &store, &manifest, zooms, opts.bbox, run.build());
+    let meta = archive_meta(profile, &store, tileset_meta, zooms, opts.bbox, run.build());
     writer.finish(&meta, run)?;
     Ok(())
 }
@@ -325,11 +328,18 @@ fn manifest(
         });
     }
     manifest.languages = rules.languages.clone();
+    let held: BTreeSet<DataSource> = store
+        .manifest()
+        .datasets
+        .keys()
+        .map(|id| id.ty.data_source())
+        .collect();
     let used: BTreeSet<DataSource> = profile
         .layers
         .iter()
         .filter(|l| rules.layers.iter().any(|o| o.name == l.name))
         .flat_map(|l| l.sources.iter().copied())
+        .filter(|s| held.contains(s))
         .chain(rules.relief.map(|_| DataSource::TerrainTiles))
         .collect();
     manifest.credits = profile
@@ -491,10 +501,20 @@ fn relief_notes(
         .collect()
 }
 
+// The manifest as the archive's metadata, only after the manifest's own checks.
+fn tileset_meta(
+    manifest: &Manifest,
+) -> Result<serde_json::Map<String, serde_json::Value>, tessera::Error> {
+    match serde_json::from_slice(&manifest.to_json()?)? {
+        serde_json::Value::Object(map) => Ok(map),
+        _ => Ok(serde_json::Map::new()),
+    }
+}
+
 fn archive_meta(
     profile: &Profile,
     store: &Store,
-    tileset: &Manifest,
+    tileset: serde_json::Map<String, serde_json::Value>,
     zooms: ZoomRange,
     bbox: Option<Bbox>,
     build: [u8; 32],
@@ -516,9 +536,7 @@ fn archive_meta(
         Ok(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     };
-    if let Ok(serde_json::Value::Object(map)) = serde_json::to_value(tileset) {
-        extra.extend(map);
-    }
+    extra.extend(tileset);
     ArchiveMeta {
         name: profile.name.clone(),
         min_zoom: zooms.min,

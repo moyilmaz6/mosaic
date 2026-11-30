@@ -1,4 +1,12 @@
-import init, { MapViewCore, type CoreAccessible, type CoreEvent, type CoreFetch } from "./mosaic_web.js";
+import init, {
+  MapViewCore,
+  cameraForSight,
+  placeAtSight,
+  pointOfSight,
+  type CoreAccessible,
+  type CoreEvent,
+  type CoreFetch,
+} from "./mosaic_web.js";
 
 export interface Camera {
   lon: number;
@@ -25,9 +33,11 @@ export interface PinImage {
   anchorY: number;
 }
 
+// `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; none: the count.
 export interface Bubble {
   image: string;
   digits: string[];
+  accessibilityLabel?: string;
 }
 
 // Degrees; `west` past `east` crosses the date line.
@@ -70,7 +80,7 @@ export interface Padding {
   right: number;
 }
 
-// Colours are "#rrggbb" or "#rrggbbaa"; a circle's radius is in metres and its outline width in points.
+// Colours are CSS colours and keep their alpha; a circle's radius is in metres and its outline width in points.
 export type MarkerShape =
   | { kind: "image"; name: string }
   | { kind: "model"; name: string }
@@ -78,8 +88,9 @@ export type MarkerShape =
 
 export type MarkerUnit = "points" | "metres";
 
-// `size`: an image's width or a model's widest side in `unit`, or its own size when absent; `heading` in degrees
-// clockwise from north; `glides`: a new place is reached in a short glide, otherwise at once.
+// `size`: an image's width or a model's widest side in `unit`, or its own size when absent; in metres it lies on the
+// ground, in points it faces the screen. `heading` in degrees clockwise from north; `glides`: a new place is reached
+// in a one-second glide, otherwise at once.
 export interface Marker {
   id: string;
   lon: number;
@@ -123,8 +134,12 @@ const PICTURE_WANTED = 5;
 const LOST = 6;
 const MARKER_TAP = 7;
 const LINE_POINTS = 16;
+const MARKER_NUMBERS = 9;
+const LOSS_WINDOW = 60;
+const MOST_LOSSES = 3;
 
 let loaded: Promise<unknown> | undefined;
+let ready = false;
 const encoder = new TextEncoder();
 
 export class MapView {
@@ -144,6 +159,7 @@ export class MapView {
   readonly #fetching = new Map<number, AbortController>();
   readonly #overlay: HTMLDivElement;
   readonly #buttons = new Map<string, HTMLButtonElement>();
+  readonly #items = new Map<string, CoreAccessible>();
   #accessibilityLabel = "";
   #credits: Credit[] = [];
   #core: MapViewCore | null = null;
@@ -152,6 +168,9 @@ export class MapView {
   #failedSize: [number, number, number] | null = null;
   #contextLost = false;
   #destroyed = false;
+  #losses: number[] = [];
+  #resting = false;
+  #rebuild = 0;
   #paused: boolean;
   #frame = 0;
   #wake = 0;
@@ -171,7 +190,7 @@ export class MapView {
   #tilts = true;
   #minZoom = 0;
   #maxZoom = 22;
-  #bounds: Bounds | null = null;
+  #cameraBounds: Bounds | null = null;
   #images = new Map<string, PinImage>();
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
@@ -208,7 +227,8 @@ export class MapView {
   set tiles(url: string | null) {
     this.#tiles = url;
     this.#tilesUrl = url === null ? null : this.#absolute(url, "tiles");
-    this.#core?.setTiles(this.#tilesUrl);
+    if (this.#resting) this.#tryAgain();
+    else this.#core?.setTiles(this.#tilesUrl);
     this.#request();
   }
 
@@ -219,7 +239,8 @@ export class MapView {
   set look(url: string | null) {
     this.#look = url;
     this.#lookUrl = url === null ? null : this.#absolute(url, "look");
-    this.#core?.setLook(this.#lookUrl);
+    if (this.#resting) this.#tryAgain();
+    else this.#core?.setLook(this.#lookUrl);
     this.#request();
   }
 
@@ -309,39 +330,51 @@ export class MapView {
     this.#sendLimits();
   }
 
-  get bounds(): Bounds | null {
-    return this.#bounds;
+  get cameraBounds(): Bounds | null {
+    return this.#cameraBounds;
   }
 
-  set bounds(bounds: Bounds | null) {
-    this.#bounds = bounds;
+  set cameraBounds(bounds: Bounds | null) {
+    this.#cameraBounds = bounds;
     this.#sendLimits();
   }
 
-  // In points from the top left, with the camera the map draws with; null off the globe or before the map is ready.
+  // In points from the top left, with the camera the map draws with; null off the globe, or before the view has a
+  // size and the module has loaded.
   placeAt(x: number, y: number): Place | null {
-    const at = this.#core?.placeAt(x, y);
+    const core = this.#core;
+    const sight = core === null ? this.#sight() : null;
+    const at = core !== null ? core.placeAt(x, y) : sight !== null ? placeAtSight(sight, x, y) : undefined;
     return at === undefined || at[0] === undefined || at[1] === undefined ? null : { lon: at[0], lat: at[1] };
   }
 
-  // In points from the top left; null out of sight or before the map is ready.
+  // In points from the top left; null out of sight, or before the view has a size and the module has loaded.
   pointOf(lon: number, lat: number): ScreenPoint | null {
-    const at = this.#core?.pointOf(lon, lat);
+    const core = this.#core;
+    const sight = core === null ? this.#sight() : null;
+    const at = core !== null ? core.pointOf(lon, lat) : sight !== null ? pointOfSight(sight, lon, lat) : undefined;
     return at === undefined || at[0] === undefined || at[1] === undefined ? null : { x: at[0], y: at[1] };
   }
 
   // The camera that shows the box or the places inside the view less `padding`, at the current bearing and tilt
-  // unless given; it moves nothing. Null without places or room, or before the map is ready.
+  // unless given; it moves nothing. Null without places or room, or before the view has a size and the module has
+  // loaded.
   cameraFor(target: Bounds | Place[], padding?: Padding, bearing?: number, tilt?: number): Camera | null {
     const core = this.#core;
-    if (core === null) return null;
+    const sight = core === null ? this.#sight() : null;
+    if (core === null && sight === null) return null;
     const places = Array.isArray(target) ? new Float64Array(target.flatMap((p) => [p.lon, p.lat])) : new Float64Array(0);
     const bounds = Array.isArray(target)
       ? new Float64Array(0)
       : new Float64Array([target.west, target.south, target.east, target.north]);
     const p = padding ?? { top: 0, left: 0, bottom: 0, right: 0 };
     const pad = new Float64Array([p.top, p.left, p.bottom, p.right]);
-    const c = core.cameraFor(places, bounds, pad, bearing, tilt);
+    const c =
+      core !== null
+        ? core.cameraFor(places, bounds, pad, bearing, tilt)
+        : sight !== null
+          ? cameraForSight(sight, places, bounds, pad, bearing, tilt)
+          : undefined;
     if (c === undefined) return null;
     const [lon = 0, lat = 0, zoom = 0, b = 0, t = 0] = c;
     return { lon, lat, zoom, bearing: b, tilt: t };
@@ -446,6 +479,8 @@ export class MapView {
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
+    clearTimeout(this.#rebuild);
+    this.#rebuild = 0;
     this.#stop.abort();
     this.#resizes.disconnect();
     this.#drop();
@@ -461,7 +496,9 @@ export class MapView {
     let core: MapViewCore;
     let kind: ReportKind = "map";
     try {
-      await (loaded ??= init());
+      await (loaded ??= init().then(() => {
+        ready = true;
+      }));
       kind = "gpu";
       core = await MapViewCore.create(this.#canvas);
     } catch (e) {
@@ -524,29 +561,34 @@ export class MapView {
       width: `${canvas.offsetWidth}px`,
       height: `${canvas.offsetHeight}px`,
     });
-    const kept = new Set<string>();
+    const ordered: HTMLButtonElement[] = [];
+    this.#items.clear();
     for (const a of list) {
-      const key = a.kind === 1 ? `bubble ${a.lon} ${a.lat} ${a.zoom}` : `${a.kind} ${a.id}`;
-      kept.add(key);
+      const key = `${a.kind} ${a.id}`;
+      this.#items.set(key, a);
       let button = this.#buttons.get(key);
       if (button === undefined) {
         button = document.createElement("button");
         button.type = "button";
         Object.assign(button.style, { position: "absolute", background: "none", border: "0", padding: "0", color: "transparent" });
-        if (a.kind !== 1) button.dataset.testid = a.id;
-        button.addEventListener("click", () => this.#activate(a));
+        button.dataset.testid = a.id;
+        button.addEventListener("click", () => {
+          const now = this.#items.get(key);
+          if (now !== undefined) this.#activate(now);
+        });
         this.#buttons.set(key, button);
-        overlay.append(button);
       }
       button.setAttribute("aria-label", a.label);
       const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = a.rect;
       Object.assign(button.style, { left: `${x0}px`, top: `${y0}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+      ordered.push(button);
     }
     for (const [key, button] of this.#buttons) {
-      if (kept.has(key)) continue;
+      if (this.#items.has(key)) continue;
       button.remove();
       this.#buttons.delete(key);
     }
+    if (ordered.some((b, i) => overlay.children[i] !== b)) overlay.replaceChildren(...ordered);
   }
 
   #activate(a: CoreAccessible): void {
@@ -558,15 +600,69 @@ export class MapView {
     }
   }
 
-  #lost(): void {
+  #restart(): void {
     this.#drop();
     if (!this.#destroyed && !this.#contextLost && !this.#starting) void this.#start();
+  }
+
+  // A lost device rebuilds the map after a wait that doubles from a second; a third loss within a minute stops it.
+  #lost(): void {
+    this.#drop();
+    const now = performance.now() / 1000;
+    this.#losses = [...this.#losses.filter((t) => now - t < LOSS_WINDOW), now];
+    this.#resting = true;
+    const count = this.#losses.length;
+    if (count >= MOST_LOSSES) {
+      this.#report(
+        "gpu",
+        `gpu: the device was lost ${count} times within a minute, so the map stops until tiles or look is set again or the view comes back to the page`,
+      );
+      return;
+    }
+    this.#rebuild = setTimeout(() => {
+      this.#rebuild = 0;
+      this.#resting = false;
+      this.#restart();
+    }, 1000 * 2 ** (count - 1));
+  }
+
+  // After a stop for repeated losses: tiles or look set again, or the view back on the page, starts it again.
+  #tryAgain(): void {
+    if (!this.#resting || this.#rebuild !== 0 || this.#destroyed) return;
+    this.#losses = [];
+    this.#resting = false;
+    this.#restart();
+  }
+
+  // What the view shows when the map is not ready: the camera and limits held, at the canvas's size.
+  #sight(): Float64Array | null {
+    const rect = this.#canvas.getBoundingClientRect();
+    if (!ready || rect.width === 0 || rect.height === 0) return null;
+    const [width, height, scale] = this.#measure();
+    const c = this.#camera ?? { lon: 0, lat: 0, zoom: 0, bearing: 0, tilt: 0 };
+    const b = this.#cameraBounds;
+    return new Float64Array([
+      c.lon,
+      c.lat,
+      c.zoom,
+      c.bearing,
+      c.tilt ?? 0,
+      this.#minZoom,
+      this.#maxZoom,
+      b?.west ?? NaN,
+      b?.south ?? 0,
+      b?.east ?? 0,
+      b?.north ?? 0,
+      width,
+      height,
+      scale,
+    ]);
   }
 
   #sendLimits(): void {
     const core = this.#core;
     if (core === null) return;
-    const b = this.#bounds;
+    const b = this.#cameraBounds;
     const bounds = b === null ? new Float64Array(0) : new Float64Array([b.west, b.south, b.east, b.north]);
     core.setLimits(this.#minZoom, this.#maxZoom, bounds);
     this.#request();
@@ -626,20 +722,27 @@ export class MapView {
     const core = this.#core;
     if (core === null) return;
     const markers = this.#markers;
-    const numbers = new Float64Array(markers.length * 7);
-    markers.forEach((m, i) => {
+    const numbers = new Float64Array(markers.length * MARKER_NUMBERS);
+    for (const [i, m] of markers.entries()) {
       const s = m.shape;
       const kind = s.kind === "image" ? 0 : s.kind === "model" ? 1 : 2;
       const flags = kind | (m.unit === "metres" ? 4 : 0) | (m.glides === true ? 8 : 0);
-      const circle = s.kind === "circle" ? [s.radius, s.outlineWidth] : [0, 0];
-      numbers.set([m.lon, m.lat, m.size ?? NaN, m.heading ?? 0, ...circle, flags], i * 7);
-    });
+      let circle = [0, 0, 0, 0];
+      if (s.kind === "circle") {
+        const fill = this.#rgba(s.fill);
+        const outline = this.#rgba(s.outline);
+        if (fill === null || outline === null) {
+          this.#report("markers", `markers: ${JSON.stringify(m.id)}: ${s.fill} or ${s.outline} is not a CSS colour`);
+          return;
+        }
+        circle = [s.radius, s.outlineWidth, fill, outline];
+      }
+      numbers.set([m.lon, m.lat, m.size ?? NaN, m.heading ?? 0, ...circle, flags], i * MARKER_NUMBERS);
+    }
     const [ids, idEnds] = strings(markers.map((m) => m.id));
     const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
-    const [fills, fillEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.fill : "")));
-    const [outlines, outlineEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? m.shape.outline : "")));
     const [labels, labelEnds] = strings(markers.map((m) => m.accessibilityLabel ?? ""));
-    core.setMarkers(ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, labels, labelEnds, numbers);
+    core.setMarkers(ids, idEnds, names, nameEnds, labels, labelEnds, numbers);
     this.#request();
   }
 
@@ -664,7 +767,7 @@ export class MapView {
     if (core === null) return;
     const bubble = this.#bubble;
     const [digits, digitEnds] = strings(bubble?.digits ?? []);
-    core.setBubble(bubble?.image ?? "", digits, digitEnds);
+    core.setBubble(bubble?.image ?? "", digits, digitEnds, bubble?.accessibilityLabel ?? "");
     this.#request();
   }
 
@@ -691,6 +794,26 @@ export class MapView {
     }, 0);
     const [names, nameEnds] = strings([...images.keys()]);
     return { names, nameEnds, sizes, anchors, pixels };
+  }
+
+  // A CSS colour as 0xRRGGBBAA in sRGB with straight alpha, or null when it is not one.
+  #rgba(colour: string): number | null {
+    if (!CSS.supports("color", colour)) return null;
+    try {
+      this.#scratch ??= new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+      const scratch = this.#scratch;
+      if (scratch === null) return null;
+      scratch.canvas.width = 1;
+      scratch.canvas.height = 1;
+      scratch.globalCompositeOperation = "copy";
+      scratch.fillStyle = colour;
+      scratch.fillRect(0, 0, 1, 1);
+      scratch.globalCompositeOperation = "source-over";
+      const [r = 0, g = 0, b = 0, a = 0] = scratch.getImageData(0, 0, 1, 1, { colorSpace: "srgb" }).data;
+      return ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+    } catch {
+      return null;
+    }
   }
 
   #pixelsOf(image: ImageBitmap): Uint8Array | null {
@@ -731,7 +854,7 @@ export class MapView {
         const res = await fetch(url, { headers, signal, cache: fresh ? "no-cache" : "default" });
         if (range !== null && res.status === 200) {
           void res.body?.cancel();
-          finish(() => core.fail(id, false, "the server answered a range with the whole file"));
+          finish(() => core.whole(id));
         } else if (!res.ok) {
           void res.body?.cancel();
           const lasting = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
@@ -859,7 +982,10 @@ export class MapView {
     if (paused === this.#paused) return;
     this.#paused = paused;
     if (paused) this.#halt();
-    else this.#request();
+    else {
+      this.#tryAgain();
+      this.#request();
+    }
   }
 
   #sized(): void {
@@ -867,7 +993,7 @@ export class MapView {
     this.#pauseOrResume();
     this.#request();
     const failed = this.#failedSize;
-    if (this.#core !== null || this.#starting || this.#destroyed || failed === null) return;
+    if (this.#core !== null || this.#starting || this.#destroyed || this.#resting || failed === null) return;
     if (this.#measure().some((v, i) => v !== failed[i])) void this.#start();
   }
 
@@ -1005,7 +1131,7 @@ export class MapView {
       "webglcontextrestored",
       () => {
         this.#contextLost = false;
-        this.#lost();
+        this.#restart();
       },
       options,
     );

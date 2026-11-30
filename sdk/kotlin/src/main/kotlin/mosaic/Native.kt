@@ -31,6 +31,8 @@ internal object Native {
 
     @JvmStatic external fun fail(view: Long, id: Long, retry: Boolean, why: ByteArray)
 
+    @JvmStatic external fun whole(view: Long, id: Long)
+
     @JvmStatic external fun setTiles(view: Long, url: ByteArray?)
 
     @JvmStatic external fun setLook(view: Long, url: ByteArray?)
@@ -53,11 +55,11 @@ internal object Native {
 
     @JvmStatic external fun setTilts(view: Long, on: Boolean)
 
-    @JvmStatic external fun placeAt(view: Long, x: Double, y: Double): DoubleArray?
+    @JvmStatic external fun placeAt(view: Long, sight: DoubleArray?, x: Double, y: Double): DoubleArray?
 
-    @JvmStatic external fun pointOf(view: Long, lon: Double, lat: Double): DoubleArray?
+    @JvmStatic external fun pointOf(view: Long, sight: DoubleArray?, lon: Double, lat: Double): DoubleArray?
 
-    @JvmStatic external fun cameraFor(view: Long, places: DoubleArray, bounds: DoubleArray?, padding: DoubleArray, bearing: Double, tilt: Double): DoubleArray?
+    @JvmStatic external fun cameraFor(view: Long, sight: DoubleArray?, places: DoubleArray, bounds: DoubleArray?, padding: DoubleArray, bearing: Double, tilt: Double): DoubleArray?
 
     @JvmStatic external fun setImages(
         view: Long,
@@ -93,10 +95,6 @@ internal object Native {
         idEnds: IntArray,
         names: ByteArray,
         nameEnds: IntArray,
-        fills: ByteArray,
-        fillEnds: IntArray,
-        outlines: ByteArray,
-        outlineEnds: IntArray,
         labels: ByteArray,
         labelEnds: IntArray,
         numbers: DoubleArray,
@@ -104,7 +102,7 @@ internal object Native {
 
     @JvmStatic external fun setMarkerModels(view: Long, names: ByteArray, nameEnds: IntArray, bytes: ByteArray, byteEnds: IntArray)
 
-    @JvmStatic external fun setBubble(view: Long, image: ByteArray, digits: ByteArray, digitEnds: IntArray)
+    @JvmStatic external fun setBubble(view: Long, image: ByteArray, digits: ByteArray, digitEnds: IntArray, label: ByteArray)
 
     @JvmStatic external fun setPinsFromZoom(view: Long, zoom: Double)
 

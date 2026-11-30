@@ -4,6 +4,7 @@ mod columns;
 mod input;
 mod load;
 mod motion;
+mod sight;
 
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +18,7 @@ pub use mosaic::{
     Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind,
 };
 use mosaic::{Map, Picked, points};
+pub use sight::Sight;
 
 use crate::input::{Input, Lift};
 use crate::load::{File, Load};
@@ -360,6 +362,12 @@ impl MapView {
         self.dirty = true;
     }
 
+    // A ranged fetch answered with the whole file: a replaced archive starts again, else the server is refused.
+    pub fn whole(&mut self, id: u64) {
+        self.load.whole(&mut self.map, id);
+        self.dirty = true;
+    }
+
     // The archive's absolute URL; setting it, even to the same one, starts the archive again.
     pub fn set_tiles(&mut self, url: Option<&str>) {
         self.map.reset_archive();
@@ -426,7 +434,7 @@ impl MapView {
         self.dirty = true;
     }
 
-    // Off: the map takes no pointer input at all; the app still moves the camera.
+    // Off: the camera ignores the person; taps still reach pins, bubbles, markers and the map.
     pub fn set_interactive(&mut self, on: bool) {
         self.interactive = on;
         if !on {
@@ -444,36 +452,9 @@ impl MapView {
         self.input.fixed_tilt = !on;
     }
 
-    // In points from the top left, with the camera the last frame drew; `None` off the globe.
-    pub fn place_at(&self, at: [f64; 2]) -> Option<(f64, f64)> {
-        self.map.view().unproject(at.map(|v| v * self.scale))
-    }
-
-    // In points from the top left; `None` behind the globe or the eye.
-    pub fn point_of(&self, lon: f64, lat: f64) -> Option<[f64; 2]> {
-        let at = self.map.view().project(lon, lat)?;
-        Some(at.map(|v| v / self.scale))
-    }
-
-    // The camera showing every place inside the view less `padding` (top, left, bottom, right, in points), at
-    // the given bearing and tilt or the current ones; `None` without places, or with no room inside the padding.
-    pub fn camera_for(
-        &self,
-        places: &[(f64, f64)],
-        padding: [f64; 4],
-        bearing: Option<f64>,
-        tilt: Option<f64>,
-    ) -> Option<Camera> {
-        if !places.iter().all(|p| p.0.is_finite() && p.1.is_finite()) {
-            return None;
-        }
-        let now = self.map.camera();
-        self.map.view().fit(
-            places,
-            padding.map(|v| v * self.scale),
-            bearing.unwrap_or(now.bearing),
-            tilt.unwrap_or(now.tilt),
-        )
+    // Screen points to places and back, and fitting, with the camera the last frame drew.
+    pub fn sight(&self) -> Sight {
+        Sight::of(self.map.view(), self.scale)
     }
 
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
@@ -580,33 +561,29 @@ impl MapView {
 
     // Device pixels; `turning` makes a one-pointer drag turn the map; a press that stops a move is no tap.
     pub fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
-        if !self.interactive {
-            return;
+        let stops = self.interactive && self.motion.is_some();
+        if stops {
+            self.motion = None;
         }
-        self.cause = Cause::Person;
-        let stops = self.motion.take().is_some();
+        if self.interactive {
+            self.cause = Cause::Person;
+        }
         let at = self.at(at);
         self.input.press(pointer, at, turning, stops, now);
     }
 
     pub fn drag(&mut self, pointer: u32, at: [f64; 2], now: f64) {
-        if !self.interactive {
-            return;
-        }
         let at = self.at(at);
-        if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
+        if !self.interactive {
+            self.input.track(pointer, at, self.scale);
+        } else if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
             self.dirty = true;
         }
     }
 
     pub fn release(&mut self, pointer: u32, at: [f64; 2], now: f64) {
-        if !self.interactive {
-            return;
-        }
+        self.drag(pointer, at, now);
         let at = self.at(at);
-        if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
-            self.dirty = true;
-        }
         match self.input.release(pointer, at, now, self.scale) {
             Lift::Tap { pressed } => self.tap(at, pressed, now),
             Lift::Fling { speed, glide } => {
@@ -673,6 +650,7 @@ impl MapView {
                 self.input.sprite_tap();
                 self.events.push(Event::MarkerTap(id));
             }
+            Some(Picked::Bubble { .. }) if !self.interactive => self.input.sprite_tap(),
             Some(Picked::Bubble { lon, lat, zoom }) => {
                 self.input.sprite_tap();
                 let Camera { bearing, tilt, .. } = self.map.camera();
@@ -685,7 +663,7 @@ impl MapView {
                 };
                 self.fly(to, None, Cause::Person);
             }
-            None if self.input.map_tap(at, pressed, now, self.scale) => {
+            None if self.interactive && self.input.map_tap(at, pressed, now, self.scale) => {
                 self.motion = Some(Motion::Zoom(Zoom::new(self.map.camera(), at, now)));
             }
             None => {

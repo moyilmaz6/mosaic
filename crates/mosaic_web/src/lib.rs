@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Accessed, Bounds, Camera, Event, Limits, MapView, ReportKind};
+use mosaic_sdk::{Accessed, Bounds, Camera, Event, Limits, MapView, ReportKind, Sight};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -104,6 +104,11 @@ impl MapViewCore {
         self.view.fail(id as u64, retry, why);
     }
 
+    // A ranged fetch was answered with the whole file.
+    pub fn whole(&mut self, id: f64) {
+        self.view.whole(id as u64);
+    }
+
     // An absolute URL, or none.
     #[wasm_bindgen(js_name = setTiles)]
     pub fn set_tiles(&mut self, url: Option<String>) {
@@ -192,14 +197,13 @@ impl MapViewCore {
     // In points; longitude and latitude, or none off the globe.
     #[wasm_bindgen(js_name = placeAt)]
     pub fn place_at(&self, x: f64, y: f64) -> Option<Vec<f64>> {
-        let (lon, lat) = self.view.place_at([x, y])?;
-        Some(vec![lon, lat])
+        place_at(self.view.sight(), x, y)
     }
 
     // In points, or none when the place is out of sight.
     #[wasm_bindgen(js_name = pointOf)]
     pub fn point_of(&self, lon: f64, lat: f64) -> Option<Vec<f64>> {
-        self.view.point_of(lon, lat).map(Vec::from)
+        self.view.sight().point_of(lon, lat).map(Vec::from)
     }
 
     // `places` in longitude and latitude pairs, or empty with `bounds` (west, south, east, north); `padding`
@@ -213,18 +217,7 @@ impl MapViewCore {
         bearing: Option<f64>,
         tilt: Option<f64>,
     ) -> Option<Vec<f64>> {
-        let places = match bounds_of(bounds) {
-            Some(b) => b.outline(),
-            None => places
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[a, b]| (a, b))
-                .collect(),
-        };
-        let padding = <[f64; 4]>::try_from(padding).ok()?;
-        let c = self.view.camera_for(&places, padding, bearing, tilt)?;
-        Some(vec![c.lon, c.lat, c.zoom, c.bearing, c.tilt])
+        camera_for(self.view.sight(), places, bounds, padding, bearing, tilt)
     }
 
     // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs; `pixels` the images one after another.
@@ -294,10 +287,6 @@ impl MapViewCore {
         id_ends: &[u32],
         names: &[u8],
         name_ends: &[u32],
-        fills: &[u8],
-        fill_ends: &[u32],
-        outlines: &[u8],
-        outline_ends: &[u32],
         labels: &[u8],
         label_ends: &[u32],
         numbers: &[f64],
@@ -308,10 +297,6 @@ impl MapViewCore {
             id_ends,
             names,
             name_ends,
-            fills,
-            fill_ends,
-            outlines,
-            outline_ends,
             labels,
             label_ends,
             numbers,
@@ -337,10 +322,10 @@ impl MapViewCore {
         }
     }
 
-    // An empty `image` means no bubble; `digits` holds ten names, for 0 to 9.
+    // An empty `image` means no bubble; `digits` holds ten names, for 0 to 9; an empty `label` is none.
     #[wasm_bindgen(js_name = setBubble)]
-    pub fn set_bubble(&mut self, image: String, digits: &[u8], digit_ends: &[u32]) {
-        match mosaic_sdk::bubble_from_columns(image, digits, digit_ends) {
+    pub fn set_bubble(&mut self, image: String, digits: &[u8], digit_ends: &[u32], label: String) {
+        match mosaic_sdk::bubble_from_columns(image, digits, digit_ends, label) {
             Ok(bubble) => self.view.set_bubble(bubble),
             Err(why) => self.view.report(ReportKind::Pins, why),
         }
@@ -419,19 +404,19 @@ impl MapViewCore {
         };
         let out = js_sys::Array::new();
         for a in list {
-            let (kind, id, count, [lon, lat, zoom]) = match a.what {
-                Accessed::Pin(id) => (0, id, 1, [0.0; 3]),
+            let (kind, count, [lon, lat, zoom]) = match a.what {
+                Accessed::Pin => (0, 1, [0.0; 3]),
                 Accessed::Bubble {
                     count,
                     lon,
                     lat,
                     zoom,
-                } => (1, String::new(), count, [lon, lat, zoom]),
-                Accessed::Marker(id) => (2, id, 1, [0.0; 3]),
+                } => (1, count, [lon, lat, zoom]),
+                Accessed::Marker => (2, 1, [0.0; 3]),
             };
             out.push(&object([
                 ("kind", kind.into()),
-                ("id", id.into()),
+                ("id", a.id.into()),
                 ("label", a.label.into()),
                 ("rect", js_sys::Float64Array::from(&a.rect[..]).into()),
                 ("count", count.into()),
@@ -464,6 +449,90 @@ impl MapViewCore {
     pub fn backend(&self) -> String {
         self.view.backend().into()
     }
+}
+
+// Before the map is ready, from `sight`: lon, lat, zoom, bearing, tilt, min zoom, max zoom, west, south, east and
+// north (NaN: no bounds), width and height in device pixels, and device pixels per point.
+#[wasm_bindgen(js_name = placeAtSight)]
+pub fn place_at_sight(sight: &[f64], x: f64, y: f64) -> Option<Vec<f64>> {
+    place_at(sight_of(sight)?, x, y)
+}
+
+#[wasm_bindgen(js_name = pointOfSight)]
+pub fn point_of_sight(sight: &[f64], lon: f64, lat: f64) -> Option<Vec<f64>> {
+    sight_of(sight)?.point_of(lon, lat).map(Vec::from)
+}
+
+#[wasm_bindgen(js_name = cameraForSight)]
+pub fn camera_for_sight(
+    sight: &[f64],
+    places: &[f64],
+    bounds: &[f64],
+    padding: &[f64],
+    bearing: Option<f64>,
+    tilt: Option<f64>,
+) -> Option<Vec<f64>> {
+    camera_for(sight_of(sight)?, places, bounds, padding, bearing, tilt)
+}
+
+fn sight_of(values: &[f64]) -> Option<Sight> {
+    let [
+        lon,
+        lat,
+        zoom,
+        bearing,
+        tilt,
+        min_zoom,
+        max_zoom,
+        w,
+        s,
+        e,
+        n,
+        width,
+        height,
+        scale,
+    ] = <[f64; 14]>::try_from(values).ok()?;
+    let camera = Camera {
+        lon,
+        lat,
+        zoom,
+        bearing,
+        tilt,
+    };
+    let limits = Limits {
+        min_zoom,
+        max_zoom,
+        bounds: bounds_of(&[w, s, e, n]).filter(|_| !w.is_nan()),
+    };
+    let size = [width, height].map(|v| v as u32);
+    Some(Sight::new(camera, limits, size, scale as f32))
+}
+
+fn place_at(sight: Sight, x: f64, y: f64) -> Option<Vec<f64>> {
+    let (lon, lat) = sight.place_at([x, y])?;
+    Some(vec![lon, lat])
+}
+
+fn camera_for(
+    sight: Sight,
+    places: &[f64],
+    bounds: &[f64],
+    padding: &[f64],
+    bearing: Option<f64>,
+    tilt: Option<f64>,
+) -> Option<Vec<f64>> {
+    let places = match bounds_of(bounds) {
+        Some(b) => b.outline(),
+        None => places
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[a, b]| (a, b))
+            .collect(),
+    };
+    let padding = <[f64; 4]>::try_from(padding).ok()?;
+    let c = sight.camera_for(&places, padding, bearing, tilt)?;
+    Some(vec![c.lon, c.lat, c.zoom, c.bearing, c.tilt])
 }
 
 fn event(event: Event) -> JsValue {

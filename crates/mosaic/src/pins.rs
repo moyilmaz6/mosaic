@@ -44,11 +44,13 @@ pub struct Image {
     pub anchor: [f32; 2],
 }
 
-// The bubble's picture and the pictures of the digits 0 to 9, by name in the image set.
+// The bubble's picture and the pictures of the digits 0 to 9, by name in the image set; `label` is what assistive
+// technology reads for a bubble, with `{count}` replaced by its count, else the count alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bubble {
     pub image: String,
     pub digits: [String; 10],
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -424,6 +426,14 @@ impl Pins {
 
     pub(crate) fn place(&self, p: u32) -> Vec3 {
         self.places[p as usize]
+    }
+
+    pub(crate) fn bubble_label(&self, count: u32) -> String {
+        let count = count.to_string();
+        match self.bubble.as_ref().and_then(|b| b.label.as_deref()) {
+            Some(label) => label.replace("{count}", &count),
+            None => count,
+        }
     }
 
     // Importance, higher first, then id.
@@ -1285,7 +1295,7 @@ pub(crate) fn sprite(
         opacity,
         texture,
         tint: [0.0; 4],
-        turn: [1.0, 0.0],
+        axes: [1.0, 0.0, 0.0, 1.0],
         pivot: [0.0; 2],
     }
 }

@@ -41,9 +41,11 @@ pub struct Raised {
     pub models: u64,
 }
 
-// A pin, bubble or marker on screen, for the platform's accessibility tree; `rect` in device pixels.
+// A pin, bubble or marker on screen, for the platform's accessibility tree; `rect` in device pixels. `id` is a pin's
+// or marker's own, or `bubble-` and the id of a bubble's most important pin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Accessible {
+    pub id: String,
     pub what: Accessed,
     pub label: String,
     pub rect: [f64; 4],
@@ -52,14 +54,14 @@ pub struct Accessible {
 // A bubble holds `count` venues and opens by flying to its split.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Accessed {
-    Pin(String),
+    Pin,
     Bubble {
         count: u32,
         lon: f64,
         lat: f64,
         zoom: f64,
     },
-    Marker(String),
+    Marker,
 }
 
 pub struct Map {
@@ -427,45 +429,54 @@ impl Map {
         self.manifest.as_ref().map_or(&[], |m| &m.credits)
     }
 
-    // Every pin, bubble and marker the last frame drew on screen, pins and bubbles first, with no cap.
+    // Every pin, bubble and marker the last frame drew on screen, with no cap: markers first, then pins and bubbles
+    // by importance. One with no label of its own reads its kind's image name.
     pub fn accessibles(&self) -> Vec<Accessible> {
         let [w, h] = self.size.map(f64::from);
         let on_screen = |r: &[f64; 4]| r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h;
-        let pins = self
+        let markers = self.markers.shown().map(|(m, rect)| Accessible {
+            id: m.id.clone(),
+            what: Accessed::Marker,
+            label: m
+                .accessibility_label
+                .clone()
+                .unwrap_or_else(|| m.shape.name().unwrap_or("circle").to_owned()),
+            rect,
+        });
+        let mut pins: Vec<_> = self
             .pins
             .drawn()
             .iter()
             .filter(|d| on_screen(&d.rect))
-            .map(|d| {
-                let pin = self.pins.pin(d.pin);
-                match d.count {
-                    1 => Accessible {
-                        what: Accessed::Pin(pin.id.clone()),
-                        label: pin
-                            .accessibility_label
-                            .clone()
-                            .or_else(|| pin.title.clone())
-                            .unwrap_or_default(),
-                        rect: d.rect,
+            .collect();
+        pins.sort_by_key(|d| self.pins.rank(d.pin));
+        let pins = pins.into_iter().map(|d| {
+            let pin = self.pins.pin(d.pin);
+            match d.count {
+                1 => Accessible {
+                    id: pin.id.clone(),
+                    what: Accessed::Pin,
+                    label: pin
+                        .accessibility_label
+                        .clone()
+                        .or_else(|| pin.title.clone())
+                        .unwrap_or_else(|| pin.image.clone()),
+                    rect: d.rect,
+                },
+                count => Accessible {
+                    id: format!("bubble-{}", pin.id),
+                    what: Accessed::Bubble {
+                        count,
+                        lon: d.split[0],
+                        lat: d.split[1],
+                        zoom: d.split[2],
                     },
-                    count => Accessible {
-                        what: Accessed::Bubble {
-                            count,
-                            lon: d.split[0],
-                            lat: d.split[1],
-                            zoom: d.split[2],
-                        },
-                        label: count.to_string(),
-                        rect: d.rect,
-                    },
-                }
-            });
-        let markers = self.markers.shown().map(|(m, rect)| Accessible {
-            what: Accessed::Marker(m.id.clone()),
-            label: m.accessibility_label.clone().unwrap_or_default(),
-            rect,
+                    label: self.pins.bubble_label(count),
+                    rect: d.rect,
+                },
+            }
         });
-        pins.chain(markers).collect()
+        markers.chain(pins).collect()
     }
 
     // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.

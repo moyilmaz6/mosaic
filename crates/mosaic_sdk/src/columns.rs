@@ -1,7 +1,8 @@
 use mosaic::{Bubble, Image, Marker, MarkerShape, Pin};
 
-// Per marker in `numbers`: lon, lat, size (NaN: its own), heading, radius, outline width, then flags.
-pub const MARKER_NUMBERS: usize = 7;
+// Per marker in `numbers`: lon, lat, size (NaN: its own), heading, radius, outline width, fill and outline as
+// 0xRRGGBBAA in sRGB with straight alpha, then flags.
+pub const MARKER_NUMBERS: usize = 9;
 // Flags: the shape in the low two bits (0 image, 1 model, 2 circle), then 4 in metres, 8 glides.
 pub const MARKER_METRES: u32 = 4;
 pub const MARKER_GLIDES: u32 = 8;
@@ -168,8 +169,8 @@ pub fn pins_from_columns(
     Ok(pins)
 }
 
-// `count` markers: ids, their image or model names (empty for a circle), fill and outline colours as "#rrggbb" or
-// "#rrggbbaa" (empty but for a circle), accessibility labels (empty: none), and `MARKER_NUMBERS` numbers each.
+// `count` markers: ids, their image or model names (empty for a circle), accessibility labels (empty: none), and
+// `MARKER_NUMBERS` numbers each.
 #[allow(clippy::too_many_arguments)]
 pub fn markers_from_columns(
     count: usize,
@@ -177,60 +178,47 @@ pub fn markers_from_columns(
     id_ends: &[u32],
     names: &[u8],
     name_ends: &[u32],
-    fills: &[u8],
-    fill_ends: &[u32],
-    outlines: &[u8],
-    outline_ends: &[u32],
     labels: &[u8],
     label_ends: &[u32],
     numbers: &[f64],
 ) -> Result<Vec<Marker>, String> {
     let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("markers: {e}"));
-    let (ids, names, fills, outlines, labels) = (
+    let (ids, names, labels) = (
         text(ids, id_ends)?,
         text(names, name_ends)?,
-        text(fills, fill_ends)?,
-        text(outlines, outline_ends)?,
         text(labels, label_ends)?,
     );
-    let lens = [
-        ids.len(),
-        names.len(),
-        fills.len(),
-        outlines.len(),
-        labels.len(),
-    ];
+    let lens = [ids.len(), names.len(), labels.len()];
     if lens.iter().any(|&len| len != count)
         || Some(numbers.len()) != count.checked_mul(MARKER_NUMBERS)
     {
         return Err(format!(
-            "markers: {count} markers, but columns of {lens:?} for ids, names, fills, outlines and labels, and {} numbers",
+            "markers: {count} markers, but columns of {lens:?} for ids, names and labels, and {} numbers",
             numbers.len()
         ));
     }
     let mut out = Vec::with_capacity(count);
-    for ((((id, name), (fill, outline)), label), n) in ids
+    for (((id, name), label), n) in ids
         .into_iter()
         .zip(names)
-        .zip(fills.into_iter().zip(outlines))
         .zip(labels)
         .zip(numbers.as_chunks::<MARKER_NUMBERS>().0)
     {
         if id.chars().any(char::is_control) {
             return Err(format!("markers: the id {id:?} has a control character"));
         }
-        let flags = n[6] as u32;
-        let colour = |text: &str| {
-            colour(text)
-                .ok_or_else(|| format!("markers: {id:?}: {text:?} is not #rrggbb or #rrggbbaa"))
+        let flags = n[8] as u32;
+        let colour = |v: f64| match v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v) {
+            true => Ok((v as u32).to_be_bytes()),
+            false => Err(format!("markers: {id:?}: {v} is not a colour")),
         };
         let shape = match flags & 3 {
             0 => MarkerShape::Image(name),
             1 => MarkerShape::Model(name),
             _ => MarkerShape::Circle {
                 radius: n[4],
-                fill: colour(&fill)?,
-                outline: colour(&outline)?,
+                fill: colour(n[6])?,
+                outline: colour(n[7])?,
                 outline_width: n[5],
             },
         };
@@ -276,25 +264,12 @@ pub fn models_from_columns(
     Ok(out)
 }
 
-fn colour(text: &str) -> Option<[u8; 4]> {
-    let hex = text.strip_prefix('#')?;
-    if !matches!(hex.len(), 6 | 8) || !hex.is_ascii() {
-        return None;
-    }
-    let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
-    Some([
-        byte(0)?,
-        byte(2)?,
-        byte(4)?,
-        if hex.len() == 8 { byte(6)? } else { 255 },
-    ])
-}
-
-// An empty image means no bubble; otherwise the digits are ten names, for 0 to 9.
+// An empty image means no bubble; otherwise the digits are ten names, for 0 to 9; an empty label is none.
 pub fn bubble_from_columns(
     image: String,
     digits: &[u8],
     digit_ends: &[u32],
+    label: String,
 ) -> Result<Option<Bubble>, String> {
     if image.is_empty() {
         return Ok(None);
@@ -303,7 +278,11 @@ pub fn bubble_from_columns(
     let n = digits.len();
     let digits = <[String; 10]>::try_from(digits)
         .map_err(|_| format!("bubble: it needs ten digit names, not {n}"))?;
-    Ok(Some(Bubble { image, digits }))
+    Ok(Some(Bubble {
+        image,
+        digits,
+        label: Some(label).filter(|l| !l.is_empty()),
+    }))
 }
 
 fn bytes_of(width: u32, height: u32) -> Option<usize> {
@@ -385,10 +364,10 @@ mod tests {
         assert_eq!(pins.len(), 2);
         assert!(pins.iter().all(|p| p.picture.is_none()));
 
-        assert!(bubble_from_columns("b".into(), b"0123", &[1, 2, 3, 4]).is_err());
-        assert!(bubble_from_columns("b".into(), b"01", &[2, 1]).is_err());
+        assert!(bubble_from_columns("b".into(), b"0123", &[1, 2, 3, 4], String::new()).is_err());
+        assert!(bubble_from_columns("b".into(), b"01", &[2, 1], String::new()).is_err());
         assert!(
-            bubble_from_columns(String::new(), b"x", &[9])
+            bubble_from_columns(String::new(), b"x", &[9], String::new())
                 .unwrap()
                 .is_none()
         );

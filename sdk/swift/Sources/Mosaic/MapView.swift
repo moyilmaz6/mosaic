@@ -5,11 +5,11 @@ import os
 
 public final class MapView: UIView {
     public var tiles: URL? {
-        didSet { applyTiles() }
+        didSet { resting ? tryAgain() : applyTiles() }
     }
 
     public var look: URL? {
-        didSet { applyLook() }
+        didSet { resting ? tryAgain() : applyLook() }
     }
 
     public var borderView: String? {
@@ -82,7 +82,7 @@ public final class MapView: UIView {
         didSet { applyLimits() }
     }
 
-    public var bounds: Bounds? {
+    public var cameraBounds: Bounds? {
         didSet { applyLimits() }
     }
 
@@ -110,6 +110,9 @@ public final class MapView: UIView {
     private var imageColumns = ImageColumns()
     private var asleep = false
     private var destroyed = false
+    private var losses: [Double] = []
+    private var resting = false
+    private var rebuild: Task<Void, Never>?
     private var pointers: [ObjectIdentifier: UInt32] = [:]
     private var lastPointer: UInt32 = 0
     private var elements: [Element] = []
@@ -144,18 +147,18 @@ public final class MapView: UIView {
         wake()
     }
 
-    // In points from the top left, with the camera the map draws with; nil off the globe or before the map is ready.
+    // In points from the top left, with the camera the map draws with; nil off the globe or before the view has a size.
     public func placeAt(x: Double, y: Double) -> Place? {
-        guard let core else { return nil }
         var (lon, lat) = (0.0, 0.0)
-        return mosaic_place_at(core, x, y, &lon, &lat) ? Place(lon: lon, lat: lat) : nil
+        let found = withSight { mosaic_place_at(core, $0, x, y, &lon, &lat) }
+        return found ? Place(lon: lon, lat: lat) : nil
     }
 
-    // In points from the top left; nil out of sight or before the map is ready.
+    // In points from the top left; nil out of sight or before the view has a size.
     public func pointOf(lon: Double, lat: Double) -> ScreenPoint? {
-        guard let core else { return nil }
         var (x, y) = (0.0, 0.0)
-        return mosaic_point_of(core, lon, lat, &x, &y) ? ScreenPoint(x: x, y: y) : nil
+        let found = withSight { mosaic_point_of(core, $0, lon, lat, &x, &y) }
+        return found ? ScreenPoint(x: x, y: y) : nil
     }
 
     // The camera that shows the box inside the view less `padding`, at the current bearing and tilt unless given.
@@ -186,6 +189,8 @@ public final class MapView: UIView {
     public func destroy() {
         guard !destroyed else { return }
         destroyed = true
+        rebuild?.cancel()
+        rebuild = nil
         stop()
         loader.close()
         link?.invalidate()
@@ -201,14 +206,19 @@ public final class MapView: UIView {
         if let core {
             mosaic_resize(core, width, height, Float(scale))
             wake()
-        } else if !destroyed, failedSize.map({ $0 != (width, height) }) ?? true {
+        } else if !destroyed, !resting, failedSize.map({ $0 != (width, height) }) ?? true {
             start(width, height, Float(scale))
         }
     }
 
     public override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { link?.isPaused = true } else { wake() }
+        if window == nil {
+            link?.isPaused = true
+        } else {
+            tryAgain()
+            wake()
+        }
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -323,6 +333,47 @@ public final class MapView: UIView {
         start(width, height, Float(traitCollection.displayScale))
     }
 
+    // A lost device rebuilds the map after a wait that doubles from a second; a third loss within a minute stops it.
+    private func lost() {
+        stop()
+        let now = CACurrentMediaTime()
+        losses = losses.filter { now - $0 < lossWindow } + [now]
+        resting = true
+        guard losses.count < mostLosses else {
+            return report(
+                .gpu,
+                "gpu: the device was lost \(losses.count) times within a minute, so the map stops until tiles or look "
+                    + "is set again or the view comes back to the window")
+        }
+        let wait = pow(2, Double(losses.count - 1))
+        rebuild = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.rebuild = nil
+            self.resting = false
+            self.restart()
+        }
+    }
+
+    // After a stop for repeated losses: tiles or look set again, or the view back in a window, starts it again.
+    private func tryAgain() {
+        guard resting, rebuild == nil, !destroyed else { return }
+        losses = []
+        resting = false
+        restart()
+    }
+
+    // What the view shows when the map is not ready: the camera and limits held, at the view's size.
+    private func withSight<T>(_ body: (UnsafePointer<MosaicSight>?) -> T) -> T {
+        guard let (width, height) = pixelSize() else { return body(nil) }
+        let b = cameraBounds ?? Bounds(west: 0, south: 0, east: 0, north: 0)
+        var sight = MosaicSight(
+            camera: held.core, min_zoom: minZoom, max_zoom: maxZoom,
+            bounds: MosaicBounds(west: b.west, south: b.south, east: b.east, north: b.north), bounded: cameraBounds != nil,
+            width: width, height: height, scale: Float(traitCollection.displayScale))
+        return withUnsafePointer(to: &sight) { body($0) }
+    }
+
     private func wake() {
         guard core != nil, window != nil, !asleep else { return }
         link?.isPaused = false
@@ -383,7 +434,7 @@ public final class MapView: UIView {
             case MOSAIC_REPORT: report(ReportKind(rawValue: string(event.detail)) ?? .map, text)
             case MOSAIC_PICTURE_WANTED: onPictureWanted?(text)
             case MOSAIC_MARKER_TAP: onMarkerTap?(text)
-            case MOSAIC_LOST: restart()
+            case MOSAIC_LOST: lost()
             default: break
             }
         }
@@ -399,6 +450,8 @@ public final class MapView: UIView {
             if let tag { withText(tag, deliver) } else { deliver(MosaicText(ptr: nil, len: 0)) }
         case .failed(let retry, let why):
             withText(why) { mosaic_fail(core, id, retry, $0) }
+        case .whole:
+            mosaic_whole(core, id)
         }
         wake()
     }
@@ -499,10 +552,10 @@ public final class MapView: UIView {
             let a = mosaic_accessible(core, at)
             let id = string(a.id)
             let (lon, lat, zoom) = (a.lon, a.lat, a.zoom)
-            let key = a.kind == 1 ? "bubble \(lon) \(lat) \(zoom)" : "\(a.kind) \(id)"
+            let key = "\(a.kind) \(id)"
             let element = old[key] ?? Element(container: self, key: key)
             element.accessibilityLabel = string(a.label)
-            element.accessibilityIdentifier = a.kind == 1 ? nil : id
+            element.accessibilityIdentifier = id
             element.accessibilityTraits = .button
             element.accessibilityFrameInContainerSpace = CGRect(
                 x: a.rect.0, y: a.rect.1, width: a.rect.2 - a.rect.0, height: a.rect.3 - a.rect.1)
@@ -527,36 +580,29 @@ public final class MapView: UIView {
         guard let core else { return }
         var ids = Strings()
         var names = Strings()
-        var fills = Strings()
-        var outlines = Strings()
         var labels = Strings()
         var numbers: [Double] = []
         for marker in markers {
             ids.append(marker.id)
             labels.append(marker.accessibilityLabel ?? "")
-            var (kind, radius, width) = (0, 0.0, 0.0)
+            var (kind, radius, width, fill, outline) = (0, 0.0, 0.0, 0.0, 0.0)
             switch marker.shape {
             case .image(let name):
                 names.append(name)
-                fills.append("")
-                outlines.append("")
             case .model(let name):
                 kind = 1
                 names.append(name)
-                fills.append("")
-                outlines.append("")
-            case .circle(let r, let fill, let outline, let outlineWidth):
-                (kind, radius, width) = (2, r, outlineWidth)
+            case .circle(let r, let f, let o, let outlineWidth):
+                (kind, radius, width, fill, outline) = (2, r, outlineWidth, rgba(f), rgba(o))
                 names.append("")
-                fills.append(fill)
-                outlines.append(outline)
             }
             let flags = kind | (marker.unit == .metres ? 4 : 0) | (marker.glides ? 8 : 0)
-            numbers += [marker.lon, marker.lat, marker.size ?? .nan, marker.heading, radius, width, Double(flags)]
+            numbers += [
+                marker.lon, marker.lat, marker.size ?? .nan, marker.heading, radius, width, fill, outline, Double(flags),
+            ]
         }
         mosaic_set_markers(
-            core, markers.count, ids.bytes, ids.ends, names.bytes, names.ends, fills.bytes, fills.ends, outlines.bytes,
-            outlines.ends, labels.bytes, labels.ends, numbers)
+            core, markers.count, ids.bytes, ids.ends, names.bytes, names.ends, labels.bytes, labels.ends, numbers)
         wake()
     }
 
@@ -578,7 +624,11 @@ public final class MapView: UIView {
         guard let core else { return }
         var digits = Strings()
         bubble?.digits.forEach { digits.append($0) }
-        withText(bubble?.image ?? "") { mosaic_set_bubble(core, $0, digits.ends.count, digits.bytes, digits.ends) }
+        withText(bubble?.image ?? "") { image in
+            withText(bubble?.accessibilityLabel ?? "") { label in
+                mosaic_set_bubble(core, image, digits.ends.count, digits.bytes, digits.ends, label)
+            }
+        }
         wake()
     }
 
@@ -591,7 +641,7 @@ public final class MapView: UIView {
 
     private func applyLimits() {
         guard let core else { return }
-        if let bounds {
+        if let bounds = cameraBounds {
             var box = MosaicBounds(west: bounds.west, south: bounds.south, east: bounds.east, north: bounds.north)
             mosaic_set_limits(core, minZoom, maxZoom, &box)
         } else {
@@ -604,18 +654,26 @@ public final class MapView: UIView {
         _ places: [Place], _ box: UnsafePointer<MosaicBounds>?, _ padding: Padding, _ bearing: Double?,
         _ tilt: Double?
     ) -> Camera? {
-        guard let core else { return nil }
         let pad = [padding.top, padding.left, padding.bottom, padding.right]
         var out = MosaicCamera()
         var (b, t) = (bearing ?? 0, tilt ?? 0)
-        let found = withUnsafePointer(to: &b) { bp in
-            withUnsafePointer(to: &t) { tp in
-                mosaic_camera_for(
-                    core, places.count, places.map(\.lon), places.map(\.lat), box, pad, bearing == nil ? nil : bp,
-                    tilt == nil ? nil : tp, &out)
+        let found = withSight { sight in
+            withUnsafePointer(to: &b) { bp in
+                withUnsafePointer(to: &t) { tp in
+                    mosaic_camera_for(
+                        core, sight, places.count, places.map(\.lon), places.map(\.lat), box, pad,
+                        bearing == nil ? nil : bp, tilt == nil ? nil : tp, &out)
+                }
             }
         }
         return found ? Camera(out) : nil
+    }
+
+    private func rgba(_ colour: UIColor) -> Double {
+        var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        colour.resolvedColor(with: traitCollection).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let byte = { (v: CGFloat) in UInt32((min(max(v, 0), 1) * 255).rounded()) }
+        return Double(byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a))
     }
 
     private func applyPinsFromZoom() {
@@ -634,6 +692,9 @@ public final class MapView: UIView {
         return (at.x * contentScaleFactor, at.y * contentScaleFactor)
     }
 }
+
+private let lossWindow = 60.0
+private let mostLosses = 3
 
 @MainActor
 private final class Element: UIAccessibilityElement {
@@ -667,6 +728,7 @@ private final class Ticker: NSObject {
 private enum Outcome: Sendable {
     case bytes(Data, tag: String?)
     case failed(retry: Bool, why: String)
+    case whole
 }
 
 @MainActor
@@ -781,7 +843,7 @@ private final class Loader: NSObject, URLSessionDataDelegate {
 
 private func refusal(_ status: Int, ranged: Bool) -> Outcome? {
     switch status {
-    case 200 where ranged: .failed(retry: false, why: "the server answered a range with the whole file")
+    case 200 where ranged: .whole
     case 200..<300: nil
     case 408, 429: .failed(retry: true, why: "status \(status)")
     case 400..<500: .failed(retry: false, why: "status \(status)")

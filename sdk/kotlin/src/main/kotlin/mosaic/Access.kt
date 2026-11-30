@@ -21,7 +21,7 @@ internal class Accessible(
     val label: String,
 ) {
     val key: String
-        get() = if (kind == 1) "bubble $lon $lat $zoom" else "$kind $id"
+        get() = "$kind $id"
 }
 
 internal fun accessiblesOf(bytes: ByteArray): List<Accessible> {
@@ -38,7 +38,7 @@ internal fun accessiblesOf(bytes: ByteArray): List<Accessible> {
     return out
 }
 
-// One virtual button per pin, bubble and marker on screen; tests find a pin or marker by its id as the view id.
+// One virtual button per pin, bubble and marker on screen, in the core's order; tests find each by its id as the view id.
 internal class Access(private val host: View, private val activate: (Accessible) -> Unit) : AccessibilityNodeProvider() {
     private var items: List<Accessible> = emptyList()
     private val ids = HashMap<String, Int>()
@@ -68,7 +68,7 @@ internal class Access(private val host: View, private val activate: (Accessible)
         info.packageName = host.context.packageName
         info.className = "android.widget.Button"
         info.contentDescription = a.label
-        if (a.kind != 1) info.viewIdResourceName = a.id
+        info.viewIdResourceName = a.id
         val d = host.resources.displayMetrics.density
         val bounds = Rect((a.rect[0] * d).toInt(), (a.rect[1] * d).toInt(), (a.rect[2] * d).toInt(), (a.rect[3] * d).toInt())
         info.setBoundsInParent(bounds)
