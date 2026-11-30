@@ -508,3 +508,25 @@ As planned. Format, clippy (workspace and wasm) and the 40 tests pass.
 Natural Earth's lakes carry only its own `name`, so a reader in Arabic or Japanese sees Latin lake names far out and
 their own language from tile zoom 5. Joining them to Overture's names needs a world read of Overture's water.
 MOY: "Yes, leave it as it is".
+
+## The device round, 29 November
+
+Run at `801097f` plus the note on lake names; nothing in the code changed after it.
+
+- **Builds.** `tools/viewer/build.sh`, `sdk/swift/build.sh`, `xcodebuild` of the iOS demo for the simulator and
+  `gradle -p tools/demo/android assembleRelease` all pass; clippy passes on the wasm, iOS simulator and Android
+  targets. The wasm module is 6,834,049 bytes (step 5: 6,692,694). `libmosaic_android.so` is 7,912,944 bytes as
+  cargo writes it and 4,550,848 stripped in the package (step 5 recorded 6,276,080).
+- **Views**, the same five everywhere: the globe at `-112,38,1.5`; the continent at `-105,40,3.5`; Rome tilted at
+  `12.4823,41.8986,16,30,55`; Rome by night at `12.4922,41.8902,17,120,60`; Rome at `12.48,41.89,12`.
+- **Web**, WebGPU and WebGL2: every view draws and the two look the same by eye (not compared pixel by pixel); a
+  pan across the antimeridian and a zoom to 6 show no seam. The only console lines are the venues' test pictures
+  (`chain-none` missing, `chain-wrong` the wrong size), which are meant.
+- **iOS simulator** (Metal): every view draws; a two-finger drag tilts and the pins regroup without overlap; no
+  error in the log. Sheet: `work/step6/devices/ios/sheet.jpg`.
+- **Android emulators**: Android 37 on GLES and Android 36 on Vulkan draw every view as the Mac does, with no
+  panic or wgpu line in the log. Under `-gpu swiftshader_indirect` the Vulkan emulator drew dark, saturated
+  colours (land 67953E for A9C987); with `-gpu host` the same build on Vulkan is right (AAC987), so it is the
+  software Vulkan's presentation, not the renderer. Sheets: `work/step6/devices/android/sheet.jpg`, `host.jpg`.
+- Not checked: frame times on devices (the demos print none), the stars at the same pixels across backends, a
+  real phone.

@@ -37,13 +37,13 @@ Written on 28 November 2026 when MOY asked to stop; brought up to date on 29 Nov
   face, warm sunlit walls, the default Deflate level, and the world passing `verify`.
 
 Each: static checks (format, clippy on the workspace and the wasm target, 40 tests), server bakes with tile and
-seam checks, `mosaic shot` pictures. Not run for any of step 6: the iOS simulator and the Android emulators; the
-web viewer ran once, on WebGL2, for the light.
+seam checks, `mosaic shot` pictures. The device round ran on 29 November (`plans/step6-finish.md` "The device
+round"): web on WebGPU and WebGL2, the iOS simulator and both Android emulators draw the five views.
 
 ## Left, in order
 
 1. **MOY's answers** to the questions under "To tell or ask MOY".
-2. **Closing the step**: the device round of `plans/step6.md` "Verification"; one Review of everything built after
+2. **Closing the step**: one Review of everything built after
    `2a7f84f` and one Follow-up; then the sign-off, which updates `plans/tessera.md`, `plans/look.md` and
    `plans/mosaic.md` as each plan's "For the sign-off" list says.
 
