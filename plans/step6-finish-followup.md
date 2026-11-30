@@ -1,7 +1,7 @@
 # Step 6, the polish round: the review's list
 
 One Review of `2a7f84f..HEAD` at `cc53bdd`, on 29 November 2026. This file is the Follow-up's plan: it fixes the
-issues below in one pass and writes only the tests MOY approves. Read `AGENTS.md` first; `plans/step6-finish.md`
+issues below in one pass and writes no tests. Read `AGENTS.md` first; `plans/step6-finish.md`
 holds what each piece was built to.
 
 The main session takes every issue. "Verified" and "suspected" are the reviewer's words; a suspected issue is
@@ -43,7 +43,7 @@ confirmed before it is fixed, and reported back if it does not hold.
 
 ## Tests the review proposes
 
-For MOY to approve; none is written without his word.
+MOY, shown the three: "Do the follow up only no tests!" None is written.
 
 1. The ZIP reader on hostile archives (a cut end record, a directory past the end, a local name that disagrees,
    output longer than declared, a wrong CRC, ZIP64 markers): each an error, never a panic. Why: it parses bytes
