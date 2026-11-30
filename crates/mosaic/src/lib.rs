@@ -17,8 +17,8 @@ mod style;
 mod text;
 mod vec;
 
-pub use camera::{Camera, MAX_TILT, MAX_ZOOM, View, max_tilt, points};
-pub use globe::{MAX_LAT, TileKey};
+pub use camera::{Camera, View, points};
+pub use globe::TileKey;
 pub use labels::Stats;
 pub use map::{Map, Raised};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};

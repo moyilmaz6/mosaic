@@ -39,7 +39,8 @@ One path. Four things go in and the pipeline does the rest.
 A second source is taken only where Overture lacks the data, never because Overture is expensive to read. As of
 step 6 these are: AWS Terrain Tiles for elevation; Natural Earth for a city's importance, the names of oceans,
 seas, ranges and continents, and the rivers and lakes of world zooms; Daylight's land cover at world zooms, for
-now. Credits are the app's business: the user brings their own data.
+now. Kiln writes the credits of every source a bake used into the archive, and the SDK hands them to the app, which
+shows them as it likes. MOY, 30 November 2026: "Archive carries them".
 
 Data and the bake profile go into Kiln, the baker that exists today. Kiln writes tiles in our own format, Tessera. Mosaic,
 the renderer, draws those tiles with the look and the app config.
@@ -73,6 +74,7 @@ The renderer draws kinds of things, not specific things. Each is built once.
 | Shaded relief | Land and the ocean floor |
 | Labels | Straight and curved text in every script, with an optional icon: places, roads, shields, badges |
 | Pins | The venues; tappable |
+| Markers | The app's own images, models and circles, such as where the person is; tappable (`plans/sdk.md`) |
 | Globe and sky | Stars, atmosphere, day and night |
 
 ### Who decides what shows

@@ -14,8 +14,8 @@ assumed. `plans/mosaic.md` is the north star this file serves.
 3. **Nothing to wait for.** A map is usable from the moment it exists and draws what it has.
 4. **What goes in:** where the tiles are, the look (`plans/look.md`), the config (border view, day or night, the
    zoom pins show from), the pins with their images, the markers, and the language order.
-5. **What comes out:** a pin was tapped, the map was tapped at a place, the camera moved, the map wants a venue's
-   own picture, something went wrong, and which graphics system the device gave.
+5. **What comes out:** a pin or a marker was tapped, the map was tapped at a place, the camera moved, the map wants
+   a venue's own picture, something went wrong, which graphics system the device gave, and the archive's credits.
 6. **The camera can be read and set,** including an animated move to a place.
 7. **The Rust core never talks to the network.** Each platform's SDK fetches bytes with the platform's own
    networking and hands them over. No networking library enters the Rust code.
@@ -62,10 +62,47 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
 - Movement: when the app states a marker in a new place, the marker either glides there in a short time on one
   curve fixed in Mosaic, or jumps there at once. The app chooses per marker. MOY: "we should support glide and jump
   both!"
+- A marker has a heading, in degrees clockwise from north, that turns its image or model. It glides or jumps as the
+  place does.
+- The app hears a marker tapped, with its id.
+- Labels under a marker give way, as they do under a pin.
 - Lines and polygons are out: routes are routing.
 
-Not decided yet: the exact calls and names, whether a marker has a heading, whether the app hears a marker tapped,
-and how markers meet labels and accessibility (#30).
+## Decided on 30 November 2026
+
+MOY accepted these from the open issues, each as proposed ("Accept all", "Add a kind", "Duration only", "Archive
+carries them"). Their exact calls are signed off as built, like the table below.
+
+- **Visible region (#24).** The camera event carries a lon/lat box that covers what is on screen, and says when the
+  view shows the whole globe or a pole. A separate read-only call turns a screen point into a place and back, with
+  the camera Mosaic draws with.
+- **Cause and settle (#25).** One camera event says why the camera moved, the person or the app, and whether the move
+  has settled, glide included.
+- **Gesture switches (#26).** `MapView` config: all gestures on or off, rotation on or off, tilt on or off. With
+  rotation or tilt off, two fingers still pan and pinch, and bearing or tilt stays 0. The app can always set the
+  camera. Defaults are today's behaviour.
+- **Camera limits (#27).** A least and a most zoom, and a lon/lat box the camera's centre may not leave. A camera set
+  beyond them is clamped and the app hears the clamped camera.
+- **Timed moves (#31).** The animated move takes a duration, at most 4 seconds; 0 moves at once and stops any glide or
+  move in flight. Pins have no entrance animation.
+- **Fit a box (#32).** A call with no side effect returns the camera that shows a lon/lat box or a set of points
+  inside the view, with padding in points. It keeps the current bearing and tilt unless the app gives others.
+- **Accessibility (#30).** Every SDK exposes each pin, bubble and marker on screen as an accessible element: a label
+  from its title or one the app gives, an id the app gives that platform tests can find, and an activate action that
+  taps it. A bubble reads its count. There is no cap: what is on screen is the bound. On the web they are real DOM
+  buttons reachable by keyboard. The map has a label the app sets. MOY: "we need complete accessibility across all
+  SDKs so that I can automate testing!"
+- **Reports (#38).** The core has one error style: it reports, and no setter returns an error. `onReport` carries a
+  kind as well as the message, so an app tells a tile failure from a bad pin without reading text.
+- **Credits (#33).** The app hears the archive's credits, read-only, and shows them as it likes (`plans/tessera.md`).
+- **Replies carry a generation (#35).** The core gives each ask a generation and drops a reply from an older one. The
+  SDKs keep no counters of their own.
+- **A lost GPU device (#36).** The map recovers by building its core again from what the app has set, as when a view
+  comes back to the window. The app hears a report.
+- **Ranges (#37).** A server that answers a range with the whole file is refused with a report. Every range after the
+  first is asked with `If-Range`, so an archive replaced on the server is never read as a mix of two.
+- **The event wire (#39).** The device-font ask is its own typed call. Pin and marker ids refuse control characters,
+  as titles do.
 
 ## Exact calls
 

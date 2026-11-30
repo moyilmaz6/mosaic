@@ -220,7 +220,8 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
   1032 times the packed length is refused.
 - Body, raw Deflate: layer count `u16`, then the layers in manifest order.
 - Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, the languages (at most 255), and
-  per layer its name, kind, zoom range and class list. A layer has at most 256 classes.
+  per layer its name, kind, zoom range and class list. A layer has at most 256 classes. The credits: for each source
+  the bake used, its credit text and link, from the bake config. Decided by MOY on 30 November 2026 (#33).
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
 
 ### Lines
