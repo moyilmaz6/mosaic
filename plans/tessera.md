@@ -132,9 +132,9 @@ A label layer carries candidates. Each candidate has:
 
 A relief layer carries one thing: a small grid of heights for the tile, land above zero and the seabed below.
 
-- Heights, never a shaded picture. The style sets the light's direction and strength, the ocean's depth tint, and
-  day and night.
-- Relief is light, not paint. It draws no colour of its own; it shades the land and water shapes drawn over it.
+- Heights, never a shaded picture. The light is the style's one light; the style sets relief's strength, the
+  ocean's depth tint, and day and night.
+- Relief is light, not paint. It draws no colour of its own; it shades the fills drawn before it.
 - Neighbouring tiles share their edge heights, so there is no seam.
 - The ground stays flat.
 
@@ -345,3 +345,38 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"). The r
 - `turn` is clockwise from north in 1/65,536 of a turn. `size` is the model's scale in 1/64 steps, 64 as made.
 - `model` is an index into the layer's class list, which is the list of model names: at most 256 a layer.
 - Rows are ordered by model, then y, then x. Each field is stored as a wrapping difference from the previous row's.
+
+### Relief
+
+Signed off by MOY on 29 November 2026 as built in step 6 ("Yes, I sign off step 6"), drawn on WebGPU, WebGL2, the
+iOS simulator and the Android emulators. The format version is 5. Kinds 1 to 5 did not change.
+
+| Field | Width |
+| --- | --- |
+| Layer head | Manifest index `u16` |
+| Heights | `(N + 3)²` values of 2 bytes each, stored as below |
+
+- **Cells.** N is the layer's `cells` in the manifest, a power of two from 1 to 256. The tile carries no count of
+  its own.
+- **Posts.** The tile z/x/y holds posts (i, j), with i and j from −1 to N + 1. Post (i, j) stands where the Web
+  Mercator fraction is `((x + i/N) / 2^z, (y + j/N) / 2^z)`. Posts 0 and N lie on the tile's edges; posts −1 and
+  N + 1 lie one post outside, as the apron.
+- **Order.** Row by row from j = −1 (north) to N + 1. Within each row, from i = −1 (west) to N + 1.
+- **Height.** Whole metres as `i16`: land above zero, seabed below.
+- **Stored.** Each height goes through four steps, inside the tile's Deflate body like every layer:
+  1. Subtract its prediction, `left + up − upleft`, wrapping in `i16`. A missing neighbour counts as 0.
+  2. Zigzag the result to `u16`: `(r << 1) ^ (r >> 15)`.
+  3. Write all the low bytes in post order.
+  4. Then write all the high bytes.
+- **Every tile.** The bake writes the layer into every tile of its box at the layer's zooms, open ocean included.
+- **Manifest.** The relief layer has kind `"relief"`, `cells`, and no classes, views or spacing. No other kind has
+  `cells`.
+- **Checks.** A relief layer holds `(N + 3)²` heights. Two tiles that share an edge hold the same three lines of
+  posts, post for post: a tile's columns N − 1, N and N + 1 are its east neighbour's columns −1, 0 and 1, and its
+  rows N − 1, N and N + 1 are its south neighbour's rows −1, 0 and 1. A pair where only one tile holds the layer
+  fails.
+- **Why an apron.** Shading takes the slope at a point from its neighbours' heights. With the apron both tiles at
+  a shared edge read the same posts, so their slopes there are the same to the bit and the shading meets without a
+  seam, with no neighbour tile loaded. It costs 1.6% in bytes at 256 cells.
+- The example profiles bake 256 cells. Relief is 81% of the world archive, measured; MOY, told so: "Yes, leave
+  relief as it is".

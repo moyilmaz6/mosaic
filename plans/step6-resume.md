@@ -40,37 +40,38 @@ Each: static checks (format, clippy on the workspace and the wasm target, 40 tes
 seam checks, `mosaic shot` pictures. The device round ran on 29 November (`plans/step6-finish.md` "The device
 round"): web on WebGPU and WebGL2, the iOS simulator and both Android emulators draw the five views.
 
-## Left, in order
+## Signed off
 
-1. **MOY's answers** to the questions under "To tell or ask MOY".
-2. **Closing the step**: the Review and its Follow-up are done (`plans/step6-finish-followup.md`). Left: the
-   sign-off, which updates `plans/tessera.md`, `plans/look.md` and
-   `plans/mosaic.md` as each plan's "For the sign-off" list says.
+MOY signed off step 6 on 29 November 2026: "Yes, I sign off step 6". He was told the three facts below and the main
+session's own choices, which stand as the main session's, not his. `plans/tessera.md` (Relief, version 5),
+`plans/look.md` (label entries, the light's new entries, relief, stars and atmosphere) and `plans/mosaic.md` (the
+data line and the second-source rule) hold what was signed. All six steps of `plans/mosaic.md`'s build order are
+signed off.
 
-## To tell or ask MOY
+Told at the sign-off:
 
-One at a time, briefly; ask for attention first.
-
-- **Settled with MOY on 29 November** (`plans/step6-finish.md` holds each one's words and what was built): pins
-  regroup with tilt; the world's rivers and lakes from Natural Earth; a SemiBold face; streams; Apple's warm walls;
-  the default Deflate level; no name match for the cities without a Natural Earth id; country names stay before
-  capitals; small cities one zoom later at the continent; night streets dark up close; Rome's municipi, Oklahoma
-  City and the badges' night colour left as they are.
-  Also settled that day: relief stays as it is (it is 81% of the world archive); green ground at city zooms from
-  Overture's land cover, built-up ground only (`T11`).
-  Lake names far out stay Natural Earth's.
-- **Tell: points of interest** read 45 MB from Overture, not the 27 MB told; Overture's places carry no importance,
-  so the Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
-- **Tell at the sign-off** (the main session's choices): Natural Earth as ZIP archives with our own reader; the
-  0.9 confidence floor for points of interest; the tuned light values; small countries and capitals waiting; the
-  `label_only` settings flag; land cover at 0.5 px; every value of the theme pass; Antarctica and the disputed areas
-  at tile zoom 6, a label cell of 32 up to zoom 3, the subtler ferry; a pin near a bubble joining it; a code on an icon drawn without an outline in the outline's colour; the screen pass for pins running in a flat view too; lake names by Natural Earth's `name` only and at priority 78; rivers' store cost of 45 MB; the values of the warm light; and the
-  earlier list (the palette's values; relief to zoom 10 in
-  `green-menu`; the depth tint follows height; dependencies named as countries; tinted light; `OvertureType` renamed
-  `DataType`; no coast clip; the three tests chosen under "choose minimal").
-- **Bake times** on the server swing with its heat (49 s cool, 75 s hot for the same world bake): measure it cool.
-- **Daylight's licence** is unclear and the file is a frozen 2020 snapshot. Whether baked tiles from Overture's ODbL
+- Points of interest read 45 MB from Overture, not the 27 MB told. Overture's places carry no importance, so the
+  Pantheon can lose its place to a lesser palace, and a bike shop tagged as a sight shows.
+- Daylight's licence is unclear and the file is a frozen 2020 snapshot. Whether baked tiles from Overture's ODbL
   themes are a derived database needs counsel.
+- The main session's choices: Natural Earth as ZIP archives with our own reader; the 0.9 confidence floor for
+  points of interest; every palette, theme and light value; snow staying white at city zooms; the night street
+  edge colours and stop zooms; the subtler ferry; the peak icon as a plain plate; small countries and capitals
+  waiting; a pin near a bubble joining it; the screen pass for pins in flat views too; lake names at priority 78; a
+  code on an icon without an outline; land cover at 0.5 px; only built-up ground kept from Overture's land cover,
+  at zooms 9 to 13; rivers' 45 MB in the store; the river chunk copy left in place (review issue 10).
+
+## Open, each MOY's to decide
+
+- Real phones: deferred by MOY to the end. Device frame times and the GLES road edges wait for them.
+- Dusk (a light between 0 and 1) has not been looked at.
+- Seen and not ruled on: no centre line between the two sides of a dual carriageway; Overture names Bogotá
+  "Bogotá ciudad"; a long bilingual name of a point of interest wraps to eight lines.
+- Street zooms have been baked for Rome and its region only. A bake of all of Overture, and with it the `built`
+  layer from the 109 GB world land cover, has not been run.
+- The branch is local. Pushing or merging it is MOY's call.
+- `AGENTS.md` "Future direction": the cube-sphere grid, built once Kiln and Mosaic work end to end.
+- Bake times on the server swing with its heat (49 s cool, 75 s hot for the same world bake): measure it cool.
 
 ## At the stop
 
@@ -78,4 +79,4 @@ One at a time, briefly; ask for attention first.
   runs on the server. The in-app preview server `viewer` (port 8765) may be up; it holds no work.
 - The server's tree `~/Projects/.worktrees/map-baker/step6` matches the commit that holds this note; its stores are current for the three
   jobs. The server restarted on 29 November around 11:35 (not by this work).
-- The single next step: MOY's answers, then closing the step.
+- Step 6 is closed. The next step is whatever MOY picks from "Open".

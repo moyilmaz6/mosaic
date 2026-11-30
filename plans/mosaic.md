@@ -32,10 +32,15 @@ One path. Four things go in and the pipeline does the rest.
 
 | Input | Says |
 | --- | --- |
-| Data | What the world is: Overture, plus elevation for the shaded relief |
+| Data | What the world is: Overture, plus elevation for the shaded relief, and a second source only where Overture lacks the data |
 | Bake profile | What Kiln puts in the tiles |
 | Look | How everything looks: the style file, plus the fonts, icons and 3D models it names. The app supplies it and can swap it at any time |
 | App config | Pins, language order, border view, day or night; set through the SDK |
+
+A second source is taken only where Overture lacks the data, never because Overture is expensive to read. As of
+step 6 these are: AWS Terrain Tiles for elevation; Natural Earth for a city's importance, the names of oceans,
+seas, ranges and continents, and the rivers and lakes of world zooms; Daylight's land cover at world zooms, for
+now. Credits are the app's business: the user brings their own data.
 
 Data and the bake profile go into Kiln, the baker that exists today. Kiln writes tiles in our own format, Tessera. Mosaic,
 the renderer, draws those tiles with the look and the app config.

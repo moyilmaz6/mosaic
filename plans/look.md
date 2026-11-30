@@ -39,9 +39,9 @@ Each kind has a fixed set and no more.
 | Lines | Width, colour, edge line, dashes, end shape |
 | Volumes | Roof and wall colours |
 | Models | Which model file each model name uses; tint |
-| Labels | Font, size, colour, outline, icon, how dense, which classes win |
-| Relief | Light direction, strength, ocean depth tint |
-| Globe and sky | Space, stars, atmosphere, polar caps, the one light |
+| Labels | Font, size, colour, outline, icon, how dense, which classes win, case, letter-spacing, wrap width, and how long an icon shows |
+| Relief | Strength, ocean depth tint; lit by the one light |
+| Globe and sky | Space, stars, atmosphere, polar caps, the one light, its tints and occlusion |
 
 ## Fonts
 
@@ -78,13 +78,15 @@ bound them.
 
 Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step 1 form.
 
-- First, `space` (behind the globe), `globe` (the bare surface, where no tile draws), `north_cap` and `south_cap`.
+- First, `space` (behind the globe), `stars`, `globe` (the bare surface, where no tile draws), `north_cap` and
+  `south_cap`.
 - Then two colour sets, `[colours.day]` and `[colours.night]`, with the same names in both. A colour is
   `"#rrggbb"` and is written only there. Everywhere else a colour is a name from the sets.
 - Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles,
-  and exactly one of `[layer.fill]`, `[layer.line]`, `[layer.label]`, `[layer.volume]` and `[layer.model]`.
-- Every volume and model layer comes after every fill and line layer; a style that orders them otherwise is
-  refused. Label layers may sit anywhere.
+  and exactly one of `[layer.fill]`, `[layer.line]`, `[layer.label]`, `[layer.relief]`, `[layer.volume]` and
+  `[layer.model]`.
+- Every volume and model layer comes after every fill, line and relief layer; a style that orders them otherwise
+  is refused. Label layers may sit anywhere.
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
@@ -124,6 +126,16 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
 - `icon = { name, tint }`, optional, and `tint` optional in it. With a code as its text the icon is a shield: it
   is widened to fit the code, which is drawn centred on it.
 - A label on a path follows it, is never upside down, and draws no icon.
+- Added in step 6, signed off by MOY on 29 November 2026 ("Yes, I sign off step 6"):
+  - `case = "upper"`, optional: the text is drawn in capitals, a code too.
+  - `tracking`, optional: space added between letters, 0 to 0.5 em, in Latin, Greek and Cyrillic.
+  - `wrap`, optional: the width a name wraps at, 2 to 20 em.
+  - `until`, optional in `icon`: a zoom from 0 to 24. Below it the icon draws; from it on the label is plain text
+    centred on its point.
+  - `repeat` holds between labels of the same text in any label layer.
+  - A name with an icon takes the side of its point that hides the fewest other points.
+  - A code on an icon is drawn without an outline, in the outline's colour where the label has one. The main
+    session's rule, told to MOY at the sign-off.
 - Pins, bubbles and venue names are placed first. A map name that one of them would partly cover is not drawn.
 
 ### Fonts and icons
@@ -156,13 +168,32 @@ Android emulators.
 - `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
 - `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint }`. `file` is a file in the look's
   `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own.
-- `[light]`, required: `azimuth`, the direction the light comes from in degrees clockwise from north; `elevation`,
-  10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a face out of the light darkens. The light is
-  fixed to the map's north.
-- A roof in the light shows its colour exactly. A face turned away, or in another's shadow, darkens by `shadow`,
-  and so does the ground in shadow. Buildings and models cast shadows on the ground and on each other.
+- `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
+  from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
+  darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
+  around; `sun` and `sky`, colour names, the tints of the sun's and the sky's light. The light is fixed to the
+  map's north. The last three were added in step 6, signed off by MOY on 29 November 2026.
+- A roof in the light keeps its brightness and takes the sun's tint: sunlit faces lean warm, shaded faces cool
+  (MOY, 29 November 2026: "Yes, go for Apple's warmth"). A roof or the ground out of the sun darkens by `shadow`;
+  a wall sees half the sky and darkens more; every face and the ground darken by `occlusion` where heights stand
+  close around. Buildings and models cast shadows on the ground and on each other.
 - A model file is binary glTF 2.0 with one node and one mesh: positions, normals, indices and each part's base
   colour. Textures, skins and animation are not read; a file with them is reported by name and not drawn.
 - A model file is fetched when a model first comes into view. A missing file is reported by name.
 - Pins and names are drawn over buildings and models, never hidden by them.
 - `tools/look/tree.swift` makes the example look's one model, a tree.
+
+### Relief, stars and atmosphere
+
+Signed off by MOY on 29 November 2026 as built in step 6 ("Yes, I sign off step 6"), on the web (WebGPU and
+WebGL2), the iOS simulator and the Android emulators.
+
+- `stars`, required: a colour name or `"hidden"`. The stars are generated, not a catalogue.
+- `[atmosphere]`, required, with both entries: `colour`, and `width`, the glow inside the globe's edge as a
+  fraction of its radius, 0 to 0.25.
+- `[layer.relief]`: `strength`, 0 to 1, where 0 draws nothing; `depth`, a colour name, the tint the seabed takes
+  with depth. Both required.
+- Relief has no light of its own: it is lit by `[light]`. It brightens slopes facing the light and darkens those
+  facing away.
+- A relief layer is a ground layer. It shades every fill drawn before it and nothing drawn after it, so the style
+  places it under roads, borders and labels.
