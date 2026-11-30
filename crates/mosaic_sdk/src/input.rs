@@ -17,6 +17,8 @@ const TRAIL: f64 = 0.1;
 
 #[derive(Default)]
 pub(crate) struct Input {
+    pub(crate) fixed_bearing: bool,
+    pub(crate) fixed_tilt: bool,
     down: Vec<(u32, [f64; 2])>,
     turning: bool,
     gesture: Option<[f64; 2]>,
@@ -79,6 +81,20 @@ impl Input {
         self.trail.clear();
     }
 
+    // Drops every pointer and gesture under way, keeping the switches.
+    pub(crate) fn forget(&mut self) {
+        *self = Input {
+            fixed_bearing: self.fixed_bearing,
+            fixed_tilt: self.fixed_tilt,
+            ..Input::default()
+        };
+    }
+
+    // A pointer is down or a gesture runs.
+    pub(crate) fn active(&self) -> bool {
+        !self.down.is_empty() || self.gesture.is_some()
+    }
+
     pub(crate) fn drag(
         &mut self,
         map: &mut Map,
@@ -118,11 +134,13 @@ impl Input {
                     .unwrap_or_default();
                 let (a, b) = (sub(from, centre), sub(to, centre));
                 let least = TURN_MIN * scale;
-                if a[0].hypot(a[1]) >= least && b[0].hypot(b[1]) >= least {
+                if !self.fixed_bearing && a[0].hypot(a[1]) >= least && b[0].hypot(b[1]) >= least {
                     let swept = turn(angle(a), angle(b));
                     map.set_camera(view.rotate_about(centre, -swept.to_degrees()));
                 }
-                map.set_camera(map.view().tilt_by(-(to[1] - from[1]) / scale * TILT_RATE));
+                if !self.fixed_tilt {
+                    map.set_camera(map.view().tilt_by(-(to[1] - from[1]) / scale * TILT_RATE));
+                }
             }
             (_, 0 | 1) => match self.pair {
                 Pair::Undecided(starts) => {
@@ -134,13 +152,15 @@ impl Input {
                         return false;
                     }
                     let upright = |d: [f64; 2]| d[1].abs() >= 2.0 * d[0].abs();
-                    if upright(d[lead])
+                    if !self.fixed_tilt
+                        && upright(d[lead])
                         && moved[rest] < TILT_MIN * scale
                         && moved[lead] < TILT_WAIT * scale
                     {
                         return false;
                     }
-                    let vertical = d[0][1] * d[1][1] > 0.0
+                    let vertical = !self.fixed_tilt
+                        && d[0][1] * d[1][1] > 0.0
                         && d.iter()
                             .all(|&d| d[1].abs() >= TILT_MIN * scale && upright(d));
                     if vertical {
@@ -149,7 +169,7 @@ impl Input {
                         map.set_camera(map.view().tilt_by(by));
                     } else {
                         self.pair = Pair::Free;
-                        two_fingers(map, starts, now_at);
+                        two_fingers(map, starts, now_at, self.fixed_bearing);
                     }
                 }
                 Pair::Tilt => {
@@ -162,7 +182,7 @@ impl Input {
                     let other = self.down[1 - at].1;
                     let (mut before, mut after) = ([other; 2], [other; 2]);
                     (before[at], after[at]) = (from, to);
-                    two_fingers(map, before, after);
+                    two_fingers(map, before, after, self.fixed_bearing);
                 }
             },
             _ => return false,
@@ -270,12 +290,14 @@ impl Input {
             return false;
         }
         map.set_camera(map.view().zoom_about(at, (scale / s0).log2()));
-        map.set_camera(map.view().rotate_about(at, r0 - rotation));
+        if !self.fixed_bearing {
+            map.set_camera(map.view().rotate_about(at, r0 - rotation));
+        }
         true
     }
 }
 
-fn two_fingers(map: &mut Map, before: [[f64; 2]; 2], after: [[f64; 2]; 2]) {
+fn two_fingers(map: &mut Map, before: [[f64; 2]; 2], after: [[f64; 2]; 2], fixed_bearing: bool) {
     let (m0, m1) = (mid(before[0], before[1]), mid(after[0], after[1]));
     let (d0, d1) = (sub(before[0], before[1]), sub(after[0], after[1]));
     map.set_camera(map.view().pan(m0, m1));
@@ -283,8 +305,10 @@ fn two_fingers(map: &mut Map, before: [[f64; 2]; 2], after: [[f64; 2]; 2]) {
     if l0 > 0.0 && l1 > 0.0 {
         map.set_camera(map.view().zoom_about(m1, (l1 / l0).log2()));
     }
-    let swept = turn(angle(d0), angle(d1));
-    map.set_camera(map.view().rotate_about(m1, -swept.to_degrees()));
+    if !fixed_bearing {
+        let swept = turn(angle(d0), angle(d1));
+        map.set_camera(map.view().rotate_about(m1, -swept.to_degrees()));
+    }
 }
 
 fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {

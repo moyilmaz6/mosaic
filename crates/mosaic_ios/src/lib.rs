@@ -6,12 +6,13 @@
 use std::ffi::c_void;
 
 use mosaic_sdk::{
-    Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, MapView, Range, ReportKind,
+    Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView, Range,
+    ReportKind,
 };
 
 pub struct MosaicView {
     map: MapView,
-    events: Vec<(u32, String, String, [f64; 5])>,
+    events: Vec<(u32, String, String, [f64; 10])>,
     fetches: Vec<Fetch>,
     cancels: Vec<u64>,
     device_font_asks: Vec<DeviceAsk>,
@@ -25,6 +26,15 @@ pub struct MosaicCamera {
     zoom: f64,
     bearing: f64,
     tilt: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct MosaicBounds {
+    west: f64,
+    south: f64,
+    east: f64,
+    north: f64,
 }
 
 #[repr(C)]
@@ -66,7 +76,7 @@ pub struct MosaicEvent {
     kind: u32,
     text: MosaicText,
     detail: MosaicText,
-    numbers: [f64; 5],
+    numbers: [f64; 10],
 }
 
 pub type MosaicRelease = Option<unsafe extern "C" fn(keep: *mut c_void)>;
@@ -290,10 +300,121 @@ pub unsafe extern "C" fn mosaic_set_camera(view: *mut MosaicView, camera: Mosaic
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mosaic_fly_to(view: *mut MosaicView, camera: MosaicCamera) {
+pub unsafe extern "C" fn mosaic_fly_to(
+    view: *mut MosaicView,
+    camera: MosaicCamera,
+    duration: *const f64,
+) {
     if let Some(view) = unsafe { view.as_mut() } {
-        view.map.fly_to(camera.into());
+        view.map
+            .fly_to(camera.into(), unsafe { duration.as_ref() }.copied());
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_limits(
+    view: *mut MosaicView,
+    min_zoom: f64,
+    max_zoom: f64,
+    bounds: *const MosaicBounds,
+) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_limits(Limits {
+            min_zoom,
+            max_zoom,
+            bounds: unsafe { bounds.as_ref() }.map(|&b| b.into()),
+        });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_interactive(view: *mut MosaicView, on: bool) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_interactive(on);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_rotates(view: *mut MosaicView, on: bool) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_rotates(on);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_tilts(view: *mut MosaicView, on: bool) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_tilts(on);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_place_at(
+    view: *const MosaicView,
+    x: f64,
+    y: f64,
+    lon: *mut f64,
+    lat: *mut f64,
+) -> bool {
+    let (Some(view), Some(lon), Some(lat)) =
+        (unsafe { (view.as_ref(), lon.as_mut(), lat.as_mut()) })
+    else {
+        return false;
+    };
+    view.map
+        .place_at([x, y])
+        .map(|place| (*lon, *lat) = place)
+        .is_some()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_point_of(
+    view: *const MosaicView,
+    lon: f64,
+    lat: f64,
+    x: *mut f64,
+    y: *mut f64,
+) -> bool {
+    let (Some(view), Some(x), Some(y)) = (unsafe { (view.as_ref(), x.as_mut(), y.as_mut()) })
+    else {
+        return false;
+    };
+    view.map
+        .point_of(lon, lat)
+        .map(|[a, b]| (*x, *y) = (a, b))
+        .is_some()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_camera_for(
+    view: *const MosaicView,
+    count: usize,
+    lon: *const f64,
+    lat: *const f64,
+    bounds: *const MosaicBounds,
+    padding: *const f64,
+    bearing: *const f64,
+    tilt: *const f64,
+    out: *mut MosaicCamera,
+) -> bool {
+    let (Some(view), Some(out)) = (unsafe { view.as_ref() }, unsafe { out.as_mut() }) else {
+        return false;
+    };
+    let places = match unsafe { bounds.as_ref() } {
+        Some(&b) => Bounds::from(b).outline(),
+        None => {
+            let (lon, lat) = unsafe { (slice(lon, count), slice(lat, count)) };
+            lon.iter().copied().zip(lat.iter().copied()).collect()
+        }
+    };
+    let Ok(padding) = <[f64; 4]>::try_from(unsafe { slice(padding, 4) }) else {
+        return false;
+    };
+    let (bearing, tilt) = unsafe { (bearing.as_ref().copied(), tilt.as_ref().copied()) };
+    view.map
+        .camera_for(&places, padding, bearing, tilt)
+        .map(|c| *out = c.into())
+        .is_some()
 }
 
 #[unsafe(no_mangle)]
@@ -622,7 +743,7 @@ pub unsafe extern "C" fn mosaic_event(view: *const MosaicView, at: usize) -> Mos
             kind: 0,
             text: MosaicText::NONE,
             detail: MosaicText::NONE,
-            numbers: [0.0; 5],
+            numbers: [0.0; 10],
         },
     }
 }
@@ -652,6 +773,17 @@ impl From<Range> for MosaicRange {
         MosaicRange {
             offset: range.offset,
             len: range.len,
+        }
+    }
+}
+
+impl From<MosaicBounds> for Bounds {
+    fn from(b: MosaicBounds) -> Bounds {
+        Bounds {
+            west: b.west,
+            south: b.south,
+            east: b.east,
+            north: b.north,
         }
     }
 }

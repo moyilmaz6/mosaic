@@ -43,7 +43,21 @@ internal object Native {
 
     @JvmStatic external fun setCamera(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)
 
-    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)
+    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double, timed: Boolean, duration: Double)
+
+    @JvmStatic external fun setLimits(view: Long, minZoom: Double, maxZoom: Double, bounds: DoubleArray?)
+
+    @JvmStatic external fun setInteractive(view: Long, on: Boolean)
+
+    @JvmStatic external fun setRotates(view: Long, on: Boolean)
+
+    @JvmStatic external fun setTilts(view: Long, on: Boolean)
+
+    @JvmStatic external fun placeAt(view: Long, x: Double, y: Double): DoubleArray?
+
+    @JvmStatic external fun pointOf(view: Long, lon: Double, lat: Double): DoubleArray?
+
+    @JvmStatic external fun cameraFor(view: Long, places: DoubleArray, bounds: DoubleArray?, padding: DoubleArray, bearing: Double, tilt: Double): DoubleArray?
 
     @JvmStatic external fun setImages(
         view: Long,

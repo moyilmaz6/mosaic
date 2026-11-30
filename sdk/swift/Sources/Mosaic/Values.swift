@@ -75,3 +75,64 @@ extension Camera {
 public enum ReportKind: String, Sendable {
     case tiles, look, view, languages, camera, pins, gpu, map
 }
+
+// Degrees; `west` past `east` crosses the date line.
+public struct Bounds: Equatable, Sendable {
+    public var west: Double
+    public var south: Double
+    public var east: Double
+    public var north: Double
+
+    public init(west: Double, south: Double, east: Double, north: Double) {
+        self.west = west
+        self.south = south
+        self.east = east
+        self.north = north
+    }
+}
+
+// A box covering what is on screen, and whether the whole globe shows; a pole in view reaches ±90 all round.
+public struct Region: Equatable, Sendable {
+    public var bounds: Bounds
+    public var whole: Bool
+}
+
+public enum Cause: Sendable {
+    case person, app
+}
+
+public struct CameraMove: Equatable, Sendable {
+    public var camera: Camera
+    public var region: Region
+    public var cause: Cause
+    public var settled: Bool
+}
+
+public struct Place: Equatable, Sendable {
+    public var lon: Double
+    public var lat: Double
+
+    public init(lon: Double, lat: Double) {
+        self.lon = lon
+        self.lat = lat
+    }
+}
+
+public struct ScreenPoint: Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+}
+
+public struct Padding: Equatable, Sendable {
+    public var top: Double
+    public var left: Double
+    public var bottom: Double
+    public var right: Double
+
+    public init(top: Double = 0, left: Double = 0, bottom: Double = 0, right: Double = 0) {
+        self.top = top
+        self.left = left
+        self.bottom = bottom
+        self.right = right
+    }
+}

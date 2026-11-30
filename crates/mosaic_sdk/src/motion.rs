@@ -35,6 +35,7 @@ pub(crate) struct Fly {
     turn: f64,
     path: Path,
     length: f64,
+    time: f64,
     start: Option<f64>,
 }
 
@@ -44,7 +45,8 @@ enum Path {
 }
 
 impl Fly {
-    pub(crate) fn new(from: Camera, to: Camera, span: f64) -> Fly {
+    // `duration` in seconds, at most 4; `None` takes a time from the path's length.
+    pub(crate) fn new(from: Camera, to: Camera, span: f64, duration: Option<f64>) -> Fly {
         let to = to.normalised();
         let origin = unit(from.lon, from.lat);
         let target = unit(to.lon, to.lat);
@@ -80,14 +82,15 @@ impl Fly {
             turn: (to.bearing - from.bearing + 180.0).rem_euclid(360.0) - 180.0,
             path,
             length,
+            time: duration.unwrap_or(length / FLY_SPEED).min(FLY_MOST),
             start: None,
         }
     }
 
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let start = *self.start.get_or_insert(now);
-        let t = match self.length > 0.0 {
-            true => (now - start).max(0.0) / (self.length / FLY_SPEED).min(FLY_MOST),
+        let t = match self.time > 0.0 {
+            true => (now - start).max(0.0) / self.time,
             false => 1.0,
         };
         if t >= 1.0 {

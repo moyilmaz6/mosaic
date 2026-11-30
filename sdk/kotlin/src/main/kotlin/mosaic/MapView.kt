@@ -25,7 +25,7 @@ private const val REASON_BYTES = 1024
 class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
     var onPinTap: ((String) -> Unit)? = null
     var onMapTap: ((Double, Double) -> Unit)? = null
-    var onCameraMove: ((Camera) -> Unit)? = null
+    var onCameraMove: ((CameraMove) -> Unit)? = null
     var onPictureWanted: ((String) -> Unit)? = null
     var onReport: ((ReportKind, String) -> Unit)? = null
 
@@ -35,7 +35,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
 
     private val main = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
-    private val numbers = DoubleArray(5)
+    private val numbers = DoubleArray(10)
     private val onFrame = Choreographer.FrameCallback { time -> tick(time / 1e9) }
     private val wake = Runnable { request() }
     private val flying = HashMap<Long, Loading>()
@@ -126,6 +126,48 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             request()
         }
 
+    var interactive: Boolean = true
+        set(on) {
+            if (offMain("interactive")) return
+            field = on
+            if (handle != 0L) Native.setInteractive(handle, on)
+        }
+
+    var rotates: Boolean = true
+        set(on) {
+            if (offMain("rotates")) return
+            field = on
+            if (handle != 0L) Native.setRotates(handle, on)
+        }
+
+    var tilts: Boolean = true
+        set(on) {
+            if (offMain("tilts")) return
+            field = on
+            if (handle != 0L) Native.setTilts(handle, on)
+        }
+
+    var minZoom: Double = 0.0
+        set(zoom) {
+            if (offMain("minZoom")) return
+            field = zoom
+            sendLimits()
+        }
+
+    var maxZoom: Double = 22.0
+        set(zoom) {
+            if (offMain("maxZoom")) return
+            field = zoom
+            sendLimits()
+        }
+
+    var bounds: Bounds? = null
+        set(bounds) {
+            if (offMain("bounds")) return
+            field = bounds
+            sendLimits()
+        }
+
     // Language tags, most preferred first; empty shows every label's local name.
     var languages: List<String> = emptyList()
         set(tags) {
@@ -159,15 +201,38 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         holder.addCallback(surfaceCallback)
     }
 
-    fun flyTo(camera: Camera) {
+    // `duration` in seconds, at most 4; 0 moves at once; null takes a time from the distance.
+    fun flyTo(camera: Camera, duration: Double? = null) {
         if (offMain("flyTo")) return
         if (handle == 0L) {
             stored = camera
         } else {
-            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt)
+            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt, duration != null, duration ?: 0.0)
         }
         request()
     }
+
+    // In points (dp) from the top left, with the camera the map draws with; null off the globe or before the map is ready.
+    fun placeAt(x: Double, y: Double): Place? {
+        if (handle == 0L || offMain("placeAt")) return null
+        val at = Native.placeAt(handle, x, y) ?: return null
+        return Place(at[0], at[1])
+    }
+
+    // In points (dp) from the top left; null out of sight or before the map is ready.
+    fun pointOf(lon: Double, lat: Double): ScreenPoint? {
+        if (handle == 0L || offMain("pointOf")) return null
+        val at = Native.pointOf(handle, lon, lat) ?: return null
+        return ScreenPoint(at[0], at[1])
+    }
+
+    // The camera that shows the box inside the view less `padding`, at the current bearing and tilt unless given.
+    fun cameraFor(bounds: Bounds, padding: Padding = Padding(), bearing: Double? = null, tilt: Double? = null): Camera? =
+        cameraFor(DoubleArray(0), doubleArrayOf(bounds.west, bounds.south, bounds.east, bounds.north), padding, bearing, tilt)
+
+    // The camera that shows the places inside the view less `padding`, at the current bearing and tilt unless given.
+    fun cameraFor(places: List<Place>, padding: Padding = Padding(), bearing: Double? = null, tilt: Double? = null): Camera? =
+        cameraFor(DoubleArray(places.size * 2) { if (it % 2 == 0) places[it / 2].lon else places[it / 2].lat }, null, padding, bearing, tilt)
 
     // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
     fun setPicture(name: String, image: Bitmap) {
@@ -262,6 +327,10 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         Native.setLook(view, look?.encodeToByteArray())
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
+        Native.setInteractive(view, interactive)
+        Native.setRotates(view, rotates)
+        Native.setTilts(view, tilts)
+        sendLimits()
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
         Native.setPinsFromZoom(view, pinsFromZoom)
         sendLanguages()
@@ -342,7 +411,12 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             when (event[0].toInt()) {
                 PIN_TAP -> onPinTap?.invoke(text)
                 MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
-                CAMERA -> onCameraMove?.invoke(Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]))
+                CAMERA -> {
+                    val flags = numbers[9].toInt()
+                    val region = Region(Bounds(numbers[5], numbers[6], numbers[7], numbers[8]), flags and 1 != 0)
+                    val camera = Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4])
+                    onCameraMove?.invoke(CameraMove(camera, region, if (flags and 2 != 0) Cause.APP else Cause.PERSON, flags and 4 != 0))
+                }
                 REPORT -> report(ReportKind.entries.firstOrNull { it.name.equals(detail, ignoreCase = true) } ?: ReportKind.MAP, text)
                 PICTURE_WANTED -> onPictureWanted?.invoke(text)
                 LOST -> restart()
@@ -363,6 +437,20 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
                 request()
             }
         }
+    }
+
+    private fun sendLimits() {
+        if (handle == 0L) return
+        val b = bounds
+        Native.setLimits(handle, minZoom, maxZoom, b?.let { doubleArrayOf(it.west, it.south, it.east, it.north) })
+        request()
+    }
+
+    private fun cameraFor(places: DoubleArray, bounds: DoubleArray?, padding: Padding, bearing: Double?, tilt: Double?): Camera? {
+        if (handle == 0L || offMain("cameraFor")) return null
+        val pad = doubleArrayOf(padding.top, padding.left, padding.bottom, padding.right)
+        val c = Native.cameraFor(handle, places, bounds, pad, bearing ?: Double.NaN, tilt ?: Double.NaN) ?: return null
+        return Camera(c[0], c[1], c[2], c[3], c[4])
     }
 
     private fun sendLanguages() {
