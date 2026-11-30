@@ -492,10 +492,10 @@ class MapView(context: Context) : SurfaceView(context) {
         val pixels = ByteArrayOutputStream()
         for ((i, entry) in images.entries.withIndex()) {
             val (name, image) = entry
-            val bytes = pixelsOf(image.bitmap) ?: return null.also { report("images: $name cannot be read") }
+            val bytes = pixelsOf(image.image) ?: return null.also { report("images: $name cannot be read") }
             pixels.write(bytes)
-            sizes[2 * i] = image.bitmap.width
-            sizes[2 * i + 1] = image.bitmap.height
+            sizes[2 * i] = image.image.width
+            sizes[2 * i + 1] = image.image.height
             anchors[2 * i] = image.anchorX.toFloat()
             anchors[2 * i + 1] = image.anchorY.toFloat()
         }
