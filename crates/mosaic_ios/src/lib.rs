@@ -62,16 +62,6 @@ pub struct MosaicDeviceFontAsk {
 }
 
 #[repr(C)]
-pub struct MosaicDeviceFontAsk {
-    id: u64,
-    script: MosaicText,
-    language: MosaicText,
-    sample: MosaicText,
-    weight: u16,
-    italic: bool,
-}
-
-#[repr(C)]
 pub struct MosaicEvent {
     kind: u32,
     text: MosaicText,
