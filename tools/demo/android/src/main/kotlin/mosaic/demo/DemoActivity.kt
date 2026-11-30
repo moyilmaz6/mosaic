@@ -62,7 +62,8 @@ class DemoActivity : Activity() {
         map.pinsFromZoom = 4.0
         map.onPinTap = { show("pin $it") }
         map.onMapTap = { lon, lat -> show(String.format(Locale.ROOT, "map %.5f, %.5f", lon, lat)) }
-        map.onCameraMove = { c ->
+        map.onCameraMove = { move ->
+            val c = move.camera
             log(String.format(Locale.ROOT, "camera %.5f,%.5f,%.2f,%.1f,%.1f", c.lon, c.lat, c.zoom, c.bearing, c.tilt))
         }
         map.onReport = { kind, message -> show("report $kind $message") }

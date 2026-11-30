@@ -51,7 +51,8 @@ final class DemoController: UIViewController {
         map.pinsFromZoom = 4
         map.onPinTap = { [weak self] id in self?.show("pin \(id)") }
         map.onMapTap = { [weak self] lon, lat in self?.show(String(format: "map %.5f, %.5f", lon, lat)) }
-        map.onCameraMove = { [weak self] camera in
+        map.onCameraMove = { [weak self] move in
+            let camera = move.camera
             self?.log(
                 String(
                     format: "camera %.5f,%.5f,%.2f,%.1f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt))
