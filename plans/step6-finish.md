@@ -450,3 +450,24 @@ Scratch bakes on the server, removed after; nothing built.
   is not (`work/step6/measure/t_z12.jpg`, urban in orange). The data that holds it is Overture's `land_cover`
   (from ESA WorldCover, with a tier for zooms 8 to 15): 128 files, 109,055,329,537 bytes worldwide in release
   2026-11-18.0. Not downloaded; a read of Rome's region needs MOY's word.
+
+### MOY's answers on the two measurements
+
+- **Relief.** Asked whether the experiment on a coarser height step was needed, the main session advised against
+  it and against finer relief: "Yes, leave relief as it is". Relief's depth stays a profile number.
+- **Green ground at city zooms.** Asked to read Overture's land cover for Rome's region only, stopping at 1 GB of
+  download: "Yes, download Rome's region".
+
+### Green ground at city zooms, measured on Rome's region
+
+Overture's `land_cover` for Rome's region: 82 MB downloaded, 46 MB in the store (every class). Scratch store and
+archives removed after; the pieces stay in the server's cache.
+
+- Every class at tile zooms 7 to 13: rome-region 144,257,221 to 184,645,701 bytes (+40.4 MB, 28%).
+- Only `urban`, tile zooms 9 to 13: 148,322,245 bytes (+4.1 MB, 2.8%). Land stays green at every zoom and the
+  built-up ground is painted grey over it, fading in from zoom 9 to 11; past zoom 13 the same shapes are
+  stretched. Rome's centre and suburbs are grey, the countryside green, at zooms 10 to 15
+  (`work/step6/measure/green.jpg`, before on the left; the test style is `work/step6/measure/m-style-lc.toml`).
+- The renderer already draws a layer's last zoom beyond it (Daylight's cover, baked to 6, was what painted the
+  ground grey at 12), so the look needs no renderer change: one profile layer and the style's fills.
+- The world: 128 files, 109 GB to read in a full ingest. Not measured beyond Rome's region.
