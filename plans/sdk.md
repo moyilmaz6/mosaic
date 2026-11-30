@@ -133,6 +133,7 @@ The map is `MapView`, a view the app places on screen.
 | `markers` | All markers, each a `Marker` |
 | `models` | The markers' binary glTF files, by name |
 | `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
+| `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title`, and a bubble reads its count; tests find a pin or marker by its `id` (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. On the web they are real buttons, reachable by keyboard |
 | `setPicture(name, image)` | Hands over one venue's own picture, when the map asked for it |
 
 | The app hears | When |
@@ -148,10 +149,10 @@ The map is `MapView`, a view the app places on screen.
 | Value | Holds |
 | --- | --- |
 | `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
-| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance` |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance`, `accessibilityLabel` (optional) |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9 |
-| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a short glide, or at once; at once to start) |
+| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a short glide, or at once; at once to start), `accessibilityLabel` (optional) |
 | `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as `"#rrggbb"` or `"#rrggbbaa"`, `outlineWidth` in points) |
 | `MarkerUnit` | `points` or `metres` (in Kotlin in capitals) |
 | `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |

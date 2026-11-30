@@ -6,8 +6,8 @@
 use std::ffi::c_void;
 
 use mosaic_sdk::{
-    Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView, Range,
-    ReportKind,
+    Accessed, Accessible, Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits,
+    MapView, Range, ReportKind,
 };
 
 pub struct MosaicView {
@@ -16,6 +16,7 @@ pub struct MosaicView {
     fetches: Vec<Fetch>,
     cancels: Vec<u64>,
     device_font_asks: Vec<DeviceAsk>,
+    accessibles: Vec<Accessible>,
 }
 
 #[repr(C)]
@@ -69,6 +70,18 @@ pub struct MosaicDeviceFontAsk {
     sample: MosaicText,
     weight: u16,
     italic: bool,
+}
+
+#[repr(C)]
+pub struct MosaicAccessible {
+    kind: u32,
+    id: MosaicText,
+    label: MosaicText,
+    rect: [f64; 4],
+    count: u32,
+    lon: f64,
+    lat: f64,
+    zoom: f64,
 }
 
 #[repr(C)]
@@ -139,6 +152,7 @@ pub unsafe extern "C" fn mosaic_create(
             fetches: Vec::new(),
             cancels: Vec::new(),
             device_font_asks: Vec::new(),
+            accessibles: Vec::new(),
         })),
         Err(why) => {
             if !reason.is_null() && reason_cap > 0 {
@@ -465,11 +479,13 @@ pub unsafe extern "C" fn mosaic_set_pins(
     titles: *const u8,
     title_ends: *const u32,
     importance: *const f32,
+    labels: *const u8,
+    label_ends: *const u32,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    let (id_ends, lon, lat, image_ends, picture_ends, title_ends, importance) = unsafe {
+    let (id_ends, lon, lat, image_ends, picture_ends, title_ends, importance, label_ends) = unsafe {
         (
             slice(id_ends, count),
             slice(lon, count),
@@ -478,15 +494,17 @@ pub unsafe extern "C" fn mosaic_set_pins(
             slice(picture_ends, count),
             slice(title_ends, count),
             slice(importance, count),
+            slice(label_ends, count),
         )
     };
     let len = mosaic_sdk::text_len;
-    let (ids, images, pictures, titles) = unsafe {
+    let (ids, images, pictures, titles, labels) = unsafe {
         (
             slice(ids, len(id_ends)),
             slice(images, len(image_ends)),
             slice(pictures, len(picture_ends)),
             slice(titles, len(title_ends)),
+            slice(labels, len(label_ends)),
         )
     };
     let pins = mosaic_sdk::pins_from_columns(
@@ -502,6 +520,8 @@ pub unsafe extern "C" fn mosaic_set_pins(
         titles,
         title_ends,
         importance,
+        labels,
+        label_ends,
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),
@@ -546,25 +566,30 @@ pub unsafe extern "C" fn mosaic_set_markers(
     fill_ends: *const u32,
     outlines: *const u8,
     outline_ends: *const u32,
+    labels: *const u8,
+    label_ends: *const u32,
     numbers: *const f64,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    let ends =
-        unsafe { [id_ends, name_ends, fill_ends, outline_ends].map(|ends| slice(ends, count)) };
+    let ends = unsafe {
+        [id_ends, name_ends, fill_ends, outline_ends, label_ends].map(|ends| slice(ends, count))
+    };
     let len = mosaic_sdk::text_len;
-    let [ids, names, fills, outlines] = unsafe {
+    let [ids, names, fills, outlines, labels] = unsafe {
         [
             slice(ids, len(ends[0])),
             slice(names, len(ends[1])),
             slice(fills, len(ends[2])),
             slice(outlines, len(ends[3])),
+            slice(labels, len(ends[4])),
         ]
     };
     let numbers = unsafe { slice(numbers, count.saturating_mul(mosaic_sdk::MARKER_NUMBERS)) };
     let markers = mosaic_sdk::markers_from_columns(
-        count, ids, ends[0], names, ends[1], fills, ends[2], outlines, ends[3], numbers,
+        count, ids, ends[0], names, ends[1], fills, ends[2], outlines, ends[3], labels, ends[4],
+        numbers,
     );
     match markers {
         Ok(markers) => view.map.set_markers(markers),
@@ -804,6 +829,63 @@ pub unsafe extern "C" fn mosaic_event(view: *const MosaicView, at: usize) -> Mos
             detail: MosaicText::NONE,
             numbers: [0.0; 10],
         },
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_accessibles(view: *mut MosaicView, count: *mut usize) -> bool {
+    let (Some(view), Some(count)) = (unsafe { view.as_mut() }, unsafe { count.as_mut() }) else {
+        return false;
+    };
+    let Some(list) = view.map.accessibles() else {
+        return false;
+    };
+    view.accessibles = list;
+    *count = view.accessibles.len();
+    true
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_accessible(view: *const MosaicView, at: usize) -> MosaicAccessible {
+    let found = unsafe { view.as_ref() }.and_then(|view| view.accessibles.get(at));
+    let Some(a) = found else {
+        return MosaicAccessible {
+            kind: 0,
+            id: MosaicText::NONE,
+            label: MosaicText::NONE,
+            rect: [0.0; 4],
+            count: 0,
+            lon: 0.0,
+            lat: 0.0,
+            zoom: 0.0,
+        };
+    };
+    let (kind, id, count, [lon, lat, zoom]) = match &a.what {
+        Accessed::Pin(id) => (0, MosaicText::of(id), 1, [0.0; 3]),
+        Accessed::Bubble {
+            count,
+            lon,
+            lat,
+            zoom,
+        } => (1, MosaicText::NONE, *count, [*lon, *lat, *zoom]),
+        Accessed::Marker(id) => (2, MosaicText::of(id), 1, [0.0; 3]),
+    };
+    MosaicAccessible {
+        kind,
+        id,
+        label: MosaicText::of(&a.label),
+        rect: a.rect,
+        count,
+        lon,
+        lat,
+        zoom,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_open_bubble(view: *mut MosaicView, lon: f64, lat: f64, zoom: f64) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.open_bubble(lon, lat, zoom);
     }
 }
 

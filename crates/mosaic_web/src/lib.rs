@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Bounds, Camera, Event, Limits, MapView, ReportKind};
+use mosaic_sdk::{Accessed, Bounds, Camera, Event, Limits, MapView, ReportKind};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -16,6 +16,7 @@ fn start() {
 
 #[wasm_bindgen(typescript_custom_section)]
 const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; numbers: Float64Array; }
+export interface CoreAccessible { kind: number; id: string; label: string; rect: Float64Array; count: number; lon: number; lat: number; zoom: number; }
 export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }";
 
 #[wasm_bindgen]
@@ -242,7 +243,7 @@ impl MapViewCore {
         }
     }
 
-    // An empty entry in `pictures` or `titles` means the pin has none.
+    // An empty entry in `pictures`, `titles` or `labels` means the pin has none.
     #[wasm_bindgen(js_name = setPins)]
     #[allow(clippy::too_many_arguments)]
     pub fn set_pins(
@@ -258,6 +259,8 @@ impl MapViewCore {
         titles: &[u8],
         title_ends: &[u32],
         importance: &[f32],
+        labels: &[u8],
+        label_ends: &[u32],
     ) {
         let pins = mosaic_sdk::pins_from_columns(
             id_ends.len(),
@@ -272,6 +275,8 @@ impl MapViewCore {
             titles,
             title_ends,
             importance,
+            labels,
+            label_ends,
         );
         match pins {
             Ok(pins) => self.view.set_pins(pins),
@@ -292,6 +297,8 @@ impl MapViewCore {
         fill_ends: &[u32],
         outlines: &[u8],
         outline_ends: &[u32],
+        labels: &[u8],
+        label_ends: &[u32],
         numbers: &[f64],
     ) {
         let markers = mosaic_sdk::markers_from_columns(
@@ -304,6 +311,8 @@ impl MapViewCore {
             fill_ends,
             outlines,
             outline_ends,
+            labels,
+            label_ends,
             numbers,
         );
         match markers {
@@ -399,6 +408,43 @@ impl MapViewCore {
             self.events.extend(self.view.events());
         }
         self.events.pop_front().map_or(JsValue::UNDEFINED, event)
+    }
+
+    // Pins (kind 0), bubbles (1) and markers (2) on screen, boxes in points; undefined when unchanged.
+    #[wasm_bindgen(unchecked_return_type = "CoreAccessible[] | undefined")]
+    pub fn accessibles(&mut self) -> JsValue {
+        let Some(list) = self.view.accessibles() else {
+            return JsValue::UNDEFINED;
+        };
+        let out = js_sys::Array::new();
+        for a in list {
+            let (kind, id, count, [lon, lat, zoom]) = match a.what {
+                Accessed::Pin(id) => (0, id, 1, [0.0; 3]),
+                Accessed::Bubble {
+                    count,
+                    lon,
+                    lat,
+                    zoom,
+                } => (1, String::new(), count, [lon, lat, zoom]),
+                Accessed::Marker(id) => (2, id, 1, [0.0; 3]),
+            };
+            out.push(&object([
+                ("kind", kind.into()),
+                ("id", id.into()),
+                ("label", a.label.into()),
+                ("rect", js_sys::Float64Array::from(&a.rect[..]).into()),
+                ("count", count.into()),
+                ("lon", lon.into()),
+                ("lat", lat.into()),
+                ("zoom", zoom.into()),
+            ]));
+        }
+        out.into()
+    }
+
+    #[wasm_bindgen(js_name = openBubble)]
+    pub fn open_bubble(&mut self, lon: f64, lat: f64, zoom: f64) {
+        self.view.open_bubble(lon, lat, zoom);
     }
 
     pub fn backend(&self) -> String {

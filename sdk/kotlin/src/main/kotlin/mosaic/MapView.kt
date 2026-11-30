@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.accessibility.AccessibilityNodeProvider
 import java.io.ByteArrayOutputStream
 import kotlin.math.ceil
 
@@ -41,6 +42,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private val onFrame = Choreographer.FrameCallback { time -> tick(time / 1e9) }
     private val wake = Runnable { request() }
     private val flying = HashMap<Long, Loading>()
+    private val access = Access(this, ::activate)
     private var handle = 0L
     private var device = ""
     private var posted = false
@@ -268,6 +270,15 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         destroyed = true
     }
 
+    // What assistive technology reads for the map as a whole.
+    var accessibilityLabel: String?
+        get() = contentDescription?.toString()
+        set(label) {
+            contentDescription = label
+        }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = access
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val view = handle
         if (view == 0L) return true
@@ -368,6 +379,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private fun free() {
         for (loading in flying.values) loading.cancel()
         flying.clear()
+        access.update(emptyList())
         choreographer.removeFrameCallback(onFrame)
         posted = false
         main.removeCallbacks(wake)
@@ -402,6 +414,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         }
         for (id in Native.cancels(view)) flying.remove(id)?.cancel()
         for (ask in deviceFontAsksOf(Native.deviceFontAsks(view))) answerDeviceFont(ask)
+        Native.accessibles(view)?.let { access.update(accessiblesOf(it)) }
         drain()
         main.removeCallbacks(wake)
         if (handle == 0L) return
@@ -494,11 +507,23 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val (images, imageEnds) = strings(pins.map { it.image })
         val (pictures, pictureEnds) = strings(pins.map { it.picture ?: "" })
         val (titles, titleEnds) = strings(pins.map { it.title ?: "" })
+        val (labels, labelEnds) = strings(pins.map { it.accessibilityLabel ?: "" })
         val lon = DoubleArray(pins.size) { pins[it].lon }
         val lat = DoubleArray(pins.size) { pins[it].lat }
         val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
-        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance)
+        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance, labels, labelEnds)
         request()
+    }
+
+    private fun activate(a: Accessible) {
+        when (a.kind) {
+            0 -> onPinTap?.invoke(a.id)
+            2 -> onMarkerTap?.invoke(a.id)
+            else -> if (handle != 0L) {
+                Native.openBubble(handle, a.lon, a.lat, a.zoom)
+                request()
+            }
+        }
     }
 
     private fun sendMarkers() {
@@ -518,7 +543,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val (names, nameEnds) = strings(markers.map { (it.shape as? MarkerShape.Image)?.name ?: (it.shape as? MarkerShape.Model)?.name ?: "" })
         val (fills, fillEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.fill ?: "" })
         val (outlines, outlineEnds) = strings(markers.map { (it.shape as? MarkerShape.Circle)?.outline ?: "" })
-        Native.setMarkers(handle, ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, numbers)
+        val (labels, labelEnds) = strings(markers.map { it.accessibilityLabel ?: "" })
+        Native.setMarkers(handle, ids, idEnds, names, nameEnds, fills, fillEnds, outlines, outlineEnds, labels, labelEnds, numbers)
         request()
     }
 

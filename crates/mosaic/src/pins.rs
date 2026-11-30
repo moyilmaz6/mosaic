@@ -31,6 +31,8 @@ pub struct Pin {
     // The venue's name, drawn under its pin.
     pub title: Option<String>,
     pub importance: f32,
+    // What assistive technology reads for it, in place of the title.
+    pub accessibility_label: Option<String>,
 }
 
 // RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left.
@@ -172,6 +174,8 @@ pub(crate) struct Shown {
     pub count: u32,
     // A single pin drawn at its own place, not sliding.
     pub settled: bool,
+    // Where a tap on it flies: longitude, latitude and zoom.
+    pub split: [f64; 3],
 }
 
 enum Tap {
@@ -967,6 +971,7 @@ impl Pins {
                 pin: g.pin,
                 count: g.count,
                 settled: item.settled && g.count == 1,
+                split: [item.fly.lon, item.fly.lat, item.fly.zoom],
             });
             let centre = [
                 corner[0] + f64::from(size[0]) / 2.0,

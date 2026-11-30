@@ -27,6 +27,16 @@ typedef struct {
     uint16_t weight;
     bool italic;
 } MosaicDeviceFontAsk;
+// `kind` 0 a pin, 1 a bubble, 2 a marker; `id` a pin's or marker's; `rect` left, top, right, bottom in points;
+// a bubble's `count`, and the `lon`, `lat` and `zoom` it opens to.
+typedef struct {
+    uint32_t kind;
+    MosaicText id;
+    MosaicText label;
+    double rect[4];
+    uint32_t count;
+    double lon, lat, zoom;
+} MosaicAccessible;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
 typedef void (*MosaicRelease)(void *keep);
 
@@ -79,21 +89,24 @@ bool mosaic_camera_for(const MosaicView *view, size_t count, const double *lon, 
 // `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `names` up to the last end, `pixels` the sum of width * height * 4.
 void mosaic_set_images(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                        const uint32_t *sizes, const float *anchors, const uint8_t *pixels);
-// Every `_ends`, `lon`, `lat` and `importance` has `count` items, each string column up to its last end; an empty picture or title is none.
+// Every `_ends`, `lon`, `lat` and `importance` has `count` items, each string column up to its last end; an empty
+// picture, title or accessibility label is none.
 void mosaic_set_pins(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
                      const double *lon, const double *lat, const uint8_t *images, const uint32_t *image_ends,
                      const uint8_t *pictures, const uint32_t *picture_ends, const uint8_t *titles,
-                     const uint32_t *title_ends, const float *importance);
+                     const uint32_t *title_ends, const float *importance, const uint8_t *labels,
+                     const uint32_t *label_ends);
 // `digit_ends` has `count` items, ten for 0 to 9, and `digits` up to the last end; an empty image is no bubble.
 void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const uint8_t *digits,
                        const uint32_t *digit_ends);
 // Every `_ends` has `count` items, each string column up to its last end; `numbers` has 7 * `count`: lon, lat,
 // size (NaN: its own), heading, radius, outline width, flags (shape 0 image, 1 model, 2 circle; 4 metres; 8 glides).
-// Names are an image's or a model's, empty for a circle; colours "#rrggbb" or "#rrggbbaa", empty but for a circle.
+// Names are an image's or a model's, empty for a circle; colours "#rrggbb" or "#rrggbbaa", empty but for a circle;
+// an empty accessibility label is none.
 void mosaic_set_markers(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
                         const uint8_t *names, const uint32_t *name_ends, const uint8_t *fills,
                         const uint32_t *fill_ends, const uint8_t *outlines, const uint32_t *outline_ends,
-                        const double *numbers);
+                        const uint8_t *labels, const uint32_t *label_ends, const double *numbers);
 // `name_ends` and `byte_ends` have `count` items; `bytes` holds every binary glTF file in turn.
 void mosaic_set_marker_models(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                               const uint8_t *bytes, const uint32_t *byte_ends);
@@ -118,6 +131,12 @@ void mosaic_cancel(MosaicView *view, uint32_t pointer);
 // Takes the events since the last call; each is read with mosaic_event, its text valid until the next mosaic_events.
 size_t mosaic_events(MosaicView *view);
 MosaicEvent mosaic_event(const MosaicView *view, size_t at);
+// True when what is on screen changed since the last call: `count` items, each read with mosaic_accessible until
+// the next call that returns true.
+bool mosaic_accessibles(MosaicView *view, size_t *count);
+MosaicAccessible mosaic_accessible(const MosaicView *view, size_t at);
+// Activating a bubble: the camera flies to where it opens.
+void mosaic_open_bubble(MosaicView *view, double lon, double lat, double zoom);
 MosaicText mosaic_backend(const MosaicView *view);
 
 #endif

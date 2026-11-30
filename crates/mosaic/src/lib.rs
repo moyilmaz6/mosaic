@@ -23,7 +23,7 @@ mod vec;
 pub use camera::{Bounds, Camera, Limits, Region, View, points};
 pub use globe::TileKey;
 pub use labels::Stats;
-pub use map::{Map, Raised};
+pub use map::{Accessed, Accessible, Map, Raised};
 pub use markers::{Marker, MarkerError, MarkerShape};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::{Range, Wanted};

@@ -83,6 +83,8 @@ internal object Native {
         titles: ByteArray,
         titleEnds: IntArray,
         importance: FloatArray,
+        labels: ByteArray,
+        labelEnds: IntArray,
     )
 
     @JvmStatic external fun setMarkers(
@@ -95,6 +97,8 @@ internal object Native {
         fillEnds: IntArray,
         outlines: ByteArray,
         outlineEnds: IntArray,
+        labels: ByteArray,
+        labelEnds: IntArray,
         numbers: DoubleArray,
     )
 
@@ -121,6 +125,10 @@ internal object Native {
     @JvmStatic external fun cancel(view: Long, pointer: Int)
 
     @JvmStatic external fun nextEvent(view: Long, numbers: DoubleArray): ByteArray?
+
+    @JvmStatic external fun accessibles(view: Long): ByteArray?
+
+    @JvmStatic external fun openBubble(view: Long, lon: Double, lat: Double, zoom: Double)
 
     @JvmStatic external fun backend(view: Long): ByteArray
 }

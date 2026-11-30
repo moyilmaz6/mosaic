@@ -12,6 +12,7 @@ data class Pin(
     val picture: String? = null,
     val title: String? = null,
     val importance: Double,
+    val accessibilityLabel: String? = null,
 )
 
 class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
@@ -58,4 +59,5 @@ data class Marker(
     val unit: MarkerUnit = MarkerUnit.POINTS,
     val heading: Double = 0.0,
     val glides: Boolean = false,
+    val accessibilityLabel: String? = null,
 )

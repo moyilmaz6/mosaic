@@ -11,7 +11,8 @@ use jni_sys::{
     jlongArray, jobject, jsize,
 };
 use mosaic_sdk::{
-    Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView, ReportKind,
+    Accessed, Bounds, Camera, DeviceAsk, DeviceFont, Event, Fetch, FontData, Limits, MapView,
+    ReportKind,
 };
 use wgpu::rwh::{AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle};
 
@@ -760,6 +761,8 @@ extern "system" fn Java_mosaic_Native_setPins(
     titles: jbyteArray,
     title_ends: jintArray,
     importance: jfloatArray,
+    labels: jbyteArray,
+    label_ends: jintArray,
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
@@ -776,6 +779,8 @@ extern "system" fn Java_mosaic_Native_setPins(
         &env.bytes(titles),
         &env.ints(title_ends),
         &env.floats(importance),
+        &env.bytes(labels),
+        &env.ints(label_ends),
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),
@@ -820,6 +825,8 @@ extern "system" fn Java_mosaic_Native_setMarkers(
     fill_ends: jintArray,
     outlines: jbyteArray,
     outline_ends: jintArray,
+    labels: jbyteArray,
+    label_ends: jintArray,
     numbers: jdoubleArray,
 ) {
     let Some(view) = view(handle) else { return };
@@ -835,6 +842,8 @@ extern "system" fn Java_mosaic_Native_setMarkers(
         &env.ints(fill_ends),
         &env.bytes(outlines),
         &env.ints(outline_ends),
+        &env.bytes(labels),
+        &env.ints(label_ends),
         &env.doubles(numbers),
     );
     match markers {
@@ -1060,6 +1069,56 @@ extern "system" fn Java_mosaic_Native_nextEvent(
     bytes.push(0);
     bytes.extend_from_slice(detail.as_bytes());
     env.new_bytes(&bytes)
+}
+
+// Null when unchanged; else each: kind u8 (0 pin, 1 bubble, 2 marker), count u32, the box (left, top, right,
+// bottom in points) and a bubble's lon, lat and zoom as f64, then id and label, each an i32 length and UTF-8.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_accessibles(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+) -> jbyteArray {
+    let Some(list) = view(handle).and_then(|view| view.map.accessibles()) else {
+        return null_mut();
+    };
+    let mut out = Vec::new();
+    for a in list {
+        let (kind, id, count, place) = match a.what {
+            Accessed::Pin(id) => (0u8, id, 1, [0.0; 3]),
+            Accessed::Bubble {
+                count,
+                lon,
+                lat,
+                zoom,
+            } => (1, String::new(), count, [lon, lat, zoom]),
+            Accessed::Marker(id) => (2, id, 1, [0.0; 3]),
+        };
+        out.push(kind);
+        out.extend_from_slice(&count.to_le_bytes());
+        for v in a.rect.into_iter().chain(place) {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for text in [id, a.label] {
+            out.extend_from_slice(&i32::try_from(text.len()).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(text.as_bytes());
+        }
+    }
+    Env(env).new_bytes(&out)
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_openBubble(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    lon: jdouble,
+    lat: jdouble,
+    zoom: jdouble,
+) {
+    if let Some(view) = view(handle) {
+        view.map.open_bubble(lon, lat, zoom);
+    }
 }
 
 // "vulkan" or "gles".

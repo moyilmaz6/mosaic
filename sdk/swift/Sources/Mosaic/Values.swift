@@ -25,10 +25,11 @@ public struct Pin: Equatable, Sendable {
     public var picture: String?
     public var title: String?
     public var importance: Double
+    public var accessibilityLabel: String?
 
     public init(
         id: String, lon: Double, lat: Double, image: String, picture: String? = nil, title: String? = nil,
-        importance: Double
+        importance: Double, accessibilityLabel: String? = nil
     ) {
         self.id = id
         self.lon = lon
@@ -37,6 +38,7 @@ public struct Pin: Equatable, Sendable {
         self.picture = picture
         self.title = title
         self.importance = importance
+        self.accessibilityLabel = accessibilityLabel
     }
 }
 
@@ -159,10 +161,11 @@ public struct Marker: Equatable, Sendable {
     public var unit: MarkerUnit
     public var heading: Double
     public var glides: Bool
+    public var accessibilityLabel: String?
 
     public init(
         id: String, lon: Double, lat: Double, shape: MarkerShape, size: Double? = nil, unit: MarkerUnit = .points,
-        heading: Double = 0, glides: Bool = false
+        heading: Double = 0, glides: Bool = false, accessibilityLabel: String? = nil
     ) {
         self.id = id
         self.lon = lon
@@ -172,5 +175,6 @@ public struct Marker: Equatable, Sendable {
         self.unit = unit
         self.heading = heading
         self.glides = glides
+        self.accessibilityLabel = accessibilityLabel
     }
 }

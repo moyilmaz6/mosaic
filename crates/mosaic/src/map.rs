@@ -41,6 +41,27 @@ pub struct Raised {
     pub models: u64,
 }
 
+// A pin, bubble or marker on screen, for the platform's accessibility tree; `rect` in device pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accessible {
+    pub what: Accessed,
+    pub label: String,
+    pub rect: [f64; 4],
+}
+
+// A bubble holds `count` venues and opens by flying to its split.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Accessed {
+    Pin(String),
+    Bubble {
+        count: u32,
+        lon: f64,
+        lat: f64,
+        zoom: f64,
+    },
+    Marker(String),
+}
+
 pub struct Map {
     gpu: Gpu,
     source: Source,
@@ -399,6 +420,47 @@ impl Map {
         {
             self.reports.push(Report::Pins(e));
         }
+    }
+
+    // Every pin, bubble and marker the last frame drew on screen, pins and bubbles first, with no cap.
+    pub fn accessibles(&self) -> Vec<Accessible> {
+        let [w, h] = self.size.map(f64::from);
+        let on_screen = |r: &[f64; 4]| r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h;
+        let pins = self
+            .pins
+            .drawn()
+            .iter()
+            .filter(|d| on_screen(&d.rect))
+            .map(|d| {
+                let pin = self.pins.pin(d.pin);
+                match d.count {
+                    1 => Accessible {
+                        what: Accessed::Pin(pin.id.clone()),
+                        label: pin
+                            .accessibility_label
+                            .clone()
+                            .or_else(|| pin.title.clone())
+                            .unwrap_or_default(),
+                        rect: d.rect,
+                    },
+                    count => Accessible {
+                        what: Accessed::Bubble {
+                            count,
+                            lon: d.split[0],
+                            lat: d.split[1],
+                            zoom: d.split[2],
+                        },
+                        label: count.to_string(),
+                        rect: d.rect,
+                    },
+                }
+            });
+        let markers = self.markers.shown().map(|(m, rect)| Accessible {
+            what: Accessed::Marker(m.id.clone()),
+            label: m.accessibility_label.clone().unwrap_or_default(),
+            rect,
+        });
+        pins.chain(markers).collect()
     }
 
     // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
