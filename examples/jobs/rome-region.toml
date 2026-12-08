@@ -1,0 +1,8 @@
+# Rome's region to zoom 15: `kiln run examples/jobs/rome-region.toml`.
+
+[ingest]
+bbox = "11.8,41.4,13.4,42.4"
+
+[bake]
+out = "../../tools/viewer/tiles/rome-region.pmtiles"
+profile = "../profiles/basemap.toml"
