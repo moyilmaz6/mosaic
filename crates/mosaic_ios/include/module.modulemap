@@ -1,0 +1,10 @@
+module MosaicCore {
+    header "mosaic.h"
+    link framework "Metal"
+    link framework "QuartzCore"
+    link framework "CoreGraphics"
+    link framework "Foundation"
+    link "iconv"
+    link "objc"
+    export *
+}
