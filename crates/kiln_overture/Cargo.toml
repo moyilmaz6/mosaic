@@ -1,0 +1,13 @@
+[package]
+name = "kiln_overture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiln_core.workspace = true
+kiln_expr.workspace = true
+
+[lints]
+workspace = true

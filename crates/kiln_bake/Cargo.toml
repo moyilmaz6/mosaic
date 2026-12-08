@@ -1,0 +1,25 @@
+[package]
+name = "kiln_bake"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiln_core.workspace = true
+kiln_expr.workspace = true
+kiln_geom.workspace = true
+kiln_math.workspace = true
+kiln_pmtiles.workspace = true
+kiln_png.workspace = true
+kiln_profile.workspace = true
+kiln_settings.workspace = true
+kiln_store.workspace = true
+blake3.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+tessera.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

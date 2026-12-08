@@ -1,0 +1,12 @@
+[package]
+name = "kiln_expr"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+kiln_math.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,325 @@
+# Kiln ingest settings (embedded default).
+
+[store]
+shard_bytes = 134217728                 # compressed input bytes per store shard (128 MiB); re-ingest
+
+[limits]                                # part of the map; copied into the manifest
+max_zoom = 15
+finest_tolerance_px = 0.0625            # re-ingest to change
+size_floor_px = 0.25                    # ring area >= s^2 px^2, stroke length >= s px; derive re-run
+stroke_join_level = 8                   # re-ingest
+stroke_max_deflection_deg = 60.0        # re-ingest
+shared_stretches = [
+  "water.polygon",
+  "land.polygon",
+  "land_use.polygon",
+  "land_cover.polygon",
+  "bathymetry.polygon",
+  "division_area.polygon",
+]
+
+# One table per dataset, named `<type>.<geometry>`; a dataset absent here is not ingested.
+# key: `{ subtype = "...", class = "..." }` column paths for the two key roles; default `subtype` and `class`.
+# where: kiln expression over `class` and `subtype`; only rows where it is true are ingested.
+# label: polygon datasets only; also stores `<type>.polygon.label`, one point per named feature.
+# centre: line datasets of a type with one-way rules; also stores `<type>.line.centre` from paired one-way sides.
+# ancestors: columns derived at ingest from the feature's country and, on division.point, its chosen hierarchy.
+# natural_earth: division.point columns joined from Natural Earth populated places by Wikidata id.
+# attributes: columns stored per feature; a line dataset's become range tuples.
+
+[dataset."building.polygon"]
+label = true
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+  { path = "num_floors", kind = "int" },
+  { path = "num_floors_underground", kind = "int" },
+  { path = "min_height", kind = "float" },
+  { path = "min_floor", kind = "int" },
+  { path = "is_underground", kind = "bool" },
+  { path = "level", kind = "int" },
+  { path = "has_parts", kind = "bool" },
+  { path = "facade_color", kind = "string" },
+  { path = "facade_material", kind = "string" },
+  { path = "roof_material", kind = "string" },
+  { path = "roof_shape", kind = "string" },
+  { path = "roof_direction", kind = "float" },
+  { path = "roof_orientation", kind = "string" },
+  { path = "roof_color", kind = "string" },
+  { path = "roof_height", kind = "float" },
+  { path = "version", kind = "int" },
+  { path = "sources.dataset", kind = "string_list" }, # provenance: OSM or an ML footprint
+]
+
+[dataset."building_part.polygon"]
+attributes = [
+  { path = "height", kind = "float" },
+  { path = "min_height", kind = "float" },
+  { path = "num_floors", kind = "int" },
+  { path = "min_floor", kind = "int" },
+  { path = "is_underground", kind = "bool" },
+  { path = "building_id", kind = "string" },
+  { path = "roof_shape", kind = "string" },
+  { path = "roof_height", kind = "float" },
+]
+
+[dataset."water.polygon"]
+label = true
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "level", kind = "int" },
+  { path = "is_salt", kind = "bool" },
+  { path = "is_intermittent", kind = "bool" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."water.line"]
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "level", kind = "int" },
+  { path = "is_salt", kind = "bool" },
+  { path = "is_intermittent", kind = "bool" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."water.point"]
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+]
+
+[dataset."land.polygon"]
+label = true
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+  { path = "surface", kind = "string" },
+  { path = "level", kind = "int" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."land.point"]
+where = "class in ['peak', 'volcano', 'saddle', 'hill', 'island', 'islet', 'archipelago', 'peninsula', 'mountain_range', 'plateau', 'tree']"
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+]
+
+[dataset."land.line"]
+where = "class in ['cliff', 'ridge', 'valley']"
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+]
+
+[dataset."land_cover.polygon"]
+where = "subtype == 'urban'"
+attributes = [
+  { path = "cartography.min_zoom", kind = "int" },
+  { path = "cartography.max_zoom", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+]
+
+# Land cover: Daylight Map Distribution landcover, ODbL (https://daylightmap.org/attribution.html); derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium
+[dataset."daylight_landcover.polygon"]
+attributes = []
+on_land = true
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+[dataset."natural_earth.polygon"]
+label = true
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "scalerank", kind = "int" },
+  { path = "min_label", kind = "float" },
+  { path = "min_zoom", kind = "float" },
+]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+[dataset."natural_earth.line"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "scalerank", kind = "int" },
+  { path = "min_label", kind = "float" },
+  { path = "min_zoom", kind = "float" },
+]
+
+[dataset."bathymetry.polygon"]
+attributes = [
+  { path = "depth", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+]
+
+[dataset."land_use.polygon"]
+label = true
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "elevation", kind = "int" },
+  { path = "surface", kind = "string" },
+  { path = "level", kind = "int" },
+  { path = "wikidata", kind = "string" },
+  { path = "source_tags", kind = "string_map" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."infrastructure.point"]
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+]
+
+[dataset."infrastructure.line"]
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+]
+
+[dataset."infrastructure.polygon"]
+label = true
+where = """
+(subtype in ['airport', 'aerialway', 'bridge', 'pier', 'quay'] && !(class in ['airport_gate', 'pylon']))
+|| class in ['dam', 'breakwater', 'bell_tower', 'minaret', 'observation', 'railway_station', 'subway_station', 'railway_halt', 'ferry_terminal', 'bus_station', 'platform']"""
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "height", kind = "float" },
+]
+
+[dataset."segment.line"]
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "routes.network", kind = "string_list" },
+  { path = "routes.ref", kind = "string_list" },
+  { path = "version", kind = "int" },
+]
+range_attributes = [
+  { path = "subclass", kind = "string" },
+  { path = "subclass_rules", kind = "rules_string" },
+  { path = "road_flags", kind = "flags" },
+  { path = "rail_flags", kind = "flags" },
+  { path = "road_surface", kind = "rules_string" },
+  { path = "level_rules", kind = "rules_int" },
+  { path = "names.rules", kind = "rules_string" },
+]
+centre = { classes = { motorway = 80.0, trunk = 60.0, primary = 40.0, secondary = 30.0 }, min_run_m = 200.0 }
+
+[dataset."division.point"]
+ancestors = [
+  "country", "country_name", "country_id", "region_name", "region_id",
+  "county_name", "county_id", "locality_name", "locality_id",
+]
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+natural_earth = ["ne_min_zoom", "ne_pop_max"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "names.rules", kind = "string_map" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "population", kind = "int" },
+  { path = "parent_division_id", kind = "string" },
+  { path = "wikidata", kind = "string" },
+  { path = "local_type", kind = "string_map" },
+  { path = "perspectives.mode", kind = "string" },
+  { path = "perspectives.countries", kind = "string_list" },
+  { path = "hierarchies.division_id", kind = "string_list" },
+  { path = "norms.driving_side", kind = "string" },
+  { path = "capital_division_ids", kind = "string_list" },
+  { path = "capital_of_divisions.division_id", kind = "string_list" },
+  { path = "capital_of_divisions.subtype", kind = "string_list" },
+  { path = "cartography.prominence", kind = "int" },
+  { path = "cartography.min_zoom", kind = "int" },
+  { path = "cartography.max_zoom", kind = "int" },
+  { path = "cartography.sort_key", kind = "int" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."division_area.polygon"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "names.rules", kind = "string_map" },
+  { path = "country", kind = "string" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "is_land", kind = "bool" },
+  { path = "is_territorial", kind = "bool" },
+  { path = "division_id", kind = "string" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."division_boundary.line"]
+attributes = [
+  { path = "country", kind = "string" },
+  { path = "region", kind = "string" },
+  { path = "admin_level", kind = "int" },
+  { path = "is_land", kind = "bool" },
+  { path = "is_territorial", kind = "bool" },
+  { path = "is_disputed", kind = "bool" },
+  { path = "division_ids", kind = "string_list" },
+  { path = "perspectives.mode", kind = "string" },
+  { path = "perspectives.countries", kind = "string_list" },
+  { path = "version", kind = "int" },
+]
+
+[dataset."place.point"]
+key = { subtype = "basic_category", class = "taxonomy.primary" }
+where = "subtype in ['historic_site', 'monument', 'castle', 'museum', 'art_gallery', 'theatre_venue', 'stadium_arena', 'christian_place_of_worship', 'muslim_place_of_worship', 'train_station', 'public_transit_facility_or_service', 'airport', 'hospital', 'college_university'] || class in ['metro_station']"
+ancestors = ["country"]
+attributes = [
+  { path = "names.primary", kind = "string" },
+  { path = "names.common", kind = "string_map" },
+  { path = "taxonomy.hierarchy", kind = "string_list" },
+  { path = "taxonomy.alternates", kind = "string_list" },
+  { path = "confidence", kind = "float" },
+  { path = "operating_status", kind = "string" },
+  { path = "brand.names.primary", kind = "string" },
+  { path = "brand.names.common", kind = "string_map" },
+  { path = "brand.wikidata", kind = "string" },
+  { path = "websites", kind = "string_list" },
+  { path = "socials", kind = "string_list" },
+  { path = "emails", kind = "string_list" },
+  { path = "phones", kind = "string_list" },
+  { path = "addresses.freeform", kind = "string_list" },
+  { path = "addresses.locality", kind = "string_list" },
+  { path = "addresses.postcode", kind = "string_list" },
+  { path = "addresses.region", kind = "string_list" },
+  { path = "addresses.country", kind = "string_list" },
+  { path = "version", kind = "int" },
+]
