@@ -1,0 +1,20 @@
+{
+  "name": "mosaic",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mosaic, the map view: a canvas that draws a PMTiles archive in a look, with WebGPU or WebGL2.",
+  "type": "module",
+  "types": "./dist/mosaic.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/mosaic.d.ts",
+      "default": "./dist/mosaic.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "./build.sh"
+  }
+}

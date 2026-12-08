@@ -1,0 +1,704 @@
+package mosaic
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.util.AttributeSet
+import android.util.Log
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.accessibility.AccessibilityNodeProvider
+import java.io.ByteArrayOutputStream
+import kotlin.math.ceil
+import kotlin.math.pow
+
+private const val PIN_TAP = 1
+private const val MAP_TAP = 2
+private const val CAMERA = 3
+private const val REPORT = 4
+private const val PICTURE_WANTED = 5
+private const val LOST = 6
+private const val MARKER_TAP = 7
+private const val REASON_BYTES = 1024
+private const val LOSS_WINDOW = 60.0
+private const val MOST_LOSSES = 3
+
+class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
+    var onPinTap: ((String) -> Unit)? = null
+    var onMarkerTap: ((String) -> Unit)? = null
+    var onMapTap: ((Double, Double) -> Unit)? = null
+    var onCameraMove: ((CameraMove) -> Unit)? = null
+    var onPictureWanted: ((String) -> Unit)? = null
+    var onCredits: ((List<Credit>) -> Unit)? = null
+
+    // The archive's credits, one per source its bake used; empty until it arrives.
+    var credits: List<Credit> = emptyList()
+        private set
+    var onReport: ((ReportKind, String) -> Unit)? = null
+
+    // What the device gave: "vulkan" or "gles"; empty until the GPU is ready.
+    val backend: String
+        get() = device
+
+    private val main = Handler(Looper.getMainLooper())
+    private val choreographer = Choreographer.getInstance()
+    private val numbers = DoubleArray(10)
+    private val onFrame = Choreographer.FrameCallback { time -> tick(time / 1e9) }
+    private val wake = Runnable { request() }
+    private val flying = HashMap<Long, Loading>()
+    private val access = Access(this, ::activate)
+    private var handle = 0L
+    private var device = ""
+    private var posted = false
+    private var shown = false
+    private var blank = false
+    private var failedSize: Pair<Int, Int>? = null
+    private var destroyed = false
+    private var stored: Camera? = null
+    private var imageColumns: ImageColumns? = null
+    private val losses = ArrayList<Double>()
+    private var resting = false
+    private var rebuilding = false
+    private val rebuild = Runnable {
+        rebuilding = false
+        resting = false
+        restart()
+    }
+
+    var tiles: String? = null
+        set(url) {
+            if (offMain("tiles")) return
+            field = url
+            if (resting) tryAgain() else if (handle != 0L) Native.setTiles(handle, url?.encodeToByteArray())
+            request()
+        }
+
+    var look: String? = null
+        set(url) {
+            if (offMain("look")) return
+            field = url
+            if (resting) tryAgain() else if (handle != 0L) Native.setLook(handle, url?.encodeToByteArray())
+            request()
+        }
+
+    var borderView: String? = null
+        set(country) {
+            if (offMain("borderView")) return
+            field = country
+            if (handle != 0L) Native.setBorderView(handle, (country ?: "").encodeToByteArray())
+            request()
+        }
+
+    var light: Double = 1.0
+        set(value) {
+            if (offMain("light")) return
+            field = value
+            if (handle != 0L) Native.setLight(handle, value.toFloat())
+            request()
+        }
+
+    var camera: Camera
+        get() {
+            if (handle == 0L || offMain("camera")) return stored ?: Camera(0.0, 0.0, 0.0, 0.0, 0.0)
+            val c = Native.camera(handle)
+            return Camera(c[0], c[1], c[2], c[3], c[4])
+        }
+        set(camera) {
+            if (offMain("camera")) return
+            stored = camera
+            if (handle != 0L) Native.setCamera(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt)
+            request()
+        }
+
+    var images: Map<String, PinImage> = emptyMap()
+        set(images) {
+            if (offMain("images")) return
+            field = images
+            columnsOf(images)?.let {
+                imageColumns = it
+                sendImages()
+            }
+        }
+
+    var pins: List<Pin> = emptyList()
+        set(pins) {
+            if (offMain("pins")) return
+            field = pins
+            sendPins()
+        }
+
+    var markers: List<Marker> = emptyList()
+        set(markers) {
+            if (offMain("markers")) return
+            field = markers
+            sendMarkers()
+        }
+
+    // Binary glTF files by name, for model markers.
+    var models: Map<String, ByteArray> = emptyMap()
+        set(models) {
+            if (offMain("models")) return
+            field = models
+            sendModels()
+        }
+
+    var bubble: Bubble? = null
+        set(bubble) {
+            if (offMain("bubble")) return
+            field = bubble
+            sendBubble()
+        }
+
+    var pinsFromZoom: Double = 0.0
+        set(zoom) {
+            if (offMain("pinsFromZoom")) return
+            field = zoom
+            if (handle != 0L) Native.setPinsFromZoom(handle, zoom)
+            request()
+        }
+
+    var interactive: Boolean = true
+        set(on) {
+            if (offMain("interactive")) return
+            field = on
+            if (handle != 0L) Native.setInteractive(handle, on)
+        }
+
+    var rotates: Boolean = true
+        set(on) {
+            if (offMain("rotates")) return
+            field = on
+            if (handle != 0L) Native.setRotates(handle, on)
+        }
+
+    var tilts: Boolean = true
+        set(on) {
+            if (offMain("tilts")) return
+            field = on
+            if (handle != 0L) Native.setTilts(handle, on)
+        }
+
+    var minZoom: Double = 0.0
+        set(zoom) {
+            if (offMain("minZoom")) return
+            field = zoom
+            sendLimits()
+        }
+
+    var maxZoom: Double = 22.0
+        set(zoom) {
+            if (offMain("maxZoom")) return
+            field = zoom
+            sendLimits()
+        }
+
+    var cameraBounds: Bounds? = null
+        set(bounds) {
+            if (offMain("cameraBounds")) return
+            field = bounds
+            sendLimits()
+        }
+
+    // Language tags, most preferred first; empty shows every label's local name.
+    var languages: List<String> = emptyList()
+        set(tags) {
+            if (offMain("languages")) return
+            field = tags
+            sendLanguages()
+        }
+
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            if (handle == 0L) return
+            Native.setSurface(handle, holder.surface)
+            request()
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            if (handle == 0L) {
+                start(holder.surface)
+            } else {
+                Native.resize(handle, width, height, resources.displayMetrics.density)
+                request()
+            }
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (handle != 0L) Native.setSurface(handle, null)
+        }
+    }
+
+    init {
+        holder.addCallback(surfaceCallback)
+    }
+
+    // `duration` in seconds, at most 4; 0 moves at once; null takes a time from the distance.
+    fun flyTo(camera: Camera, duration: Double? = null) {
+        if (offMain("flyTo")) return
+        if (handle == 0L) {
+            stored = camera
+        } else {
+            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt, duration != null, duration ?: 0.0)
+        }
+        request()
+    }
+
+    // In points (dp) from the top left, with the camera the map draws with; null off the globe or before the view has a size.
+    fun placeAt(x: Double, y: Double): Place? {
+        if (offMain("placeAt")) return null
+        val at = Native.placeAt(handle, sight(), x, y) ?: return null
+        return Place(at[0], at[1])
+    }
+
+    // In points (dp) from the top left; null out of sight or before the view has a size.
+    fun pointOf(lon: Double, lat: Double): ScreenPoint? {
+        if (offMain("pointOf")) return null
+        val at = Native.pointOf(handle, sight(), lon, lat) ?: return null
+        return ScreenPoint(at[0], at[1])
+    }
+
+    // The camera that shows the box inside the view less `padding`, at the current bearing and tilt unless given.
+    fun cameraFor(bounds: Bounds, padding: Padding = Padding(), bearing: Double? = null, tilt: Double? = null): Camera? =
+        cameraFor(DoubleArray(0), doubleArrayOf(bounds.west, bounds.south, bounds.east, bounds.north), padding, bearing, tilt)
+
+    // The camera that shows the places inside the view less `padding`, at the current bearing and tilt unless given.
+    fun cameraFor(places: List<Place>, padding: Padding = Padding(), bearing: Double? = null, tilt: Double? = null): Camera? =
+        cameraFor(DoubleArray(places.size * 2) { if (it % 2 == 0) places[it / 2].lon else places[it / 2].lat }, null, padding, bearing, tilt)
+
+    // Hands over one own picture at once; the map keeps it only while it has room, and asks again when it needs it.
+    fun setPicture(name: String, image: Bitmap) {
+        if (offMain("setPicture") || handle == 0L) return
+        val pixels = pixelsOf(image) ?: return report(ReportKind.PINS, "picture $name: the image cannot be read")
+        Native.setPicture(handle, name.encodeToByteArray(), image.width, image.height, pixels)
+        request()
+    }
+
+    // Aborts every fetch, stops every timer and listener and frees the map; the view stays blank from then on.
+    fun destroy() {
+        if (offMain("destroy")) return
+        if (handle != 0L) stored = camera
+        free()
+        main.removeCallbacks(rebuild)
+        holder.removeCallback(surfaceCallback)
+        destroyed = true
+    }
+
+    // What assistive technology reads for the map as a whole.
+    var accessibilityLabel: String?
+        get() = contentDescription?.toString()
+        set(label) {
+            contentDescription = label
+        }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider = access
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val view = handle
+        if (view == 0L) return true
+        val now = event.eventTime / 1000.0
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = event.actionIndex
+                Native.press(view, event.getPointerId(i), event.getX(i).toDouble(), event.getY(i).toDouble(), now)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                for (h in 0 until event.historySize) {
+                    val then = event.getHistoricalEventTime(h) / 1000.0
+                    for (i in 0 until event.pointerCount) {
+                        val x = event.getHistoricalX(i, h).toDouble()
+                        val y = event.getHistoricalY(i, h).toDouble()
+                        Native.drag(view, event.getPointerId(i), x, y, then)
+                    }
+                }
+                for (i in 0 until event.pointerCount) {
+                    Native.drag(view, event.getPointerId(i), event.getX(i).toDouble(), event.getY(i).toDouble(), now)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = event.actionIndex
+                Native.release(view, event.getPointerId(i), event.getX(i).toDouble(), event.getY(i).toDouble(), now)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                for (i in 0 until event.pointerCount) Native.cancel(view, event.getPointerId(i))
+            }
+        }
+        request()
+        return true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (destroyed) report(ReportKind.MAP, "map: destroy() was called, so it stays blank") else tryAgain()
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        pause()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible && isAttachedToWindow) {
+            shown = true
+            request()
+        } else {
+            pause()
+        }
+    }
+
+    private fun start(surface: Surface) {
+        if (destroyed || blank || resting) return
+        Native.missing?.let {
+            blank = true
+            return report(ReportKind.MAP, "map: the native library cannot be loaded: $it")
+        }
+        val frame = holder.surfaceFrame
+        val size = frame.width() to frame.height()
+        if (size == failedSize) return
+        val reason = ByteArray(REASON_BYTES)
+        val view = Native.create(surface, size.first, size.second, resources.displayMetrics.density, reason)
+        if (view == 0L) {
+            failedSize = size
+            return report(ReportKind.GPU, "map: " + reason.decodeToString().trimEnd('\u0000'))
+        }
+        failedSize = null
+        handle = view
+        device = Native.backend(view).decodeToString()
+        Native.setTiles(view, tiles?.encodeToByteArray())
+        Native.setLook(view, look?.encodeToByteArray())
+        Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
+        Native.setLight(view, light.toFloat())
+        Native.setInteractive(view, interactive)
+        Native.setRotates(view, rotates)
+        Native.setTilts(view, tilts)
+        sendLimits()
+        stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
+        Native.setPinsFromZoom(view, pinsFromZoom)
+        sendLanguages()
+        sendImages()
+        sendBubble()
+        sendPins()
+        sendModels()
+        sendMarkers()
+        request()
+    }
+
+    private fun restart() {
+        stored = camera
+        free()
+        holder.surface.takeIf { it.isValid }?.let(::start)
+    }
+
+    private fun lost() {
+        stored = camera
+        free()
+        val now = System.nanoTime() / 1e9
+        losses.removeAll { now - it >= LOSS_WINDOW }
+        losses += now
+        resting = true
+        if (losses.size >= MOST_LOSSES) {
+            return report(
+                ReportKind.GPU,
+                "gpu: the device was lost ${losses.size} times within a minute, so the map stops until tiles or look is set again or the view comes back to the window",
+            )
+        }
+        rebuilding = true
+        main.postDelayed(rebuild, (1000 * 2.0.pow(losses.size - 1)).toLong())
+    }
+
+    private fun tryAgain() {
+        if (!resting || rebuilding || destroyed) return
+        losses.clear()
+        resting = false
+        restart()
+    }
+
+    private fun sight(): DoubleArray? {
+        if (handle != 0L || width == 0 || height == 0) return null
+        val c = stored ?: Camera(0.0, 0.0, 0.0, 0.0)
+        val b = cameraBounds
+        return doubleArrayOf(
+            c.lon, c.lat, c.zoom, c.bearing, c.tilt, minZoom, maxZoom,
+            b?.west ?: Double.NaN, b?.south ?: 0.0, b?.east ?: 0.0, b?.north ?: 0.0,
+            width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble(),
+        )
+    }
+
+    private fun free() {
+        for (loading in flying.values) loading.cancel()
+        flying.clear()
+        access.update(emptyList())
+        choreographer.removeFrameCallback(onFrame)
+        posted = false
+        main.removeCallbacks(wake)
+        if (handle != 0L) {
+            Native.destroy(handle)
+            handle = 0L
+            device = ""
+        }
+    }
+
+    private fun pause() {
+        shown = false
+        choreographer.removeFrameCallback(onFrame)
+        posted = false
+        main.removeCallbacks(wake)
+    }
+
+    private fun request() {
+        if (posted || !shown || handle == 0L) return
+        posted = true
+        choreographer.postFrameCallback(onFrame)
+    }
+
+    private fun tick(now: Double) {
+        posted = false
+        val view = handle
+        if (view == 0L) return
+        if (Native.frame(view, now)) request()
+        val app = context.applicationContext
+        for (fetch in fetchesOf(Native.fetches(view))) {
+            flying[fetch.id] = Loading(fetch, app, ::answered).also(Loading::start)
+        }
+        for (id in Native.cancels(view)) flying.remove(id)?.cancel()
+        for (ask in deviceFontAsksOf(Native.deviceFontAsks(view))) answerDeviceFont(ask)
+        Native.credits(view)?.let {
+            credits = creditsOf(it)
+            onCredits?.invoke(credits)
+        }
+        Native.accessibles(view)?.let { access.update(accessiblesOf(it)) }
+        drain()
+        main.removeCallbacks(wake)
+        if (handle == 0L) return
+        val at = Native.wakeAt(handle)
+        if (!at.isNaN()) main.postDelayed(wake, ceil((at - System.nanoTime() / 1e9) * 1000).toLong().coerceAtLeast(0))
+    }
+
+    private fun answered(loading: Loading, answer: Answer) {
+        val id = loading.fetch.id
+        if (flying[id] !== loading) return
+        flying.remove(id)
+        when (answer) {
+            is Answer.Bytes -> Native.deliver(handle, id, answer.bytes, answer.tag?.encodeToByteArray())
+            is Answer.Failed -> Native.fail(handle, id, answer.retry, answer.why.encodeToByteArray())
+            Answer.Whole -> Native.whole(handle, id)
+        }
+        request()
+    }
+
+    private fun drain() {
+        while (handle != 0L) {
+            val event = Native.nextEvent(handle, numbers) ?: return
+            if (event.isEmpty()) return
+            val split = (1 until event.size).firstOrNull { event[it] == 0.toByte() } ?: event.size
+            val text = event.decodeToString(1, split)
+            val detail = if (split < event.size) event.decodeToString(split + 1, event.size) else ""
+            when (event[0].toInt()) {
+                PIN_TAP -> onPinTap?.invoke(text)
+                MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
+                CAMERA -> {
+                    val flags = numbers[9].toInt()
+                    val region = Region(Bounds(numbers[5], numbers[6], numbers[7], numbers[8]), flags and 1 != 0)
+                    val camera = Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4])
+                    onCameraMove?.invoke(CameraMove(camera, region, if (flags and 2 != 0) Cause.APP else Cause.PERSON, flags and 4 != 0))
+                }
+                REPORT -> report(ReportKind.entries.firstOrNull { it.name.equals(detail, ignoreCase = true) } ?: ReportKind.MAP, text)
+                PICTURE_WANTED -> onPictureWanted?.invoke(text)
+                MARKER_TAP -> onMarkerTap?.invoke(text)
+                LOST -> lost()
+            }
+        }
+    }
+
+    private fun answerDeviceFont(ask: DeviceFontAsk) {
+        pool.execute {
+            val font = try {
+                systemFont(ask.sample, ask.script, ask.language, ask.weight, ask.italic)
+            } catch (e: Exception) {
+                null
+            }
+            main.post {
+                if (handle == 0L) return@post
+                Native.setDeviceFont(handle, ask.id, font?.buffer, font?.index ?: 0, font?.axisTags ?: IntArray(0), font?.axisValues ?: FloatArray(0))
+                request()
+            }
+        }
+    }
+
+    private fun sendLimits() {
+        if (handle == 0L) return
+        val b = cameraBounds
+        Native.setLimits(handle, minZoom, maxZoom, b?.let { doubleArrayOf(it.west, it.south, it.east, it.north) })
+        request()
+    }
+
+    private fun cameraFor(places: DoubleArray, bounds: DoubleArray?, padding: Padding, bearing: Double?, tilt: Double?): Camera? {
+        if (offMain("cameraFor")) return null
+        val pad = doubleArrayOf(padding.top, padding.left, padding.bottom, padding.right)
+        val c = Native.cameraFor(handle, sight(), places, bounds, pad, bearing ?: Double.NaN, tilt ?: Double.NaN) ?: return null
+        return Camera(c[0], c[1], c[2], c[3], c[4])
+    }
+
+    private fun sendLanguages() {
+        if (handle == 0L) return
+        val (tags, tagEnds) = strings(languages)
+        Native.setLanguages(handle, tags, tagEnds)
+        request()
+    }
+
+    private fun sendImages() {
+        val c = imageColumns ?: return
+        if (handle == 0L) return
+        Native.setImages(handle, c.count, c.names, c.nameEnds, c.sizes, c.anchors, c.pixels)
+        request()
+    }
+
+    private fun sendPins() {
+        if (handle == 0L) return
+        val pins = pins
+        val (ids, idEnds) = strings(pins.map { it.id })
+        val (images, imageEnds) = strings(pins.map { it.image })
+        val (pictures, pictureEnds) = strings(pins.map { it.picture ?: "" })
+        val (titles, titleEnds) = strings(pins.map { it.title ?: "" })
+        val (labels, labelEnds) = strings(pins.map { it.accessibilityLabel ?: "" })
+        val lon = DoubleArray(pins.size) { pins[it].lon }
+        val lat = DoubleArray(pins.size) { pins[it].lat }
+        val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
+        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance, labels, labelEnds)
+        request()
+    }
+
+    private fun activate(a: Accessible) {
+        when (a.kind) {
+            0 -> onPinTap?.invoke(a.id)
+            2 -> onMarkerTap?.invoke(a.id)
+            else -> if (handle != 0L) {
+                Native.openBubble(handle, a.lon, a.lat, a.zoom)
+                request()
+            }
+        }
+    }
+
+    private fun sendMarkers() {
+        if (handle == 0L) return
+        val markers = markers
+        val numbers = DoubleArray(markers.size * MARKER_NUMBERS)
+        for ((i, m) in markers.withIndex()) {
+            val s = m.shape
+            val kind = when (s) {
+                is MarkerShape.Image -> 0
+                is MarkerShape.Model -> 1
+                is MarkerShape.Circle -> 2
+            }
+            val circle = s as? MarkerShape.Circle
+            val flags = kind or (if (m.unit == MarkerUnit.METRES) 4 else 0) or (if (m.glides) 8 else 0)
+            doubleArrayOf(
+                m.lon, m.lat, m.size ?: Double.NaN, m.heading, circle?.radius ?: 0.0, circle?.outlineWidth ?: 0.0,
+                rgba(circle?.fill ?: 0), rgba(circle?.outline ?: 0), flags.toDouble(),
+            ).copyInto(numbers, i * MARKER_NUMBERS)
+        }
+        val (ids, idEnds) = strings(markers.map { it.id })
+        val (names, nameEnds) = strings(markers.map { (it.shape as? MarkerShape.Image)?.name ?: (it.shape as? MarkerShape.Model)?.name ?: "" })
+        val (labels, labelEnds) = strings(markers.map { it.accessibilityLabel ?: "" })
+        Native.setMarkers(handle, ids, idEnds, names, nameEnds, labels, labelEnds, numbers)
+        request()
+    }
+
+    private fun sendModels() {
+        if (handle == 0L) return
+        val bytes = ByteArrayOutputStream()
+        val ends = IntArray(models.size)
+        for ((i, file) in models.values.withIndex()) {
+            bytes.write(file)
+            ends[i] = bytes.size()
+        }
+        val (names, nameEnds) = strings(models.keys.toList())
+        Native.setMarkerModels(handle, names, nameEnds, bytes.toByteArray(), ends)
+        request()
+    }
+
+    private fun sendBubble() {
+        if (handle == 0L) return
+        val bubble = bubble
+        val (digits, digitEnds) = strings(bubble?.digits ?: emptyList())
+        Native.setBubble(handle, (bubble?.image ?: "").encodeToByteArray(), digits, digitEnds, (bubble?.accessibilityLabel ?: "").encodeToByteArray())
+        request()
+    }
+
+    private fun columnsOf(images: Map<String, PinImage>): ImageColumns? {
+        val sizes = IntArray(images.size * 2)
+        val anchors = FloatArray(images.size * 2)
+        val pixels = ByteArrayOutputStream()
+        for ((i, entry) in images.entries.withIndex()) {
+            val (name, image) = entry
+            val bytes = pixelsOf(image.image) ?: return null.also { report(ReportKind.PINS, "images: $name cannot be read") }
+            pixels.write(bytes)
+            sizes[2 * i] = image.image.width
+            sizes[2 * i + 1] = image.image.height
+            anchors[2 * i] = image.anchorX.toFloat()
+            anchors[2 * i + 1] = image.anchorY.toFloat()
+        }
+        val (names, nameEnds) = strings(images.keys.toList())
+        return ImageColumns(images.size, names, nameEnds, sizes, anchors, pixels.toByteArray())
+    }
+
+    private fun report(kind: ReportKind, text: String) {
+        val handler = onReport
+        if (handler == null) Log.w("mosaic", text) else handler(kind, text)
+    }
+
+    private fun offMain(call: String): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+        main.post { report(ReportKind.MAP, "$call: called off the main thread, so it did nothing") }
+        return true
+    }
+
+    private class ImageColumns(
+        val count: Int,
+        val names: ByteArray,
+        val nameEnds: IntArray,
+        val sizes: IntArray,
+        val anchors: FloatArray,
+        val pixels: ByteArray,
+    )
+}
+
+private fun pixelsOf(bitmap: Bitmap): ByteArray? = try {
+    val readable = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
+    val width = readable.width
+    val height = readable.height
+    if (width == 0 || height == 0) {
+        null
+    } else {
+        val argb = IntArray(width * height)
+        readable.getPixels(argb, 0, width, 0, 0, width, height)
+        val out = ByteArray(argb.size * 4)
+        for ((i, c) in argb.withIndex()) {
+            out[4 * i] = (c shr 16).toByte()
+            out[4 * i + 1] = (c shr 8).toByte()
+            out[4 * i + 2] = c.toByte()
+            out[4 * i + 3] = (c ushr 24).toByte()
+        }
+        out
+    }
+} catch (e: RuntimeException) {
+    null
+}
+
+private const val MARKER_NUMBERS = 9
+
+private fun rgba(colour: Int): Double = ((colour shl 8) or (colour ushr 24)).toUInt().toDouble()
+
+private fun strings(list: List<String>): Pair<ByteArray, IntArray> {
+    val out = ByteArrayOutputStream()
+    val ends = IntArray(list.size)
+    for ((i, s) in list.withIndex()) {
+        out.write(s.encodeToByteArray())
+        ends[i] = out.size()
+    }
+    return out.toByteArray() to ends
+}
