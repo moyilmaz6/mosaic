@@ -1,0 +1,21 @@
+[package]
+name = "mosaic_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mosaic"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+kiln_pmtiles.workspace = true
+kiln_png.workspace = true
+mosaic.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

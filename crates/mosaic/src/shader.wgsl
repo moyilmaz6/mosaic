@@ -1,0 +1,884 @@
+struct Globals {
+    centre: vec4<u32>,
+    frame: vec4<f32>,
+    screen: vec4<f32>,
+    pixels: vec4<f32>,
+    tilt: vec4<f32>,
+    sun: vec4<f32>,
+    shadow_x: vec4<f32>,
+    shadow_y: vec4<f32>,
+    shadow_z: vec4<f32>,
+}
+
+struct Draw {
+    origin: vec4<u32>,
+    cap: vec4<f32>,
+    clip: vec4<f32>,
+}
+
+struct Palette {
+    colours: array<vec4<f32>, 256>,
+}
+
+struct Paint {
+    fill: vec4<f32>,
+    edge: vec4<f32>,
+    shape: vec4<f32>,
+}
+
+struct Paints {
+    classes: array<Paint, 256>,
+}
+
+struct Tints {
+    roofs: array<vec4<f32>, 256>,
+    walls: array<vec4<f32>, 256>,
+}
+
+struct Shading {
+    depth: vec4<f32>,
+    shape: vec4<f32>,
+}
+
+struct Lighting {
+    sun: vec4<f32>,
+    sky: vec4<f32>,
+    cover_x: vec4<f32>,
+    cover_y: vec4<f32>,
+    shape: vec4<f32>,
+}
+
+struct Sky {
+    stars: vec4<f32>,
+    glow: vec4<f32>,
+    world: vec4<f32>,
+    fade: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> globals: Globals;
+@group(0) @binding(1) var<uniform> draw: Draw;
+@group(1) @binding(0) var<uniform> palette: Palette;
+@group(1) @binding(1) var<uniform> paints: Paints;
+@group(1) @binding(5) var<uniform> tints: Tints;
+@group(1) @binding(6) var<uniform> shading: Shading;
+@group(1) @binding(7) var<uniform> space: Sky;
+@group(2) @binding(0) var shadow_map: texture_depth_2d;
+@group(2) @binding(1) var shadow_test: sampler_comparison;
+@group(2) @binding(2) var heights: texture_2d<f32>;
+@group(2) @binding(3) var heights_linear: sampler;
+@group(2) @binding(4) var cover_map: texture_2d<f32>;
+@group(2) @binding(5) var cover_linear: sampler;
+@group(2) @binding(6) var<uniform> lighting: Lighting;
+
+struct Corner {
+    @location(0) at: vec2<u32>,
+    @location(1) paint: u32,
+}
+
+struct Out {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+    @location(1) at: vec2<f32>,
+}
+
+struct Segment {
+    @location(0) shape: vec3<f32>,
+    @location(1) a_at: vec2<u32>,
+    @location(2) a_along: u32,
+    @location(3) a_bits: u32,
+    @location(4) b_at: vec2<u32>,
+    @location(5) b_along: u32,
+    @location(6) b_bits: u32,
+    @location(7) c_at: vec2<u32>,
+}
+
+struct Stroke {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+    @location(1) dash: vec2<f32>,
+    @location(2) at: vec2<f32>,
+}
+
+const X_STEP: f32 = 1.4629180792671596e-9;
+const Y_STEP: f32 = 2.9258361585343192e-9;
+const END_FIRST: u32 = 1u;
+const END_LAST: u32 = 2u;
+const END_CUT: u32 = 4u;
+const BUTT: u32 = 1u;
+const SQUARE: u32 = 2u;
+const AWAY: vec4<f32> = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+const HEIGHT_STEP: f32 = 0.1;
+const SHADOW_SIDE: f32 = 2048.0;
+const SHADOW_OFFSET: f32 = 1.5;
+const SHADOW_FADE: f32 = 0.1;
+const COVER_SIDE: f32 = 2048.0;
+const COVER_TOP_M: f32 = 255.0;
+const COVER_OFFSET: f32 = 1.5;
+const COVER_FADE: f32 = 0.1;
+const OCCLUSION_M: f32 = 10.0;
+const CONTACT: f32 = 0.2;
+const CONTACT_M: f32 = 3.0;
+const GROUND_BOUNCE: f32 = 0.5;
+const HALF_SQRT2: f32 = 0.70710678;
+const TURN_STEP: f32 = 9.587379924285257e-5;
+const SIZE_ONE: f32 = 64.0;
+const GRID: f32 = 8192.0;
+const FOUR_PI: f32 = 12.566370614359172;
+const QUARTER_PI: f32 = 0.7853981633974483;
+const PI: f32 = 3.141592653589793;
+const STAR_CELLS: f32 = 64.0;
+const STAR_CHANCE: u32 = 32u;
+const RELIEF_HOLLOW: f32 = 0.35;
+const COS_POLAR: f32 = 0.17364818;
+const COS_CAP: f32 = 0.08715574;
+
+fn sin_s(a: f32) -> f32 {
+    if abs(a) >= 0.5 {
+        return sin(a);
+    }
+    let q = a * a;
+    return a * (1.0 - q / 6.0 * (1.0 - q / 20.0 * (1.0 - q / 42.0 * (1.0 - q / 72.0))));
+}
+
+fn sinh_s(a: f32) -> f32 {
+    if abs(a) >= 0.5 {
+        return sinh(a);
+    }
+    let q = a * a;
+    return a * (1.0 + q / 6.0 * (1.0 + q / 20.0 * (1.0 + q / 42.0 * (1.0 + q / 72.0))));
+}
+
+fn local(cos_d: f32, sin_d: f32, cos_lat: f32, dl: f32) -> vec3<f32> {
+    let sc = globals.frame.y;
+    let cc = globals.frame.z;
+    let h = sin_s(0.5 * dl);
+    let q = sin_s(0.25 * dl);
+    let vers = 2.0 * h * h;
+    let east = cos_lat * 2.0 * h * (1.0 - 2.0 * q * q);
+    let x = cos_d * (1.0 - vers) - cc * vers;
+    return vec3<f32>(east, cc * sin_d - sc * x, cc * x + sc * sin_d);
+}
+
+fn north_m(at: vec2<u32>) -> f32 {
+    let wy = draw.origin.y + (at.y << draw.origin.w);
+    return -f32(bitcast<i32>(wy - globals.centre.y)) * Y_STEP;
+}
+
+fn ground(at: vec2<u32>) -> vec3<f32> {
+    let o = draw.origin;
+    let wx = o.x + (at.x << o.z);
+    let dl = f32(bitcast<i32>(wx - globals.centre.x)) * X_STEP;
+    let dm = north_m(at);
+    let mc = globals.frame.x;
+    let sech_m = 1.0 / cosh(mc + dm);
+    let k = sech_m * globals.frame.z;
+    let sin_d = sinh_s(dm) * k;
+    let cos_d = -2.0 * sinh(mc + 0.5 * dm) * sinh_s(0.5 * dm) * k;
+    return local(cos_d, sin_d, sech_m, dl);
+}
+
+fn clip(p: vec3<f32>) -> vec4<f32> {
+    let s = globals.screen;
+    let t = globals.tilt;
+    let x = p.x * s.x - p.y * s.y;
+    let a = p.x * s.y + p.y * s.x;
+    let up = a * t.x + p.z * t.y;
+    let depth = globals.frame.w + a * t.y - p.z * t.x;
+    return vec4<f32>(x * s.z, up * s.w, t.z, depth);
+}
+
+// True only in the pipelines for parents kept to some quadrants: a shader that may discard loses hidden-surface removal.
+override CLIPPED: bool = false;
+
+fn kept(at: vec2<f32>, pixel: vec2<f32>) -> bool {
+    let c = draw.clip;
+    if !CLIPPED || c.z <= 0.0 {
+        return true;
+    }
+    let r = (at - c.xy) / c.z;
+    let m = pixel / c.z;
+    let quadrants = u32(c.w);
+    for (var i = 0u; i < 4u; i++) {
+        let p = r + (vec2<f32>(f32(i & 1u), f32(i >> 1u)) * 2.0 - 1.0) * m;
+        let q = select(0u, 1u, p.x >= 0.5) | select(0u, 2u, p.y >= 0.5);
+        if all(p >= vec2<f32>(0.0)) && all(p <= vec2<f32>(1.0)) && ((quadrants >> q) & 1u) == 1u {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn place(p: vec3<f32>, paint: u32, at: vec2<f32>) -> Out {
+    let colour = palette.colours[paint];
+    var out: Out;
+    out.position = clip(p);
+    if colour.a == 0.0 {
+        out.position = AWAY;
+    }
+    out.colour = colour;
+    out.at = at;
+    return out;
+}
+
+@vertex
+fn tile(corner: Corner) -> Out {
+    return place(ground(corner.at), corner.paint, vec2<f32>(corner.at));
+}
+
+@vertex
+fn cap(corner: Corner) -> Out {
+    let dl = f32(bitcast<i32>((corner.at.x << 19u) - globals.centre.x)) * X_STEP;
+    let lat = mix(draw.cap.x, draw.cap.y, f32(corner.at.y) / draw.cap.z);
+    let cl = cos(lat);
+    return place(local(cl - globals.frame.z, sin(lat) - globals.frame.y, cl, dl), corner.paint, vec2<f32>(0.0));
+}
+
+@fragment
+fn fill(in: Out) -> @location(0) vec4<f32> {
+    let pixel = fwidth(in.at);
+    if !kept(in.at, pixel) {
+        discard;
+    }
+    return in.colour;
+}
+
+fn bend(sb: vec2<f32>, dir: vec2<f32>, valid: bool, c_at: vec2<u32>, px: vec2<f32>) -> vec2<f32> {
+    if !valid {
+        return vec2<f32>(PI, 0.0);
+    }
+    let cc = clip(ground(c_at));
+    let d = cc.xy / cc.w * px - sb;
+    if cc.w < globals.tilt.z || dot(d, d) < 1e-6 {
+        return vec2<f32>(PI, 0.0);
+    }
+    let e = normalize(d);
+    let side = dir.x * e.y - dir.y * e.x;
+    return vec2<f32>(atan2(abs(side), dot(dir, e)), side);
+}
+
+fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> Stroke {
+    var out: Stroke;
+    out.position = AWAY;
+    out.colour = vec4<f32>(colour, 1.0);
+    out.dash = vec2<f32>(0.0, 1.0);
+    let a_end = (v.a_bits >> 8u) & 0xffu;
+    let b_end = (v.b_bits >> 8u) & 0xffu;
+    if half <= 0.0 || (a_end & END_LAST) != 0u {
+        return out;
+    }
+    let pa = ground(v.a_at);
+    let pb = ground(v.b_at);
+    let g = globals.screen;
+    let dc = globals.frame.w * globals.tilt.x;
+    let lean = globals.frame.w * globals.tilt.y / (dc + 1.0);
+    let horizon = -dc / (dc + 1.0);
+    let qa = pa.x * g.y + pa.y * g.x;
+    let qb = pb.x * g.y + pb.y * g.x;
+    if pa.z - qa * lean < horizon || pb.z - qb * lean < horizon {
+        return out;
+    }
+    var ca = clip(pa);
+    var cb = clip(pb);
+    var ta = vec2<f32>(v.a_at);
+    var tb = vec2<f32>(v.b_at);
+    let near = globals.tilt.z;
+    let b_near = cb.w < near;
+    if ca.w < near && b_near {
+        return out;
+    }
+    if ca.w < near {
+        let k = min((near * 1.01 - ca.w) / (cb.w - ca.w), 1.0);
+        ca = mix(ca, cb, k);
+        ta = mix(ta, tb, k);
+    } else if cb.w < near {
+        let k = min((near * 1.01 - cb.w) / (ca.w - cb.w), 1.0);
+        cb = mix(cb, ca, k);
+        tb = mix(tb, ta, k);
+    }
+    let px = globals.pixels.xy;
+    let sa = ca.xy / ca.w * px;
+    let sb = cb.xy / cb.w * px;
+    let d = sb - sa;
+    let len = length(d);
+    var dir = vec2<f32>(1.0, 0.0);
+    if len > 1e-6 {
+        dir = d / len;
+    }
+    let at_b = (u32(v.shape.x) & 1u) == 1u;
+    let end = select(a_end, b_end, at_b);
+    var along = v.shape.y;
+    var across = v.shape.z;
+    let joins = (end & (END_FIRST | END_LAST)) == 0u;
+    if joins && v.shape.x > 1.5 {
+        if at_b {
+            let turn = bend(sb, dir, len > 1e-6 && !b_near, v.c_at, px);
+            let a = acos(clamp(across, -1.0, 1.0)) / PI;
+            let swept = select(a * turn.x, PI - turn.x * (1.0 - a), turn.y > 0.0);
+            let round = along * along + across * across > 0.5;
+            along = select(0.0, sin(swept), round);
+            across = select(0.0, cos(swept), round);
+        } else {
+            along = 0.0;
+            across = 0.0;
+        }
+    } else if (end & END_CUT) == 0u && !joins {
+        let shape = u32(p.fill.a + 0.5);
+        if shape == BUTT {
+            along = 0.0;
+        } else if shape == SQUARE && along != 0.0 {
+            let m = max(abs(along), abs(across));
+            along /= m;
+            across /= m;
+        }
+    }
+    let base = select(ca, cb, at_b);
+    let s = select(sa, sb, at_b) + (dir * along + vec2<f32>(-dir.y, dir.x) * across) * half;
+    out.position = vec4<f32>(s / px * base.w, base.z, base.w);
+    out.at = select(ta, tb, at_b);
+    if dashed && p.shape.y < 1.0 {
+        let hi = f32(v.a_along >> 16u);
+        let lo = f32(v.a_along & 0xffffu);
+        let phase = fract(fract(hi * p.shape.w) + lo * p.shape.z);
+        let ahead = select(0.0, f32(v.b_along - v.a_along), at_b) + along * half * globals.pixels.z;
+        out.dash = vec2<f32>(phase + ahead * p.shape.z, p.shape.y);
+    }
+    return out;
+}
+
+@vertex
+fn edge(v: Segment) -> Stroke {
+    let p = paints.classes[v.a_bits & 0xffu];
+    let half = select(0.0, p.shape.x + p.edge.a, p.edge.a > 0.0 && p.shape.x > 0.0);
+    return segment(v, p, half, p.edge.rgb, false);
+}
+
+@vertex
+fn line(v: Segment) -> Stroke {
+    let p = paints.classes[v.a_bits & 0xffu];
+    return segment(v, p, p.shape.x, p.fill.rgb, true);
+}
+
+@fragment
+fn stroke(in: Stroke) -> @location(0) vec4<f32> {
+    let step = fwidth(in.dash.x);
+    let pixel = fwidth(in.at);
+    if !kept(in.at, pixel) {
+        discard;
+    }
+    let f = fract(in.dash.x);
+    let on = in.dash.y;
+    var inside = min(f, on - f);
+    if f > on {
+        inside = -min(f - on, 1.0 - f);
+    }
+    var alpha = clamp(0.5 + inside / max(step, 1e-6), 0.0, 1.0);
+    if on >= 1.0 {
+        alpha = 1.0;
+    }
+    return vec4<f32>(in.colour.rgb, alpha);
+}
+
+@group(1) @binding(2) var atlas: texture_2d<f32>;
+@group(1) @binding(3) var own: texture_2d<f32>;
+@group(1) @binding(4) var nearest: sampler;
+
+struct Quad {
+    @location(0) corner: vec2<f32>,
+    @location(1) at: vec2<f32>,
+    @location(2) size: vec2<f32>,
+    @location(3) rect: vec4<u32>,
+    @location(4) opacity: f32,
+    @location(5) texture: u32,
+    @location(6) tint: vec4<f32>,
+    @location(7) axes: vec4<f32>,
+    @location(8) pivot: vec2<f32>,
+}
+
+struct Picture {
+    @builtin(position) position: vec4<f32>,
+    @location(0) texel: vec2<f32>,
+    @location(1) opacity: f32,
+    @location(2) @interpolate(flat) texture: u32,
+    @location(3) tint: vec4<f32>,
+}
+
+@vertex
+fn sprite(q: Quad) -> Picture {
+    let d = q.corner * q.size - q.pivot;
+    let at = q.at + q.pivot + q.axes.xy * d.x + q.axes.zw * d.y;
+    let half = globals.pixels.xy;
+    var out: Picture;
+    out.position = vec4<f32>(at.x / half.x - 1.0, 1.0 - at.y / half.y, 0.0, 1.0);
+    out.texel = vec2<f32>(q.rect.xy) + q.corner * vec2<f32>(q.rect.zw);
+    out.opacity = q.opacity;
+    out.texture = q.texture;
+    out.tint = q.tint;
+    return out;
+}
+
+@fragment
+fn picture(in: Picture) -> @location(0) vec4<f32> {
+    let a = textureSampleLevel(atlas, nearest, in.texel / vec2<f32>(textureDimensions(atlas)), 0.0);
+    let b = textureSampleLevel(own, nearest, in.texel / vec2<f32>(textureDimensions(own)), 0.0);
+    let c = select(a, b, in.texture == 1u);
+    let rgb = select(c.rgb, in.tint.rgb, in.tint.a > 0.0);
+    return vec4<f32>(rgb, c.a * in.opacity);
+}
+
+struct VolumeCorner {
+    @location(0) at: vec2<u32>,
+    @location(1) heights: vec2<u32>,
+    @location(2) bits: vec2<u32>,
+}
+
+struct WallVertex {
+    @location(0) shape: vec2<f32>,
+    @location(1) a_at: vec2<u32>,
+    @location(2) a_heights: vec2<u32>,
+    @location(3) a_bits: vec2<u32>,
+    @location(4) b_at: vec2<u32>,
+    @location(5) b_heights: vec2<u32>,
+}
+
+struct ModelVertex {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec4<f32>,
+    @location(2) colour: vec4<f32>,
+    @location(3) at: vec2<u32>,
+    @location(4) bits: vec2<u32>,
+}
+
+struct Surface {
+    p: vec3<f32>,
+    normal: vec3<f32>,
+    colour: vec4<f32>,
+    metres: f32,
+    above: f32,
+    at: vec2<f32>,
+}
+
+struct Raised {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+    @location(1) light: vec4<f32>,
+    @location(2) cover: vec4<f32>,
+    @location(3) facing: vec4<f32>,
+    @location(4) at: vec2<f32>,
+}
+
+struct Shaded {
+    @builtin(position) position: vec4<f32>,
+    @location(0) shadow: vec3<f32>,
+    @location(1) cover: vec2<f32>,
+    @location(2) at: vec2<f32>,
+}
+
+struct Covered {
+    @builtin(position) position: vec4<f32>,
+    @location(0) metres: f32,
+}
+
+fn up_at(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(p.x, p.y, p.z + 1.0);
+}
+
+fn height(steps: u32) -> f32 {
+    return f32(steps) * HEIGHT_STEP * globals.tilt.w;
+}
+
+fn roof_surface(c: VolumeCorner) -> Surface {
+    let g = ground(c.at);
+    let n = up_at(g);
+    let top = f32(c.heights.y) * HEIGHT_STEP;
+    let above = (f32(c.heights.y) - f32(c.heights.x)) * HEIGHT_STEP;
+    return Surface(g + n * height(c.heights.y), normalize(n), tints.roofs[c.bits.x], top, above, vec2<f32>(c.at));
+}
+
+fn wall_surface(v: WallVertex) -> Surface {
+    let pa = ground(v.a_at);
+    let pb = ground(v.b_at);
+    let at_b = v.shape.x > 0.5;
+    let g = select(pa, pb, at_b);
+    let n = up_at(g);
+    let heights = select(v.a_heights, v.b_heights, at_b);
+    let h = select(heights.x, heights.y, v.shape.y > 0.5);
+    var colour = tints.walls[v.a_bits.x];
+    if v.a_bits.y == 0u {
+        colour.a = 0.0;
+    }
+    let metres = f32(h) * HEIGHT_STEP;
+    let above = (f32(h) - f32(heights.x)) * HEIGHT_STEP;
+    let at = vec2<f32>(select(v.a_at, v.b_at, at_b));
+    return Surface(g + n * height(h), normalize(cross(n, pb - pa)), colour, metres, above, at);
+}
+
+fn model_surface(v: ModelVertex) -> Surface {
+    let p0 = ground(v.at);
+    let turn = f32(v.bits.x) * TURN_STEP;
+    let s = sin(turn);
+    let c = cos(turn);
+    var east = vec3<f32>(1.0, 0.0, 0.0);
+    var north = vec3<f32>(0.0, 1.0, 0.0);
+    var up = normalize(up_at(p0));
+    if draw.cap.y > 0.5 {
+        let g = globals.screen;
+        let t = globals.tilt;
+        let right = vec3<f32>(g.x, -g.y, 0.0);
+        let ahead = vec3<f32>(g.y, g.x, 0.0);
+        let rise = ahead * t.x + vec3<f32>(0.0, 0.0, t.y);
+        east = right * g.x + rise * g.y;
+        north = rise * g.x - right * g.y;
+        up = vec3<f32>(0.0, 0.0, t.x) - ahead * t.y;
+    }
+    let ax = east * c - north * s;
+    let az = -east * s - north * c;
+    let size = f32(v.bits.y >> 8u) / SIZE_ONE * draw.cap.x;
+    let k = size * globals.tilt.w;
+    let q = v.position;
+    let p = p0 + (ax * q.x + az * q.z + up * q.y) * k;
+    let m = v.normal.xyz;
+    let normal = ax * m.x + az * m.z + up * m.y;
+    let metres = q.y * size;
+    return Surface(p, normalize(normal), v.colour * palette.colours[v.bits.y & 0xffu], metres, metres, vec2<f32>(v.at));
+}
+
+fn shadow_at(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(
+        dot(globals.shadow_x.xyz, p) + globals.shadow_x.w,
+        dot(globals.shadow_y.xyz, p) + globals.shadow_y.w,
+        dot(globals.shadow_z.xyz, p) + globals.shadow_z.w,
+    );
+}
+
+fn received(p: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+    let texel = 1.0 / (SHADOW_SIDE * min(length(globals.shadow_x.xyz), length(globals.shadow_y.xyz)));
+    return shadow_at(p + normal * (SHADOW_OFFSET * texel));
+}
+
+fn visibility(s: vec3<f32>) -> f32 {
+    let d = 0.5 / SHADOW_SIDE;
+    let depth = min(s.z, 1.0);
+    let v = 0.25 * (textureSampleCompareLevel(shadow_map, shadow_test, s.xy + vec2<f32>(-d, -d), depth)
+        + textureSampleCompareLevel(shadow_map, shadow_test, s.xy + vec2<f32>(d, -d), depth)
+        + textureSampleCompareLevel(shadow_map, shadow_test, s.xy + vec2<f32>(-d, d), depth)
+        + textureSampleCompareLevel(shadow_map, shadow_test, s.xy + vec2<f32>(d, d), depth));
+    let edge = min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y));
+    return mix(v, 1.0, clamp(1.0 - edge / SHADOW_FADE, 0.0, 1.0));
+}
+
+fn cover_at(p: vec3<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        dot(lighting.cover_x.xyz, p) + lighting.cover_x.w,
+        dot(lighting.cover_y.xyz, p) + lighting.cover_y.w,
+    );
+}
+
+fn occlusion(at: vec2<f32>, metres: f32, facing: vec2<f32>, above: f32) -> f32 {
+    let per_m = vec2<f32>(length(lighting.cover_x.xyz), length(lighting.cover_y.xyz)) * globals.tilt.w;
+    let level = dot(facing, facing) > 0.5;
+    let ahead = select(vec2<f32>(0.0), facing * inverseSqrt(max(dot(facing, facing), 1e-12)), level);
+    let start = at + ahead * (COVER_OFFSET / COVER_SIDE);
+    var d = vec2<f32>(1.0, 0.0);
+    var sum = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let r = select(OCCLUSION_M, 0.5 * OCCLUSION_M, (i & 1u) == 1u);
+        let behind = min(dot(d, ahead), 0.0);
+        let toward = d - 2.0 * behind * ahead;
+        let t = textureSampleLevel(cover_map, cover_linear, start + toward * r * per_m, 0.0).r * COVER_TOP_M;
+        sum += clamp((t - metres) / r, 0.0, 1.0);
+        d = vec2<f32>(d.x - d.y, d.x + d.y) * HALF_SQRT2;
+    }
+    var o = sum / 8.0;
+    if level {
+        o = max(o, CONTACT * clamp(1.0 - above / CONTACT_M, 0.0, 1.0));
+    }
+    let edge = min(min(at.x, 1.0 - at.x), min(at.y, 1.0 - at.y));
+    return o * clamp(edge / COVER_FADE, 0.0, 1.0);
+}
+
+fn light_of(normal_sun: f32, skyward: f32, v: f32, o: f32) -> vec3<f32> {
+    return lighting.sky.rgb * (skyward * (1.0 - lighting.shape.x * o)) + lighting.sun.rgb * (normal_sun * v);
+}
+
+fn lit(s: Surface) -> Raised {
+    var out: Raised;
+    out.position = clip(s.p);
+    if s.colour.a == 0.0 {
+        out.position = AWAY;
+    }
+    out.colour = s.colour;
+    let n = s.normal;
+    let toward = dot(n, globals.sun.xyz);
+    let thrown = GROUND_BOUNCE * (1.0 - n.z) * 0.5;
+    out.light = vec4<f32>(received(s.p, n), max(toward, 0.0) + select(0.0, thrown * globals.sun.z, toward > 0.0));
+    out.cover = vec4<f32>(cover_at(s.p), s.metres, s.above);
+    let skyward = (1.0 + n.z) * 0.5 + thrown;
+    out.facing = vec4<f32>(n.x, n.y, skyward, 0.0);
+    out.at = s.at;
+    return out;
+}
+
+fn covering(s: Surface) -> Covered {
+    var out: Covered;
+    let c = cover_at(s.p);
+    out.position = vec4<f32>(2.0 * c.x - 1.0, 1.0 - 2.0 * c.y, 0.5, 1.0);
+    if s.colour.a == 0.0 {
+        out.position = AWAY;
+    }
+    out.metres = s.metres;
+    return out;
+}
+
+fn caster(s: Surface) -> vec4<f32> {
+    if s.colour.a == 0.0 {
+        return AWAY;
+    }
+    let m = shadow_at(s.p);
+    return vec4<f32>(2.0 * m.x - 1.0, 1.0 - 2.0 * m.y, m.z, 1.0);
+}
+
+@vertex
+fn roof(c: VolumeCorner) -> Raised {
+    return lit(roof_surface(c));
+}
+
+@vertex
+fn wall(v: WallVertex) -> Raised {
+    return lit(wall_surface(v));
+}
+
+@vertex
+fn model(v: ModelVertex) -> Raised {
+    return lit(model_surface(v));
+}
+
+@vertex
+fn roof_cast(c: VolumeCorner) -> @builtin(position) vec4<f32> {
+    return caster(roof_surface(c));
+}
+
+@vertex
+fn wall_cast(v: WallVertex) -> @builtin(position) vec4<f32> {
+    return caster(wall_surface(v));
+}
+
+@vertex
+fn model_cast(v: ModelVertex) -> @builtin(position) vec4<f32> {
+    return caster(model_surface(v));
+}
+
+@vertex
+fn roof_cover(c: VolumeCorner) -> Covered {
+    return covering(roof_surface(c));
+}
+
+@vertex
+fn model_cover(v: ModelVertex) -> Covered {
+    return covering(model_surface(v));
+}
+
+@fragment
+fn cover_height(in: Covered) -> @location(0) vec4<f32> {
+    return vec4<f32>(floor(max(in.metres, 0.0)) / COVER_TOP_M, 0.0, 0.0, 1.0);
+}
+
+@fragment
+fn shaded(in: Raised) -> @location(0) vec4<f32> {
+    let pixel = fwidth(in.at);
+    if !kept(in.at, pixel) {
+        discard;
+    }
+    let v = visibility(in.light.xyz);
+    let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
+    let l = light_of(in.light.w, in.facing.z, v, o);
+    return vec4<f32>(in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y)), 1.0);
+}
+
+@vertex
+fn shade(corner: Corner) -> Shaded {
+    let p = ground(corner.at);
+    var out: Shaded;
+    out.position = clip(p);
+    out.shadow = received(p, normalize(up_at(p)));
+    out.cover = cover_at(p);
+    out.at = vec2<f32>(corner.at);
+    return out;
+}
+
+@fragment
+fn darken(in: Shaded) -> @location(0) vec4<f32> {
+    let pixel = fwidth(in.at);
+    if !kept(in.at, pixel) {
+        discard;
+    }
+    let v = visibility(in.shadow);
+    let o = occlusion(in.cover, 0.0, vec2<f32>(0.0), 0.0);
+    let open = light_of(max(globals.sun.z, 0.0), 1.0, 1.0, 0.0);
+    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o) / max(open, vec3<f32>(1e-6));
+    return vec4<f32>(pow(l, vec3<f32>(lighting.shape.y)), 1.0);
+}
+
+struct Lit {
+    @builtin(position) position: vec4<f32>,
+    @location(0) t: vec2<f32>,
+    @location(1) per_post: f32,
+    @location(2) polar: f32,
+}
+
+@vertex
+fn relief(corner: Corner) -> Lit {
+    let cos_lat = 1.0 / cosh(globals.frame.x + north_m(corner.at));
+    var out: Lit;
+    out.position = clip(ground(corner.at));
+    out.t = vec2<f32>(corner.at) / GRID;
+    out.per_post = globals.tilt.w * exp2(f32(19u - draw.origin.z)) / (FOUR_PI * cos_lat);
+    out.polar = 1.0 - smoothstep(COS_CAP, COS_POLAR, cos_lat);
+    return out;
+}
+
+fn soft(x: f32) -> f32 {
+    return x * inverseSqrt(1.0 + x * x);
+}
+
+fn height_at(c: vec2<f32>) -> f32 {
+    return textureSampleLevel(heights, heights_linear, c, 0.0).r;
+}
+
+@fragment
+fn relief_light(in: Lit) -> @location(0) vec4<f32> {
+    let at = in.t * GRID;
+    let pixel = fwidth(at);
+    if !kept(at, pixel) {
+        discard;
+    }
+    let side = f32(textureDimensions(heights).x);
+    let cells = side - 3.0;
+    let c = (in.t * cells + 1.5) / side;
+    let step = 0.5 / side;
+    let h = height_at(c);
+    let east = height_at(c + vec2<f32>(step, 0.0));
+    let west = height_at(c - vec2<f32>(step, 0.0));
+    let north = height_at(c - vec2<f32>(0.0, step));
+    let south = height_at(c + vec2<f32>(0.0, step));
+    let scale = 2.0 * in.per_post * cells * shading.shape.x;
+    let sun = globals.sun.xyz;
+    let toward = -scale * ((east - west) * sun.x + (north - south) * sun.y) / sun.z;
+    let around = height_at(c + vec2<f32>(2.0 * step, 0.0)) + height_at(c - vec2<f32>(2.0 * step, 0.0))
+        + height_at(c + vec2<f32>(0.0, 2.0 * step)) + height_at(c - vec2<f32>(0.0, 2.0 * step));
+    let hollow = scale * (around - 4.0 * h);
+    let below = min(h + draw.cap.x, 0.0);
+    let deep = mix(1.0 - exp2(below * shading.shape.y), select(0.0, 1.0, below < 0.0), in.polar);
+    let shade = (soft(toward) - RELIEF_HOLLOW * soft(hollow)) * mix(1.0, shading.shape.w, deep) * (1.0 - in.polar);
+    let f = clamp(1.0 + shading.depth.w * shade, 0.0, 2.0);
+    let m = f * mix(vec3<f32>(1.0), shading.depth.rgb, deep);
+    return vec4<f32>(pow(m, vec3<f32>(shading.shape.z)) / 2.0, 1.0);
+}
+
+struct SkyOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+}
+
+@vertex
+fn sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let ndc = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var out: SkyOut;
+    out.position = vec4<f32>(ndc, 0.0, 1.0);
+    out.ndc = ndc;
+    return out;
+}
+
+fn forward() -> vec3<f32> {
+    let s = globals.screen;
+    let t = globals.tilt;
+    return vec3<f32>(t.y * s.y, t.y * s.x, -t.x);
+}
+
+fn view_ray(ndc: vec2<f32>) -> vec3<f32> {
+    let s = globals.screen;
+    let t = globals.tilt;
+    let right = vec3<f32>(s.x, -s.y, 0.0);
+    let up = vec3<f32>(t.x * s.y, t.x * s.x, t.y);
+    return ndc.x / s.z * right + ndc.y / s.w * up + forward();
+}
+
+fn rim(d: vec3<f32>) -> f32 {
+    let to_centre = vec3<f32>(0.0, 0.0, -1.0) + globals.frame.w * forward();
+    let across = length(cross(to_centre, d)) / length(d);
+    return select(length(to_centre), across, dot(to_centre, d) > 0.0);
+}
+
+fn pcg(v: u32) -> u32 {
+    let state = v * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+fn on_screen(g: vec3<f32>, east: vec3<f32>, north: vec3<f32>, up: vec3<f32>) -> vec3<f32> {
+    let p = vec3<f32>(dot(g, east), dot(g, north), dot(g, up));
+    let s = globals.screen;
+    let t = globals.tilt;
+    let right = vec3<f32>(s.x, -s.y, 0.0);
+    let above = vec3<f32>(t.x * s.y, t.x * s.x, t.y);
+    let depth = dot(p, forward());
+    return vec3<f32>(vec2<f32>(dot(p, right) * s.z, dot(p, above) * s.w) / depth * globals.pixels.xy, depth);
+}
+
+@fragment
+fn stars(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = view_ray(in.ndc);
+    if rim(d) < 1.0 {
+        discard;
+    }
+    let w = space.world;
+    let east = vec3<f32>(-w.y, w.x, 0.0);
+    let north = vec3<f32>(-w.z * w.x, -w.z * w.y, w.w);
+    let up = vec3<f32>(w.w * w.x, w.w * w.y, w.z);
+    let g = d.x * east + d.y * north + d.z * up;
+    let a = abs(g);
+    var axis = 2u;
+    var major = g.z;
+    var st = g.xy;
+    if a.x >= a.y && a.x >= a.z {
+        axis = 0u;
+        major = g.x;
+        st = g.yz;
+    } else if a.y >= a.z {
+        axis = 1u;
+        major = g.y;
+        st = g.zx;
+    }
+    let u = atan(st / abs(major)) / QUARTER_PI;
+    let cell = vec2<u32>(clamp(floor((u + 1.0) * 0.5 * STAR_CELLS), vec2<f32>(0.0), vec2<f32>(STAR_CELLS - 1.0)));
+    let face = axis * 2u + select(0u, 1u, major < 0.0);
+    let h = pcg((face * u32(STAR_CELLS) + cell.y) * u32(STAR_CELLS) + cell.x);
+    if (h & 0xffu) >= STAR_CHANCE {
+        discard;
+    }
+    let inside = vec2<f32>(f32((h >> 8u) & 0xffu), f32((h >> 16u) & 0xffu)) / 255.0;
+    let at = tan(((vec2<f32>(cell) + 0.25 + 0.5 * inside) / STAR_CELLS * 2.0 - 1.0) * QUARTER_PI);
+    let one = sign(major);
+    var star = vec3<f32>(at.x, at.y, one);
+    if axis == 0u {
+        star = vec3<f32>(one, at.x, at.y);
+    } else if axis == 1u {
+        star = vec3<f32>(at.y, one, at.x);
+    }
+    let seen = on_screen(star, east, north, up);
+    let r = f32(h >> 24u) / 255.0;
+    let brightness = 0.15 + 0.85 * r * r * r;
+    let off = seen.xy - in.ndc * globals.pixels.xy;
+    let sigma = space.stars.w;
+    let alpha = select(0.0, brightness * exp(-dot(off, off) / (2.0 * sigma * sigma)), seen.z > 0.0);
+    return vec4<f32>(space.stars.rgb, alpha);
+}
+
+@fragment
+fn glow(in: SkyOut) -> @location(0) vec4<f32> {
+    let rho = rim(view_ray(in.ndc));
+    let width = space.glow.w;
+    let t = (rho - (1.0 - width)) / width;
+    let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
+    let band = clamp(t, 0.0, 1.0);
+    return vec4<f32>(space.glow.rgb, select(0.0, space.fade.x * band * band * edge, t >= 0.0));
+}
