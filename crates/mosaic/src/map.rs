@@ -1,0 +1,1284 @@
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::f32::consts::FRAC_PI_2;
+
+use tessera::{Decoder, GRID, Layer, Manifest, Tile, relief_side};
+
+use crate::Report;
+use crate::camera::{Camera, Limits, View, points};
+use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
+use crate::gpu::{
+    self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
+    Rows, SkyPass, Sprite, Volumes, grid,
+};
+use crate::labels::{self, Labels, Scene, Stats, TileLabels};
+use crate::look::{LayerLook, Look};
+use crate::markers::{Marker, Markers};
+use crate::model;
+use crate::pins::{Bubble, Image, Picked, Pin, Pins};
+use crate::relief;
+use crate::source::{Got, Lookup, Range, Source, Wanted};
+use crate::style::Style;
+use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, LookFile, Text};
+use crate::vec::Vec3;
+
+const HELD: usize = 768;
+const RELIEF_HELD: u64 = 32 << 20;
+const CAP_COLS: u16 = 64;
+const CAP_ROWS: u16 = 4;
+const CAP_OVERLAP: f64 = 0.25;
+const GLOBE: u32 = 0;
+const NORTH_CAP: u32 = 1;
+const SOUTH_CAP: u32 = 2;
+const RAISED_BUDGET: u64 = 2_000_000;
+const COARSE: u8 = 2;
+
+// What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Raised {
+    pub tiles: usize,
+    pub triangles: u64,
+    pub models: u64,
+}
+
+// A pin, bubble or marker on screen for the accessibility tree; `rect` in device pixels, `id` `bubble-` + top pin's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Accessible {
+    pub id: String,
+    pub what: Accessed,
+    pub label: String,
+    pub rect: [f64; 4],
+}
+
+// A bubble holds `count` venues and opens by flying to its split.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Accessed {
+    Pin,
+    Bubble {
+        count: u32,
+        lon: f64,
+        lat: f64,
+        zoom: f64,
+    },
+    Marker,
+}
+
+pub struct Map {
+    gpu: Gpu,
+    source: Source,
+    decoder: Decoder,
+    scratch: Tile,
+    manifest: Option<Manifest>,
+    look: Option<Look>,
+    generation: u64,
+    view: Option<String>,
+    light: f32,
+    camera: Camera,
+    limits: Limits,
+    size: [u32; 2],
+    scale: f32,
+    pins: Pins,
+    markers: Markers,
+    cache: Cache,
+    plan: Plan,
+    planned: Option<(Camera, [u32; 2], f32)>,
+    frame: u64,
+    reports: Vec<Report>,
+    grids: Vec<Mesh>,
+    caps: [Mesh; 2],
+    text: Text,
+    labels: Labels,
+    languages: Vec<String>,
+    columns: Vec<usize>,
+    asked: Vec<Ask>,
+    models: HashMap<String, ModelSlot>,
+    raised: Raised,
+}
+
+enum ModelSlot {
+    Asked,
+    Ready(ModelMesh),
+    Refused,
+}
+
+struct Held {
+    slot: Slot,
+    used: u64,
+}
+
+enum Slot {
+    Ready(Vec<(u16, Drawn)>),
+    Bad,
+}
+
+#[derive(Default)]
+struct Cache {
+    tiles: HashMap<TileKey, Held>,
+    below: HashMap<TileKey, u32>,
+    relief_bytes: u64,
+}
+
+enum Drawn {
+    Shapes(Mesh),
+    Lines(Lines),
+    Labels(TileLabels),
+    Volumes(Volumes),
+    Models(Rows),
+    Relief(gpu::Relief),
+}
+
+#[derive(Default)]
+struct Plan {
+    bare: Vec<TileKey>,
+    layers: Vec<Vec<TileKey>>,
+    fetch: Vec<TileKey>,
+}
+
+impl Map {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Map {
+        let gpu = Gpu::new(device, queue, format);
+        let grids = (0..7)
+            .map(|i| {
+                let cells = 64u16 >> i;
+                let (c, k, ix) = grid(cells, cells, [GRID / cells; 2], GLOBE);
+                gpu.mesh(&c, &k, &ix)
+            })
+            .collect();
+        let cap = |paint| {
+            let (c, k, ix) = grid(CAP_COLS, CAP_ROWS, [GRID / CAP_COLS, 1], paint);
+            gpu.mesh(&c, &k, &ix)
+        };
+        let caps = [cap(NORTH_CAP), cap(SOUTH_CAP)];
+        let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
+        Map {
+            gpu,
+            source: Source::new(),
+            decoder: Decoder::default(),
+            scratch: Tile::default(),
+            manifest: None,
+            look: None,
+            generation: crate::generation(),
+            view: None,
+            light: 1.0,
+            camera: Camera {
+                lon: 0.0,
+                lat: 0.0,
+                zoom: 0.0,
+                bearing: 0.0,
+                tilt: 0.0,
+            },
+            limits: Limits::default(),
+            size: [1, 1],
+            scale: 1.0,
+            pins: Pins::new(),
+            markers: Markers::new(),
+            cache: Cache::default(),
+            plan: Plan::default(),
+            planned: None,
+            frame: 0,
+            reports: Vec::new(),
+            grids,
+            caps,
+            text,
+            labels: Labels::default(),
+            languages: Vec::new(),
+            columns: Vec::new(),
+            asked: Vec::new(),
+            models: HashMap::new(),
+            raised: Raised::default(),
+        }
+    }
+
+    // Refused and reported if it misses the tileset, keeping the old look; a new look asks again for its files.
+    pub fn set_style(&mut self, text: &str) {
+        let look = Style::parse(text).and_then(|style| {
+            let mut look = Look::new(&self.gpu, style);
+            if let Some(manifest) = &self.manifest {
+                look.bind(&self.gpu, manifest, self.view.as_deref())?;
+            }
+            Ok(look)
+        });
+        let look = match look {
+            Ok(look) => look,
+            Err(e) => return self.reports.push(Report::Style(e)),
+        };
+        self.generation = crate::generation();
+        self.text.set_faces(look.faces().to_vec(), self.generation);
+        self.asked.clear();
+        self.models.clear();
+        self.labels.forget_icons();
+        self.pins.forget_icons();
+        self.look = Some(look);
+        self.labels.invalidate();
+    }
+
+    // Changes with every look taken, and with `clear_look`; look asks carry it.
+    pub fn look_generation(&self) -> u64 {
+        self.generation
+    }
+
+    // No look: the map draws as it does before any style is set.
+    pub fn clear_look(&mut self) {
+        self.generation = crate::generation();
+        self.text.set_faces(Vec::new(), self.generation);
+        self.asked.clear();
+        self.models.clear();
+        self.labels.forget_icons();
+        self.pins.forget_icons();
+        self.look = None;
+        self.labels.invalidate();
+    }
+
+    // The app's language order, most preferred first; empty shows every label's local name.
+    pub fn set_languages(&mut self, order: &[String]) {
+        self.languages = order.to_vec();
+        self.match_languages();
+        self.labels.invalidate();
+    }
+
+    // A look font the map asked for; `None`: it could not be read.
+    pub fn set_font(&mut self, file: &LookFile, data: Option<FontData>) {
+        if file.generation == self.generation {
+            self.text.set_font(&file.name, data);
+            self.labels.invalidate();
+        }
+    }
+
+    // The device font for an ask by its id; `None`: the device has none.
+    pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
+        self.text.set_device_font(id, font);
+        self.labels.invalidate();
+    }
+
+    // An image as for pins, drawn centred; `None`: it could not be read, which the host reports.
+    pub fn set_icon(&mut self, file: &LookFile, image: Option<Image>) {
+        if file.generation != self.generation {
+            return;
+        }
+        let name = file.name.as_str();
+        let refused = image.map(|image| self.pins.set_icon(&mut self.gpu, name, image));
+        self.labels
+            .icon_answered(name, matches!(refused, Some(Ok(()))));
+        if let Some(Err(why)) = refused {
+            self.reports
+                .push(Report::Text(format!("icon {name}: {why}")));
+        }
+    }
+
+    // Copied; `None`: it could not be read, which the host reports; one not asked for is dropped.
+    pub fn set_model(&mut self, file: &LookFile, bytes: Option<&[u8]>) {
+        let name = file.name.as_str();
+        if file.generation != self.generation
+            || !matches!(self.models.get(name), Some(ModelSlot::Asked))
+        {
+            return;
+        }
+        let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
+            Some(Ok(data)) => ModelSlot::Ready(self.gpu.model(&data)),
+            Some(Err(why)) => {
+                self.reports.push(Report::Model(format!("{name}: {why}")));
+                ModelSlot::Refused
+            }
+            None => ModelSlot::Refused,
+        };
+        self.models.insert(name.to_owned(), slot);
+    }
+
+    pub fn raised(&self) -> Raised {
+        self.raised
+    }
+
+    // Each asked once since the last call: own pictures, look fonts, icons and models, device fonts.
+    pub fn asks(&mut self) -> Vec<Ask> {
+        self.gather();
+        let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
+        out.append(&mut self.asked);
+        let generation = self.generation;
+        out.extend(
+            self.labels
+                .icon_asks()
+                .into_iter()
+                .map(|name| Ask::Icon(LookFile { name, generation })),
+        );
+        out
+    }
+
+    // The label work since the last call.
+    pub fn stats(&mut self) -> Stats {
+        Stats {
+            glyphs: self.text.made(),
+            ..self.labels.stats()
+        }
+    }
+
+    // By country code; `None`, or a code the tileset has no table for (reported), draws disputed borders.
+    pub fn set_border_view(&mut self, country: Option<&str>) {
+        self.view = country.map(str::to_owned);
+        if let Some(manifest) = &self.manifest {
+            self.view = held_view(manifest, self.view.take(), &mut self.reports);
+            if let Some(look) = &mut self.look {
+                look.set_view(manifest, self.view.as_deref());
+            }
+        }
+        self.labels.invalidate();
+    }
+
+    // 0 is night and 1 is day; between them the colours blend.
+    pub fn set_light(&mut self, light: f32) {
+        self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
+    }
+
+    pub fn camera(&self) -> Camera {
+        self.camera
+    }
+
+    // Clamped to the limits.
+    pub fn set_camera(&mut self, camera: Camera) {
+        self.camera = self.limits.clamp(camera);
+    }
+
+    // Limits that are not valid are reported and ignored; the camera is clamped to new ones.
+    pub fn set_limits(&mut self, limits: Limits) {
+        if !limits.is_valid() {
+            return self.reports.push(Report::Camera(format!(
+                "limits: {limits:?} are not a zoom range within 0 to 22 and a box within ±180 and ±90"
+            )));
+        }
+        self.limits = limits;
+        self.camera = limits.clamp(self.camera);
+    }
+
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.size = [width.max(1), height.max(1)];
+        self.labels.invalidate();
+    }
+
+    // Device pixels per point; style pixels, the 512 of a tile and pin grouping are in points.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = points(scale);
+        self.pins.set_scale(f64::from(self.scale));
+        self.labels.invalidate();
+    }
+
+    pub fn view(&self) -> View {
+        View::new(
+            self.camera,
+            self.size[0],
+            self.size[1],
+            self.scale,
+            self.limits,
+        )
+    }
+
+    // The whole set of kind pictures by name; a refused set is reported and keeps the one before.
+    pub fn set_images(&mut self, images: Vec<(String, Image)>) {
+        self.labels.invalidate();
+        if let Err(e) = self.pins.set_images(&mut self.gpu, images) {
+            self.reports.push(Report::Pins(e));
+        }
+        self.markers.check(&self.pins);
+    }
+
+    // The whole set of markers; a refused set is reported and keeps the one before.
+    pub fn set_markers(&mut self, markers: Vec<Marker>) {
+        self.labels.invalidate();
+        if let Err(e) = self.markers.set_markers(markers, &self.pins) {
+            self.reports.push(Report::Markers(e));
+        }
+    }
+
+    // The markers' models by name, binary glTF read as the look's are; one that cannot be read is reported.
+    pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
+        self.markers.set_models(&self.gpu, models, &self.pins);
+    }
+
+    // The whole set of pins; a refused set is reported and keeps the one before.
+    pub fn set_pins(&mut self, pins: Vec<Pin>) {
+        self.labels.invalidate();
+        if let Err(e) = self.pins.set_pins(pins) {
+            self.reports.push(Report::Pins(e));
+        }
+    }
+
+    pub fn set_bubble(&mut self, bubble: Option<Bubble>) {
+        self.pins.set_bubble(bubble);
+    }
+
+    // Pins and bubbles fade in and out across this camera zoom; one not finite is reported and ignored.
+    pub fn set_pins_from_zoom(&mut self, zoom: f64) {
+        self.pins.set_from(zoom);
+    }
+
+    // One own picture, held or quietly dropped; one refused for its size is reported.
+    pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
+        if let Err(e) = self
+            .pins
+            .set_picture(&mut self.gpu, name, [width, height], pixels)
+        {
+            self.reports.push(Report::Pins(e));
+        }
+    }
+
+    // The archive's credits, one per source its bake used; none before its manifest arrives.
+    pub fn credits(&self) -> &[tessera::Credit] {
+        self.manifest.as_ref().map_or(&[], |m| &m.credits)
+    }
+
+    // Everything the last frame drew, uncapped: markers first, then pins and bubbles by importance.
+    pub fn accessibles(&self) -> Vec<Accessible> {
+        let [w, h] = self.size.map(f64::from);
+        let on_screen = |r: &[f64; 4]| r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h;
+        let markers = self.markers.shown().map(|(m, rect)| Accessible {
+            id: m.id.clone(),
+            what: Accessed::Marker,
+            label: m
+                .accessibility_label
+                .clone()
+                .unwrap_or_else(|| m.shape.name().unwrap_or("circle").to_owned()),
+            rect,
+        });
+        let mut pins: Vec<_> = self
+            .pins
+            .drawn()
+            .iter()
+            .filter(|d| on_screen(&d.rect))
+            .collect();
+        pins.sort_by_key(|d| self.pins.rank(d.pin));
+        let pins = pins.into_iter().map(|d| {
+            let pin = self.pins.pin(d.pin);
+            match d.count {
+                1 => Accessible {
+                    id: pin.id.clone(),
+                    what: Accessed::Pin,
+                    label: pin
+                        .accessibility_label
+                        .clone()
+                        .or_else(|| pin.title.clone())
+                        .unwrap_or_else(|| pin.image.clone()),
+                    rect: d.rect,
+                },
+                count => Accessible {
+                    id: format!("bubble-{}", pin.id),
+                    what: Accessed::Bubble {
+                        count,
+                        lon: d.split[0],
+                        lat: d.split[1],
+                        zoom: d.split[2],
+                    },
+                    label: self.pins.bubble_label(count),
+                    rect: d.rect,
+                },
+            }
+        });
+        markers.chain(pins).collect()
+    }
+
+    // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
+    pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
+        self.markers
+            .pick(&self.view(), at)
+            .map(Picked::Marker)
+            .or_else(|| self.pins.pick(at))
+            .or_else(|| self.labels.pick(at).map(Picked::Pin))
+    }
+
+    // A slide, a fade or a placement is running, so another frame is wanted.
+    pub fn busy(&self) -> bool {
+        self.pins.busy() || self.markers.busy() || (self.look.is_some() && self.labels.busy())
+    }
+
+    // Forgets the archive; `wanted` starts again from its first bytes.
+    pub fn reset_archive(&mut self) {
+        self.source = Source::new();
+        self.manifest = None;
+        self.cache = Cache::default();
+        self.planned = None;
+        if let Some(look) = &mut self.look {
+            look.layers.clear();
+            look.labels.clear();
+        }
+        self.labels.invalidate();
+    }
+
+    // Ranges the view lacks, most important first: directories, the cover two zooms up, then centre out.
+    pub fn wanted(&mut self) -> Wanted {
+        let needs = self.source.needs();
+        if !needs.is_empty() || self.manifest.is_none() {
+            return Wanted {
+                structure: needs.len(),
+                ranges: needs,
+            };
+        }
+        self.replan();
+        let (mut leaves, mut tiles) = (Vec::new(), Vec::new());
+        let mut listed = HashSet::new();
+        for &key in &self.plan.fetch {
+            if let Some(held) = self.cache.tiles.get_mut(&key) {
+                held.used = self.frame;
+                continue;
+            }
+            match self.source.lookup(key) {
+                Lookup::Leaf(range, at) => {
+                    self.source.ask_leaf(range, at);
+                    if listed.insert(range) {
+                        leaves.push(range);
+                    }
+                }
+                Lookup::Tile(range) => {
+                    self.source.ask_tile(range, key);
+                    if listed.insert(range) {
+                        tiles.push(range);
+                    }
+                }
+                Lookup::Missing => self.cache.insert(key, Slot::Ready(Vec::new()), self.frame),
+            }
+        }
+        self.source.settle(&listed);
+        let structure = leaves.len();
+        leaves.extend(tiles);
+        Wanted {
+            ranges: leaves,
+            structure,
+        }
+    }
+
+    // The bytes of a range `wanted` listed, now or before; fewer than asked means the archive ends early.
+    pub fn deliver(&mut self, range: Range, bytes: &[u8]) {
+        for got in self.source.deliver(range, bytes) {
+            match got {
+                Got::Manifest(manifest) => self.arrived(manifest),
+                Got::Tile(key, bytes) if !self.cache.tiles.contains_key(&key) => {
+                    self.decode(key, bytes)
+                }
+                Got::Tile(..) => {}
+                Got::Bad(message) => self.reports.push(Report::Archive(message)),
+            }
+        }
+    }
+
+    // What went wrong since the last call; the map keeps drawing what it has.
+    pub fn reports(&mut self) -> Vec<Report> {
+        let pins = self.pins.reports().into_iter().map(Report::Pins);
+        self.reports.extend(pins);
+        let markers = self.markers.reports().into_iter().map(Report::Markers);
+        self.reports.extend(markers);
+        let gpu = self.gpu.errors().into_iter().map(Report::Gpu);
+        self.reports.extend(gpu);
+        let text = self.text.reports().into_iter().map(Report::Text);
+        self.reports.extend(text);
+        std::mem::take(&mut self.reports)
+    }
+
+    // `target` is the size given to `resize`; `now` is in seconds on the host's monotonic clock.
+    pub fn render(&mut self, target: &wgpu::TextureView, now: f64) {
+        self.frame += 1;
+        let view = self.view();
+        let mut globals = view.globals();
+        let mut sprites = self.pins.frame(&view, now);
+        sprites.extend(self.markers.frame(&self.gpu, &self.pins, &view, now));
+        self.text.begin();
+        self.raised = Raised::default();
+        let Some(look) = &self.look else {
+            let overlay = Overlay {
+                sprites: &sprites,
+                icons: 0,
+                text: None,
+            };
+            let lighting = Lighting::default();
+            let mut calls = Vec::new();
+            self.markers.circles(&mut calls);
+            self.gpu.draw(
+                target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
+            );
+            return;
+        };
+        let drawn: Vec<usize> = look.layers.iter().map(|l| l.layer).collect();
+        let labelled: Vec<usize> = look.labels.iter().map(|l| l.layer).collect();
+        self.replan();
+        let chosen = self.choose(&drawn);
+        let label_tiles = self.choose(&labelled);
+        let (glyphs, mut icons) = self.place(&view, &label_tiles, now);
+        self.text
+            .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
+        let below = icons.len();
+        icons.extend(sprites);
+        self.gather();
+        let look = self.look.as_mut().expect("checked above");
+        let edge_depth = view.edge_depth();
+        let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
+        let light = look.light(self.camera.zoom, self.light);
+        let look = self.look.as_ref().expect("checked above");
+        let mut found = raised_tiles(look, &chosen, &self.cache);
+        let (kept, raised) = budget(&view, look, &found, &self.models);
+        found.retain(|(_, pick, _)| kept.contains(&pick.key));
+        self.raised = raised;
+        let mut wanted: Vec<&str> = found
+            .iter()
+            .flat_map(|&(i, _, d)| {
+                match d {
+                    Drawn::Models(rows) => rows.runs.as_slice(),
+                    _ => &[],
+                }
+                .iter()
+                .filter_map(move |run| look.file(&look.layers[i], run.model))
+            })
+            .filter(|file| !self.models.contains_key(*file))
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        for file in wanted {
+            self.models.insert(file.to_owned(), ModelSlot::Asked);
+            self.asked.push(Ask::Model(LookFile {
+                name: file.to_owned(),
+                generation: self.generation,
+            }));
+        }
+        let raising = !found.is_empty() || self.markers.raised();
+        let casts = raising && light.shadow > 0.0;
+        globals.sun = light.sun(casts);
+        if casts {
+            [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
+        }
+        let shades = raising && (light.shadow > 0.0 || light.occlusion > 0.0);
+        let lighting = light.lighting(&view, self.gpu.gamma());
+        let mut calls = Vec::new();
+        let sky = |pass| DrawCall {
+            pipe: Pipe::Sky(pass),
+            paint: Some(look.sky()),
+            geometry: Geometry::Screen,
+            uniform: DrawUniform::default(),
+        };
+        if look.stars() && edge_depth < 0.0 {
+            calls.push(sky(SkyPass::Stars));
+        }
+        let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
+        let rows = f32::from(CAP_ROWS);
+        for (mesh, cap) in self
+            .caps
+            .iter()
+            .zip([[FRAC_PI_2, edge, rows, 0.0], [-edge, -FRAC_PI_2, rows, 0.0]])
+        {
+            calls.push(DrawCall {
+                pipe: Pipe::Cap,
+                paint: Some(look.base()),
+                geometry: Geometry::Mesh(mesh),
+                uniform: DrawUniform {
+                    cap,
+                    ..DrawUniform::default()
+                },
+            });
+        }
+        for &key in &self.plan.bare {
+            calls.push(DrawCall {
+                pipe: Pipe::Tile,
+                paint: Some(look.base()),
+                geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
+                uniform: uniform(Pick::whole(key)),
+            });
+        }
+        for (layer, picks) in look.layers.iter().zip(&chosen) {
+            if layer.raised || layer.hidden {
+                continue;
+            }
+            let paint = Some(&layer.table.group);
+            let drawn: Vec<(Pick, &Drawn)> = picks
+                .iter()
+                .filter_map(|&pick| self.cache.layer(pick.key, layer.layer).map(|d| (pick, d)))
+                .collect();
+            let mut levels = BTreeSet::new();
+            for &(pick, d) in &drawn {
+                match d {
+                    Drawn::Shapes(mesh) => calls.push(DrawCall {
+                        pipe: Pipe::Tile,
+                        paint,
+                        geometry: Geometry::Mesh(mesh),
+                        uniform: uniform(pick),
+                    }),
+                    Drawn::Lines(lines) => levels.extend(lines.runs.iter().map(|r| r.level)),
+                    Drawn::Relief(relief) => calls.push(DrawCall {
+                        pipe: Pipe::Relief,
+                        paint,
+                        geometry: Geometry::Relief(
+                            &self.grids[usize::from(pick.key.z / 2).min(6)],
+                            relief,
+                        ),
+                        uniform: DrawUniform {
+                            cap: [relief.base, 0.0, 0.0, 0.0],
+                            ..uniform(pick)
+                        },
+                    }),
+                    Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(_) => {}
+                }
+            }
+            for level in levels {
+                let passes: &[Pipe] = match layer.edges {
+                    true => &[Pipe::Edge, Pipe::Line],
+                    false => &[Pipe::Line],
+                };
+                for &pipe in passes {
+                    for &(pick, d) in &drawn {
+                        let Drawn::Lines(lines) = d else { continue };
+                        if let Some(run) = lines.runs.iter().find(|r| r.level == level) {
+                            calls.push(DrawCall {
+                                pipe,
+                                paint,
+                                geometry: Geometry::Run(lines, *run),
+                                uniform: uniform(pick),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        if shades {
+            for &key in &self.plan.bare {
+                calls.push(DrawCall {
+                    pipe: Pipe::Shade,
+                    paint: None,
+                    geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
+                    uniform: uniform(Pick::whole(key)),
+                });
+            }
+        }
+        self.markers.circles(&mut calls);
+        for (i, layer) in look.layers.iter().enumerate() {
+            for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
+                for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
+                    let mut push = |geometry| {
+                        calls.push(DrawCall {
+                            pipe,
+                            paint: Some(&layer.table.group),
+                            geometry,
+                            uniform: DrawUniform {
+                                cap: [1.0, 0.0, 0.0, 0.0],
+                                ..uniform(pick)
+                            },
+                        });
+                    };
+                    match (pipe, drawn) {
+                        (Pipe::Roof, Drawn::Volumes(v)) => push(Geometry::Roofs(v)),
+                        (Pipe::Wall, Drawn::Volumes(v)) => push(Geometry::Walls(v)),
+                        (Pipe::Model, Drawn::Models(rows)) => {
+                            for run in &rows.runs {
+                                if let Some(mesh) = ready(look, layer, run.model, &self.models) {
+                                    push(Geometry::Model(mesh, rows, *run));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        self.markers.models(&mut calls);
+        if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
+            calls.push(sky(SkyPass::Glow));
+        }
+        let overlay = Overlay {
+            sprites: &icons,
+            icons: below,
+            text: Some(&self.text),
+        };
+        self.gpu.draw(
+            target, self.size, space, &globals, &lighting, &calls, overlay,
+        );
+        self.cache.evict(self.frame);
+    }
+
+    fn place(
+        &mut self,
+        view: &View,
+        chosen: &[Vec<Pick>],
+        now: f64,
+    ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
+        let Some(look) = &self.look else {
+            return (Vec::new(), Vec::new());
+        };
+        let sources = look
+            .labels
+            .iter()
+            .zip(chosen)
+            .map(|(look, picks)| {
+                let mut tiles: Vec<(Pick, &TileLabels)> = picks
+                    .iter()
+                    .filter_map(|&pick| match self.cache.layer(pick.key, look.layer) {
+                        Some(Drawn::Labels(t)) => Some((pick, t)),
+                        _ => None,
+                    })
+                    .collect();
+                tiles.sort_by_key(|(pick, _)| Reverse(pick.key.z));
+                labels::Source { look, tiles }
+            })
+            .collect();
+        let scene = Scene {
+            view,
+            sources,
+            languages: self.manifest.as_ref().map_or(&[], |m| &m.languages[..]),
+            columns: &self.columns,
+            pins: &self.pins,
+            blocks: self.markers.blocks(),
+            title: look.title(),
+            light: self.light,
+        };
+        self.labels.frame(&scene, &mut self.text, &self.gpu, now)
+    }
+
+    fn gather(&mut self) {
+        self.asked.append(&mut self.text.asks());
+    }
+
+    fn match_languages(&mut self) {
+        self.columns = match &self.manifest {
+            Some(m) => matched(&self.languages, &m.languages),
+            None => Vec::new(),
+        };
+    }
+
+    fn choose(&mut self, layers: &[usize]) -> Vec<Vec<Pick>> {
+        let (Some(manifest), Some(head)) = (&self.manifest, self.source.header()) else {
+            return Vec::new();
+        };
+        self.cache
+            .choose(&self.plan, manifest, head.max_zoom, layers, self.frame)
+    }
+
+    fn replan(&mut self) {
+        let stamp = (self.camera, self.size, self.scale);
+        if self.planned == Some(stamp) {
+            return;
+        }
+        self.planned = Some(stamp);
+        let max_zoom = self.source.header().map(|h| h.max_zoom);
+        self.plan = plan(&self.view(), self.manifest.as_ref(), max_zoom);
+    }
+
+    fn arrived(&mut self, manifest: Manifest) {
+        self.view = held_view(&manifest, self.view.take(), &mut self.reports);
+        if let Some(look) = &mut self.look
+            && let Err(e) = look.bind(&self.gpu, &manifest, self.view.as_deref())
+        {
+            self.look = None;
+            self.reports.push(Report::Style(e));
+        }
+        self.manifest = Some(manifest);
+        self.planned = None;
+        self.match_languages();
+        self.labels.invalidate();
+    }
+
+    fn decode(&mut self, key: TileKey, bytes: &[u8]) {
+        let Some(manifest) = &self.manifest else {
+            return;
+        };
+        let cells = |layer: u16| manifest.layers[usize::from(layer)].cells;
+        let slot = match self.decoder.decode(bytes, manifest, &mut self.scratch) {
+            Ok(()) => Slot::Ready(
+                self.scratch
+                    .layers
+                    .iter_mut()
+                    .filter_map(|layer| match layer {
+                        Layer::Shapes(l) if !l.indices.is_empty() => Some((
+                            l.layer,
+                            Drawn::Shapes(self.gpu.mesh(&l.corners, &l.classes, &l.indices)),
+                        )),
+                        Layer::Lines(l) if !l.points.is_empty() => {
+                            Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points))))
+                        }
+                        Layer::Labels(l) if !l.candidates.is_empty() => Some((
+                            l.layer,
+                            Drawn::Labels(TileLabels::new(key, std::mem::take(l))),
+                        )),
+                        Layer::Volumes(l) if !l.corners.is_empty() => Some((
+                            l.layer,
+                            Drawn::Volumes(self.gpu.volumes(&l.corners, &l.indices)),
+                        )),
+                        Layer::Models(l) if !l.rows.is_empty() => {
+                            Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
+                        }
+                        Layer::Relief(l) => cells(l.layer).map(|cells| {
+                            let (texels, base) = relief::texels(&l.heights);
+                            let side = relief_side(cells) as u32;
+                            (l.layer, Drawn::Relief(self.gpu.relief(&texels, side, base)))
+                        }),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            Err(error) => {
+                self.reports.push(Report::Tile { key, error });
+                Slot::Bad
+            }
+        };
+        self.cache.insert(key, slot, self.frame);
+    }
+}
+
+impl Held {
+    fn relief_bytes(&self) -> u64 {
+        match &self.slot {
+            Slot::Ready(drawn) => drawn
+                .iter()
+                .map(|(_, d)| match d {
+                    Drawn::Relief(r) => r.bytes,
+                    _ => 0,
+                })
+                .sum(),
+            Slot::Bad => 0,
+        }
+    }
+}
+
+impl Cache {
+    fn layer(&self, key: TileKey, layer: usize) -> Option<&Drawn> {
+        match &self.tiles.get(&key)?.slot {
+            Slot::Ready(drawn) => drawn
+                .iter()
+                .find(|(l, _)| usize::from(*l) == layer)
+                .map(|(_, d)| d),
+            Slot::Bad => None,
+        }
+    }
+
+    fn insert(&mut self, key: TileKey, slot: Slot, frame: u64) {
+        self.remove(key);
+        let held = Held { slot, used: frame };
+        self.relief_bytes += held.relief_bytes();
+        if matches!(held.slot, Slot::Ready(_)) {
+            let mut up = key.parent();
+            while let Some(t) = up {
+                *self.below.entry(t).or_default() += 1;
+                up = t.parent();
+            }
+        }
+        self.tiles.insert(key, held);
+    }
+
+    fn remove(&mut self, key: TileKey) {
+        let Some(held) = self.tiles.remove(&key) else {
+            return;
+        };
+        self.relief_bytes -= held.relief_bytes();
+        if matches!(held.slot, Slot::Ready(_)) {
+            let mut up = key.parent();
+            while let Some(t) = up {
+                if let Some(n) = self.below.get_mut(&t) {
+                    *n -= 1;
+                    if *n == 0 {
+                        self.below.remove(&t);
+                    }
+                }
+                up = t.parent();
+            }
+        }
+    }
+
+    fn evict(&mut self, frame: u64) {
+        if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
+            return;
+        }
+        let mut old: Vec<(u64, TileKey)> = self
+            .tiles
+            .iter()
+            .filter(|(_, h)| h.used < frame)
+            .map(|(k, h)| (h.used, *k))
+            .collect();
+        old.sort_unstable_by_key(|&(used, _)| used);
+        for (_, key) in old {
+            if self.tiles.len() <= HELD && self.relief_bytes <= RELIEF_HELD {
+                break;
+            }
+            self.remove(key);
+        }
+    }
+
+    fn ready(&mut self, key: TileKey, frame: u64) -> bool {
+        self.tiles.get_mut(&key).is_some_and(|held| {
+            held.used = frame;
+            matches!(held.slot, Slot::Ready(_))
+        })
+    }
+
+    fn choose(
+        &mut self,
+        plan: &Plan,
+        manifest: &Manifest,
+        max_zoom: u8,
+        layers: &[usize],
+        frame: u64,
+    ) -> Vec<Vec<Pick>> {
+        let mut out = Vec::with_capacity(layers.len());
+        for &layer in layers {
+            let info = &manifest.layers[layer];
+            let deepest = info.max_zoom.min(max_zoom);
+            let mut whole = Vec::new();
+            let mut under: HashMap<TileKey, Vec<TileKey>> = HashMap::new();
+            for &key in plan.layers.get(layer).map_or(&[][..], Vec::as_slice) {
+                if self.ready(key, frame) {
+                    whole.push(Pick::whole(key));
+                    continue;
+                }
+                let mut open = Vec::new();
+                self.descend(key, deepest, frame, &mut whole, &mut open);
+                if open.is_empty() {
+                    continue;
+                }
+                let mut up = key.parent().filter(|t| t.z >= info.min_zoom);
+                while let Some(t) = up
+                    && !self.ready(t, frame)
+                {
+                    up = t.parent().filter(|t| t.z >= info.min_zoom);
+                }
+                if let Some(ancestor) = up {
+                    under.entry(ancestor).or_default().append(&mut open);
+                }
+            }
+            let mut picks: Vec<Pick> = under
+                .into_iter()
+                .flat_map(|(tile, keys)| parts(tile, &keys))
+                .collect();
+            picks.sort_unstable_by_key(|p| {
+                let (k, s) = (p.key, p.square);
+                (k.z, k.y, k.x, s.z, s.y, s.x)
+            });
+            picks.append(&mut whole);
+            out.push(picks);
+        }
+        out
+    }
+
+    fn descend(
+        &mut self,
+        key: TileKey,
+        deepest: u8,
+        frame: u64,
+        out: &mut Vec<Pick>,
+        open: &mut Vec<TileKey>,
+    ) {
+        if key.z >= deepest || !self.below.contains_key(&key) {
+            open.push(key);
+            return;
+        }
+        for child in key.children() {
+            if self.ready(child, frame) {
+                out.push(Pick::whole(child));
+            } else {
+                self.descend(child, deepest, frame, out, open);
+            }
+        }
+    }
+}
+
+fn parts(tile: TileKey, under: &[TileKey]) -> Vec<Pick> {
+    let mut squares: HashMap<TileKey, u8> = HashMap::new();
+    let mut rising = under.to_vec();
+    while let Some(key) = rising.pop() {
+        let Some(square) = key.parent() else {
+            continue;
+        };
+        let quadrants = squares.entry(square).or_default();
+        *quadrants |= 1 << key.quadrant();
+        if *quadrants == ALL && square != tile {
+            squares.remove(&square);
+            rising.push(square);
+        }
+    }
+    squares
+        .into_iter()
+        .map(|(square, quadrants)| Pick {
+            key: tile,
+            square,
+            quadrants,
+        })
+        .collect()
+}
+
+fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan {
+    let bare = view.cover();
+    let (Some(manifest), Some(max_zoom)) = (manifest, max_zoom) else {
+        return Plan {
+            bare,
+            ..Plan::default()
+        };
+    };
+    let layers: Vec<Vec<TileKey>> = manifest
+        .layers
+        .iter()
+        .map(|info| {
+            let mut seen = HashSet::new();
+            bare.iter()
+                .filter_map(|t| {
+                    let z = t.z.min(max_zoom);
+                    (z >= info.min_zoom).then(|| t.ancestor(z.min(info.max_zoom)))
+                })
+                .filter(|t| seen.insert(*t))
+                .collect()
+        })
+        .collect();
+    let (mut coarse, mut fine) = (Vec::new(), Vec::new());
+    for (info, keys) in manifest.layers.iter().zip(&layers) {
+        for &key in keys {
+            coarse.push(key.ancestor(key.z.saturating_sub(COARSE).max(info.min_zoom)));
+            fine.push(key);
+        }
+    }
+    let camera = view.camera();
+    let centre = point(camera.lon.to_radians(), camera.lat.to_radians());
+    let mut seen = HashSet::new();
+    let fetch = nearest(coarse, centre)
+        .into_iter()
+        .chain(nearest(fine, centre))
+        .filter(|t| seen.insert(*t))
+        .collect();
+    Plan {
+        bare,
+        layers,
+        fetch,
+    }
+}
+
+fn nearest(keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {
+    let mut by: Vec<(f64, TileKey)> = keys
+        .into_iter()
+        .map(|k| {
+            let mid = tile_point(k.z, f64::from(k.x) + 0.5, f64::from(k.y) + 0.5);
+            ((mid - centre).length(), k)
+        })
+        .collect();
+    by.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then((a.1.z, a.1.y, a.1.x).cmp(&(b.1.z, b.1.y, b.1.x)))
+    });
+    by.into_iter().map(|(_, k)| k).collect()
+}
+
+fn raised_tiles<'a>(
+    look: &Look,
+    chosen: &[Vec<Pick>],
+    cache: &'a Cache,
+) -> Vec<(usize, Pick, &'a Drawn)> {
+    let mut out = Vec::new();
+    for (i, (layer, picks)) in look.layers.iter().zip(chosen).enumerate() {
+        if !layer.raised {
+            continue;
+        }
+        for &pick in picks {
+            if let Some(d) = cache.layer(pick.key, layer.layer) {
+                out.push((i, pick, d));
+            }
+        }
+    }
+    out
+}
+
+fn budget(
+    view: &View,
+    look: &Look,
+    found: &[(usize, Pick, &Drawn)],
+    models: &HashMap<String, ModelSlot>,
+) -> (HashSet<TileKey>, Raised) {
+    let mut costs: HashMap<TileKey, (f64, u64, u64)> = HashMap::new();
+    let mut counted = HashSet::new();
+    for &(i, pick, drawn) in found {
+        let near = view.distance(pick.square);
+        let cost = costs.entry(pick.key).or_insert((near, 0, 0));
+        cost.0 = cost.0.min(near);
+        if !counted.insert((i, pick.key)) {
+            continue;
+        }
+        match drawn {
+            Drawn::Volumes(v) => cost.1 += v.triangles,
+            Drawn::Models(rows) => {
+                for run in &rows.runs {
+                    if let Some(mesh) = ready(look, &look.layers[i], run.model, models) {
+                        cost.1 += mesh.triangles() * u64::from(run.count);
+                        cost.2 += u64::from(run.count);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut order: Vec<(TileKey, (f64, u64, u64))> = costs.into_iter().collect();
+    order.sort_by(|(k, a), (l, b)| {
+        a.0.total_cmp(&b.0)
+            .then((k.z, k.y, k.x).cmp(&(l.z, l.y, l.x)))
+    });
+    let mut kept = HashSet::new();
+    let mut raised = Raised::default();
+    for (key, (_, triangles, rows)) in order {
+        if raised.triangles + triangles > RAISED_BUDGET {
+            break;
+        }
+        raised.tiles += 1;
+        raised.triangles += triangles;
+        raised.models += rows;
+        kept.insert(key);
+    }
+    (kept, raised)
+}
+
+fn ready<'a>(
+    look: &Look,
+    layer: &LayerLook,
+    class: u8,
+    models: &'a HashMap<String, ModelSlot>,
+) -> Option<&'a ModelMesh> {
+    match models.get(look.file(layer, class)?) {
+        Some(ModelSlot::Ready(mesh)) => Some(mesh),
+        _ => None,
+    }
+}
+
+fn uniform(pick: Pick) -> DrawUniform {
+    DrawUniform {
+        origin: pick.key.origin(),
+        cap: [0.0; 4],
+        clip: pick.clip(),
+    }
+}
+
+fn held_view(
+    manifest: &Manifest,
+    view: Option<String>,
+    reports: &mut Vec<Report>,
+) -> Option<String> {
+    let view = view?;
+    if manifest.views.contains_key(&view) {
+        return Some(view);
+    }
+    reports.push(Report::View(view));
+    None
+}
+
+fn matched(order: &[String], tags: &[String]) -> Vec<usize> {
+    let find = |tag: &str| tags.iter().position(|t| t.eq_ignore_ascii_case(tag));
+    let mut out = Vec::new();
+    for tag in order {
+        let tag = tag.replace('_', "-");
+        let chinese = match tag.split('-').collect::<Vec<_>>()[..] {
+            [zh, region] if zh.eq_ignore_ascii_case("zh") && region.len() == 2 => {
+                match region.to_ascii_uppercase().as_str() {
+                    "CN" | "SG" => Some("zh-Hans"),
+                    "TW" | "HK" | "MO" => Some("zh-Hant"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let shorter = tag.rsplit_once('-').map(|(head, _)| head);
+        let found = [Some(tag.as_str()), chinese, shorter]
+            .into_iter()
+            .flatten()
+            .find_map(find);
+        if let Some(i) = found
+            && !out.contains(&i)
+        {
+            out.push(i);
+        }
+    }
+    out
+}

@@ -1,0 +1,313 @@
+use std::sync::Arc;
+
+use tessera::{LayerInfo, Manifest};
+
+use crate::camera::Camera;
+use crate::gpu::{CLASSES, Gpu, Shading, Sky, Table, TableKind, linear};
+use crate::light::Light;
+use crate::relief::{DEPTH_HALF_M, SEABED_SHADE, exaggeration};
+use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
+use crate::text::FaceSpec;
+
+const GLOW_PEAK: f32 = 0.8;
+
+pub(crate) struct Look {
+    style: Style,
+    base: Table,
+    sky: Table,
+    pub layers: Vec<LayerLook>,
+    pub labels: Vec<LabelLook>,
+}
+
+pub(crate) struct LayerLook {
+    pub layer: usize,
+    style: usize,
+    plain: Vec<Option<usize>>,
+    shows: Vec<Option<usize>>,
+    pub edges: bool,
+    // A volume or model layer, drawn after every ground layer.
+    pub raised: bool,
+    pub hidden: bool,
+    pub table: Table,
+}
+
+pub(crate) struct LabelLook {
+    pub layer: usize,
+    pub spacing_px: Option<u16>,
+    plain: Vec<Option<usize>>,
+    shows: Vec<Option<usize>>,
+    entries: Vec<Arc<LabelStyle>>,
+}
+
+impl LabelLook {
+    // The look a candidate's class shows with under the border view; `None` is hidden.
+    pub(crate) fn class(&self, class: u8) -> Option<&Arc<LabelStyle>> {
+        let entry = (*self.shows.get(usize::from(class))?)?;
+        self.entries.get(entry)
+    }
+}
+
+impl Look {
+    pub(crate) fn new(gpu: &Gpu, style: Style) -> Look {
+        Look {
+            style,
+            base: gpu.table(TableKind::Palette),
+            sky: gpu.table(TableKind::Sky),
+            layers: Vec::new(),
+            labels: Vec::new(),
+        }
+    }
+
+    pub(crate) fn base(&self) -> &wgpu::BindGroup {
+        &self.base.group
+    }
+
+    pub(crate) fn sky(&self) -> &wgpu::BindGroup {
+        &self.sky.group
+    }
+
+    pub(crate) fn stars(&self) -> bool {
+        self.style.stars.is_some()
+    }
+
+    pub(crate) fn glow_width(&self, zoom: f64) -> f32 {
+        self.style.atmosphere.width.at(zoom as f32)
+    }
+
+    pub(crate) fn faces(&self) -> &[FaceSpec] {
+        &self.style.faces
+    }
+
+    pub(crate) fn title(&self) -> Option<&Arc<Title>> {
+        self.style.title.as_ref()
+    }
+
+    // The light at the camera's zoom, its tints blended by `light`, the day and night number.
+    pub(crate) fn light(&self, zoom: f64, light: f32) -> Light {
+        Light::new(&self.style.light, zoom as f32, &self.style.blend(light))
+    }
+
+    // The model file a model layer's class draws, when it is shown.
+    pub(crate) fn file(&self, layer: &LayerLook, class: u8) -> Option<&str> {
+        let Paint::Model(models) = &self.style.layers[layer.style].paint else {
+            return None;
+        };
+        let entry = (*layer.shows.get(usize::from(class))?)?;
+        Some(&models[entry].file)
+    }
+
+    pub(crate) fn bind(
+        &mut self,
+        gpu: &Gpu,
+        manifest: &Manifest,
+        view: Option<&str>,
+    ) -> Result<(), StyleError> {
+        self.layers.clear();
+        self.labels.clear();
+        for b in self.style.bind(manifest)? {
+            match &self.style.layers[b.style].paint {
+                Paint::Label(entries) => self.labels.push(LabelLook {
+                    layer: b.layer,
+                    spacing_px: manifest.layers[b.layer].spacing_px,
+                    shows: b.classes.clone(),
+                    plain: b.classes,
+                    entries: entries.clone(),
+                }),
+                paint => {
+                    let kind = match paint {
+                        Paint::Line(_) => TableKind::Paints,
+                        Paint::Volume(_) => TableKind::Tints,
+                        Paint::Relief(_) => TableKind::Shading,
+                        _ => TableKind::Palette,
+                    };
+                    self.layers.push(LayerLook {
+                        layer: b.layer,
+                        style: b.style,
+                        shows: b.classes.clone(),
+                        plain: b.classes,
+                        edges: false,
+                        raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
+                        hidden: false,
+                        table: gpu.table(kind),
+                    });
+                }
+            }
+        }
+        self.set_view(manifest, view);
+        Ok(())
+    }
+
+    // Applies the country's view table to every layer with view classes; `None` shows each as its no-view class.
+    pub(crate) fn set_view(&mut self, manifest: &Manifest, view: Option<&str>) {
+        let tables = view.and_then(|c| manifest.views.get(c));
+        let shows = |info: &LayerInfo, plain: &[Option<usize>]| -> Vec<Option<usize>> {
+            let table = tables.and_then(|t| t.get(&info.name));
+            let index = |name: &String| info.classes.iter().position(|c| c == name);
+            info.classes
+                .iter()
+                .zip(plain)
+                .map(|(class, &p)| {
+                    let Some(base) = info.disputed.get(class) else {
+                        return p;
+                    };
+                    let target = match table {
+                        Some(t) => t.get(class).and_then(Option::as_ref),
+                        None => Some(base),
+                    };
+                    target.and_then(index).and_then(|i| plain[i])
+                })
+                .collect()
+        };
+        for l in &mut self.layers {
+            l.shows = shows(&manifest.layers[l.layer], &l.plain);
+        }
+        for l in &mut self.labels {
+            l.shows = shows(&manifest.layers[l.layer], &l.plain);
+        }
+    }
+
+    // Writes every table and the sky in place and gives the clear colour; style pixels are points.
+    pub(crate) fn paint(
+        &mut self,
+        gpu: &Gpu,
+        camera: Camera,
+        light: f32,
+        scale: f32,
+        edge_depth: f64,
+    ) -> [f32; 4] {
+        let zoom = camera.zoom;
+        let z = zoom as f32;
+        let colours = self.style.blend(light);
+        let s = &self.style;
+        let mut rows = vec![[0.0; 4]; CLASSES];
+        for (row, stops) in rows.iter_mut().zip([&s.globe, &s.north_cap, &s.south_cap]) {
+            *row = gpu.colour(stops.colour(z, &colours));
+        }
+        gpu.write(&self.base, &rows);
+        let along_per_point = (19.0 - zoom).exp2();
+        for l in &mut self.layers {
+            match &s.layers[l.style].paint {
+                Paint::Fill(fills) => {
+                    let values: Vec<[f32; 4]> = fills
+                        .iter()
+                        .map(|f| gpu.colour(f.colour(z, &colours)))
+                        .collect();
+                    write_palette(gpu, l, &values);
+                }
+                Paint::Model(models) => {
+                    let values: Vec<[f32; 4]> = models
+                        .iter()
+                        .map(|m| gpu.colour(m.tint.colour(z, &colours)))
+                        .collect();
+                    write_palette(gpu, l, &values);
+                }
+                Paint::Volume(volumes) => {
+                    let mut rows = vec![[0.0; 4]; 2 * CLASSES];
+                    for (class, shows) in l.shows.iter().enumerate() {
+                        if let Some(v) = shows.map(|i| &volumes[i]) {
+                            rows[class] = gpu.colour(v.roof.colour(z, &colours));
+                            rows[CLASSES + class] = gpu.colour(v.wall.colour(z, &colours));
+                        }
+                    }
+                    gpu.write(&l.table, &rows);
+                }
+                Paint::Line(lines) => {
+                    let values: Vec<[[f32; 4]; 3]> = lines
+                        .iter()
+                        .map(|line| {
+                            let [r, g, b, _] = gpu.colour(line.colour.colour(z, &colours));
+                            let end = match line.end {
+                                End::Round => 0.0,
+                                End::Butt => 1.0,
+                                End::Square => 2.0,
+                            };
+                            let (edge, width) = match &line.edge {
+                                Some((w, c)) => {
+                                    (gpu.colour(c.colour(z, &colours)), w.at(z) * scale)
+                                }
+                                None => ([0.0; 4], 0.0),
+                            };
+                            let (on, inv, high) = match &line.dash {
+                                Some([on, off]) => {
+                                    let (on, off) = (f64::from(on.at(z)), f64::from(off.at(z)));
+                                    let period = (on + off) * along_per_point;
+                                    (
+                                        (on / (on + off)) as f32,
+                                        (1.0 / period) as f32,
+                                        (65536.0 / period).fract() as f32,
+                                    )
+                                }
+                                None => (1.0, 0.0, 0.0),
+                            };
+                            [
+                                [r, g, b, end],
+                                [edge[0], edge[1], edge[2], width],
+                                [line.width.at(z) / 2.0 * scale, on, inv, high],
+                            ]
+                        })
+                        .collect();
+                    let mut rows = vec![[0.0; 4]; 3 * CLASSES];
+                    l.edges = false;
+                    for (row, shows) in rows.as_chunks_mut::<3>().0.iter_mut().zip(&l.shows) {
+                        if let Some(i) = shows {
+                            *row = values[*i];
+                            l.edges |= row[1][3] > 0.0 && row[2][0] > 0.0;
+                        }
+                    }
+                    gpu.write(&l.table, &rows);
+                }
+                Paint::Relief(relief) => {
+                    let strength = relief.strength.at(z);
+                    let [r, g, b] = linear(relief.depth.colour(z, &colours));
+                    l.hidden = strength <= 0.0;
+                    let shading = Shading {
+                        depth: [r, g, b, strength],
+                        shape: [
+                            exaggeration(z),
+                            1.0 / DEPTH_HALF_M,
+                            gpu.gamma(),
+                            SEABED_SHADE,
+                        ],
+                    };
+                    gpu.write(&l.table, &[shading]);
+                }
+                Paint::Label(_) => {}
+            }
+        }
+        let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
+        let glow = gpu.colour(s.atmosphere.colour.colour(z, &colours));
+        let star = s
+            .stars
+            .as_ref()
+            .map_or([0.0; 4], |stars| gpu.colour(stars.colour(z, &colours)));
+        let width = s.atmosphere.width.at(z);
+        let fade = if width > 0.0 {
+            (-edge_depth as f32 / width).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let sky = Sky {
+            stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
+            glow: [glow[0], glow[1], glow[2], width],
+            world: [
+                lon.cos() as f32,
+                lon.sin() as f32,
+                lat.sin() as f32,
+                lat.cos() as f32,
+            ],
+            fade: [GLOW_PEAK * fade, 0.0, 0.0, 0.0],
+        };
+        gpu.write(&self.sky, &[sky]);
+        gpu.colour(s.space.colour(z, &colours))
+    }
+}
+
+fn write_palette(gpu: &Gpu, layer: &LayerLook, values: &[[f32; 4]]) {
+    let mut rows = vec![[0.0; 4]; CLASSES];
+    for (row, shows) in rows.iter_mut().zip(&layer.shows) {
+        if let Some(i) = shows {
+            *row = values[*i];
+        }
+    }
+    gpu.write(&layer.table, &rows);
+}
