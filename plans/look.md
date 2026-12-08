@@ -1,0 +1,199 @@
+# The look
+
+Everything that decides how the map looks: the style file and the art it names. Written with MOY on 27 November
+2026; every part here was agreed by MOY before it was written. A part that is not here is not designed: it goes to
+MOY as a question and is never assumed. `plans/mosaic.md` is the north star this file serves.
+
+## What the look is
+
+- A folder: the style file, plus the fonts, icons and models the style names.
+- The app hands it to the SDK, from inside the app or from a URL, and can swap it at any time.
+- Files load by name, only when needed: a model when it first comes into view, a script's font when that script
+  first appears.
+- Kiln never touches it. Kiln bakes tiles and nothing else. A tile only names a model, the way it names a road
+  shield's network.
+- Pin and bubble images are not part of the look. They come from the app at runtime.
+
+## The style file
+
+1. **One text file holds the whole look.** It is plain text in the same form as the bake profile, so the repository
+   has one way of writing configuration.
+2. **It speaks only in classes.** For each layer it says which classes get which look.
+3. **No gaps and no defaults.** Every class in the tileset gets a look or is hidden on purpose. Mosaic checks the
+   style against the tileset and refuses one with a gap, naming the class. The check covers art too: a missing
+   font, icon or model is reported by name. The renderer has no look of its own.
+4. **A value can change with zoom, and with day and night.** Nothing else. There are no formulas.
+5. **Day and night are two colour sets in the same file.** The app gives one number between night and day, and
+   Mosaic blends, so dusk is smooth.
+6. **Order belongs to the style:** which layer draws over which. The one exception is physical order, such as a
+   bridge over a road, which comes from the data.
+7. **A restyle is instant.** A new file goes in, the lookup tables are swapped, and tiles are untouched.
+
+## What the style sets
+
+Each kind has a fixed set and no more.
+
+| Kind | The style sets |
+| --- | --- |
+| Shapes | Fill colour |
+| Lines | Width, colour, edge line, dashes, end shape |
+| Volumes | Roof and wall colours |
+| Models | Which model file each model name uses; tint |
+| Labels | Font, size, colour, outline, icon, how dense, which classes win, case, letter-spacing, wrap width, and how long an icon shows |
+| Relief | Strength, ocean depth tint; lit by the one light |
+| Globe and sky | Space, stars, atmosphere, polar caps, the one light, its tints and occlusion |
+
+## Fonts
+
+Fonts are one chain, not a setting. For each piece of text Mosaic looks for a font that can draw it, in this order:
+
+1. The fonts the app supplies, in the order the look lists them.
+2. The device's fonts, as the last resort.
+
+The app's choice is what it hands in:
+
+- Supply everything: the map looks identical everywhere and never touches a device font.
+- Supply only a brand font: that text is the app's own, and other scripts fall back to the device.
+- Supply nothing: the map uses device fonts throughout.
+
+Two limits:
+
+- A browser page cannot read installed fonts. On the web the look supplies a font for every script it wants shown;
+  a script with no font is reported by name and not drawn.
+- Reading device fonts works on the iOS simulator and the Android emulators, as built in step 4. It is not yet
+  checked on a real phone. A platform that refuses behaves like the web.
+
+## Icons
+
+Icons arrive as images, the same way pin images do, so there is one way of drawing an image. The style can tint a
+single-colour icon, for night.
+
+## Exact entries
+
+The exact names and form of every entry in the style file, and the folder's layout, are fixed when their kind is
+built, agreed by MOY, and then written into this file. Until they are here, nobody assumes them. The rules above
+bound them.
+
+### The file
+
+Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step 1 form.
+
+- First, `space` (behind the globe), `stars`, `globe` (the bare surface, where no tile draws), `north_cap` and
+  `south_cap`.
+- Then two colour sets, `[colours.day]` and `[colours.night]`, with the same names in both. A colour is
+  `"#rrggbb"` and is written only there. Everywhere else a colour is a name from the sets.
+- Then one `[[layer]]` per layer, in draw order, first drawn first. Each has `name`, the tileset layer it styles,
+  and exactly one of `[layer.fill]`, `[layer.line]`, `[layer.label]`, `[layer.relief]`, `[layer.volume]` and
+  `[layer.model]`.
+- Every volume and model layer comes after every fill, line and relief layer; a style that orders them otherwise
+  is refused. Label layers may sit anywhere.
+- Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
+  ends, read at the camera's zoom.
+- Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
+- A pixel in the style is a point: a CSS pixel on the web, a point on iOS, a dp on Android. Agreed by MOY on 28
+  November 2026, so a width looks the same on every screen. Everything is still drawn at the screen's full
+  sharpness.
+- The file is `style.toml`, at the root of the look folder. As built in step 3; MOY was not asked about the name.
+- A style may name layers and classes a tileset does not hold. A class the tileset holds and the style does not
+  name is refused, naming it. So is a colour name missing from either set.
+- The style names a border's plain and `_disputed` classes, never a view class.
+
+### Shapes
+
+- `[layer.fill]`: one entry per class, a colour name or `"hidden"`.
+
+### Lines
+
+- `[layer.line]`: one entry per class, `"hidden"` or a table.
+- `width`: the line itself, in pixels. `colour`. `end`: `"round"`, `"butt"` or `"square"`, the shape of a real
+  end; it does not change with zoom.
+- `edge = { width, colour }`, optional: the edge line, in pixels on each side. A real end's shape applies to it too.
+- `dash = [on, off]`, optional: pixels along the line. Dashes apply to the line, not to its edge line.
+
+### Labels
+
+Signed off by MOY on 28 November 2026 as built in step 4 ("Yes, you can."), on the web, the iOS simulator and the
+Android emulators. This covers "Fonts and icons" and "Venue names" below too.
+
+- `[layer.label]`: one entry per class, `"hidden"` or a table.
+- `font`: a face's name. `size`, in points; 0 at a zoom means not shown there. `colour`.
+- `text`: the lines, top to bottom, each `"name"` or `"code"`. The name is the one the language order picks.
+- `priority`: which classes win, higher first, across every label layer. Within a priority the tile's rank
+  decides.
+- `padding`: points kept clear around the label. `repeat`: the least distance, in points, between two shown labels
+  of the same text.
+- `outline = { width, colour }`, optional.
+- `icon = { name, tint }`, optional, and `tint` optional in it. With a code as its text the icon is a shield: it
+  is widened to fit the code, which is drawn centred on it.
+- A label on a path follows it, is never upside down, and draws no icon.
+- Added in step 6, signed off by MOY on 29 November 2026 ("Yes, I sign off step 6"):
+  - `case = "upper"`, optional: the text is drawn in capitals, a code too.
+  - `tracking`, optional: space added between letters, 0 to 0.5 em, in Latin, Greek and Cyrillic.
+  - `wrap`, optional: the width a name wraps at, 2 to 20 em.
+  - `until`, optional in `icon`: a zoom from 0 to 24. Below it the icon draws; from it on the label is plain text
+    centred on its point.
+  - `repeat` holds between labels of the same text in any label layer.
+  - A name with an icon takes the side of its point that hides the fewest other points.
+  - A code on an icon is drawn without an outline, in the outline's colour where the label has one. The main
+    session's rule, told to MOY at the sign-off.
+- Pins, bubbles and venue names are placed first. A map name that one of them would partly cover is not drawn.
+
+### Fonts and icons
+
+- `[fonts.<face>]`: `weight`, `italic`, and one entry per script, by its ISO 15924 code, listing font files in
+  chain order: `Latn = ["NotoSans-Regular.ttf"]`. An unknown code or an empty list is refused, naming it.
+- Font files are in the look's `fonts/` folder. `.ttc` collections and variable fonts are read.
+- For each character Mosaic takes the first font that has it: the script's chain, then the face's `Latn` chain,
+  then the device's font for that script, language, weight and slant. With none, the label does not show and the
+  script is reported once by name.
+- A font file is fetched when its script first appears, once.
+- Icons are `icons/<name>@<n>x.png`, with n from 1 to 3 for the screen's scale. A missing font file or icon is
+  reported by name when first needed.
+- The look in `examples/look` uses Noto Sans for every script, 42 files and 45 MB, fetched by `tools/look/fonts.sh`
+  for building and checking. Which fonts a shipped app carries is not decided; MOY chooses.
+
+### Venue names
+
+- `[pins.title]`, optional as a whole: without it no venue name is drawn.
+- `font`, `size`, `colour` and `padding`, all required, and an optional `outline`, as for labels. A `size` of 0 at
+  a zoom means not shown there, so its stops set the zoom venue names show from.
+- A venue name sits centred under its pin's picture, for a pin drawn on its own and not inside a bubble. The more
+  important pin's name wins, and a tap on the name is a tap on its pin.
+
+### Volumes, models and light
+
+Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), on the web, the iOS simulator and the
+Android emulators.
+
+- `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
+- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint }`. `file` is a file in the look's
+  `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own.
+- `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
+  from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
+  darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
+  around; `sun` and `sky`, colour names, the tints of the sun's and the sky's light. The light is fixed to the
+  map's north. The last three were added in step 6, signed off by MOY on 29 November 2026.
+- A roof in the light keeps its brightness and takes the sun's tint: sunlit faces lean warm, shaded faces cool
+  (MOY, 29 November 2026: "Yes, go for Apple's warmth"). A roof or the ground out of the sun darkens by `shadow`;
+  a wall sees half the sky and darkens more; every face and the ground darken by `occlusion` where heights stand
+  close around. Buildings and models cast shadows on the ground and on each other.
+- A model file is binary glTF 2.0 with one node and one mesh: positions, normals, indices and each part's base
+  colour. Textures, skins and animation are not read; a file with them is reported by name and not drawn.
+- A model file is fetched when a model first comes into view. A missing file is reported by name.
+- Pins and names are drawn over buildings and models, never hidden by them.
+- `tools/look/tree.swift` makes the example look's one model, a tree.
+
+### Relief, stars and atmosphere
+
+Signed off by MOY on 29 November 2026 as built in step 6 ("Yes, I sign off step 6"), on the web (WebGPU and
+WebGL2), the iOS simulator and the Android emulators.
+
+- `stars`, required: a colour name or `"hidden"`. The stars are generated, not a catalogue.
+- `[atmosphere]`, required, with both entries: `colour`, and `width`, the glow inside the globe's edge as a
+  fraction of its radius, 0 to 0.25.
+- `[layer.relief]`: `strength`, 0 to 1, where 0 draws nothing; `depth`, a colour name, the tint the seabed takes
+  with depth. Both required.
+- Relief has no light of its own: it is lit by `[light]`. It brightens slopes facing the light and darkens those
+  facing away.
+- A relief layer is a ground layer. It shades every fill drawn before it and nothing drawn after it, so the style
+  places it under roads, borders and labels.

@@ -1,0 +1,196 @@
+import Mosaic
+import UIKit
+
+final class DemoController: UIViewController {
+    private let map = MapView(frame: .zero)
+    private let place = UISegmentedControl(items: ["World", "Rome"])
+    private let daylight = UISegmentedControl(items: ["Day", "Night"])
+    private let line = UILabel()
+    private let resources = Bundle.main.bundleURL
+    private let places = [
+        Place(archive: "world.pmtiles", camera: Camera(lon: 12.5, lat: 42, zoom: 1.5, bearing: 0)),
+        Place(archive: "rome.pmtiles", camera: Camera(lon: 12.4964, lat: 41.9028, zoom: 13, bearing: 0)),
+    ]
+    private var pictureScale = 1
+    private var venuesLoaded = false
+    private var last = ""
+    private var logged = false
+
+    override func loadView() {
+        view = map
+        place.addTarget(self, action: #selector(placeChanged), for: .valueChanged)
+        daylight.selectedSegmentIndex = 0
+        daylight.addTarget(self, action: #selector(daylightChanged), for: .valueChanged)
+        line.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        line.textColor = .white
+        line.backgroundColor = UIColor(white: 0, alpha: 0.6)
+        line.lineBreakMode = .byTruncatingTail
+        let switches = UIStackView(arrangedSubviews: [place, daylight])
+        switches.spacing = 8
+        switches.distribution = .fillEqually
+        for control in [place, daylight] {
+            control.backgroundColor = UIColor(white: 1, alpha: 0.85)
+        }
+        for subview in [switches, line] as [UIView] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            map.addSubview(subview)
+        }
+        let guide = map.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            switches.topAnchor.constraint(equalTo: guide.topAnchor, constant: 8),
+            switches.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            switches.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+            line.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -8),
+            line.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            line.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+        ])
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        map.pinsFromZoom = 4
+        map.onPinTap = { [weak self] id in self?.show("pin \(id)") }
+        map.onMapTap = { [weak self] lon, lat in self?.show(String(format: "map %.5f, %.5f", lon, lat)) }
+        map.onCameraMove = { [weak self] move in
+            let camera = move.camera
+            self?.log(
+                String(
+                    format: "camera %.5f,%.5f,%.2f,%.1f,%.1f", camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt))
+        }
+        map.onReport = { [weak self] kind, message in self?.show("report \(kind) \(message)") }
+        map.onPictureWanted = { [weak self] name in
+            self?.log("picture wanted \(name)")
+            self?.answer(name)
+        }
+
+        let tiles = argument("-tiles").flatMap { URL(string: $0, relativeTo: resources) }
+        let chosen = tiles.map { url in places.firstIndex { $0.archive == url.lastPathComponent } ?? 0 } ?? 0
+        place.selectedSegmentIndex = chosen
+        map.languages = argument("-languages").map(languages(from:)) ?? Locale.preferredLanguages
+        map.look =
+            argument("-look").flatMap { URL(string: $0, relativeTo: resources)?.absoluteURL }
+            ?? resources.appendingPathComponent("look", isDirectory: true)
+        map.tiles = tiles?.absoluteURL ?? resources.appendingPathComponent(places[chosen].archive)
+        map.camera = argument("-camera").flatMap(camera(from:)) ?? places[chosen].camera
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard !venuesLoaded else { return }
+        venuesLoaded = true
+        pictureScale = min(3, max(1, Int(traitCollection.displayScale.rounded())))
+        loadVenues()
+    }
+
+    @objc private func placeChanged() {
+        let chosen = places[place.selectedSegmentIndex]
+        map.tiles = resources.appendingPathComponent(chosen.archive)
+        map.camera = chosen.camera
+    }
+
+    @objc private func daylightChanged() {
+        map.light = daylight.selectedSegmentIndex == 0 ? 1 : 0
+    }
+
+    private func loadVenues() {
+        let folder = resources.appendingPathComponent("venues", isDirectory: true)
+        let venues: Venues
+        do {
+            venues = try JSONDecoder().decode(Venues.self, from: Data(contentsOf: folder.appendingPathComponent("venues.json")))
+        } catch {
+            return show("report venues: \(error.localizedDescription)")
+        }
+        var images: [String: PinImage] = [:]
+        for (name, entry) in venues.images {
+            guard let image = picture(folder.appendingPathComponent("images/\(name)@\(pictureScale)x.png")),
+                entry.anchor.count == 2
+            else {
+                show("report venues: image \(name) is missing")
+                continue
+            }
+            images[name] = PinImage(image: image, anchorX: entry.anchor[0], anchorY: entry.anchor[1])
+        }
+        map.images = images
+        map.bubble = Bubble(image: venues.bubble.image, digits: venues.bubble.digits)
+        map.pins = venues.pins.map {
+            Pin(
+                id: $0.id, lon: $0.lon, lat: $0.lat, image: $0.image, picture: $0.picture, title: $0.title,
+                importance: $0.importance)
+        }
+    }
+
+    private func answer(_ name: String) {
+        let url = resources.appendingPathComponent("venues/pictures/\(name)@\(pictureScale)x.png")
+        guard let image = picture(url) else { return }
+        guard name.hasSuffix("-slow") else { return map.setPicture(name, image) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            self?.map.setPicture(name, image)
+        }
+    }
+
+    private func argument(_ name: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: name), at + 1 < arguments.count else { return nil }
+        return arguments[at + 1]
+    }
+
+    private func picture(_ url: URL) -> UIImage? {
+        UIImage(contentsOfFile: url.path)
+    }
+
+    private func languages(from text: String) -> [String] {
+        text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private func camera(from text: String) -> Camera? {
+        let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 4 || parts.count == 5 else { return nil }
+        return Camera(
+            lon: parts[0], lat: parts[1], zoom: parts[2], bearing: parts[3], tilt: parts.count == 5 ? parts[4] : 0)
+    }
+
+    private func show(_ text: String) {
+        last = text
+        log(text)
+    }
+
+    private func log(_ text: String) {
+        let backend = map.backend
+        if !logged, !backend.isEmpty {
+            logged = true
+            print("mosaic.demo: backend \(backend)")
+        }
+        line.text = " " + (last.isEmpty ? backend : "\(backend) · \(last)")
+        print("mosaic.demo: \(text)")
+    }
+}
+
+private struct Place {
+    let archive: String
+    let camera: Camera
+}
+
+private struct Venues: Decodable {
+    struct Entry: Decodable {
+        let anchor: [Double]
+    }
+
+    struct BubbleEntry: Decodable {
+        let image: String
+        let digits: [String]
+    }
+
+    struct PinEntry: Decodable {
+        let id: String
+        let lon: Double
+        let lat: Double
+        let image: String
+        let picture: String?
+        let title: String?
+        let importance: Double
+    }
+
+    let images: [String: Entry]
+    let bubble: BubbleEntry
+    let pins: [PinEntry]
+}

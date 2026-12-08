@@ -1,0 +1,294 @@
+# The whole world at low zoom: land, lakes, rivers and borders.
+
+name = "World land"
+max_zoom = 6
+languages = [
+  "en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "hi", "it", "ja", "ko", "pl", "pt", "ru", "es",
+  "th", "tr", "uk",
+]
+
+# The credit of each source the profile reads; the archive carries those of the sources a bake used.
+[credits.overture]
+text = "© Overture Maps Foundation, © OpenStreetMap contributors"
+link = "https://overturemaps.org"
+
+[credits.terrain_tiles]
+text = "Terrain Tiles: 3DEP, SRTM and GMTED2010 data courtesy of the U.S. Geological Survey; ETOPO1 from DOC/NOAA/NESDIS/NCEI; national terrain data from Geoscience Australia, offene Daten Österreichs, the Government of Canada, Copernicus (EU-DEM), INEGI, Land Information New Zealand, Kartverket and the Environment Agency; ArcticDEM from DigitalGlobe, Inc. imagery and the National Science Foundation"
+link = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+
+[credits.natural_earth]
+text = "Made with Natural Earth"
+link = "https://www.naturalearthdata.com"
+
+[credits.daylight]
+text = "Daylight Map Distribution landcover, ODbL; derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium"
+link = "https://daylightmap.org/attribution.html"
+
+# The language of a local name, where it changes the letterforms; everywhere else it is unknown.
+[tables.local_language]
+CN = "zh-Hans"
+SG = "zh-Hans"
+TW = "zh-Hant"
+HK = "zh-Hant"
+MO = "zh-Hant"
+JP = "ja"
+KR = "ko"
+KP = "ko"
+
+[tables.place_class]
+country = "country"
+dependency = "country"
+region = "region"
+megacity = "city_3"
+city = "city_3"
+town = "town"
+village = "village"
+hamlet = "village"
+macrohood = "district"
+neighborhood = "neighbourhood"
+microhood = "neighbourhood"
+
+[tables.place_min_zoom]
+country = 0
+city_1 = 2
+region = 5
+city_2 = 4
+city_3 = 6
+town = 8
+district = 10
+village = 11
+neighbourhood = 12
+
+# Rank bands, smaller first.
+[tables.place_order]
+country = 0
+capital = 1
+city_1 = 2
+region = 3
+city_2 = 4
+city_3 = 5
+town = 6
+district = 7
+neighbourhood = 8
+village = 9
+
+# Countries whose ISO 3166-2 region codes are letters; their regions show the code below zoom 6.
+[tables.code_country]
+US = 1
+CA = 1
+AU = 1
+BR = 1
+MX = 1
+
+# A microhood whose first word is one of these is a street or square, not a neighbourhood.
+[tables.street_word]
+Piazza = 1
+Piazzale = 1
+Piazzetta = 1
+Largo = 1
+Via = 1
+Viale = 1
+Vicolo = 1
+Lungotevere = 1
+Ponte = 1
+Porta = 1
+Salita = 1
+Scalinata = 1
+Passeggiata = 1
+Galleria = 1
+Circonvallazione = 1
+Arco = 1
+Fontana = 1
+
+# Shaded relief from AWS Terrain Tiles, terrarium.
+[relief]
+name = "relief"
+min_zoom = 0
+max_zoom = 6
+cells = 256
+
+[[layer]]
+name = "earth"
+from = "division_area.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+where = "subtype in ['country', 'dependency'] && is_land"
+class = "country == 'AQ' ? 'ice' : 'land'"
+classes = ["land", "ice"]
+
+# Land cover from Daylight, derived from ESA WorldCover 2020.
+[[layer]]
+name = "cover"
+from = "daylight_landcover.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.5
+min_size_px = 1.0
+merge = true
+class = "class"
+classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Lakes and reservoirs, from Natural Earth's zoom less 1.
+[[layer]]
+name = "water"
+from = "natural_earth.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+feature_min_zoom = "max(floor(min_zoom) - 1, 0)"
+class = "class == 'reservoir' ? 'reservoir' : 'lake'"
+classes = ["lake", "reservoir"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Rivers, with their centre lines through lakes, from Natural Earth's zoom less 1.
+[[layer]]
+name = "waterways"
+from = "natural_earth.line"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+where = "class != 'canal'"
+feature_min_zoom = "max(floor(min_zoom) - 1, 0)"
+class = "'river'"
+classes = ["river"]
+
+# Country and region borders, on land and at sea, with each country's view of disputed borders.
+[[layer]]
+name = "borders"
+from = "division_boundary.line"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+views = true
+where = "subtype in ['country', 'region']"
+feature_min_zoom = "subtype == 'region' ? 4 : 0"
+class = "class == 'maritime' ? (subtype == 'country' ? 'maritime' : 'region_maritime') : subtype"
+classes = ["region_maritime", "maritime", "region", "country"]
+
+# Country, region, city and neighbourhood names; a city's class is its size tier by score, rank is band then score.
+[[layer]]
+name = "places"
+from = "division.point"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+views = true
+where = "has(kind) && !claim"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && ((population ?? 0) > 0 || has(cartography.prominence) || !has(capital_division_ids)) && score < 20.0 ? (score >= 18.0 ? 4 : 6) : capital ? (score < 17.0 ? 5 : 0) : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - (kind == 'city_1' ? 2 : 1), 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+class = "kind"
+classes = [
+  "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",
+]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "place_order[kind] * 100000 + (subtype == 'dependency' ? 50000 : 0) + clamp(round(1000.0 * (40.0 - score)), 0, 49999)"
+# Up to zoom 3 a cell holds several countries' names, and their capitals arrive with them.
+label_grid = { size_px = 64, limit = "zoom <= 3 ? 32 : 16" }
+
+  [layer.let]
+  capital = "subtype == 'locality' && 'country' in capital_of_divisions.subtype"
+  score = "((ne_pop_max ?? 0) > 0 ? log2(ne_pop_max) : (population ?? 0) > 0 ? log2(population) : has(cartography.prominence) ? cartography.prominence / 7.0 + 8.8 : 7.0) + ('region' in capital_of_divisions.subtype ? 0.5 : 0.0)"
+  big = "subtype == 'locality' && (has(ne_min_zoom) || class in ['megacity', 'city', 'town'])"
+  # A microhood without wikidata, or named for a street or square, is no neighbourhood.
+  street = "subtype == 'microhood' && (!has(wikidata) || has(street_word[before(names.primary, ' ')]))"
+  kind = "capital ? 'capital' : big && score >= 19.5 && (ne_min_zoom ?? 0.0) <= 5.0 ? 'city_1' : big && score >= 17.6 ? 'city_2' : subtype == 'locality' && has(ne_min_zoom) ? 'city_3' : street ? null : place_class[subtype == 'locality' ? class : subtype]"
+  # Notes that are not place names (a claim's extent, no man's land), by their user-assigned code; disputed areas' own names show.
+  claim = "subtype == 'country' && (country ?? '') in ['XB', 'XZ']"
+
+# Two-letter state and province codes at continental zooms, for the countries whose codes are letters.
+[[layer]]
+name = "region_codes"
+from = "division.point"
+min_zoom = 3
+max_zoom = 5
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "subtype == 'region' && has(code_country[country]) && has(after(region, '-'))"
+class = "'region_code'"
+classes = ["region_code"]
+local_name = "squash_spaces(names.primary)"
+code = "after(region, '-')"
+rank = "clamp(round(1000.0 * (40.0 - log2(max(population ?? 1, 1)))), 0, 99999)"
+label_grid = { size_px = 64, limit = 8 }
+
+# Natural Earth's physical labels, by their feature class.
+[tables.physical_class]
+ocean = "ocean"
+sea = "sea"
+gulf = "bay"
+bay = "bay"
+strait = "bay"
+sound = "bay"
+channel = "bay"
+fjord = "bay"
+inlet = "bay"
+lagoon = "bay"
+continent = "continent"
+range_mtn = "range"
+foothills = "range"
+desert = "desert"
+plateau = "landform"
+plain = "landform"
+basin = "landform"
+lowland = "landform"
+tundra = "landform"
+valley = "landform"
+delta = "landform"
+wetlands = "landform"
+depression = "landform"
+gorge = "landform"
+pen_cape = "peninsula"
+peninsula = "peninsula"
+isthmus = "peninsula"
+island = "island"
+island_group = "island_group"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Oceans, seas, continents, ranges, deserts, landforms, peninsulas and islands, from Natural Earth's zoom less 2.
+[[layer]]
+name = "physical_names"
+from = "natural_earth.polygon.label"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && has(names.primary)"
+feature_min_zoom = "max(floor(min_label) - 2, 0)"
+class = "kind"
+classes = ["continent", "ocean", "sea", "bay", "range", "desert", "landform", "peninsula", "island", "island_group"]
+local_name = "squash_spaces(names.primary)"
+rank = "scalerank * 100000 + clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "physical_class[class]"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Lake names from one zoom before Natural Earth's label zoom (a view far from the equator reads coarser tiles), smaller scalerank then larger area first.
+[[layer]]
+name = "water_names"
+from = "natural_earth.polygon.label"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(min_zoom) && has(names.primary)"
+feature_min_zoom = "max(floor(min_label) - 1, 0)"
+class = "'lake'"
+classes = ["lake"]
+local_name = "squash_spaces(names.primary)"
+rank = "scalerank * 100000 + clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }

@@ -1,0 +1,719 @@
+# Basemap profile: shape, line and label layers in 19 languages; tolerance 0.1 px, min size 1 px.
+
+name = "Map Lab Overture"
+max_zoom = 15
+languages = [
+  "en", "ar", "zh-Hans", "zh-Hant", "nl", "fr", "de", "he", "hi", "it", "ja", "ko", "pl", "pt", "ru", "es",
+  "th", "tr", "uk",
+]
+
+# The credit of each source the profile reads; the archive carries those of the sources a bake used.
+[credits.overture]
+text = "© Overture Maps Foundation, © OpenStreetMap contributors"
+link = "https://overturemaps.org"
+
+[credits.terrain_tiles]
+text = "Terrain Tiles: 3DEP, SRTM and GMTED2010 data courtesy of the U.S. Geological Survey; ETOPO1 from DOC/NOAA/NESDIS/NCEI; national terrain data from Geoscience Australia, offene Daten Österreichs, the Government of Canada, Copernicus (EU-DEM), INEGI, Land Information New Zealand, Kartverket and the Environment Agency; ArcticDEM from DigitalGlobe, Inc. imagery and the National Science Foundation"
+link = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+
+[credits.natural_earth]
+text = "Made with Natural Earth"
+link = "https://www.naturalearthdata.com"
+
+[credits.daylight]
+text = "Daylight Map Distribution landcover, ODbL; derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium"
+link = "https://daylightmap.org/attribution.html"
+
+[metadata]
+"gm:tilesetSchema" = "3"
+
+[tables.water_class]
+ocean = "ocean"
+sea = "ocean"
+river = "river"
+stream = "stream"
+lake = "lake"
+reservoir = "reservoir"
+canal = "canal"
+pond = "pond"
+spring = "water"
+water = "water"
+wastewater = "water"
+
+[tables.road_class]
+motorway = "motorway"
+trunk = "trunk"
+primary = "primary"
+secondary = "secondary"
+tertiary = "tertiary"
+residential = "residential"
+unclassified = "residential"
+living_street = "living_street"
+pedestrian = "pedestrian"
+service = "service"
+steps = "steps"
+footway = "footway"
+
+[tables.rail_class]
+standard_gauge = "rail"
+narrow_gauge = "rail"
+light_rail = "light_rail"
+tram = "light_rail"
+monorail = "light_rail"
+funicular = "light_rail"
+subway = "subway"
+
+[tables.transport_min_zoom]
+motorway = 4
+trunk = 5
+primary = 9
+secondary = 12
+tertiary = 12
+residential = 14
+living_street = 14
+pedestrian = 14
+service = 15
+steps = 15
+footway = 15
+rail = 8
+ferry = 8
+light_rail = 12
+subway = 12
+
+[tables.bridge_class]
+motorway = "motorway_bridge"
+trunk = "trunk_bridge"
+primary = "primary_bridge"
+secondary = "secondary_bridge"
+tertiary = "tertiary_bridge"
+residential = "residential_bridge"
+living_street = "living_street_bridge"
+pedestrian = "pedestrian_bridge"
+service = "service_bridge"
+steps = "steps_bridge"
+footway = "footway_bridge"
+rail = "rail_bridge"
+light_rail = "light_rail_bridge"
+subway = "subway_bridge"
+
+[tables.tunnel_class]
+motorway = "motorway_tunnel"
+trunk = "trunk_tunnel"
+primary = "primary_tunnel"
+secondary = "secondary_tunnel"
+tertiary = "tertiary_tunnel"
+residential = "residential_tunnel"
+living_street = "living_street_tunnel"
+pedestrian = "pedestrian_tunnel"
+service = "service_tunnel"
+steps = "steps_tunnel"
+footway = "footway_tunnel"
+rail = "rail_tunnel"
+light_rail = "light_rail_tunnel"
+subway = "subway_tunnel"
+
+# The language of a local name, where it changes the letterforms; everywhere else it is unknown.
+[tables.local_language]
+CN = "zh-Hans"
+SG = "zh-Hans"
+TW = "zh-Hant"
+HK = "zh-Hant"
+MO = "zh-Hant"
+JP = "ja"
+KR = "ko"
+KP = "ko"
+
+[tables.place_class]
+country = "country"
+dependency = "country"
+region = "region"
+megacity = "city_3"
+city = "city_3"
+town = "town"
+village = "village"
+hamlet = "village"
+macrohood = "district"
+neighborhood = "neighbourhood"
+microhood = "neighbourhood"
+
+[tables.place_min_zoom]
+country = 0
+city_1 = 2
+region = 5
+city_2 = 4
+city_3 = 6
+town = 8
+district = 10
+village = 11
+neighbourhood = 12
+
+# Rank bands, smaller first.
+[tables.place_order]
+country = 0
+capital = 1
+city_1 = 2
+region = 3
+city_2 = 4
+city_3 = 5
+town = 6
+district = 7
+neighbourhood = 8
+village = 9
+
+# Countries whose ISO 3166-2 region codes are letters; their regions show the code below zoom 6.
+[tables.code_country]
+US = 1
+CA = 1
+AU = 1
+BR = 1
+MX = 1
+
+# A microhood whose first word is one of these is a street or square, not a neighbourhood.
+[tables.street_word]
+Piazza = 1
+Piazzale = 1
+Piazzetta = 1
+Largo = 1
+Via = 1
+Viale = 1
+Vicolo = 1
+Lungotevere = 1
+Ponte = 1
+Porta = 1
+Salita = 1
+Scalinata = 1
+Passeggiata = 1
+Galleria = 1
+Circonvallazione = 1
+Arco = 1
+Fontana = 1
+
+# Overture place categories that are points of interest, and the class each becomes.
+[tables.poi_class]
+historic_site = "poi_sight"
+monument = "poi_sight"
+castle = "poi_sight"
+museum = "poi_museum"
+art_gallery = "poi_museum"
+theatre_venue = "poi_theatre"
+stadium_arena = "poi_theatre"
+christian_place_of_worship = "poi_worship"
+muslim_place_of_worship = "poi_worship"
+train_station = "poi_transit"
+public_transit_facility_or_service = "poi_transit"
+airport = "poi_airport"
+hospital = "poi_hospital"
+college_university = "poi_university"
+
+# Label rank by point-of-interest class, smaller first.
+[tables.poi_order]
+poi_transit = 0
+poi_airport = 0
+poi_sight = 1
+poi_museum = 2
+poi_theatre = 3
+poi_hospital = 4
+poi_university = 5
+poi_worship = 6
+
+# Label rank by class, smaller first.
+[tables.class_rank]
+motorway = 0
+trunk = 1
+primary = 2
+secondary = 3
+tertiary = 4
+residential = 5
+living_street = 6
+pedestrian = 7
+service = 8
+steps = 9
+footway = 10
+rail = 11
+light_rail = 12
+subway = 13
+ferry = 14
+river = 0
+canal = 1
+stream = 2
+sea = 0
+bay = 1
+
+[tables.shield_class]
+motorway = "motorway_shield"
+trunk = "trunk_shield"
+primary = "primary_shield"
+
+[tables.shield_min_zoom]
+motorway = 8
+trunk = 8
+primary = 10
+
+[tables.landuse_class]
+park = "park"
+cemetery = "cemetery"
+recreation = "recreation"
+winter_sports = "recreation"
+golf = "golf"
+pedestrian = "pedestrian"
+protected = "protected"
+
+# Shaded relief from AWS Terrain Tiles, terrarium.
+[relief]
+name = "relief"
+min_zoom = 0
+max_zoom = 10
+cells = 256
+
+# Models placed by coordinate in [[model]] (model, at = [lon, lat], turn in degrees clockwise from north, size); each replaces the building at its spot, with its parts.
+[models]
+name = "models"
+min_zoom = 14
+max_zoom = 15
+
+# Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
+[[layer]]
+name = "earth"
+from = "division_area.polygon"
+min_zoom = 0
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+where = "subtype in ['country', 'dependency'] && is_land"
+class = "country == 'AQ' ? 'ice' : 'land'"
+classes = ["land", "ice"]
+
+# Land cover from Daylight, derived from ESA WorldCover 2020.
+[[layer]]
+name = "cover"
+from = "daylight_landcover.polygon"
+min_zoom = 0
+max_zoom = 6
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+class = "class"
+classes = ["trees", "shrub", "grass", "crop", "urban", "barren", "snow"]
+
+# Built-up ground from Overture's land cover, its tier for zooms 8 to 15; past zoom 13 the zoom 13 shapes are drawn.
+[[layer]]
+name = "built"
+from = "land_cover.polygon"
+min_zoom = 9
+max_zoom = 13
+tolerance_px = 0.1
+min_size_px = 1.0
+merge = true
+feature_min_zoom = "cartography.min_zoom ?? 0"
+feature_max_zoom = "cartography.max_zoom ?? 15"
+class = "'built'"
+classes = ["built"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's lakes and reservoirs (rows with `min_zoom`); from 5 Overture's water.
+[[layer]]
+name = "water"
+from = ["water.polygon", "natural_earth.polygon"]
+min_zoom = 0
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+merge = true
+where = "has(min_zoom) || has(water_class[subtype])"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : 5"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
+class = "has(min_zoom) ? (class == 'reservoir' ? 'reservoir' : 'lake') : water_class[subtype]"
+classes = ["ocean", "river", "stream", "lake", "reservoir", "canal", "pond", "water"]
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's rivers; from 5 Overture's, canals from 10, streams from 12.
+[[layer]]
+name = "waterways"
+from = ["water.line", "natural_earth.line"]
+min_zoom = 0
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : zoom <= 4 ? 1.0 : class == 'river' && zoom <= 6 ? 8.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
+where = "has(min_zoom) ? class != 'canal' : class in ['river', 'canal', 'stream']"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : class == 'river' ? 5 : class == 'canal' ? 10 : 12"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
+class = "has(min_zoom) ? 'river' : class"
+classes = ["stream", "canal", "river"]
+
+[[layer]]
+name = "landcover"
+from = "land.polygon"
+min_zoom = 7
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+merge = true
+where = "subtype in ['forest', 'grass', 'wetland', 'sand', 'shrub']"
+class = "subtype"
+classes = ["forest", "grass", "wetland", "sand", "shrub"]
+
+[[layer]]
+name = "landuse"
+from = "land_use.polygon"
+min_zoom = 10
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+merge = true
+where = "has(kind)"
+class = "kind"
+classes = ["park", "cemetery", "recreation", "golf", "pedestrian", "protected"]
+
+  [layer.let]
+  kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
+
+# Roads, rail and ferries; within a level classes draw in order: tunnels, ferries, plain and bridges, minor to major.
+[[layer]]
+name = "transport"
+from = "segment.line"
+min_zoom = 4
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+where = "has(kind)"
+feature_min_zoom = "transport_min_zoom[kind]"
+class = "zoom <= 8 ? kind : bridge ? bridge_class[kind] ?? kind : tunnel ? tunnel_class[kind] ?? kind : kind"
+level = "zoom <= 8 ? 0 : level_rules ?? 0"
+classes = [
+  "footway_tunnel", "steps_tunnel", "service_tunnel", "pedestrian_tunnel", "living_street_tunnel",
+  "residential_tunnel", "tertiary_tunnel", "secondary_tunnel", "primary_tunnel", "trunk_tunnel",
+  "motorway_tunnel", "subway_tunnel", "light_rail_tunnel", "rail_tunnel",
+  "ferry",
+  "footway", "steps", "service", "pedestrian", "living_street", "residential", "tertiary",
+  "secondary", "primary", "trunk", "motorway", "subway", "light_rail", "rail",
+  "footway_bridge", "steps_bridge", "service_bridge", "pedestrian_bridge", "living_street_bridge",
+  "residential_bridge", "tertiary_bridge", "secondary_bridge", "primary_bridge", "trunk_bridge",
+  "motorway_bridge", "subway_bridge", "light_rail_bridge", "rail_bridge",
+]
+
+  [layer.let]
+  kind = "subtype == 'road' ? road_class[class] : subtype == 'rail' ? rail_class[class] : subtype == 'water' ? 'ferry' : null"
+  bridge = "'is_bridge' in road_flags || 'is_bridge' in rail_flags"
+  tunnel = "'is_tunnel' in road_flags || 'is_tunnel' in rail_flags"
+
+  [[layer.example]]
+  zoom = 15
+  feature = { subtype = "road", class = "cycleway" }
+  drop = true
+
+# Country and region borders, on land and at sea, with each country's view of disputed borders.
+[[layer]]
+name = "borders"
+from = "division_boundary.line"
+min_zoom = 0
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+views = true
+where = "subtype in ['country', 'region']"
+feature_min_zoom = "subtype == 'region' ? 4 : 0"
+class = "class == 'maritime' ? (subtype == 'country' ? 'maritime' : 'region_maritime') : subtype"
+classes = ["region_maritime", "maritime", "region", "country"]
+
+# Buildings and parts, raised; a building with parts is drawn as its parts; height Overture's, else 3 m a floor, else 9 m; a building a model stands on is left out with its parts.
+[[layer]]
+name = "buildings"
+from = ["building.polygon", "building_part.polygon"]
+min_zoom = 14
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+volumes = true
+where = "!(is_underground ?? false) && !(has_parts ?? false) && !has(replaced[building_id ?? id])"
+feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
+class = "subtype == 'religious' ? 'religious' : 'building'"
+classes = ["building", "religious"]
+top = "height ?? num_floors * 3.0 ?? 9.0"
+base = "min_height ?? min_floor * 3.0 ?? 0.0"
+
+# Overture's trees, one model each, the same size and facing.
+[[layer]]
+name = "trees"
+from = "land.point"
+min_zoom = 15
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+models = true
+where = "class == 'tree'"
+class = "'tree'"
+classes = ["tree"]
+turn = "0.0"
+size = "1.0"
+
+# Country, region, city and neighbourhood names; a city's class is its size tier by score, rank is band then score.
+[[layer]]
+name = "places"
+from = "division.point"
+min_zoom = 0
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+views = true
+where = "has(kind) && !claim"
+feature_min_zoom = "subtype == 'dependency' ? (score >= 20.0 ? 0 : 4) : subtype == 'country' && ((population ?? 0) > 0 || has(cartography.prominence) || !has(capital_division_ids)) && score < 20.0 ? (score >= 18.0 ? 4 : 6) : capital ? (score < 17.0 ? 5 : 0) : kind == 'region' && has(code_country[country]) ? 6 : subtype == 'locality' && has(ne_min_zoom) ? max(floor(ne_min_zoom) - (kind == 'city_1' ? 2 : 1), 0) : kind == 'city_1' && score >= 22.0 ? 1 : kind == 'city_1' && score < 21.0 ? 3 : subtype == 'microhood' ? 14 : place_min_zoom[kind]"
+class = "kind"
+classes = [
+  "country", "capital", "city_1", "region", "city_2", "city_3", "town", "district", "neighbourhood", "village",
+]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "place_order[kind] * 100000 + (subtype == 'dependency' ? 50000 : 0) + clamp(round(1000.0 * (40.0 - score)), 0, 49999)"
+# Up to zoom 3 a cell holds several countries' names, and their capitals arrive with them.
+label_grid = { size_px = 64, limit = "zoom <= 3 ? 32 : 16" }
+
+  [layer.let]
+  capital = "subtype == 'locality' && 'country' in capital_of_divisions.subtype"
+  score = "((ne_pop_max ?? 0) > 0 ? log2(ne_pop_max) : (population ?? 0) > 0 ? log2(population) : has(cartography.prominence) ? cartography.prominence / 7.0 + 8.8 : 7.0) + ('region' in capital_of_divisions.subtype ? 0.5 : 0.0)"
+  big = "subtype == 'locality' && (has(ne_min_zoom) || class in ['megacity', 'city', 'town'])"
+  # A microhood without wikidata, or named for a street or square, is no neighbourhood.
+  street = "subtype == 'microhood' && (!has(wikidata) || has(street_word[before(names.primary, ' ')]))"
+  kind = "capital ? 'capital' : big && score >= 19.5 && (ne_min_zoom ?? 0.0) <= 5.0 ? 'city_1' : big && score >= 17.6 ? 'city_2' : subtype == 'locality' && has(ne_min_zoom) ? 'city_3' : street ? null : place_class[subtype == 'locality' ? class : subtype]"
+  # Notes that are not place names (a claim's extent, no man's land), by their user-assigned code; disputed areas' own names show.
+  claim = "subtype == 'country' && (country ?? '') in ['XB', 'XZ']"
+
+# Two-letter state and province codes at continental zooms, for the countries whose codes are letters.
+[[layer]]
+name = "region_codes"
+from = "division.point"
+min_zoom = 3
+max_zoom = 5
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "subtype == 'region' && has(code_country[country]) && has(after(region, '-'))"
+class = "'region_code'"
+classes = ["region_code"]
+local_name = "squash_spaces(names.primary)"
+code = "after(region, '-')"
+rank = "clamp(round(1000.0 * (40.0 - log2(max(population ?? 1, 1)))), 0, 99999)"
+label_grid = { size_px = 64, limit = 8 }
+
+# Natural Earth's physical labels, by their feature class.
+[tables.physical_class]
+ocean = "ocean"
+sea = "sea"
+gulf = "bay"
+bay = "bay"
+strait = "bay"
+sound = "bay"
+channel = "bay"
+fjord = "bay"
+inlet = "bay"
+lagoon = "bay"
+continent = "continent"
+range_mtn = "range"
+foothills = "range"
+desert = "desert"
+plateau = "landform"
+plain = "landform"
+basin = "landform"
+lowland = "landform"
+tundra = "landform"
+valley = "landform"
+delta = "landform"
+wetlands = "landform"
+depression = "landform"
+gorge = "landform"
+pen_cape = "peninsula"
+peninsula = "peninsula"
+isthmus = "peninsula"
+island = "island"
+island_group = "island_group"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Oceans, seas, continents, ranges, deserts, landforms, peninsulas and islands, from Natural Earth's zoom less 2.
+[[layer]]
+name = "physical_names"
+from = "natural_earth.polygon.label"
+min_zoom = 0
+max_zoom = 8
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && has(names.primary)"
+feature_min_zoom = "max(floor(min_label) - 2, 0)"
+class = "kind"
+classes = ["continent", "ocean", "sea", "bay", "range", "desert", "landform", "peninsula", "island", "island_group"]
+local_name = "squash_spaces(names.primary)"
+rank = "scalerank * 100000 + clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "physical_class[class]"
+
+# Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
+# Below zoom 5 Natural Earth's lake names; from 5 Overture's seas, bays, lakes and reservoirs of at least 20,000 m².
+[[layer]]
+name = "water_names"
+from = ["water.point", "water.polygon.label", "natural_earth.polygon.label"]
+min_zoom = 0
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && (kind in ['sea', 'bay'] || (area_m2 ?? 0.0) >= 20000.0)"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_label) - 1, 0) : kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
+feature_max_zoom = "has(min_zoom) ? 4 : 15"
+class = "kind"
+classes = ["sea", "bay", "lake", "reservoir", "water"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000) ?? 1000 * class_rank[kind] ?? 48000"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  # Natural Earth's lakes are its rows with `min_zoom`; its marine and region names are `physical_names`.
+  kind = "has(min_label) ? (has(min_zoom) ? 'lake' : null) : subtype == 'ocean' || class in ['ocean', 'sea'] ? 'sea' : class in ['bay', 'strait'] ? 'bay' : subtype == 'lake' ? 'lake' : subtype == 'reservoir' && (class ?? '') != 'basin' ? 'reservoir' : subtype in ['pond', 'water'] ? 'water' : null"
+
+[[layer]]
+name = "waterway_names"
+from = "water.line"
+min_zoom = 10
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "subtype in ['river', 'canal', 'stream']"
+class = "subtype"
+classes = ["river", "canal", "stream"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "class_rank[subtype] ?? 2"
+spacing_px = 256
+label_grid = { size_px = 64, limit = 8 }
+
+# Parks of at least 10,000 m², the larger from lower zooms, and no dog area; larger first.
+[[layer]]
+name = "park_names"
+from = "land_use.polygon.label"
+min_zoom = 9
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "kind in ['park', 'cemetery', 'golf', 'protected'] && (class ?? '') != 'dog_park' && (area_m2 ?? 0.0) >= 10000.0"
+feature_min_zoom = "area_m2 >= 1.0e7 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : area_m2 >= 30000.0 ? 14 : 15"
+class = "kind"
+classes = ["park", "cemetery", "golf", "protected"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2 ?? 1.0, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "landuse_class[subtype] ?? (subtype == 'managed' && class == 'grass' || subtype == 'horticulture' && class == 'garden' ? 'park' : null)"
+
+# Peaks and volcanoes with their height as the code, the higher from lower zooms, and islands; higher first.
+[[layer]]
+name = "peak_names"
+from = ["land.point", "land.polygon.label"]
+min_zoom = 8
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind)"
+feature_min_zoom = "kind == 'island' ? 11 : (elevation ?? 0) >= 2000 ? 8 : (elevation ?? 0) >= 1000 ? 10 : 12"
+class = "kind"
+classes = ["peak", "volcano", "island"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+code = "kind == 'island' ? null : elevation"
+rank = "clamp(9000 - (elevation ?? 0), 0, 18000)"
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "class in ['peak', 'volcano'] ? class : class in ['island', 'islet'] ? 'island' : null"
+
+# Street names along their roads, from where each class of road shows.
+[[layer]]
+name = "road_names"
+from = "segment.line"
+min_zoom = 12
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "has(kind)"
+feature_min_zoom = "transport_min_zoom[kind]"
+class = "kind"
+classes = [
+  "motorway", "trunk", "primary", "secondary", "tertiary", "residential", "living_street", "pedestrian",
+  "service", "steps", "footway", "rail", "light_rail", "subway", "ferry",
+]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "class_rank[kind]"
+spacing_px = 256
+label_grid = { size_px = 64, limit = 8 }
+
+  [layer.let]
+  kind = "subtype == 'road' ? road_class[class] : subtype == 'rail' ? rail_class[class] : subtype == 'water' ? 'ferry' : null"
+
+# Route numbers of motorways, trunk and primary roads, as points along the road; named by road name, else number.
+[[layer]]
+name = "shields"
+from = "segment.line"
+min_zoom = 8
+max_zoom = 15
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+min_size_px = "zoom >= 15 ? 0.25 : 1.0"
+labels = true
+where = "subtype == 'road' && has(shield_class[class]) && has(first(routes.ref))"
+feature_min_zoom = "shield_min_zoom[class]"
+class = "shield_class[class]"
+classes = ["motorway_shield", "trunk_shield", "primary_shield"]
+local_name = "squash_spaces(names.primary) ?? first(routes.ref)"
+language = "local_language[country]"
+code = "first(routes.ref)"
+rank = "class_rank[class]"
+spacing_px = 256
+path = false
+label_grid = { size_px = 64, limit = 8 }
+
+# Named buildings that are landmarks by size and use; larger first.
+[[layer]]
+name = "landmarks"
+from = "building.polygon.label"
+min_zoom = 14
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(names.primary) && area_m2 >= 3000.0 && !((subtype ?? '') in ['residential', 'commercial', 'industrial', 'outbuilding', 'agricultural', 'service']) && (class ?? '') != 'parking'"
+feature_min_zoom = "area_m2 >= 10000.0 ? 14 : 15"
+class = "'landmark'"
+classes = ["landmark"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "clamp(round(1000.0 * (48.0 - log2(max(area_m2, 1.0)))), 0, 48000)"
+label_grid = { size_px = 64, limit = 4 }
+
+# Orientation points of interest from Overture places: stations, sights, museums, theatres, hospitals, universities, worship.
+[[layer]]
+name = "pois"
+from = "place.point"
+min_zoom = 14
+max_zoom = 15
+tolerance_px = 0.1
+min_size_px = 1.0
+labels = true
+where = "has(kind) && (confidence ?? 0.0) >= (kind == 'poi_transit' ? 0.7 : 0.9) && (operating_status ?? 'open') == 'open'"
+feature_min_zoom = "kind == 'poi_worship' || (confidence ?? 0.0) < 0.9 ? 15 : 14"
+class = "kind"
+classes = ["poi_transit", "poi_airport", "poi_sight", "poi_museum", "poi_theatre", "poi_hospital", "poi_university", "poi_worship"]
+local_name = "squash_spaces(names.primary)"
+language = "local_language[country]"
+rank = "poi_order[kind] * 1000 + clamp(round(1000.0 * (1.0 - (confidence ?? 0.0))), 0, 999)"
+label_grid = { size_px = 64, limit = 4 }
+
+  [layer.let]
+  kind = "class == 'metro_station' ? 'poi_transit' : poi_class[subtype]"

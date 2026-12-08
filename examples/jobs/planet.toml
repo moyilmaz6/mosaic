@@ -1,0 +1,7 @@
+# The whole planet: `kiln run examples/jobs/planet.toml`.
+
+[ingest]
+
+[bake]
+out = "../../work/planet.pmtiles"
+profile = "../profiles/basemap.toml"
