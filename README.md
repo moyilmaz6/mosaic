@@ -1,0 +1,31 @@
+# Mosaic
+
+A world map from Overture data. Kiln bakes it into a `.pmtiles` file; Mosaic draws it on iOS, Android and the web.
+
+## Install
+
+| | |
+| --- | --- |
+| Kiln | `brew install moyilmaz6/tap/kiln` |
+| iOS | Xcode package `https://github.com/moyilmaz6/mosaic` |
+| Web | `pnpm add https://github.com/moyilmaz6/mosaic/releases/download/v0.1.0/mosaic-0.1.0.tgz` |
+| Android | `mosaic-0.1.0.aar` from the [release](https://github.com/moyilmaz6/mosaic/releases) |
+
+## Bake
+
+```sh
+kiln run examples/jobs/rome.toml
+```
+
+Jobs: [`examples/jobs`](examples/jobs). Profiles: [`examples/profiles`](examples/profiles).
+
+## Draw
+
+```swift
+let map = MapView()
+map.tiles = URL(string: "https://your-host/rome.pmtiles")
+map.look = URL(string: "https://your-host/look/style.toml")
+```
+
+Kotlin and TypeScript are the same. Start the look from [`examples/look`](examples/look). The tiles' host must
+serve range requests with a strong `ETag`.

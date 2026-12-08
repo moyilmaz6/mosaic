@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mosaic viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #notes {
+    position: fixed; left: 8px; bottom: 8px; max-width: calc(100vw - 16px); margin: 0;
+    font: 11px/1.4 ui-monospace, Menlo, monospace; color: #fff; text-shadow: 0 1px 2px #000;
+    opacity: .75; white-space: pre-wrap; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<pre id="notes"></pre>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>
