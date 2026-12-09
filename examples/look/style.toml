@@ -721,17 +721,6 @@ dash = [[[8, 1.0], [14, 2.0]], [[8, 2.0], [14, 4.0]]]
 end = "butt"
 
 [[layer]]
-name = "buildings"
-
-[layer.volume.building]
-roof = "building_roof"
-wall = "building_wall"
-
-[layer.volume.religious]
-roof = "religious_roof"
-wall = "religious_wall"
-
-[[layer]]
 name = "trees"
 
 [layer.model.broadleaf]
@@ -805,6 +794,17 @@ tint = "tree"
 [layer.model.eucalyptus]
 file = "tree_eucalyptus.glb"
 tint = "tree"
+
+[[layer]]
+name = "buildings"
+
+[layer.volume.building]
+roof = "building_roof"
+wall = "building_wall"
+
+[layer.volume.religious]
+roof = "religious_roof"
+wall = "religious_wall"
 
 [[layer]]
 name = "models"

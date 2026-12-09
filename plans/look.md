@@ -87,6 +87,11 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
   `[layer.model]`.
 - Every volume and model layer comes after every fill, line and relief layer; a style that orders them otherwise
   is refused. Label layers may sit anywhere.
+- A view too heavy to draw whole gives up far trees first. MOY on 9 December 2026, offered simpler far versions of
+  the trees: "I want to keep it simple. We can also measure the effect of this. Also, from what I see with Apple,
+  they reduced the tree amount rather than lowered resolution." The main session's rule, told to MOY: among volume
+  and model layers, one listed later in the style is kept before one listed earlier, each from its nearest tile
+  outward; the example look lists trees, then buildings, then landmarks.
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
