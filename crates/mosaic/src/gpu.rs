@@ -24,6 +24,8 @@ pub(crate) const OWN_SIDE: u32 = 2048;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 pub(crate) const COVER: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const CLOUD_MAP: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+const CLOUD_SIDE: u32 = 768;
 
 pub(crate) type Palette = [[f32; 4]; CLASSES];
 pub(crate) type Paints = [[[f32; 4]; 3]; CLASSES];
@@ -315,6 +317,11 @@ pub(crate) struct Gpu {
     glow: wgpu::RenderPipeline,
     haze: wgpu::RenderPipeline,
     clouds: wgpu::RenderPipeline,
+    cloud_bake: wgpu::RenderPipeline,
+    face_layout: wgpu::BindGroupLayout,
+    cloud_layout: wgpu::BindGroupLayout,
+    cloud_sampler: wgpu::Sampler,
+    cloud_map: Option<wgpu::BindGroup>,
     template: wgpu::Buffer,
     template_indices: wgpu::Buffer,
     wall_template: wgpu::Buffer,
@@ -882,7 +889,68 @@ impl Gpu {
             },
             alpha: blend.alpha,
         };
-        let clouds = blended("clouds", &sky, "sky", &[], "clouds", over, false);
+        let cloud_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic clouds"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: fragment,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::Cube,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                filtering(8),
+            ],
+        });
+        let clouds = blended(
+            "clouds",
+            &layout(&[&sky_layout, &cloud_layout]),
+            "sky",
+            &[],
+            "clouds",
+            over,
+            false,
+        );
+        let face_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("mosaic cube face"),
+            entries: &[uniform(2, size_of::<[f32; 4]>(), true, fragment)],
+        });
+        let baking = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mosaic cloud bake"),
+            bind_group_layouts: &[Some(&face_layout)],
+            immediate_size: 0,
+        });
+        let cloud_bake = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cloud_bake"),
+            layout: Some(&baking),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("sky"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("cloud_bake"),
+                compilation_options: Default::default(),
+                targets: &[Some(CLOUD_MAP.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let cloud_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mosaic clouds"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
             entries: &[picture(2), picture(3), filtering(4)],
@@ -1031,6 +1099,11 @@ impl Gpu {
             glow,
             haze,
             clouds,
+            cloud_bake,
+            face_layout,
+            cloud_layout,
+            cloud_sampler,
+            cloud_map: None,
             template,
             template_indices,
             wall_template,
@@ -1378,6 +1451,10 @@ impl Gpu {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("mosaic"),
             });
+        let clouds = Pipe::Sky(SkyPass::Clouds);
+        if self.cloud_map.is_none() && calls.iter().any(|c| c.pipe == clouds) {
+            self.cloud_map = Some(self.bake_clouds(&mut encoder));
+        }
         if casts && let Some(maps) = &self.light_maps {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("mosaic shadow"),
@@ -1495,6 +1572,11 @@ impl Gpu {
                         && let Some(maps) = &self.light_maps
                     {
                         pass.set_bind_group(2, &maps.group, &[]);
+                    }
+                    if call.pipe == clouds
+                        && let Some(map) = &self.cloud_map
+                    {
+                        pass.set_bind_group(2, map, &[]);
                     }
                 }
                 self.draw_call(&mut pass, i, call);
@@ -1642,6 +1724,94 @@ impl Gpu {
             cover,
             group,
         }
+    }
+
+    fn bake_clouds(&self, encoder: &mut wgpu::CommandEncoder) -> wgpu::BindGroup {
+        let levels = CLOUD_SIDE.ilog2() + 1;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("mosaic clouds"),
+            size: wgpu::Extent3d {
+                width: CLOUD_SIDE,
+                height: CLOUD_SIDE,
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: CLOUD_MAP,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let stride = u64::from(self.device.limits().min_uniform_buffer_offset_alignment);
+        let draws: Vec<(u32, u32)> = (0..levels)
+            .flat_map(|level| (0..6).map(move |face| (level, face)))
+            .collect();
+        let mut faces = vec![0; stride as usize * draws.len()];
+        for (slot, &(level, face)) in faces.chunks_mut(stride as usize).zip(&draws) {
+            let at = [face as f32, (CLOUD_SIDE >> level) as f32, 0.0, 0.0];
+            let bytes = bytemuck::bytes_of(&at);
+            slot[..bytes.len()].copy_from_slice(bytes);
+        }
+        let buffer = self.buffer(&faces, wgpu::BufferUsages::UNIFORM);
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic cube face"),
+            layout: &self.face_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer,
+                    offset: 0,
+                    size: NonZeroU64::new(size_of::<[f32; 4]>() as u64),
+                }),
+            }],
+        });
+        for (slot, &(level, face)) in draws.iter().enumerate() {
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_mip_level: level,
+                mip_level_count: Some(1),
+                base_array_layer: face,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("mosaic cloud bake"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.cloud_bake);
+            pass.set_bind_group(0, &group, &[(slot as u64 * stride) as u32]);
+            pass.draw(0..3, 0..1);
+        }
+        let map = texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::Cube),
+            ..Default::default()
+        });
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mosaic clouds"),
+            layout: &self.cloud_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                },
+            ],
+        })
     }
 
     fn draw_sprites(&self, pass: &mut wgpu::RenderPass<'_>, first: usize, end: usize) {
