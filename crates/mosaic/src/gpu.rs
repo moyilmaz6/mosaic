@@ -150,7 +150,7 @@ pub(crate) struct Rows {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ModelRun {
     pub model: u32,
-    first: u32,
+    pub first: u32,
     pub count: u32,
 }
 

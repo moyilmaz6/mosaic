@@ -1,6 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 use serde_json::Value;
 
+use crate::vec::hull;
+
 pub const MAX_VERTICES: usize = 65_535;
 
 #[repr(C)]
@@ -126,6 +128,56 @@ pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
         return refuse("the model has no triangle");
     }
     Ok(data)
+}
+
+const SLABS: usize = 4;
+
+// A model's ground outline: each slab's ring, in the model's x and z, covers the mesh from `low` to `high`.
+#[derive(Debug, Default)]
+pub struct Outline {
+    pub slabs: Vec<Slab>,
+}
+
+#[derive(Debug)]
+pub struct Slab {
+    pub low: f32,
+    pub high: f32,
+    pub ring: Vec<[f32; 2]>,
+}
+
+// Equal slabs from the ground to the top; a slab holds every triangle that reaches into it.
+pub fn outline(data: &ModelData) -> Outline {
+    let top = data
+        .vertices
+        .iter()
+        .fold(f32::MIN_POSITIVE, |top, v| top.max(v.position[1]));
+    let step = top / SLABS as f32;
+    let mut points: [Vec<[f64; 2]>; SLABS] = Default::default();
+    for triangle in data.indices.as_chunks::<3>().0 {
+        let corners = triangle.map(|i| data.vertices[usize::from(i)].position);
+        let (low, high) = corners
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), p| {
+                (l.min(p[1]), h.max(p[1]))
+            });
+        let slab = |y: f32| ((y / step) as usize).min(SLABS - 1);
+        for into in &mut points[slab(low)..=slab(high)] {
+            into.extend(corners.map(|p| [f64::from(p[0]), f64::from(p[2])]));
+        }
+    }
+    let slabs = points
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, points)| {
+            let ring = hull(points);
+            (ring.len() >= 3).then(|| Slab {
+                low: step * k as f32,
+                high: step * (k + 1) as f32,
+                ring: ring.into_iter().map(|p| p.map(|v| v as f32)).collect(),
+            })
+        })
+        .collect();
+    Outline { slabs }
 }
 
 fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8])> {

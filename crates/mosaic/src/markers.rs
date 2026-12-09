@@ -625,12 +625,12 @@ fn circle(
     let (lon, lat) = lon_lat(centre);
     let (cx, cy) = (i64::from(world_x(lon)), i64::from(world_y(lat)));
     let north = Vec3::new(0.0, 0.0, 1.0);
-    let east = cross(north, centre);
+    let east = north.cross(centre);
     let east = match east.length() > 1e-9 {
         true => east.normalised(),
         false => Vec3::new(0.0, 1.0, 0.0),
     };
-    let up = cross(centre, east);
+    let up = centre.cross(east);
     let ring = |radius: f64| -> Vec<(i64, i64)> {
         let (s, c) = radius.sin_cos();
         (0..RING)
@@ -697,14 +697,6 @@ fn circle(
         origin,
         outline_m,
     })
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3::new(
-        a.y * b.z - a.z * b.y,
-        a.z * b.x - a.x * b.z,
-        a.x * b.y - a.y * b.x,
-    )
 }
 
 fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {

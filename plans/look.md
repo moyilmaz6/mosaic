@@ -187,10 +187,11 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), on th
 Android emulators.
 
 - `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
-- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint, floodlight }`. `file` is a file in the
-  look's `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own; `floodlight`,
-  optional, is a colour that lights the model from below, strongest at the ground and fading with height. An entry
-  without one draws as before.
+- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint, floodlight, landmark }`. `file` is a file
+  in the look's `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own;
+  `floodlight`, optional, is a colour that lights the model from below, strongest at the ground and fading with
+  height. An entry without one draws as before. `landmark = true`, optional, marks the model as a landmark that
+  street names keep off; the main session's form, told to MOY on 9 December 2026.
 - `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
   from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
   darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close

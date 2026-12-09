@@ -1,8 +1,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
+use std::f64::consts::TAU;
 
-use tessera::{Decoder, GRID, Layer, Manifest, Tile, relief_side};
+use tessera::{Decoder, GRID, Layer, Manifest, ModelRow, SIZE_ONE, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
@@ -11,10 +12,10 @@ use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
     Rows, SkyPass, Sprite, Volumes, grid,
 };
-use crate::labels::{self, Labels, Scene, Stats, TileLabels};
+use crate::labels::{self, Labels, Landmark, Scene, Stats, TileLabels};
 use crate::look::{LayerLook, Look, ModelPaint};
 use crate::markers::{Marker, Markers};
-use crate::model;
+use crate::model::{self, Outline};
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
 use crate::relief;
 use crate::source::{Got, Lookup, Range, Source, Wanted};
@@ -97,7 +98,7 @@ pub struct Map {
 
 enum ModelSlot {
     Asked,
-    Ready(ModelMesh),
+    Ready(ModelMesh, Outline),
     Refused,
 }
 
@@ -123,7 +124,7 @@ enum Drawn {
     Lines(Lines),
     Labels(TileLabels),
     Volumes(Volumes),
-    Models(Rows),
+    Models(Rows, Vec<ModelRow>),
     Relief(gpu::Relief),
 }
 
@@ -274,7 +275,7 @@ impl Map {
             return;
         }
         let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
-            Some(Ok(data)) => ModelSlot::Ready(self.gpu.model(&data)),
+            Some(Ok(data)) => ModelSlot::Ready(self.gpu.model(&data), model::outline(&data)),
             Some(Err(why)) => {
                 self.reports.push(Report::Model(format!("{name}: {why}")));
                 ModelSlot::Refused
@@ -601,7 +602,7 @@ impl Map {
         self.replan();
         let chosen = self.choose(&drawn);
         let label_tiles = self.choose(&labelled);
-        let (glyphs, mut icons) = self.place(&view, &label_tiles, now);
+        let (glyphs, mut icons) = self.place(&view, &label_tiles, &chosen, now);
         self.text
             .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
         let below = icons.len();
@@ -621,7 +622,7 @@ impl Map {
             .iter()
             .flat_map(|&(i, _, d)| {
                 match d {
-                    Drawn::Models(rows) => rows.runs.as_slice(),
+                    Drawn::Models(rows, _) => rows.runs.as_slice(),
                     _ => &[],
                 }
                 .iter()
@@ -717,7 +718,7 @@ impl Map {
                             ..uniform(pick)
                         },
                     }),
-                    Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(_) => {}
+                    Drawn::Labels(_) | Drawn::Volumes(_) | Drawn::Models(..) => {}
                 }
             }
             for level in levels {
@@ -780,7 +781,7 @@ impl Map {
                         (Pipe::Wall, Drawn::Volumes(v)) => {
                             push(pipe, Geometry::Walls(v), [0.0; 4], [0.0; 4]);
                         }
-                        (Pipe::Model, Drawn::Models(rows)) => {
+                        (Pipe::Model, Drawn::Models(rows, _)) => {
                             for run in &rows.runs {
                                 if let Some((mesh, paint)) =
                                     ready(look, layer, run.model, &self.models)
@@ -819,6 +820,7 @@ impl Map {
     fn place(
         &mut self,
         view: &View,
+        label_tiles: &[Vec<Pick>],
         chosen: &[Vec<Pick>],
         now: f64,
     ) -> (Vec<GlyphInstance>, Vec<Sprite>) {
@@ -828,7 +830,7 @@ impl Map {
         let sources = look
             .labels
             .iter()
-            .zip(chosen)
+            .zip(label_tiles)
             .map(|(look, picks)| {
                 let mut tiles: Vec<(Pick, &TileLabels)> = picks
                     .iter()
@@ -850,6 +852,7 @@ impl Map {
             blocks: self.markers.blocks(),
             title: look.title(),
             light: self.light,
+            landmarks: landmarks(look, chosen, &self.cache, &self.models),
         };
         self.labels.frame(&scene, &mut self.text, &self.gpu, now)
     }
@@ -924,7 +927,8 @@ impl Map {
                             Drawn::Volumes(self.gpu.volumes(&l.corners, &l.indices)),
                         )),
                         Layer::Models(l) if !l.rows.is_empty() => {
-                            Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
+                            let rows = std::mem::take(&mut l.rows);
+                            Some((l.layer, Drawn::Models(self.gpu.rows(&rows), rows)))
                         }
                         Layer::Relief(l) => cells(l.layer).map(|cells| {
                             let (texels, base) = relief::texels(&l.heights);
@@ -1218,7 +1222,7 @@ fn budget(
         let mut cost = (near, 0, 0);
         match drawn {
             Drawn::Volumes(v) => cost.1 = v.triangles,
-            Drawn::Models(rows) => {
+            Drawn::Models(rows, _) => {
                 for run in &rows.runs {
                     if let Some((mesh, _)) = ready(look, &look.layers[i], run.model, models) {
                         cost.1 += mesh.triangles() * u64::from(run.count);
@@ -1252,6 +1256,49 @@ fn budget(
     (kept, raised)
 }
 
+// The chosen rows of models flagged as landmarks whose files are read, with their outlines.
+fn landmarks<'a>(
+    look: &Look,
+    chosen: &[Vec<Pick>],
+    cache: &Cache,
+    models: &'a HashMap<String, ModelSlot>,
+) -> Vec<Landmark<'a>> {
+    let mut out = Vec::new();
+    for (layer, picks) in look.layers.iter().zip(chosen) {
+        if !layer.landmarks {
+            continue;
+        }
+        for &pick in picks {
+            let Some(Drawn::Models(drawn, rows)) = cache.layer(pick.key, layer.layer) else {
+                continue;
+            };
+            for run in &drawn.runs {
+                let Some(ModelSlot::Ready(_, outline)) = look
+                    .landmark(layer, run.model)
+                    .and_then(|file| models.get(file))
+                else {
+                    continue;
+                };
+                let first = run.first as usize;
+                for row in &rows[first..first + run.count as usize] {
+                    if !pick.holds(row.at.map(|v| i16::try_from(v).unwrap_or(i16::MAX))) {
+                        continue;
+                    }
+                    let [x, y] = row.at.map(|v| f64::from(v) / f64::from(GRID));
+                    let key = pick.key;
+                    out.push(Landmark {
+                        anchor: tile_point(key.z, f64::from(key.x) + x, f64::from(key.y) + y),
+                        turn: f64::from(row.turn) * TAU / 65_536.0,
+                        scale: f64::from(row.size) / f64::from(SIZE_ONE),
+                        outline,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 fn ready<'a>(
     look: &Look,
     layer: &LayerLook,
@@ -1260,7 +1307,7 @@ fn ready<'a>(
 ) -> Option<(&'a ModelMesh, ModelPaint)> {
     let (file, paint) = look.model(layer, class)?;
     match models.get(file) {
-        Some(ModelSlot::Ready(mesh)) => Some((mesh, paint)),
+        Some(ModelSlot::Ready(mesh, _)) => Some((mesh, paint)),
         _ => None,
     }
 }

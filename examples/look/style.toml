@@ -813,26 +813,31 @@ name = "models"
 file = "pantheon.glb"
 tint = "landmark"
 floodlight = "floodlight"
+landmark = true
 
 [layer.model.colosseum]
 file = "colosseum.glb"
 tint = "landmark"
 floodlight = "floodlight"
+landmark = true
 
 [layer.model.st_peters]
 file = "st_peters.glb"
 tint = "landmark"
 floodlight = "floodlight"
+landmark = true
 
 [layer.model.castel_sant_angelo]
 file = "castel_sant_angelo.glb"
 tint = "landmark"
 floodlight = "floodlight"
+landmark = true
 
 [layer.model.vittoriano]
 file = "vittoriano.glb"
 tint = "landmark"
 floodlight = "floodlight"
+landmark = true
 
 [[layer]]
 name = "places"

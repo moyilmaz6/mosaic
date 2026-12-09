@@ -180,6 +180,7 @@ pub(crate) struct ModelLook {
     pub file: String,
     pub tint: Stops<usize>,
     pub floodlight: Option<Stops<usize>>,
+    pub landmark: bool,
 }
 
 #[derive(Debug)]
@@ -305,6 +306,7 @@ struct ModelFile {
     file: String,
     tint: Named,
     floodlight: Option<Named>,
+    landmark: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -526,6 +528,7 @@ impl Style {
                         Ok(ModelLook {
                             tint: names.stops(at, f.tint)?,
                             floodlight: f.floodlight.map(|n| names.stops(at, n)).transpose()?,
+                            landmark: f.landmark.unwrap_or(false),
                             file: f.file,
                         })
                     })?;

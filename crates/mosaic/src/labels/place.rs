@@ -9,6 +9,16 @@ pub(crate) fn grow(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1] - by, r[2] + by, r[3] + by]
 }
 
+// `grow(r, by)` scaled by `k` about its centre; exactly `grow(r, by)` where `k` is 1.
+pub(crate) fn spread(r: Rect, by: f64, k: f64) -> Rect {
+    let [left, top, right, bottom] = grow(r, by);
+    let (dx, dy) = (
+        (right - left) * (k - 1.0) / 2.0,
+        (bottom - top) * (k - 1.0) / 2.0,
+    );
+    [left - dx, top - dy, right + dx, bottom + dy]
+}
+
 pub(crate) fn widen(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1], r[2] + by, r[3]]
 }
@@ -19,6 +29,34 @@ pub(crate) fn contains(r: Rect, at: [f64; 2]) -> bool {
 
 fn overlaps(a: Rect, b: Rect) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+pub(crate) fn bounds(points: &[[f64; 2]]) -> Rect {
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for &[x, y] in points {
+        b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+    }
+    b
+}
+
+// Whether `r` overlaps a convex polygon, wound as `vec::hull` gives it, whose bounding box is `bbox`.
+pub(crate) fn overlaps_convex(r: Rect, poly: &[[f64; 2]], bbox: Rect) -> bool {
+    if !overlaps(r, bbox) {
+        return false;
+    }
+    let corners = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+    let apart = poly.iter().zip(poly.iter().cycle().skip(1)).any(|(a, b)| {
+        let n = [b[1] - a[1], a[0] - b[0]];
+        corners
+            .iter()
+            .all(|p| n[0] * (p[0] - a[0]) + n[1] * (p[1] - a[1]) >= 0.0)
+    });
+    !apart
 }
 
 // The boxes placed so far, in square cells over an area of the screen; a box outside it lands in the edge cells.
