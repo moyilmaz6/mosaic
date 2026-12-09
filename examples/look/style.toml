@@ -94,6 +94,7 @@ religious_wall = "#dad3c9"
 sunlight = "#ffe0ab"
 skylight = "#ebf1fa"
 tree = "#ffffff"
+landmark = "#ffffff"
 cover_trees = "#bcdda0"
 cover_shrub = "#c9e0aa"
 cover_grass = "#c6e4ab"
@@ -186,6 +187,7 @@ religious_wall = "#4a4f69"
 sunlight = "#fffaf2"
 skylight = "#e3e4e8"
 tree = "#7d8494"
+landmark = "#5c6682"
 cover_trees = "#2f6462"
 cover_shrub = "#3e675c"
 cover_grass = "#3d6a5e"
@@ -725,7 +727,25 @@ tint = "tree"
 [[layer]]
 name = "models"
 
-[layer.model]
+[layer.model.pantheon]
+file = "pantheon.glb"
+tint = "landmark"
+
+[layer.model.colosseum]
+file = "colosseum.glb"
+tint = "landmark"
+
+[layer.model.st_peters]
+file = "st_peters.glb"
+tint = "landmark"
+
+[layer.model.castel_sant_angelo]
+file = "castel_sant_angelo.glb"
+tint = "landmark"
+
+[layer.model.vittoriano]
+file = "vittoriano.glb"
+tint = "landmark"
 
 [[layer]]
 name = "places"

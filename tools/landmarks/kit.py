@@ -1,0 +1,702 @@
+import itertools
+import json
+import math
+import struct
+import tomllib
+from contextlib import contextmanager
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+ROOT = Path(__file__).resolve().parents[2]
+MODELS = ROOT / "examples/look/models"
+PROFILE = ROOT / "examples/profiles/basemap.toml"
+
+MAX_VERTICES = 60_000
+MAX_TRIANGLES = 25_000
+MAX_COLOURS = 7
+SMOOTH_ANGLE = 50.0
+EARTH = 6378137.0
+
+PALETTE = {
+    "travertine": "#e8dcc6",
+    "travertine_shade": "#cdbfa6",
+    "void": "#8f8474",
+    "brick": "#c9a27e",
+    "brick_shade": "#a98566",
+    "marble": "#f4f1ea",
+    "marble_shade": "#d9d4c8",
+    "lead": "#9aa3ab",
+    "lead_shade": "#7f8890",
+    "terracotta": "#c98a66",
+    "bronze": "#4f6b5c",
+    "gilt": "#d9b45a",
+}
+
+
+def linear(hex_colour):
+    srgb = [int(hex_colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+_bm = bmesh.new()
+_slots: list[str] = []
+_stack = [Matrix.Identity(4)]
+
+
+def material(colour):
+    if colour not in PALETTE:
+        raise ValueError(f"colour {colour!r} is not in the kit palette")
+    m = bpy.data.materials.get(colour)
+    if m is None:
+        m = bpy.data.materials.new(colour)
+        rgba = (*linear(PALETTE[colour]), 1.0)
+        bsdf = m.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = rgba
+        bsdf.inputs["Metallic"].default_value = 0.0
+        bsdf.inputs["Roughness"].default_value = 1.0
+        m.diffuse_color = rgba
+        m.use_backface_culling = True
+    return m
+
+
+def _slot(colour):
+    material(colour)
+    if colour not in _slots:
+        _slots.append(colour)
+    return _slots.index(colour)
+
+
+# Everything built inside is moved by (x, y, z), turned `turn` degrees clockwise and, with mirror, flipped east-west first.
+@contextmanager
+def frame(x=0.0, y=0.0, z=0.0, turn=0.0, mirror=False):
+    m = Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(-turn), 4, "Z")
+    if mirror:
+        m = m @ Matrix.Scale(-1, 4, (1, 0, 0))
+    _stack.append(_stack[-1] @ m)
+    try:
+        yield
+    finally:
+        _stack.pop()
+
+
+def _vert(p):
+    return _bm.verts.new(_stack[-1] @ Vector(p))
+
+
+def _face(verts, colour, smooth=False):
+    if _stack[-1].determinant() < 0:
+        verts = verts[::-1]
+    f = _bm.faces.new(verts)
+    f.material_index = _slot(colour)
+    f.smooth = smooth
+    return f
+
+
+def _normal(points):
+    n = Vector((0.0, 0.0, 0.0))
+    for a, b in zip(points, points[1:] + points[:1]):
+        n += Vector(a).cross(Vector(b))
+    return n
+
+
+class _Verts:
+    def __init__(self):
+        self.cache = {}
+
+    def __call__(self, p):
+        key = tuple(round(c, 4) for c in p)
+        if key not in self.cache:
+            self.cache[key] = _vert(p)
+        return self.cache[key]
+
+
+def _facing(points, toward, colour, verts=None, smooth=False):
+    points = [tuple(p) for p in points]
+    if _normal(points).dot(Vector(toward)) < 0:
+        points = points[::-1]
+    _face([verts(p) for p in points] if verts else [_vert(p) for p in points], colour, smooth)
+
+
+def _ccw(points):
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+    return list(points) if area > 0 else list(points)[::-1]
+
+
+_AXES = {
+    "z": (lambda p, q, w: (p, q, w), False),
+    "x": (lambda p, q, w: (w, p, q), False),
+    "y": (lambda p, q, w: (p, w, q), True),
+}
+
+
+# Points extruded a to b along axis: "z" plan (x, y), "y" elevation (x, z), "x" (y, z); cap/base/edges[i] colour end b, end a, side i.
+def prism(points, a, b, colour, axis="z", cap=None, base=None, edges=None, smooth=False):
+    flip = (a > b) != _AXES[axis][1]
+    if edges is not None and _ccw(points) != list(points):
+        edges = [edges[(-i - 2) % len(points)] for i in range(len(points))]
+    points = _ccw(points)
+    put, _ = _AXES[axis]
+    low = [_vert(put(p, q, a)) for p, q in points]
+    high = [_vert(put(p, q, b)) for p, q in points]
+
+    def face(verts, c, s=False):
+        _face(verts[::-1] if flip else verts, c, s)
+
+    face(low[::-1], base or colour)
+    face(high, cap or colour)
+    n = len(points)
+    for i in range(n):
+        j = (i + 1) % n
+        face([low[i], low[j], high[j], high[i]], edges[i] if edges else colour, smooth)
+
+
+def box(x0, y0, z0, x1, y1, z1, colour, top=None):
+    prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, colour, cap=top)
+
+
+# Revolves (r, z[, colour]) points walked up the outside (solid on the left); open ends off the axis get flat caps.
+def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False):
+    pts = [(p[0], p[1], p[2] if len(p) > 2 else colour) for p in profile]
+    angles = [2 * math.pi * j / segments for j in range(segments)]
+    rings = []
+    for r, z, _ in pts:
+        if r <= 1e-6:
+            rings.append([_vert((x, y, z))] * segments)
+        else:
+            rings.append([_vert((x + r * math.cos(t), y + r * math.sin(t), z)) for t in angles])
+    bands = len(pts) if closed else len(pts) - 1
+    for i in range(bands):
+        lo, hi = rings[i], rings[(i + 1) % len(pts)]
+        for j in range(segments):
+            k = (j + 1) % segments
+            quad = [lo[j], lo[k], hi[k], hi[j]]
+            unique = [v for n, v in enumerate(quad) if v not in quad[:n]]
+            if len(unique) >= 3:
+                _face(unique, pts[i][2], smooth)
+    if not closed:
+        if pts[0][0] > 1e-6:
+            _face(rings[0][::-1], pts[0][2])
+        if pts[-1][0] > 1e-6:
+            _face(rings[-1], pts[-1][2])
+
+
+def cylinder(r, z0, z1, colour, x=0.0, y=0.0, segments=12, top=None, smooth=True):
+    lathe([(r, z0), (r if top is None else top, z1)], colour, x, y, segments, smooth)
+
+
+def ring(r_in, r_out, z0, z1, colour, x=0.0, y=0.0, segments=48, smooth=True):
+    lathe([(r_in, z0), (r_out, z0), (r_out, z1), (r_in, z1)], colour, x, y, segments, smooth, closed=True)
+
+
+def _vault(curve, colour, x, y, segments, steps, oculus, depth, void):
+    profile = [curve(i / steps) for i in range(steps + 1)]
+    if oculus:
+        zo = profile[-1][1]
+        profile[-1] = (oculus, zo, void)
+        profile += [(oculus, zo - depth, void), (0.0, zo - depth, void)]
+    else:
+        profile[-1] = (0.0, profile[-1][1])
+    lathe(profile, colour, x, y, segments)
+
+
+# A quarter ellipse from radius r at height z, rising vertically, to z + rise; an oculus opens a well `depth` deep.
+def dome(r, z, rise, colour, x=0.0, y=0.0, segments=48, steps=12, oculus=0.0, depth=1.5, void="void"):
+    top = math.acos(oculus / r) if oculus else math.pi / 2
+
+    def curve(f):
+        return r * math.cos(top * f), z + rise * math.sin(top * f)
+
+    _vault(curve, colour, x, y, segments, steps, oculus, depth, void)
+
+
+# A spherical cap from radius r at height z to its crown at z + rise; an oculus opens a well `depth` deep.
+def cap(r, z, rise, colour, x=0.0, y=0.0, segments=48, steps=10, oculus=0.0, depth=1.5, void="void"):
+    radius = (r * r + rise * rise) / (2 * rise)
+    centre = z + rise - radius
+    start, end = math.asin(r / radius), math.asin(oculus / radius)
+    if rise > r:
+        start = math.pi - start
+
+    def curve(f):
+        t = start + (end - start) * f
+        return radius * math.sin(t), centre + radius * math.cos(t)
+
+    _vault(curve, colour, x, y, segments, steps, oculus, depth, void)
+
+
+def offset(points, d):
+    points = _ccw(points)
+    out = []
+    n = len(points)
+    for i in range(n):
+        p0, p1, p2 = (Vector(points[(i + k) % n]) for k in (-1, 0, 1))
+        e0, e1 = (p1 - p0).normalized(), (p2 - p1).normalized()
+        n0, n1 = Vector((e0.y, -e0.x)), Vector((e1.y, -e1.x))
+        mid = (n0 + n1).normalized()
+        out.append(tuple(p1 + mid * (d / max(0.2, mid.dot(n0)))))
+    return out
+
+
+# Terraces: steps of (height, inset), each level the outline drawn in by the insets so far.
+def stepped(points, z0, steps, colour, top=None):
+    z, inset = z0, 0.0
+    for height, step_in in steps:
+        inset += step_in
+        prism(offset(points, -inset), z, z + height, colour, cap=top)
+        z += height
+
+
+# A path round an ellipse (semi-axes a east, b north) from parametric bearing start clockwise to end; it faces outward.
+class Ellipse:
+    def __init__(self, a, b, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
+        self.a, self.b, self.x, self.y, self.inward = a, b, x, y, inward
+        self.t0, self.t1 = math.radians(start), math.radians(end)
+        self.closed = abs(abs(end - start) - 360.0) < 1e-9
+        n = 2048
+        self.table = [0.0]
+        for i in range(n):
+            self.table.append(self.table[-1] + (self._p(self._t(i + 1, n)) - self._p(self._t(i, n))).length)
+        self.length = self.table[-1]
+
+    def _t(self, i, n):
+        return self.t0 + (self.t1 - self.t0) * i / n
+
+    def _p(self, t):
+        return Vector((self.x + self.a * math.sin(t), self.y + self.b * math.cos(t)))
+
+    def at(self, u):
+        n = len(self.table) - 1
+        u = min(max(u, 0.0), self.length)
+        lo, hi = 0, n
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if self.table[mid] <= u else (lo, mid)
+        span = self.table[hi] - self.table[lo]
+        t = self._t(lo + ((u - self.table[lo]) / span if span else 0.0), n)
+        normal = Vector((math.sin(t) / self.a, math.cos(t) / self.b)).normalized()
+        return self._p(t), -normal if self.inward else normal
+
+    def point(self, u, v=0.0):
+        p, n = self.at(u)
+        return tuple(p + n * v)
+
+
+def Arc(r, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
+    return Ellipse(r, r, start, end, x, y, inward)
+
+
+# A straight path from a to b; it faces left, looking from a to b.
+class Line:
+    closed = False
+
+    def __init__(self, a, b):
+        self.a, self.b = Vector(a), Vector(b)
+        self.length = (self.b - self.a).length
+        d = (self.b - self.a).normalized()
+        self.normal = Vector((-d.y, d.x))
+
+    def at(self, u):
+        return self.a + (self.b - self.a) * (u / self.length), self.normal
+
+    def point(self, u, v=0.0):
+        p, n = self.at(u)
+        return tuple(p + n * v)
+
+
+def _curved(path):
+    return not isinstance(path, Line)
+
+
+def _samples(path, cuts, step):
+    if _curved(path):
+        dense = [
+            path.length * i / max(1, math.ceil(path.length / step)) for i in range(math.ceil(path.length / step) + 1)
+        ]
+        cuts = sorted({round(u, 4) for u in list(cuts) + dense})
+    return cuts
+
+
+def _at3(path, u, v, z):
+    p, n = path.at(u)
+    return (p.x + n.x * v, p.y + n.y * v, z)
+
+
+def _tangent(path, u):
+    _, n = path.at(u)
+    t = Vector((n.y, -n.x, 0.0))
+    probe = Vector(path.point(min(path.length, u + 0.01))) - Vector(path.point(max(0.0, u - 0.01)))
+    return t if t.xy.dot(probe) > 0 else -t
+
+
+def _ends(path, us, v0, v1, z0, z1, colour, verts):
+    if path.closed:
+        return
+    for u, sign in ((us[0], -1), (us[-1], 1)):
+        quad = [_at3(path, u, v, z) for v, z in ((v0, z0), (v1, z0), (v1, z1), (v0, z1))]
+        _facing(quad, _tangent(path, u) * sign, colour, verts)
+
+
+def _strips(path, us, v0, v1, z0, z1, colour, verts, smooth, sides=("front", "back", "top", "bottom")):
+    for u, w in itertools.pairwise(us):
+        _, n = path.at((u + w) / 2)
+        n3 = Vector((n.x, n.y, 0.0))
+        if "front" in sides:
+            _facing([_at3(path, s, v1, z) for s, z in ((u, z0), (w, z0), (w, z1), (u, z1))], n3, colour, verts, smooth)
+        if "back" in sides:
+            _facing([_at3(path, s, v0, z) for s, z in ((u, z0), (w, z0), (w, z1), (u, z1))], -n3, colour, verts, smooth)
+        if "top" in sides:
+            _facing([_at3(path, s, v, z1) for s, v in ((u, v0), (w, v0), (w, v1), (u, v1))], (0, 0, 1), colour, verts)
+        if "bottom" in sides:
+            _facing([_at3(path, s, v, z0) for s, v in ((u, v0), (w, v0), (w, v1), (u, v1))], (0, 0, -1), colour, verts)
+
+
+# A solid band along a path from z0 to z1: its face at v = offset, its back `thickness` behind.
+def wall(path, z0, z1, thickness, colour, offset=0.0, step=3.0):
+    us = _samples(path, [0.0, path.length], step)
+    verts = _Verts()
+    _strips(path, us, offset - thickness, offset, z0, z1, colour, verts, _curved(path))
+    _ends(path, us, offset - thickness, offset, z0, z1, colour, verts)
+
+
+# A band z0..z1 of `count` bays, each opening `width` wide from sill to head (arch crown), `depth` deep in shade, `back` behind.
+def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, back=1.0, arch=False, segments=6):
+    verts = _Verts()
+    bay = path.length / count
+    v0, smooth = -(depth + back), _curved(path)
+    all_us = [0.0]
+    for k in range(count):
+        u0, u1 = k * bay, (k + 1) * bay
+        uc = (u0 + u1) / 2
+        ua, ub = uc - width / 2, uc + width / 2
+        spring = head - width / 2 if arch else head
+        if arch:
+            outline = [
+                (
+                    uc - width / 2 * math.cos(math.pi * i / segments),
+                    spring + width / 2 * math.sin(math.pi * i / segments),
+                )
+                for i in range(segments + 1)
+            ]
+        else:
+            outline = [(ua, head), (ub, head)]
+        us = [u0, ua, ub, u1]
+        all_us += us[1:]
+        _, n = path.at(uc)
+        n3 = Vector((n.x, n.y, 0.0))
+        t3 = _tangent(path, uc)
+
+        def lift(points, v):
+            return [_at3(path, u, v, z) for u, z in points]
+
+        _facing(lift([(u0, z0), (ua, z0), (ua, z1), (u0, z1)], 0.0), n3, colour, verts, smooth)
+        _facing(lift([(ub, z0), (u1, z0), (u1, z1), (ub, z1)], 0.0), n3, colour, verts, smooth)
+        if spring < z1 - 1e-3:
+            _facing(
+                lift([(ua, z1), (ua, spring)] + outline[1:-1] + [(ub, spring), (ub, z1)], 0.0),
+                n3,
+                colour,
+                verts,
+                smooth,
+            )
+        if sill > z0:
+            _facing(lift([(ua, z0), (ub, z0), (ub, sill), (ua, sill)], 0.0), n3, colour, verts, smooth)
+        hole = [(ua, sill), (ua, spring)] + outline[1:-1] + [(ub, spring), (ub, sill)]
+        centre = Vector(((ua + ub) / 2, (sill + spring) / 2))
+        for (pu, pz), (qu, qz) in zip(hole, hole[1:] + hole[:1]):
+            if sill <= z0 and pz == qz == sill:
+                continue
+            inward = centre - Vector(((pu + qu) / 2, (pz + qz) / 2))
+            toward = t3 * inward.x + Vector((0, 0, inward.y))
+            _facing(lift([(pu, pz), (qu, qz)], 0.0) + lift([(qu, qz), (pu, pz)], -depth), toward, shade, verts)
+        _facing(lift(hole, -depth), n3, shade, verts)
+        _strips(path, us, v0, 0.0, z0, z1, colour, verts, smooth, ("back", "top"))
+        _strips(path, [u0, ua], v0, 0.0, z0, z1, colour, verts, smooth, ("bottom",))
+        _strips(path, [ub, u1], v0, 0.0, z0, z1, colour, verts, smooth, ("bottom",))
+        _strips(path, [ua, ub], v0, -depth if sill <= z0 else 0.0, z0, z1, colour, verts, smooth, ("bottom",))
+    _ends(path, all_us, v0, 0.0, z0, z1, colour, verts)
+
+
+# A column `height` tall overall at (x, y) from z0, of radius r: a square plinth, a tapering shaft, a flared capital.
+def column(x, y, z0, height, r, colour, segments=10, base=True, capital=True, square=False):
+    zb = z0 + (0.9 * r if base else 0.0)
+    zc = z0 + height - (2.3 * r if capital else 0.0)
+    if base:
+        box(x - 1.25 * r, y - 1.25 * r, z0, x + 1.25 * r, y + 1.25 * r, zb, colour)
+    if square:
+        box(x - r, y - r, zb, x + r, y + r, zc, colour)
+    else:
+        cylinder(r, zb, zc, colour, x, y, segments, top=0.87 * r)
+    if capital:
+        za = z0 + height - 0.5 * r
+        if square:
+            box(x - 1.1 * r, y - 1.1 * r, zc, x + 1.1 * r, y + 1.1 * r, za, colour)
+        else:
+            cylinder(0.87 * r, zc, za, colour, x, y, segments, top=1.3 * r)
+        box(x - 1.4 * r, y - 1.4 * r, za, x + 1.4 * r, y + 1.4 * r, z0 + height, colour)
+
+
+# Columns along a path, the first and last at its ends (evenly round a closed path), standing `offset` in front of it.
+def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
+    span = path.length / (count if path.closed else max(1, count - 1))
+    for i in range(count):
+        x, y = path.point(i * span, offset)
+        _, n = path.at(i * span)
+        with frame(x, y, turn=math.degrees(math.atan2(n.x, n.y))):
+            column(0.0, 0.0, z0, height, r, colour, **column_args)
+
+
+# A gabled block x0..x1, its ridge along y0..y1, eaves at z; roof colours the slopes, front the end at y1.
+def gable(x0, x1, y0, y1, z, rise, colour, roof, front=None):
+    xm = (x0 + x1) / 2
+    prism([(x0, z), (x1, z), (xm, z + rise)], y0, y1, colour, axis="y", cap=front, edges=[colour, roof, roof])
+
+
+# A pediment at y1: a gable whose tympanum sits `depth` back in shade, framed by cornices `frame` deep.
+def pediment(x0, x1, y0, y1, z, rise, colour, roof, shade, depth=0.8, frame=1.0):
+    xm = (x0 + x1) / 2
+    gable(x0, x1, y0, y1 - depth, z, rise, colour, roof, front=shade)
+    slope = math.atan2(rise, (x1 - x0) / 2)
+    inner_x0, inner_x1 = (
+        x0 + frame / math.sin(slope) + frame / math.tan(slope),
+        x1 - frame / math.sin(slope) - frame / math.tan(slope),
+    )
+    inner_top = z + rise - frame / math.cos(slope)
+    zi = z + frame
+    pieces = [
+        ([(x0, z), (x1, z), (inner_x1, zi), (inner_x0, zi)], [colour, colour, colour, colour]),
+        ([(x0, z), (inner_x0, zi), (xm, inner_top), (xm, z + rise)], [colour, colour, colour, roof]),
+        ([(x1, z), (xm, z + rise), (xm, inner_top), (inner_x1, zi)], [roof, colour, colour, colour]),
+    ]
+    for points, edges in pieces:
+        prism(points, y1 - depth, y1, colour, axis="y", edges=edges)
+
+
+# Ribs laid on a revolved profile of (r, z) points: `count` ribs `width` wide standing `height` proud of it.
+def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
+    for k in range(count):
+        t = math.radians(start) + 2 * math.pi * k / count
+        radial, side = Vector((math.cos(t), math.sin(t), 0.0)), Vector((-math.sin(t), math.cos(t), 0.0))
+        rows, outs, along = [], [], []
+        for i, (r, z) in enumerate(profile):
+            a, b = profile[max(0, i - 1)], profile[min(len(profile) - 1, i + 1)]
+            tangent = Vector((b[0] - a[0], b[1] - a[1])).normalized()
+            n = Vector((tangent.y, -tangent.x))
+            centre = Vector((x, y, z)) + radial * r
+            out = radial * n.x + Vector((0, 0, n.y))
+            rows.append(
+                [
+                    centre + out * h + side * s
+                    for h, s in ((-0.2, -width / 2), (height, -width / 2), (height, width / 2), (-0.2, width / 2))
+                ]
+            )
+            outs.append(out)
+            along.append(radial * tangent.x + Vector((0, 0, tangent.y)))
+        for i, (lo, hi) in enumerate(itertools.pairwise(rows)):
+            for j, toward in ((0, -side), (1, outs[i]), (2, side)):
+                _facing([lo[j], lo[j + 1], hi[j + 1], hi[j]], toward, colour)
+        _facing(rows[0], -along[0], colour)
+        _facing(rows[-1], along[-1], colour)
+
+
+def placement(name):
+    for entry in tomllib.loads(PROFILE.read_text()).get("model", []):
+        if entry["model"] == name:
+            return entry
+    raise KeyError(f"no [[model]] named {name!r} in {PROFILE}")
+
+
+def at(name):
+    return tuple(placement(name)["at"])
+
+
+# Model-frame metres (x east, y north once turned) of a point given in degrees, for the model placed as `name`.
+def local(name, lon, lat):
+    entry = placement(name)
+    lon0, lat0 = entry["at"]
+    turn = math.radians(entry.get("turn", 0.0))
+    e = math.radians(lon - lon0) * EARTH * math.cos(math.radians(lat0))
+    n = math.radians(lat - lat0) * EARTH
+    return (e * math.cos(turn) - n * math.sin(turn), e * math.sin(turn) + n * math.cos(turn))
+
+
+def _object(name):
+    mesh = bpy.data.meshes.new(name)
+    _bm.to_mesh(mesh)
+    for colour in _slots:
+        mesh.materials.append(material(colour))
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def _join(name):
+    obj = _object(name)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for other in [o for o in bpy.context.scene.objects if o.type == "MESH" and o is not obj]:
+        mesh = bpy.data.meshes.new_from_object(other.evaluated_get(depsgraph))
+        mesh.transform(other.matrix_world)
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        for f in bm.faces:
+            source = mesh.materials[f.material_index] if f.material_index < len(mesh.materials) else None
+            if source is None or source.name not in PALETTE:
+                raise ValueError(f"object {other.name!r} has a face without a kit palette material")
+            f.material_index = _slot(source.name)
+        part = bpy.data.meshes.new("part")
+        bm.to_mesh(part)
+        bm.free()
+        _merge(obj, part)
+        bpy.data.objects.remove(other)
+    return obj
+
+
+def _merge(obj, part):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.from_mesh(part)
+    for colour in _slots[len(obj.data.materials) :]:
+        obj.data.materials.append(material(colour))
+    bm.to_mesh(obj.data)
+    bm.free()
+
+
+def _clean(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    ground = [f for f in bm.faces if f.normal.z < -0.999 and all(v.co.z < 0.01 for v in f.verts)]
+    bmesh.ops.delete(bm, geom=ground, context="FACES_ONLY")
+    seen = {}
+    for f in bm.faces:
+        key = frozenset(tuple(round(c, 3) for c in v.co) for v in f.verts)
+        seen.setdefault(key, []).append(f)
+    twins = [
+        f for faces in seen.values() if len(faces) == 2 for f in faces if faces[0].normal.dot(faces[1].normal) < -0.99
+    ]
+    bmesh.ops.delete(bm, geom=twins, context="FACES_ONLY")
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    bmesh.ops.triangulate(bm, faces=bm.faces, quad_method="BEAUTY", ngon_method="EAR_CLIP")
+    limit = math.radians(SMOOTH_ANGLE)
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            e.smooth = e.calc_face_angle(0.0) <= limit
+    bm.to_mesh(obj.data)
+    bm.free()
+    mesh = obj.data
+    while mesh.uv_layers:
+        mesh.uv_layers.remove(mesh.uv_layers[0])
+    while mesh.color_attributes:
+        mesh.color_attributes.remove(mesh.color_attributes[0])
+
+
+def _glb(path):
+    data = path.read_bytes()
+    magic, version, length = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67 or version != 2 or length != len(data):
+        raise RuntimeError(f"{path}: not a binary glTF 2 file")
+    json_length, kind = struct.unpack_from("<II", data, 12)
+    if kind != 0x4E4F534A:
+        raise RuntimeError(f"{path}: the first chunk is not JSON")
+    root = json.loads(data[20 : 20 + json_length])
+    bin_at = 20 + json_length
+    bin_length, kind = struct.unpack_from("<II", data, bin_at)
+    if kind != 0x004E4942 or bin_at + 8 + bin_length != len(data):
+        raise RuntimeError(f"{path}: a JSON chunk then a BIN chunk is required, nothing else")
+    return root, len(data)
+
+
+def _check(path):
+    root, size = _glb(path)
+    errors = []
+    if root.get("asset", {}).get("version") != "2.0":
+        errors.append("asset.version is not 2.0")
+    if root.get("extensionsRequired"):
+        errors.append(f"extensions required: {root['extensionsRequired']}")
+    for key in ("textures", "images", "samplers", "animations", "skins", "cameras"):
+        if root.get(key):
+            errors.append(f"{key} present")
+    if len(root.get("buffers", [])) != 1 or "uri" in root["buffers"][0]:
+        errors.append("exactly one buffer without a uri is required")
+    nodes, meshes = root.get("nodes", []), root.get("meshes", [])
+    if len(nodes) != 1 or nodes[0].get("mesh") != 0 or nodes[0].get("children"):
+        errors.append(f"exactly one node with mesh 0 and no children is required, found {nodes}")
+    if len(meshes) != 1:
+        errors.append(f"exactly one mesh is required, found {len(meshes)}")
+    accessors, materials = root.get("accessors", []), root.get("materials", [])
+    vertices = triangles = 0
+    colours = set()
+    for prim in meshes[0].get("primitives", []) if meshes else []:
+        attributes = prim.get("attributes", {})
+        if sorted(attributes) != ["NORMAL", "POSITION"]:
+            errors.append(f"attributes {sorted(attributes)}, only POSITION and NORMAL wanted")
+        if prim.get("mode", 4) != 4 or "indices" not in prim or prim.get("targets"):
+            errors.append("a primitive is not indexed triangles")
+        for key in ("POSITION", "NORMAL"):
+            acc = accessors[attributes[key]] if key in attributes else {}
+            if acc.get("componentType") != 5126 or acc.get("type") != "VEC3" or "sparse" in acc:
+                errors.append(f"{key} is not a dense float32 VEC3")
+        vertices += accessors[attributes["POSITION"]]["count"] if "POSITION" in attributes else 0
+        triangles += accessors[prim["indices"]]["count"] // 3 if "indices" in prim else 0
+        mat = materials[prim["material"]] if "material" in prim else {}
+        pbr = mat.get("pbrMetallicRoughness", {})
+        if any(k in mat for k in ("normalTexture", "occlusionTexture", "emissiveTexture")) or any(
+            k in pbr for k in ("baseColorTexture", "metallicRoughnessTexture")
+        ):
+            errors.append(f"material {mat.get('name')} has a texture")
+        if mat.get("alphaMode", "OPAQUE") != "OPAQUE" or "baseColorFactor" not in pbr:
+            errors.append(f"material {mat.get('name')} is not an opaque base colour")
+        colours.add(mat.get("name"))
+    if vertices > MAX_VERTICES:
+        errors.append(f"{vertices} vertices, the budget is {MAX_VERTICES}")
+    if triangles > MAX_TRIANGLES:
+        errors.append(f"{triangles} triangles, the budget is {MAX_TRIANGLES}")
+    if not colours <= PALETTE.keys():
+        errors.append(f"colours outside the palette: {sorted(colours - PALETTE.keys())}")
+    if len(colours) > MAX_COLOURS:
+        errors.append(f"{len(colours)} colours, at most {MAX_COLOURS}")
+    if errors:
+        path.unlink()
+        raise RuntimeError(f"{path}: refused and removed\n  " + "\n  ".join(errors))
+    return vertices, triangles, size, sorted(colours)
+
+
+def finish(name):
+    obj = _join(name)
+    _clean(obj)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    MODELS.mkdir(parents=True, exist_ok=True)
+    out = MODELS / f"{name}.glb"
+    bpy.ops.export_scene.gltf(
+        filepath=str(out),
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_apply=True,
+        export_texcoords=False,
+        export_normals=True,
+        export_tangents=False,
+        export_materials="EXPORT",
+        export_vertex_color="NONE",
+        export_attributes=False,
+        export_image_format="NONE",
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,
+        export_skins=False,
+        export_morph=False,
+        export_extras=False,
+        export_draco_mesh_compression_enable=False,
+        export_meshopt_compression_enable=False,
+    )
+    vertices, triangles, size, colours = _check(out)
+    lo = [min(v.co[i] for v in obj.data.vertices) for i in range(3)]
+    hi = [max(v.co[i] for v in obj.data.vertices) for i in range(3)]
+    print(
+        f"kit: {out.relative_to(ROOT)}: {vertices} vertices, {triangles} triangles, {size / 1024:.0f} KiB, colours {', '.join(colours)}"
+    )
+    print(f"kit: bounds x {lo[0]:.1f}..{hi[0]:.1f}  y {lo[1]:.1f}..{hi[1]:.1f}  z {lo[2]:.1f}..{hi[2]:.1f} m")
