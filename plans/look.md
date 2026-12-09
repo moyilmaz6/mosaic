@@ -92,6 +92,10 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
   they reduced the tree amount rather than lowered resolution." The main session's rule, told to MOY: among volume
   and model layers, one listed later in the style is kept before one listed earlier, each from its nearest tile
   outward; the example look lists trees, then buildings, then landmarks.
+  The limit is 2,000,000 raised triangles a frame. On 9 December 2026, told that the richer trees bring a wide
+  tilted view of Rome on a 2560x1600 screen to 1.97 million, that plane-heavy test cities lose their farthest 15
+  to 27% of trees there, and that the phone uses about a third of it, MOY on leaving it at 2 million: "Yes, leave
+  it".
 - Any number or colour may be stops, `[[zoom, value], ...]`: ascending by zoom, linear between, held beyond the
   ends, read at the camera's zoom.
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
