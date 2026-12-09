@@ -225,6 +225,9 @@ Android emulators.
 Signed off by MOY on 29 November 2026 as built in step 6 ("Yes, I sign off step 6"), on the web (WebGPU and
 WebGL2), the iOS simulator and the Android emulators.
 
+- The eucalyptus, the plane and the young tree were built the same way on 9 December 2026, from concepts the main
+  session picked while MOY was away (eucalyptus 1, plane 3, young 3), then measured on MOY's iPhone: the street
+  view went from 120 to 114 to 118 frames per second and no other view moved. MOY: "Yes, keep all three".
 - `stars`, required: a colour name or `"hidden"`. The stars are generated, not a catalogue.
 - `[atmosphere]`, required, with both entries: `colour`, and `width`, the glow inside the globe's edge as a
   fraction of its radius, 0 to 0.25.
