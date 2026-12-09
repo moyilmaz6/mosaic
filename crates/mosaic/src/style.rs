@@ -878,10 +878,11 @@ impl Title {
 }
 
 impl Tone {
+    // A label's colours do not blend: the day value from light 0.5 up, the night value below it.
     pub(crate) fn at(&self, zoom: f32, light: f32) -> Rgb {
         self.0.eval(
             zoom,
-            |[d, n]: &[Rgb; 2]| [0, 1, 2].map(|i| d[i] * light + n[i] * (1.0 - light)),
+            |[d, n]: &[Rgb; 2]| if light >= 0.5 { *d } else { *n },
             |a, b, t| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t),
         )
     }
