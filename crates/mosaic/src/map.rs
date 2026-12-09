@@ -624,7 +624,7 @@ impl Map {
                     _ => &[],
                 }
                 .iter()
-                .filter_map(move |run| look.file(&look.layers[i], run.model))
+                .filter_map(move |run| look.model(&look.layers[i], run.model).map(|(f, _)| f))
             })
             .filter(|file| !self.models.contains_key(*file))
             .collect();
@@ -684,7 +684,7 @@ impl Map {
             if layer.raised || layer.hidden {
                 continue;
             }
-            let paint = Some(&layer.table.group);
+            let paint = layer.table.as_ref().map(|t| &t.group);
             let drawn: Vec<(Pick, &Drawn)> = picks
                 .iter()
                 .filter_map(|&pick| self.cache.layer(pick.key, layer.layer).map(|d| (pick, d)))
@@ -748,24 +748,27 @@ impl Map {
         for (i, layer) in look.layers.iter().enumerate() {
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
                 for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
-                    let mut push = |geometry| {
+                    let mut push = |geometry, tint| {
                         calls.push(DrawCall {
                             pipe,
-                            paint: Some(&layer.table.group),
+                            paint: layer.table.as_ref().map(|t| &t.group),
                             geometry,
                             uniform: DrawUniform {
                                 cap: [1.0, 0.0, 0.0, 0.0],
+                                tint,
                                 ..uniform(pick)
                             },
                         });
                     };
                     match (pipe, drawn) {
-                        (Pipe::Roof, Drawn::Volumes(v)) => push(Geometry::Roofs(v)),
-                        (Pipe::Wall, Drawn::Volumes(v)) => push(Geometry::Walls(v)),
+                        (Pipe::Roof, Drawn::Volumes(v)) => push(Geometry::Roofs(v), [0.0; 4]),
+                        (Pipe::Wall, Drawn::Volumes(v)) => push(Geometry::Walls(v), [0.0; 4]),
                         (Pipe::Model, Drawn::Models(rows)) => {
                             for run in &rows.runs {
-                                if let Some(mesh) = ready(look, layer, run.model, &self.models) {
-                                    push(Geometry::Model(mesh, rows, *run));
+                                if let Some((mesh, tint)) =
+                                    ready(look, layer, run.model, &self.models)
+                                {
+                                    push(Geometry::Model(mesh, rows, *run), tint);
                                 }
                             }
                         }
@@ -1193,7 +1196,7 @@ fn budget(
             Drawn::Volumes(v) => cost.1 += v.triangles,
             Drawn::Models(rows) => {
                 for run in &rows.runs {
-                    if let Some(mesh) = ready(look, &look.layers[i], run.model, models) {
+                    if let Some((mesh, _)) = ready(look, &look.layers[i], run.model, models) {
                         cost.1 += mesh.triangles() * u64::from(run.count);
                         cost.2 += u64::from(run.count);
                     }
@@ -1224,11 +1227,12 @@ fn budget(
 fn ready<'a>(
     look: &Look,
     layer: &LayerLook,
-    class: u8,
+    class: u32,
     models: &'a HashMap<String, ModelSlot>,
-) -> Option<&'a ModelMesh> {
-    match models.get(look.file(layer, class)?) {
-        Some(ModelSlot::Ready(mesh)) => Some(mesh),
+) -> Option<(&'a ModelMesh, [f32; 4])> {
+    let (file, tint) = look.model(layer, class)?;
+    match models.get(file) {
+        Some(ModelSlot::Ready(mesh)) => Some((mesh, tint)),
         _ => None,
     }
 }
@@ -1238,6 +1242,7 @@ fn uniform(pick: Pick) -> DrawUniform {
         origin: pick.key.origin(),
         cap: [0.0; 4],
         clip: pick.clip(),
+        tint: [0.0; 4],
     }
 }
 

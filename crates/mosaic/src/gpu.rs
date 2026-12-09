@@ -49,6 +49,8 @@ pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
     pub cap: [f32; 4],
     pub clip: [f32; 4],
+    // A model draw's colour, multiplying the model's own.
+    pub tint: [f32; 4],
 }
 
 impl DrawUniform {
@@ -140,7 +142,7 @@ pub(crate) struct Rows {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ModelRun {
-    pub model: u8,
+    pub model: u32,
     first: u32,
     pub count: u32,
 }
@@ -458,10 +460,10 @@ impl Gpu {
         let (shapes, strokes) = (layout(&[&palette_layout]), layout(&[&paints_layout]));
         let tinted = layout(&[&tints_layout]);
         let shaded_volumes = layout(&[&tints_layout, &light_layout]);
-        let shaded_models = layout(&[&palette_layout, &light_layout]);
-        let shaded_ground = layout(&[&nothing_layout, &light_layout]);
+        let bare = layout(&[&nothing_layout]);
+        let shaded_bare = layout(&[&nothing_layout, &light_layout]);
         let covered_volumes = layout(&[&tints_layout, &lighting_layout]);
-        let covered_models = layout(&[&palette_layout, &lighting_layout]);
+        let covered_models = layout(&[&nothing_layout, &lighting_layout]);
         let relief_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic relief"),
             entries: &[picture(2), filtering(3)],
@@ -748,16 +750,16 @@ impl Gpu {
             })
         };
         let cw = wgpu::FrontFace::Cw;
-        let shade = Clippable::new(|c| shaded("shade", &shaded_ground, &corner, cw, c));
+        let shade = Clippable::new(|c| shaded("shade", &shaded_bare, &corner, cw, c));
         let roof = Clippable::new(|c| shaded("roof", &shaded_volumes, &roof_buffers, cw, c));
         let wall = Clippable::new(|c| shaded("wall", &shaded_volumes, &wall_buffers, cw, c));
         let model = Clippable::new(|c| {
             let ccw = wgpu::FrontFace::Ccw;
-            shaded("model", &shaded_models, &model_buffers, ccw, c)
+            shaded("model", &shaded_bare, &model_buffers, ccw, c)
         });
         let roof_cast = cast("roof_cast", &tinted, &roof_buffers);
         let wall_cast = cast("wall_cast", &tinted, &wall_buffers);
-        let model_cast = cast("model_cast", &shapes, &model_buffers);
+        let model_cast = cast("model_cast", &bare, &model_buffers);
         let roof_cover = cover("roof_cover", &covered_volumes, &roof_buffers);
         let model_cover = cover("model_cover", &covered_models, &model_buffers);
         let cover_sampler = device.create_sampler(&wgpu::SamplerDescriptor {

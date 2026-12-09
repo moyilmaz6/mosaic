@@ -18,8 +18,8 @@ pub(crate) struct PlacedRow {
     pub key: u64,
     pub at: Pos,
     pub turn: u16,
-    pub model: u8,
-    pub size: u8,
+    pub model: u32,
+    pub size: u16,
 }
 
 // A model standing on buildings: the ids of every building it replaces.
@@ -54,14 +54,14 @@ pub(crate) fn find(models: &Models, store: &Store, layer: u16) -> Placed {
             at,
             turn: turn_steps(p.turn),
             model: p.model,
-            size: (p.size * f64::from(SIZE_ONE)).round() as u8,
+            size: (p.size * f64::from(SIZE_ONE)).round() as u16,
         });
         let ids = buildings
             .as_ref()
             .map_or_else(Vec::new, |b| covering(b, at));
         if !ids.is_empty() {
             replaces.push(Replace {
-                model: models.classes[usize::from(p.model)].clone(),
+                model: models.classes[p.model as usize].clone(),
                 at: p.at,
                 buildings: ids,
             });
