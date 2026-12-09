@@ -44,6 +44,7 @@ PALETTE = {
     "bark": "#8c7b6c",
     "bark_pale": "#ddd8cb",
     "bark_plane": "#b5aa91",
+    "plane_patch": "#a19f89",
     "bark_pine": "#a08270",
     "bark_palm": "#a39683",
     "palm_skirt": "#b4a68a",
@@ -290,13 +291,14 @@ def crown(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=3, stretch=1.0, wobble=0
         _face([verts(place(d)) for d in tri], colour, smooth)
 
 
-def _inside(p, lobe, margin):
+def _inside(p, lobe, margin, sag=1.0):
     cx, cy, cz, rx, ry, rz = lobe[:6]
+    rz = rz if p.z >= cz else rz * sag
     return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + ((p.z - cz) / rz) ** 2 < (1.0 - margin) ** 2
 
 
-# Overlapping soft clumps (cx, cy, cz, rx, ry, rz[, frequency]) round (x, y, z), each a geodesic sphere; faces buried in another are left out.
-def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0, margin=0.02, smooth=True):
+# Overlapping soft clumps (cx, cy, cz, rx, ry, rz[, frequency]) round (x, y, z), each a geodesic sphere, its lower half squashed to `sag` x rz; faces buried in another are left out.
+def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0, margin=0.02, smooth=True, sag=1.0):
     verts = _Verts()
     spheres = {}
     for n, lobe in enumerate(lobes):
@@ -309,8 +311,10 @@ def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0
             points = []
             for d in tri:
                 w = 1.0 + wobble * _wobble(d, seed + n)
-                points.append(Vector((cx + d.x * rx * w, cy + d.y * ry * w, cz + d.z * rz * w)))
-            if not all(any(_inside(p, o, margin) for o in others) for p in points):
+                points.append(
+                    Vector((cx + d.x * rx * w, cy + d.y * ry * w, cz + d.z * (rz if d.z >= 0 else rz * sag) * w))
+                )
+            if not all(any(_inside(p, o, margin, sag) for o in others) for p in points):
                 _face([verts((x + p.x, y + p.y, z + p.z)) for p in points], colour, smooth)
 
 
@@ -340,8 +344,8 @@ def _frames(points):
     return pts, out
 
 
-# A round tube through points, radius radii[i] at each; open ends, a cap on the last end with cap.
-def tube(points, radii, colour, segments=5, cap=False, smooth=True):
+# A round tube through points, radius radii[i] at each; open ends, a cap on the last end with cap; paint(i, j) gives the colours of the two triangles of the quad from ring i, side j.
+def tube(points, radii, colour, segments=5, cap=False, smooth=True, paint=None):
     pts, frames = _frames(points)
     rings = []
     for p, r, (_, side, up) in zip(pts, radii, frames):
@@ -350,13 +354,17 @@ def tube(points, radii, colour, segments=5, cap=False, smooth=True):
             continue
         angles = [2 * math.pi * j / segments for j in range(segments)]
         rings.append([_vert(p + (side * math.cos(a) + up * math.sin(a)) * r) for a in angles])
-    for lo, hi in itertools.pairwise(rings):
+    for i, (lo, hi) in enumerate(itertools.pairwise(rings)):
         for j in range(segments):
             k = (j + 1) % segments
             quad = [lo[j], lo[k], hi[k], hi[j]]
             unique = [v for n, v in enumerate(quad) if v not in quad[:n]]
-            if len(unique) >= 3:
-                _face(unique, colour, smooth)
+            halves = paint(i, j) if paint else (colour, colour)
+            if halves[0] != halves[1] and len(unique) == 4:
+                _face(quad[:3], halves[0], smooth)
+                _face([quad[0], quad[2], quad[3]], halves[1], smooth)
+            elif len(unique) >= 3:
+                _face(unique, halves[0], smooth)
     if cap and radii[-1] > 1e-6:
         _face(rings[-1], colour)
 
