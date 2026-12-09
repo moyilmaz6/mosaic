@@ -179,6 +179,9 @@ Android emulators.
   (MOY, 29 November 2026: "Yes, go for Apple's warmth"). A roof or the ground out of the sun darkens by `shadow`;
   a wall sees half the sky and darkens more; every face and the ground darken by `occlusion` where heights stand
   close around. Buildings and models cast shadows on the ground and on each other.
+- The example look's light, MOY on 9 December 2026, shown four settings side by side: "Yes, B2". Elevation 40,
+  shadow 0.4, occlusion 0.55, a near-neutral sun (`#ffecd0`) and a cooler sky (`#e4ecf8`): stronger form, and the
+  city keeps its colour.
 - A model file is binary glTF 2.0 with one node and one mesh: positions, normals, indices and each part's base
   colour. Textures, skins and animation are not read; a file with them is reported by name and not drawn.
 - A model file may carry a colour on each vertex, which multiplies the part's base colour: soft shading baked in
