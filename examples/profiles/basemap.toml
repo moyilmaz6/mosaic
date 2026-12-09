@@ -268,7 +268,7 @@ cells = 256
 # Models placed by coordinate in [[model]] (model, at = [lon, lat], turn in degrees clockwise from north, size); each replaces the building at its spot, with its parts.
 [models]
 name = "models"
-min_zoom = 14
+min_zoom = 13
 max_zoom = 15
 
 [[model]]
@@ -280,11 +280,13 @@ turn = 356.5
 model = "colosseum"
 at = [12.492324, 41.890206]
 turn = 19.6
+min_zoom = 12
 
 [[model]]
 model = "st_peters"
 at = [12.453373, 41.902156]
 turn = 359.5
+min_zoom = 12
 
 [[model]]
 model = "castel_sant_angelo"
