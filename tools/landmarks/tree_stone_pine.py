@@ -1,9 +1,18 @@
 import kit
 
-kit.cylinder(0.38, 0.0, 8.4, "bark", segments=6, top=0.24)
-with kit.frame(x=0.7, y=0.3):
-    kit.lathe([(0.0, 8.0), (3.0, 8.3), (3.8, 8.9), (3.4, 9.6), (1.9, 10.3), (0.0, 10.5)], "pine", segments=10)
-with kit.frame(x=-1.6, y=-1.4, turn=18):
-    kit.lathe([(0.0, 7.8), (1.9, 8.0), (2.3, 8.5), (2.0, 9.1), (0.0, 9.5)], "pine", segments=8)
+kit.tube([(0.0, 0.0, 0.0), (0.3, 0.1, 4.5), (0.6, 0.3, 9.0)], [0.42, 0.34, 0.28], "bark_pine")
+kit.tube([(0.6, 0.3, 9.0), (2.6, 1.2, 12.0)], [0.2, 0.12], "bark_pine", segments=4)
+kit.tube([(0.6, 0.3, 9.0), (-1.6, -0.8, 12.2)], [0.2, 0.12], "bark_pine", segments=4)
+kit.clumps(
+    [
+        (2.0, 1.1, 0.1, 4.2, 4.0, 1.6),
+        (-2.2, 0.9, 0.3, 4.0, 3.8, 1.6),
+        (0.2, -2.3, -0.1, 4.0, 3.8, 1.5),
+    ],
+    "stone_pine",
+    x=0.5,
+    y=0.3,
+    z=13.0,
+)
 
-kit.finish("tree_pine")
+kit.finish("tree_stone_pine")

@@ -42,10 +42,28 @@ PALETTE = {
     "bronze": "#5a6a60",
     "gilt": "#ccb078",
     "bark": "#8c7b6c",
+    "bark_pale": "#ddd8cb",
+    "bark_plane": "#b5aa91",
+    "bark_pine": "#a08270",
+    "bark_palm": "#a39683",
     "leaf": "#84b876",
     "leaf_young": "#a0c885",
-    "pine": "#76a078",
+    "stone_pine": "#76a078",
     "cypress": "#5f8f6b",
+    "oak": "#74a96b",
+    "linden": "#88ba72",
+    "plane": "#98c47f",
+    "poplar": "#9cc684",
+    "birch": "#a8c981",
+    "spruce": "#5a8466",
+    "scots_pine": "#6e9877",
+    "olive": "#a4b799",
+    "date_palm": "#90ae85",
+    "fan_palm": "#88b27b",
+    "coconut_palm": "#94bd7a",
+    "acacia": "#95ad76",
+    "rain_tree": "#79ae6e",
+    "eucalyptus": "#9eb59c",
 }
 
 
@@ -208,6 +226,156 @@ def cylinder(r, z0, z1, colour, x=0.0, y=0.0, segments=12, top=None, smooth=True
 def blob(r, rise, colour, x=0.0, y=0.0, z=0.0, segments=8, steps=4, smooth=True):
     profile = [(r * math.sin(math.pi * i / steps), z - rise * math.cos(math.pi * i / steps)) for i in range(steps + 1)]
     lathe(profile, colour, x, y, segments, smooth)
+
+
+def _icosahedron():
+    phi = (1 + math.sqrt(5)) / 2
+    points = [
+        Vector(p).normalized()
+        for a, b in itertools.product((-1, 1), repeat=2)
+        for p in ((0, a, b * phi), (a, b * phi, 0), (b * phi, 0, a))
+    ]
+    edge = min((p - q).length for p, q in itertools.combinations(points, 2))
+    faces = []
+    for tri in itertools.combinations(range(12), 3):
+        a, b, c = (points[i] for i in tri)
+        if all(abs((p - q).length - edge) < 1e-6 for p, q in ((a, b), (b, c), (c, a))):
+            faces.append(tri if (b - a).cross(c - a).dot(a + b + c) > 0 else tri[::-1])
+    return points, faces
+
+
+def _geodesic(frequency):
+    points, faces = _icosahedron()
+    out = []
+    for ia, ib, ic in faces:
+        a, b, c = points[ia], points[ib], points[ic]
+
+        def p(i, j):
+            return (a + (b - a) * (i / frequency) + (c - a) * (j / frequency)).normalized()
+
+        for i in range(frequency):
+            for j in range(frequency - i):
+                out.append((p(i, j), p(i + 1, j), p(i, j + 1)))
+                if i + j < frequency - 1:
+                    out.append((p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)))
+    return out
+
+
+def _reach(d, lobe):
+    cx, cy, cz, rx, ry, rz = lobe
+    q = [d.x / rx, d.y / ry, d.z / rz]
+    c = [cx / rx, cy / ry, cz / rz]
+    a = sum(v * v for v in q)
+    b = sum(u * v for u, v in zip(q, c))
+    disc = b * b - a * (sum(v * v for v in c) - 1.0)
+    return (b + math.sqrt(disc)) / a if disc >= 0 else 0.0
+
+
+def _wobble(d, seed):
+    return math.sin(5.1 * d.x + seed) * math.sin(4.3 * d.y + 1.7 * seed) * math.sin(4.7 * d.z + 2.3 * seed)
+
+
+# One soft crown round (x, y, z): lobes (cx, cy, cz, rx, ry, rz) as seen from the centre, sampled `stretch` x denser at the poles.
+def crown(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=3, stretch=1.0, wobble=0.0, seed=0.0, smooth=True):
+    verts = _Verts()
+
+    def place(u):
+        d = Vector((u.x, u.y, u.z * stretch)).normalized()
+        t = max(_reach(d, lobe) for lobe in lobes)
+        t *= 1.0 + wobble * _wobble(d, seed)
+        return (x + d.x * t, y + d.y * t, z + d.z * t)
+
+    for tri in _geodesic(frequency):
+        _face([verts(place(d)) for d in tri], colour, smooth)
+
+
+def _inside(p, lobe, margin):
+    cx, cy, cz, rx, ry, rz = lobe
+    return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + ((p.z - cz) / rz) ** 2 < (1.0 - margin) ** 2
+
+
+# Overlapping soft clumps (cx, cy, cz, rx, ry, rz) round (x, y, z), each a geodesic sphere; faces buried in another are left out.
+def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0, margin=0.02, smooth=True):
+    verts = _Verts()
+    sphere = _geodesic(frequency)
+    for n, lobe in enumerate(lobes):
+        cx, cy, cz, rx, ry, rz = lobe
+        others = lobes[:n] + lobes[n + 1 :]
+        for tri in sphere:
+            points = []
+            for d in tri:
+                w = 1.0 + wobble * _wobble(d, seed + n)
+                points.append(Vector((cx + d.x * rx * w, cy + d.y * ry * w, cz + d.z * rz * w)))
+            if not all(any(_inside(p, o, margin) for o in others) for p in points):
+                _face([verts((x + p.x, y + p.y, z + p.z)) for p in points], colour, smooth)
+
+
+# Points along a curve from origin, leaving at `bearing` degrees from north and `rise` degrees up, bent `bend` down by its end.
+def arch(origin, bearing, rise, length, bend, steps=3):
+    b = math.radians(bearing)
+    points = [Vector(origin)]
+    for i in range(steps):
+        e = math.radians(rise - bend * (i + 0.5) / steps)
+        points.append(
+            points[-1] + Vector((math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e))) * (length / steps)
+        )
+    return [tuple(p) for p in points]
+
+
+def _frames(points):
+    pts = [Vector(p) for p in points]
+    dirs = [(b - a).normalized() for a, b in itertools.pairwise(pts)]
+    tangents = [dirs[0]] + [(u + v).normalized() for u, v in itertools.pairwise(dirs)] + [dirs[-1]]
+    side = Vector((0.0, 0.0, 1.0)).cross(tangents[0])
+    if side.length < 1e-6:
+        side = Vector((1.0, 0.0, 0.0)).cross(tangents[0])
+    out = []
+    for t in tangents:
+        side = (side - t * side.dot(t)).normalized()
+        out.append((t, side, t.cross(side)))
+    return pts, out
+
+
+# A round tube through points, radius radii[i] at each; open ends, a cap on the last end with cap.
+def tube(points, radii, colour, segments=5, cap=False, smooth=True):
+    pts, frames = _frames(points)
+    rings = []
+    for p, r, (_, side, up) in zip(pts, radii, frames):
+        if r <= 1e-6:
+            rings.append([_vert(p)] * segments)
+            continue
+        angles = [2 * math.pi * j / segments for j in range(segments)]
+        rings.append([_vert(p + (side * math.cos(a) + up * math.sin(a)) * r) for a in angles])
+    for lo, hi in itertools.pairwise(rings):
+        for j in range(segments):
+            k = (j + 1) % segments
+            quad = [lo[j], lo[k], hi[k], hi[j]]
+            unique = [v for n, v in enumerate(quad) if v not in quad[:n]]
+            if len(unique) >= 3:
+                _face(unique, colour, smooth)
+    if cap and radii[-1] > 1e-6:
+        _face(rings[-1], colour)
+
+
+# A blade through points, half-width widths[i] at each, its edges `fold` x half-width below a midrib `rib` thick.
+def blade(points, widths, colour, fold=0.3, rib=0.08, smooth=True):
+    pts, frames = _frames(points)
+    rows = []
+    for p, w, (_, side, up) in zip(pts, widths, frames):
+        if w <= 1e-6:
+            rows.append([_vert(p)] * 3)
+        else:
+            rows.append([_vert(p - side * w - up * w * fold), _vert(p + up * rib), _vert(p + side * w - up * w * fold)])
+    for lo, hi in itertools.pairwise(rows):
+        for j in range(3):
+            k = (j + 1) % 3
+            quad = [lo[j], hi[j], hi[k], lo[k]]
+            unique = [v for n, v in enumerate(quad) if v not in quad[:n]]
+            if len(unique) >= 3:
+                _face(unique, colour, smooth)
+    for row, flip in ((rows[0], False), (rows[-1], True)):
+        if len(set(row)) == 3:
+            _face(row[::-1] if flip else row, colour)
 
 
 def ring(r_in, r_out, z0, z1, colour, x=0.0, y=0.0, segments=48, smooth=True):

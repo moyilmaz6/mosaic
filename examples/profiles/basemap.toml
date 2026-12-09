@@ -24,6 +24,10 @@ link = "https://www.naturalearthdata.com"
 text = "Daylight Map Distribution landcover, ODbL; derived from ESA WorldCover 2020, CC BY 4.0: © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium"
 link = "https://daylightmap.org/attribution.html"
 
+[credits.koppen_geiger]
+text = "Köppen–Geiger climate classification 1991–2020: Beck et al. (2023), Scientific Data 10, 724, CC BY 4.0"
+link = "https://www.gloh2o.org/koppen/"
+
 [metadata]
 "gm:tilesetSchema" = "3"
 
@@ -459,7 +463,51 @@ classes = ["building", "religious"]
 top = "height ?? num_floors * 3.0 ?? 9.0"
 base = "min_height ?? min_floor * 3.0 ?? 0.0"
 
-# Overture's trees, one model each; the tree's id picks its kind, broadleaf the most common, its size and its facing.
+# Köppen–Geiger climate (Beck et al. 2023, 1991–2020) to the region whose tree mix it plants.
+[tables.tree_region]
+Af = "tropical"
+Am = "tropical"
+Aw = "tropical"
+BWh = "desert"
+BWk = "steppe"
+BSh = "steppe"
+BSk = "steppe"
+Csa = "mediterranean"
+Csb = "mediterranean"
+Csc = "mediterranean"
+Cwa = "subtropical"
+Cwb = "subtropical"
+Cwc = "subtropical"
+Cfa = "subtropical"
+Cfb = "oceanic"
+Cfc = "oceanic"
+Dsa = "continental"
+Dsb = "continental"
+Dsc = "boreal"
+Dsd = "boreal"
+Dwa = "continental"
+Dwb = "continental"
+Dwc = "boreal"
+Dwd = "boreal"
+Dfa = "continental"
+Dfb = "continental"
+Dfc = "boreal"
+Dfd = "boreal"
+ET = "boreal"
+EF = "boreal"
+
+# Each region's tree kinds with relative weights; choose(mix, x) picks one by x in [0, 1).
+[tables.tree_mix]
+mediterranean = "stone_pine 22, plane 20, broadleaf 16, cypress 12, olive 12, date_palm 6, young 12"
+oceanic = "plane 20, linden 20, oak 18, broadleaf 16, birch 8, poplar 6, young 12"
+continental = "linden 20, broadleaf 18, birch 16, oak 12, poplar 10, spruce 8, scots_pine 6, young 10"
+boreal = "birch 30, spruce 30, scots_pine 20, broadleaf 10, young 10"
+subtropical = "broadleaf 26, plane 18, oak 12, fan_palm 12, eucalyptus 10, cypress 6, rain_tree 6, young 10"
+tropical = "rain_tree 22, coconut_palm 20, broadleaf 20, fan_palm 14, acacia 8, eucalyptus 6, young 10"
+desert = "date_palm 40, acacia 25, fan_palm 10, olive 10, young 15"
+steppe = "broadleaf 20, poplar 18, acacia 12, olive 12, stone_pine 12, plane 10, eucalyptus 6, young 10"
+
+# Overture's trees, one model each; the climate where it stands picks its region's mix, the tree's id its kind in the mix, its size and its facing.
 [[layer]]
 name = "trees"
 from = "land.point"
@@ -469,13 +517,53 @@ tolerance_px = 0.1
 min_size_px = 1.0
 models = true
 where = "class == 'tree'"
-class = "pick < 0.5 ? 'broadleaf' : pick < 0.75 ? 'pine' : pick < 0.88 ? 'young' : 'cypress'"
-classes = ["broadleaf", "pine", "young", "cypress"]
+class = "choose(tree_mix[tree_region[climate]], hash(id))"
+classes = [
+  "broadleaf", "young", "stone_pine", "cypress", "oak", "linden", "plane", "poplar", "birch", "spruce", "scots_pine",
+  "olive", "date_palm", "fan_palm", "coconut_palm", "acacia", "rain_tree", "eucalyptus",
+]
 turn = "360.0 * hash(id, 'turn')"
 size = "0.8 + 0.4 * hash(id, 'size')"
 
-  [layer.let]
-  pick = "hash(id)"
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "0f3c2a51-7d4e-4b8a-9c61-2e5f8a1d3b70", climate = "Csa" }
+  expect = { class = "olive" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "1a6e9d02-c3b7-4f15-8e2a-6d0b4c9f7e13", climate = "Cfb" }
+  expect = { class = "plane" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "2b8f4e63-a1d9-4c27-b5f0-9e3a7d6c1b84", climate = "Dfb" }
+  expect = { class = "oak" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "3c1a7b94-e6f2-4d38-a9c3-5f7e2b0d8a25", climate = "Dfc" }
+  expect = { class = "scots_pine" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "4d9e2c35-b8a1-4e49-8f6d-1c4b9a7e3f56", climate = "Cfa" }
+  expect = { class = "broadleaf" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "5e2b8d76-f4c3-4a5a-9b1e-7d6f3c2a9e07", climate = "Af" }
+  expect = { class = "broadleaf" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "6f7c3e17-d2b5-4b6b-8c9f-3e1a5d8b4c68", climate = "BWh" }
+  expect = { class = "date_palm" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "7a4d9f28-e5c6-4c7c-a3b2-8f9e1c6d5a39", climate = "BSk" }
+  expect = { class = "broadleaf" }
 
 # Country, region, city and neighbourhood names; a city's class is its size tier by score, rank is band then score.
 [[layer]]

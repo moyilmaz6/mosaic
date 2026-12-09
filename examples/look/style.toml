@@ -738,16 +738,72 @@ name = "trees"
 file = "tree_broadleaf.glb"
 tint = "tree"
 
-[layer.model.pine]
-file = "tree_pine.glb"
-tint = "tree"
-
 [layer.model.young]
 file = "tree_young.glb"
 tint = "tree"
 
+[layer.model.stone_pine]
+file = "tree_stone_pine.glb"
+tint = "tree"
+
 [layer.model.cypress]
 file = "tree_cypress.glb"
+tint = "tree"
+
+[layer.model.oak]
+file = "tree_oak.glb"
+tint = "tree"
+
+[layer.model.linden]
+file = "tree_linden.glb"
+tint = "tree"
+
+[layer.model.plane]
+file = "tree_plane.glb"
+tint = "tree"
+
+[layer.model.poplar]
+file = "tree_poplar.glb"
+tint = "tree"
+
+[layer.model.birch]
+file = "tree_birch.glb"
+tint = "tree"
+
+[layer.model.spruce]
+file = "tree_spruce.glb"
+tint = "tree"
+
+[layer.model.scots_pine]
+file = "tree_scots_pine.glb"
+tint = "tree"
+
+[layer.model.olive]
+file = "tree_olive.glb"
+tint = "tree"
+
+[layer.model.date_palm]
+file = "tree_date_palm.glb"
+tint = "tree"
+
+[layer.model.fan_palm]
+file = "tree_fan_palm.glb"
+tint = "tree"
+
+[layer.model.coconut_palm]
+file = "tree_coconut_palm.glb"
+tint = "tree"
+
+[layer.model.acacia]
+file = "tree_acacia.glb"
+tint = "tree"
+
+[layer.model.rain_tree]
+file = "tree_rain_tree.glb"
+tint = "tree"
+
+[layer.model.eucalyptus]
+file = "tree_eucalyptus.glb"
 tint = "tree"
 
 [[layer]]
