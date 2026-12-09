@@ -8,6 +8,7 @@ struct Globals {
     shadow_x: vec4<f32>,
     shadow_y: vec4<f32>,
     shadow_z: vec4<f32>,
+    haze: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;

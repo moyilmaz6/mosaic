@@ -39,6 +39,8 @@ pub enum StyleError {
     NoLight,
     #[error("the style has no [atmosphere] with a colour and a width")]
     NoAtmosphere,
+    #[error("the style has no [haze] with a colour and a strength")]
+    NoHaze,
     #[error("face {face}: {code} is not an ISO 15924 script code")]
     Script { face: String, code: String },
     #[error("face {face}: script {code} has an empty chain")]
@@ -156,6 +158,12 @@ pub(crate) struct AtmosphereLook {
 }
 
 #[derive(Debug)]
+pub(crate) struct HazeLook {
+    pub colour: Stops<usize>,
+    pub strength: Stops<f32>,
+}
+
+#[derive(Debug)]
 pub(crate) struct VolumeLook {
     pub roof: Stops<usize>,
     pub wall: Stops<usize>,
@@ -191,6 +199,7 @@ pub(crate) struct Style {
     pub space: Stops<usize>,
     pub stars: Option<Stops<usize>>,
     pub atmosphere: AtmosphereLook,
+    pub haze: HazeLook,
     pub globe: Stops<usize>,
     pub north_cap: Stops<usize>,
     pub south_cap: Stops<usize>,
@@ -222,6 +231,7 @@ struct File {
     pins: Option<PinsFile>,
     light: Option<LightFile>,
     atmosphere: Option<AtmosphereFile>,
+    haze: Option<HazeFile>,
     #[serde(default)]
     layer: Vec<LayerFile>,
 }
@@ -250,6 +260,13 @@ struct LightFile {
 struct AtmosphereFile {
     colour: Option<Named>,
     width: Option<Num>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HazeFile {
+    colour: Option<Named>,
+    strength: Option<Num>,
 }
 
 #[derive(Deserialize)]
@@ -523,6 +540,24 @@ impl Style {
             }
             _ => return Err(StyleError::NoAtmosphere),
         };
+        let haze = match file.haze {
+            Some(HazeFile {
+                colour: Some(colour),
+                strength: Some(strength),
+            }) => {
+                if strength.0.any(|v| !(0.0..=1.0).contains(&v)) {
+                    return Err(StyleError::Value {
+                        at: "[haze]".to_owned(),
+                        rule: "a haze strength is from 0 to 1",
+                    });
+                }
+                HazeLook {
+                    colour: names.stops(&|| "[haze]".to_owned(), colour)?,
+                    strength: strength.0,
+                }
+            }
+            _ => return Err(StyleError::NoHaze),
+        };
         let stars = match file.stars {
             Hideable::Hidden => None,
             Hideable::Shown(named) => Some(names.stops(&|| "stars".to_owned(), named)?),
@@ -544,6 +579,7 @@ impl Style {
             south_cap: names.stops(&top("south_cap"), file.south_cap)?,
             stars,
             atmosphere,
+            haze,
             day: names.day,
             night: names.night,
             layers,
@@ -1164,6 +1200,10 @@ sky = "skylight"
 colour = "sea"
 width = 0.025
 
+[haze]
+colour = "skylight"
+strength = [[11, 0.0], [16, 0.5]]
+
 [colours.day]
 ink = "#000000"
 sea = "#2040a0"
@@ -1311,6 +1351,16 @@ end = "butt"
                 &["[layer.line.road]", "`colur`"],
             ),
             ("sea = \"#2040a0\"", "sea = \"blue\"", &["sea", "blue"]),
+            (
+                "[haze]\ncolour = \"skylight\"\nstrength = [[11, 0.0], [16, 0.5]]\n",
+                "",
+                &["[haze]"],
+            ),
+            (
+                "[[11, 0.0], [16, 0.5]]",
+                "[[11, 0.0], [16, 1.5]]",
+                &["[haze]", "strength"],
+            ),
         ];
         for &(from, to, names) in cases {
             assert!(STYLE.contains(from), "{from:?}");
