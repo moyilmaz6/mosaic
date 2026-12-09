@@ -7,6 +7,7 @@ mod globe;
 mod gpu;
 mod groups;
 mod labels;
+mod landmarks;
 mod light;
 mod look;
 mod map;
