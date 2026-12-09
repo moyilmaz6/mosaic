@@ -33,6 +33,9 @@ PALETTE = {
     "void": "#786f66",
     "brick": "#c2b1a1",
     "brick_shade": "#a09082",
+    "ochre": "#ddc59c",
+    "ochre_shade": "#bea783",
+    "glass": "#5f6b78",
     "marble": "#f1eee6",
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",
@@ -157,6 +160,36 @@ def _facing(points, toward, colour, verts=None, smooth=False):
     _face([verts(p) for p in points] if verts else [_vert(p) for p in points], colour, smooth)
 
 
+class _Welded:
+    def __init__(self):
+        self.cache = {}
+
+    def __call__(self, p):
+        at = _stack[-1] @ Vector(p)
+        key = tuple(round(c, 4) for c in at)
+        if key not in self.cache:
+            self.cache[key] = _bm.verts.new(at)
+        return self.cache[key]
+
+
+_welds: list[_Welded] = []
+
+
+# Faces drawn inside share the corners they meet at, so shading runs across their edges.
+@contextmanager
+def welded():
+    _welds.append(_Welded())
+    try:
+        yield
+    finally:
+        _welds.pop()
+
+
+# One flat face through points, wound so its front looks along `toward`.
+def face(points, toward, colour, smooth=False):
+    _facing(points, toward, colour, _welds[-1] if _welds else None, smooth)
+
+
 def _ccw(points):
     area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
     return list(points) if area > 0 else list(points)[::-1]
@@ -194,8 +227,8 @@ def box(x0, y0, z0, x1, y1, z1, colour, top=None):
     prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, colour, cap=top)
 
 
-# Revolves (r, z[, colour]) points walked up the outside (solid on the left); open ends off the axis get flat caps.
-def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False):
+# Revolves (r, z[, colour]) points walked up the outside (solid on the left), its rings `squash` x as deep as wide; open ends off the axis get flat caps.
+def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False, squash=1.0):
     pts = [(p[0], p[1], p[2] if len(p) > 2 else colour) for p in profile]
     angles = [2 * math.pi * j / segments for j in range(segments)]
     rings = []
@@ -203,7 +236,7 @@ def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False)
         if r <= 1e-6:
             rings.append([_vert((x, y, z))] * segments)
         else:
-            rings.append([_vert((x + r * math.cos(t), y + r * math.sin(t), z)) for t in angles])
+            rings.append([_vert((x + r * math.cos(t), y + squash * r * math.sin(t), z)) for t in angles])
     bands = len(pts) if closed else len(pts) - 1
     for i in range(bands):
         lo, hi = rings[i], rings[(i + 1) % len(pts)]
@@ -723,6 +756,15 @@ def column(x, y, z0, height, r, colour, segments=10, base=True, capital=True, sq
         box(x - 1.4 * r, y - 1.4 * r, za, x + 1.4 * r, y + 1.4 * r, z0 + height, colour)
 
 
+FIGURE = [(0.55, 0.0), (0.5, 0.25), (0.42, 0.5), (0.5, 1.6), (0.55, 2.5), (0.4, 2.85), (0.18, 2.95), (0.26, 3.15), (0.2, 3.45), (0.0, 3.6)]
+
+
+# A standing figure `height` tall on (x, y, z): `profile` (r, z) scaled to that height, `width` x as wide, `squash` x as deep.
+def statue(x, y, z, height, colour, squash=1.0, width=1.0, segments=8, profile=FIGURE):
+    s = height / profile[-1][1]
+    lathe([(width * r * s, z + h * s) for r, h in profile], colour, x, y, segments, squash=squash)
+
+
 # Columns along a path, the first and last at its ends (evenly round a closed path), standing `offset` in front of it.
 def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
     span = path.length / (count if path.closed else max(1, count - 1))
@@ -737,6 +779,28 @@ def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
 def gable(x0, x1, y0, y1, z, rise, colour, roof, front=None):
     xm = (x0 + x1) / 2
     prism([(x0, z), (x1, z), (xm, z + rise)], y0, y1, colour, axis="y", cap=front, edges=[colour, roof, roof])
+
+
+# A hipped roof over x0..x1, y0..y1 from eaves at z, its ridge `rise` up along the longer side.
+def hip(x0, x1, y0, y1, z, rise, roof):
+    along = x1 - x0 >= y1 - y0
+    h = min(x1 - x0, y1 - y0) / 2
+    if along:
+        ym = (y0 + y1) / 2
+        r0, r1 = (x0 + h, ym, z + rise), (x1 - h, ym, z + rise)
+    else:
+        xm = (x0 + x1) / 2
+        r0, r1 = (xm, y0 + h, z + rise), (xm, y1 - h, z + rise)
+    a, b, c, d = (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)
+    verts = _Verts()
+    if along:
+        faces = [([a, b, r1, r0], (0, -1, 1)), ([c, d, r0, r1], (0, 1, 1)), ([d, a, r0], (-1, 0, 1)), ([b, c, r1], (1, 0, 1))]
+    else:
+        faces = [([b, c, r1, r0], (1, 0, 1)), ([d, a, r0, r1], (-1, 0, 1)), ([a, b, r0], (0, -1, 1)), ([c, d, r1], (0, 1, 1))]
+    for points, toward in faces:
+        unique = [p for n, p in enumerate(points) if p not in points[:n]]
+        _facing(unique, toward, roof, verts)
+    _facing([a, d, c, b], (0, 0, -1), roof, verts)
 
 
 # A pediment at y1: a gable whose tympanum sits `depth` back in shade, framed by cornices `frame` deep.
@@ -784,6 +848,35 @@ def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
                 _facing([lo[j], lo[j + 1], hi[j + 1], hi[j]], toward, colour)
         _facing(rows[0], -along[0], colour)
         _facing(rows[-1], along[-1], colour)
+
+
+def _solid(name, build):
+    global _bm
+    saved, _bm = _bm, bmesh.new()
+    try:
+        build()
+    finally:
+        bm, _bm = _bm, saved
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for colour in _slots:
+        mesh.materials.append(material(colour))
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+# What body() builds less what cuts() builds, an exact boolean difference; cut faces take the cutter's colours.
+def carve(body, cuts):
+    obj, cutter = _solid(body.__name__, body), _solid(cuts.__name__, cuts)
+    mod = obj.modifiers.new("carve", "BOOLEAN")
+    mod.operation, mod.solver, mod.material_mode, mod.object = "DIFFERENCE", "EXACT", "TRANSFER", cutter
+    mod.use_self = True
+    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    obj.modifiers.clear()
+    obj.data = mesh
+    bpy.data.objects.remove(cutter)
 
 
 def placement(name):

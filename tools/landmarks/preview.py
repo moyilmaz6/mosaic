@@ -8,7 +8,8 @@ from mathutils import Vector
 ROOT = Path(__file__).resolve().parents[2]
 BEARINGS = range(0, 360, 45)
 ELEVATION = 30.0
-SUN_AZIMUTH, SUN_ELEVATION = 315.0, 45.0
+SUN_AZIMUTH, SUN_ELEVATION = 315.0, 40.0
+FILL = 0.92
 GROUND = "#e9e6df"
 
 
@@ -26,9 +27,11 @@ def compass(bearing, elevation):
     return Vector((math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e)))
 
 
-name = sys.argv[sys.argv.index("--") + 1]
+# preview.py -- <name> [out folder, default work/landmarks-pilot/<name>]
+args = sys.argv[sys.argv.index("--") + 1 :]
+name = args[0]
 model = ROOT / "examples/look/models" / f"{name}.glb"
-out = ROOT / "work/landmarks-pilot" / name
+out = Path(args[1]).resolve() if len(args) > 1 else ROOT / "work/landmarks-pilot" / name
 out.mkdir(parents=True, exist_ok=True)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -79,8 +82,19 @@ scene.collection.objects.link(camera)
 scene.camera = camera
 camera.data.lens = 50
 camera.data.clip_end = radius * 40
-half = math.atan(math.tan(camera.data.angle / 2) * scene.render.resolution_y / scene.render.resolution_x)
-distance = radius / math.sin(half) * 0.85
+wide = math.tan(camera.data.angle / 2) * FILL
+high = wide * scene.render.resolution_y / scene.render.resolution_x
+box = [Vector((x, y, z)) - centre for x in (lo.x, hi.x) for y in (lo.y, hi.y) for z in (lo.z, hi.z)]
+
+
+def fit(bearing):
+    back = compass(bearing, ELEVATION)
+    right = Vector((0.0, 0.0, 1.0)).cross(back).normalized()
+    up = back.cross(right)
+    return max(max(c.dot(back) + abs(c.dot(right)) / wide, c.dot(back) + abs(c.dot(up)) / high) for c in box)
+
+
+distance = max(fit(bearing) for bearing in BEARINGS)
 
 for bearing in BEARINGS:
     camera.location = centre + compass(bearing, ELEVATION) * distance
@@ -94,4 +108,4 @@ camera.location = Vector((centre.x, centre.y, hi.z + radius * 2))
 aim(camera, Vector((0.0, 0.0, -1.0)))
 scene.render.filepath = str(out / "turn_top.png")
 bpy.ops.render.render(write_still=True)
-print(f"preview: {out.relative_to(ROOT)}/turn_*.png, {len(BEARINGS)} bearings at {ELEVATION:.0f} degrees and the top")
+print(f"preview: {out}/turn_*.png, {len(BEARINGS)} bearings at {ELEVATION:.0f} degrees and the top")

@@ -1,8 +1,5 @@
 import math
 
-import bmesh
-import bpy
-
 import kit
 
 AXIS = -4.6
@@ -35,6 +32,8 @@ STAGE2_TOP = 33.0
 STAGE3 = 41.6
 STAGE3_TOP = 42.4
 SPIRE = 47.0
+CROWN_DRUM = STAGE3_TOP + 1.5
+BELL = [(3.25, CROWN_DRUM), (3.25, 44.2), (3.05, 44.7), (2.7, 45.2), (2.2, 45.6), (1.6, 45.95), (1.2, 46.3), (1.0, 46.7), (1.0, SPIRE)]
 
 BODY = 18.0
 DRUM_BASE = 23.0
@@ -67,32 +66,6 @@ def front_line(inset=0.0):
     right = wing(TOWER_IN, BAY_HALF, inset)
     left = [(-u, y) for u, y in reversed(right)]
     return right + [(BAY_HALF, BAY - inset), (-BAY_HALF, BAY - inset)] + left
-
-
-def solid(name, build):
-    saved, kit._bm = kit._bm, bmesh.new()
-    try:
-        build()
-    finally:
-        bm, kit._bm = kit._bm, saved
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    for colour in kit._slots:
-        mesh.materials.append(kit.material(colour))
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(obj)
-    return obj
-
-
-def carve(body, cutter):
-    mod = body.modifiers.new("carve", "BOOLEAN")
-    mod.operation, mod.solver, mod.material_mode, mod.object = "DIFFERENCE", "EXACT", "TRANSFER", cutter
-    mod.use_self = True
-    mesh = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    body.modifiers.clear()
-    body.data = mesh
-    bpy.data.objects.remove(cutter)
 
 
 def hole(width, z0, z1, depth, back="void", arch=False):
@@ -205,8 +178,8 @@ def tower(s):
             t = math.radians(45 + 90 * k)
             kit.column(3.75 * math.cos(t), 3.75 * math.sin(t), STAGE2_TOP, STAGE3 - STAGE2_TOP, 0.42, "travertine", segments=8)
         kit.prism(kit.offset(octagon, 0.9), STAGE3, STAGE3_TOP, "travertine")
-        with kit.frame(turn=22.5):
-            kit.lathe([(3.4, STAGE3_TOP), (3.4, STAGE3_TOP + 0.9), (2.6, 43.6), (1.7, 44.4), (1.05, 45.3), (0.7, 46.2), (0.45, SPIRE)], "lead", segments=8, smooth=False)
+        kit.cylinder(3.0, STAGE3_TOP, CROWN_DRUM, "travertine", segments=24)
+        kit.lathe(BELL, "lead", segments=24)
         for k in range(4):
             t = math.radians(45 + 90 * k)
             kit.box(3.3 * math.cos(t) - 0.45, 3.3 * math.sin(t) - 0.45, STAGE3_TOP, 3.3 * math.cos(t) + 0.45, 3.3 * math.sin(t) + 0.45, STAGE3_TOP + 1.6, "travertine")
@@ -283,10 +256,8 @@ def dome():
 
 
 with kit.frame(x=AXIS):
-    front = solid("facade", facade)
-    carve(front, solid("cuts", facade_cuts))
-    back = solid("body", body)
-    carve(back, solid("body_cuts", body_cuts))
+    kit.carve(facade, facade_cuts)
+    kit.carve(body, body_cuts)
     roofs()
     steps()
     order()
