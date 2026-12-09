@@ -83,10 +83,11 @@ pub(crate) struct Lighting {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct Sky {
-    pub stars: [f32; 4], // star colour in the target's space; σ in device pixels
-    pub glow: [f32; 4],  // glow colour in the target's space; width, a fraction of the radius
-    pub world: [f32; 4], // cos lon, sin lon, sin lat, cos lat of the view's centre
-    pub fade: [f32; 4],  // the glow's strength at the edge; 0; 0; 0
+    pub stars: [f32; 4],  // star colour in the target's space; σ in device pixels
+    pub glow: [f32; 4],   // glow colour in the target's space; width, a fraction of the radius
+    pub world: [f32; 4],  // cos lon, sin lon, sin lat, cos lat of the view's centre
+    pub fade: [f32; 4],   // the glow's strength at the edge; 0; 0; 0
+    pub clouds: [f32; 4], // cloud colour in the target's space; strength
 }
 
 #[repr(C)]
@@ -202,6 +203,7 @@ pub(crate) enum SkyPass {
     Stars,
     Glow,
     Haze,
+    Clouds,
 }
 
 impl Pipe {
@@ -312,6 +314,7 @@ pub(crate) struct Gpu {
     stars: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     haze: wgpu::RenderPipeline,
+    clouds: wgpu::RenderPipeline,
     template: wgpu::Buffer,
     template_indices: wgpu::Buffer,
     wall_template: wgpu::Buffer,
@@ -871,6 +874,15 @@ impl Gpu {
         let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
         let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
         let haze = blended("haze", &sky, "sky", &[], "haze", blend, false);
+        let over = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: blend.alpha,
+        };
+        let clouds = blended("clouds", &sky, "sky", &[], "clouds", over, false);
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
             entries: &[picture(2), picture(3), filtering(4)],
@@ -1018,6 +1030,7 @@ impl Gpu {
             stars,
             glow,
             haze,
+            clouds,
             template,
             template_indices,
             wall_template,
@@ -1476,6 +1489,7 @@ impl Gpu {
                         Pipe::Sky(SkyPass::Stars) => &self.stars,
                         Pipe::Sky(SkyPass::Glow) => &self.glow,
                         Pipe::Sky(SkyPass::Haze) => &self.haze,
+                        Pipe::Sky(SkyPass::Clouds) => &self.clouds,
                     });
                     if call.pipe.shadowed()
                         && let Some(maps) = &self.light_maps

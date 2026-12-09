@@ -56,6 +56,7 @@ struct Sky {
     glow: vec4<f32>,
     world: vec4<f32>,
     fade: vec4<f32>,
+    clouds: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -139,6 +140,41 @@ const HAZE_FULL: f32 = 2.5;
 const FLOOD_SIDE: f32 = 0.675;
 const FLOOD_UP: f32 = 0.225;
 const FLOOD_TOP: f32 = 0.5;
+const CLOUD_FREQ: f32 = 3.5;
+const CLOUD_STRETCH: f32 = 1.4;
+const CLOUD_OCTAVES: u32 = 9u;
+const CLOUD_BROAD: u32 = 4u;
+const CLOUD_GAIN: f32 = 0.6;
+const CLOUD_EDGE: f32 = 0.08;
+const CLOUD_CLEAR: f32 = 0.65;
+const CLOUD_THICK: f32 = 0.35;
+const CLOUD_WARP: f32 = 0.9;
+const CLOUD_FRONT: f32 = 0.45;
+const CLOUD_LIFT: f32 = 0.012;
+const CLOUD_SHADOW: f32 = 0.35;
+const CLOUD_RELIEF: f32 = 1.5;
+const OCTAVE: mat3x3<f32> = mat3x3<f32>(0.0, 1.624, 1.218, -1.624, 0.7308, -0.9744, -1.218, -0.9744, 1.2992);
+const OCTAVE_STEP: f32 = 2.03;
+const STORM_COUNT: u32 = 16u;
+// Storms: latitude, longitude and radius in degrees; twist in radians, anticlockwise seen from above.
+const STORMS = array<vec4<f32>, STORM_COUNT>(
+    vec4<f32>(56.0, -28.0, 11.0, 2.7),
+    vec4<f32>(46.0, -52.0, 9.0, 2.3),
+    vec4<f32>(63.0, 12.0, 10.0, 2.3),
+    vec4<f32>(54.0, 48.0, 11.0, 1.9),
+    vec4<f32>(57.0, 105.0, 12.0, 1.9),
+    vec4<f32>(48.0, 152.0, 10.0, 2.7),
+    vec4<f32>(53.0, -148.0, 12.0, 2.7),
+    vec4<f32>(46.0, -86.0, 9.0, 1.9),
+    vec4<f32>(-52.0, -38.0, 11.0, -2.7),
+    vec4<f32>(-56.0, 22.0, 12.0, -2.7),
+    vec4<f32>(-50.0, 78.0, 10.0, -2.3),
+    vec4<f32>(-57.0, 132.0, 12.0, -2.7),
+    vec4<f32>(-49.0, 172.0, 9.0, -2.3),
+    vec4<f32>(-55.0, -148.0, 11.0, -2.7),
+    vec4<f32>(-59.0, -95.0, 10.0, -2.3),
+    vec4<f32>(14.0, 136.0, 3.5, 7.0),
+);
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -939,4 +975,158 @@ fn haze(in: SkyOut) -> @location(0) vec4<f32> {
         discard;
     }
     return vec4<f32>(globals.haze.rgb, haze_of(c / (sqrt(disc) - b)));
+}
+
+fn lattice(v0: vec3<u32>) -> vec3<f32> {
+    var v = v0 * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) * (2.0 / 16777216.0) - 1.0;
+}
+
+fn corner(c: vec3<i32>, o: vec3<i32>, f: vec3<f32>) -> f32 {
+    return dot(lattice(bitcast<vec3<u32>>(c + o)), f - vec3<f32>(o));
+}
+
+fn noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let c = vec3<i32>(i);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let x0 = mix(corner(c, vec3<i32>(0, 0, 0), f), corner(c, vec3<i32>(1, 0, 0), f), u.x);
+    let x1 = mix(corner(c, vec3<i32>(0, 1, 0), f), corner(c, vec3<i32>(1, 1, 0), f), u.x);
+    let x2 = mix(corner(c, vec3<i32>(0, 0, 1), f), corner(c, vec3<i32>(1, 0, 1), f), u.x);
+    let x3 = mix(corner(c, vec3<i32>(0, 1, 1), f), corner(c, vec3<i32>(1, 1, 1), f), u.x);
+    return mix(mix(x0, x1, u.y), mix(x2, x3, u.y), u.z);
+}
+
+// The broad octaves' sum and the whole sum; octaves finer than four pixels fade out and are skipped.
+fn cloud_fbm(p0: vec3<f32>, octaves: u32, pixel: f32) -> vec2<f32> {
+    var p = p0;
+    var a = 0.5;
+    var k = 1.0;
+    var sum = 0.0;
+    var broad = 0.0;
+    for (var i = 0u; i < octaves; i++) {
+        let fade = 1.0 - smoothstep(0.125, 0.25, pixel * k);
+        if fade <= 0.0 {
+            break;
+        }
+        sum += a * fade * noise(p);
+        if i < CLOUD_BROAD {
+            broad = sum;
+        }
+        p = OCTAVE * p;
+        a *= CLOUD_GAIN;
+        k *= OCTAVE_STEP;
+    }
+    return vec2<f32>(broad, sum);
+}
+
+fn band(lat: f32, centre: f32, width: f32) -> f32 {
+    let x = (lat - centre) / width;
+    return exp(-x * x);
+}
+
+fn storm_tracks(lat: f32) -> f32 {
+    return band(lat, 52.0, 13.0) + band(lat, -54.0, 12.0);
+}
+
+fn cloud_cover(lat: f32) -> f32 {
+    return 0.2 + 0.4 * band(lat, 6.0, 6.0) + 0.35 * storm_tracks(lat) - 0.12 * band(abs(lat), 25.0, 8.0);
+}
+
+struct Cloud {
+    p: vec3<f32>,
+    shift: f32,
+}
+
+// Where a point on the unit sphere reads the cloud noise, and how much its latitude, storms and fronts add.
+fn cloud_at(g: vec3<f32>) -> Cloud {
+    let lat0 = degrees(asin(clamp(g.z, -1.0, 1.0)));
+    var lat = lat0;
+    var lon = degrees(atan2(g.y, g.x));
+    var boost = 0.0;
+    var storms = STORMS;
+    for (var i = 0u; i < STORM_COUNT; i++) {
+        let s = storms[i];
+        let y = lat - s.x;
+        if abs(y) > 2.5 * s.z {
+            continue;
+        }
+        let cl = cos(radians(s.x));
+        let x = (fract((lon - s.y) / 360.0 + 0.5) - 0.5) * 360.0 * cl;
+        let r2 = (x * x + y * y) / (s.z * s.z);
+        if r2 > 6.25 {
+            continue;
+        }
+        let a = -s.w * exp(-r2);
+        let sa = sin(a);
+        let ca = cos(a);
+        lat = s.x + x * sa + y * ca;
+        lon = s.y + (x * ca - y * sa) / cl;
+        boost += 0.1 * exp(-r2);
+    }
+    let la = radians(lat);
+    let lo = radians(lon);
+    let q = vec3<f32>(cos(la) * cos(lo), cos(la) * sin(lo), sin(la));
+    let s = vec3<f32>(q.xy, q.z * CLOUD_STRETCH) * CLOUD_FREQ;
+    let h = 0.5 * s;
+    let warp = vec3<f32>(
+        noise(h + vec3<f32>(5.2, 1.3, 7.7)),
+        noise(h + vec3<f32>(1.7, 9.2, 3.4)),
+        noise(h + vec3<f32>(8.3, 2.8, 4.1)),
+    );
+    let p = s + warp * CLOUD_WARP;
+    let ridge = 1.0 - abs(noise(0.6 * p + vec3<f32>(2.9, 7.1, 5.3)));
+    let front = CLOUD_FRONT * storm_tracks(lat0) * pow(ridge, 8.0);
+    let cover = cloud_cover(lat0) + boost + 0.25 * noise(g * 1.7 + vec3<f32>(3.1, 6.2, 0.4));
+    return Cloud(p, (cover - CLOUD_CLEAR) * 0.9 + front);
+}
+
+// Density from 0 to 1 for noise values from the broad octaves and from all of them.
+fn cloud_shape(v: vec2<f32>) -> vec2<f32> {
+    let body = smoothstep(vec2<f32>(0.0), vec2<f32>(CLOUD_EDGE), v) * mix(vec2<f32>(0.45), vec2<f32>(1.0), smoothstep(vec2<f32>(0.0), vec2<f32>(CLOUD_THICK), v));
+    return 0.15 * smoothstep(vec2<f32>(-0.12), vec2<f32>(0.0), v) + 0.85 * body;
+}
+
+// Clouds over the globe's ground, lit from the sun's side, with their shadow beneath, premultiplied.
+@fragment
+fn clouds(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = view_ray(in.ndc);
+    let w = globals.frame.w;
+    let c = 2.0 * globals.tilt.x + w;
+    let b = d.z - w;
+    let disc = b * b - dot(d, d) * w * c;
+    let t = w * c / (sqrt(max(disc, 0.0)) - b);
+    let at = t * d - w * forward() + vec3<f32>(0.0, 0.0, 1.0);
+    let k = space.world;
+    let east = vec3<f32>(-k.y, k.x, 0.0);
+    let north = vec3<f32>(-k.z * k.x, -k.z * k.y, k.w);
+    let up = vec3<f32>(k.w * k.x, k.w * k.y, k.z);
+    let g = normalize(at.x * east + at.y * north + at.z * up);
+    let pixel = max(length(dpdx(g)), length(dpdy(g)));
+    let rho = rim(d);
+    let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
+    if b >= 0.0 || disc < 0.0 {
+        discard;
+    }
+    let sun = globals.sun.x * east + globals.sun.y * north + globals.sun.z * up;
+    let high = dot(g, sun);
+    let lift = (sun - g * high) * (CLOUD_LIFT / max(high, 0.3));
+    let cloud = cloud_at(g);
+    let scale = vec3<f32>(1.0, 1.0, CLOUD_STRETCH) * CLOUD_FREQ;
+    let size = pixel * CLOUD_FREQ * CLOUD_STRETCH;
+    let here = cloud_shape(cloud_fbm(cloud.p, CLOUD_OCTAVES, size) + cloud.shift);
+    let toward = cloud_shape(cloud_fbm(cloud.p + lift * scale, CLOUD_BROAD, size) + cloud.shift).x;
+    let strength = space.clouds.a * edge;
+    let alpha = strength * here.y;
+    let shadow = CLOUD_SHADOW * strength * toward;
+    let lit = clamp(1.0 + CLOUD_RELIEF * (here.x - toward), 0.6, 1.2);
+    return vec4<f32>(space.clouds.rgb * lit * alpha, 1.0 - (1.0 - alpha) * (1.0 - shadow));
 }
