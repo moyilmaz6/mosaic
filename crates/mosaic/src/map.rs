@@ -615,7 +615,7 @@ impl Map {
         globals.haze = look.haze(&self.gpu, view.camera(), self.light);
         let mut found = raised_tiles(look, &chosen, &self.cache);
         let (kept, raised) = budget(&view, look, &found, &self.models);
-        found.retain(|(_, pick, _)| kept.contains(&pick.key));
+        found.retain(|(i, pick, _)| kept.contains(&(*i, pick.key)));
         self.raised = raised;
         let mut wanted: Vec<&str> = found
             .iter()
@@ -1201,23 +1201,23 @@ fn raised_tiles<'a>(
     out
 }
 
+// Which raised layers of which tiles a frame draws: layers later in the style first, each from its nearest tile.
 fn budget(
     view: &View,
     look: &Look,
     found: &[(usize, Pick, &Drawn)],
     models: &HashMap<String, ModelSlot>,
-) -> (HashSet<TileKey>, Raised) {
-    let mut costs: HashMap<TileKey, (f64, u64, u64)> = HashMap::new();
-    let mut counted = HashSet::new();
+) -> (HashSet<(usize, TileKey)>, Raised) {
+    let mut costs: HashMap<(usize, TileKey), (f64, u64, u64)> = HashMap::new();
     for &(i, pick, drawn) in found {
         let near = view.distance(pick.square);
-        let cost = costs.entry(pick.key).or_insert((near, 0, 0));
-        cost.0 = cost.0.min(near);
-        if !counted.insert((i, pick.key)) {
+        if let Some(cost) = costs.get_mut(&(i, pick.key)) {
+            cost.0 = cost.0.min(near);
             continue;
         }
+        let mut cost = (near, 0, 0);
         match drawn {
-            Drawn::Volumes(v) => cost.1 += v.triangles,
+            Drawn::Volumes(v) => cost.1 = v.triangles,
             Drawn::Models(rows) => {
                 for run in &rows.runs {
                     if let Some((mesh, _)) = ready(look, &look.layers[i], run.model, models) {
@@ -1228,23 +1228,27 @@ fn budget(
             }
             _ => {}
         }
+        costs.insert((i, pick.key), cost);
     }
-    let mut order: Vec<(TileKey, (f64, u64, u64))> = costs.into_iter().collect();
-    order.sort_by(|(k, a), (l, b)| {
-        a.0.total_cmp(&b.0)
+    let mut order: Vec<((usize, TileKey), (f64, u64, u64))> = costs.into_iter().collect();
+    order.sort_by(|((i, k), a), ((j, l), b)| {
+        j.cmp(i)
+            .then(a.0.total_cmp(&b.0))
             .then((k.z, k.y, k.x).cmp(&(l.z, l.y, l.x)))
     });
     let mut kept = HashSet::new();
+    let mut tiles = HashSet::new();
     let mut raised = Raised::default();
-    for (key, (_, triangles, rows)) in order {
+    for ((i, key), (_, triangles, rows)) in order {
         if raised.triangles + triangles > RAISED_BUDGET {
             break;
         }
-        raised.tiles += 1;
         raised.triangles += triangles;
         raised.models += rows;
-        kept.insert(key);
+        tiles.insert(key);
+        kept.insert((i, key));
     }
+    raised.tiles = tiles.len();
     (kept, raised)
 }
 
