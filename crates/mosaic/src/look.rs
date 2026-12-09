@@ -93,6 +93,17 @@ impl Look {
         self.style.atmosphere.width.at(zoom as f32)
     }
 
+    pub(crate) fn clouds(&self, zoom: f64) -> bool {
+        self.style
+            .clouds
+            .as_ref()
+            .is_some_and(|c| c.strength.at(zoom as f32) > 0.0)
+    }
+
+    pub(crate) fn lines(&self, layer: &LayerLook) -> bool {
+        matches!(self.style.layers[layer.style].paint, Paint::Line(_))
+    }
+
     pub(crate) fn faces(&self) -> &[FaceSpec] {
         &self.style.faces
     }
@@ -324,6 +335,10 @@ impl Look {
         } else {
             0.0
         };
+        let clouds = s.clouds.as_ref().map_or([0.0; 4], |c| {
+            let [r, g, b, _] = gpu.colour(c.colour.colour(z, &colours));
+            [r, g, b, c.strength.at(z)]
+        });
         let sky = Sky {
             stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
             glow: [glow[0], glow[1], glow[2], width],
@@ -334,6 +349,7 @@ impl Look {
                 lat.cos() as f32,
             ],
             fade: [GLOW_PEAK * fade, 0.0, 0.0, 0.0],
+            clouds,
         };
         gpu.write(&self.sky, &[sky]);
         gpu.colour(s.space.colour(z, &colours))
