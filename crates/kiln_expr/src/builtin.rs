@@ -202,26 +202,35 @@ pub(crate) const BUILTINS: &[Builtin] = &[
     },
 ];
 
+// The kinds and weights of a `choose` mix in written order; None for an entry that is not a kind and a finite positive weight.
+pub fn mix_entries(mix: &[u8]) -> impl Iterator<Item = Option<(&str, f64)>> {
+    mix.split(|&b| b == b',').map(|entry| {
+        let entry = std::str::from_utf8(entry).ok()?.trim();
+        let (kind, weight) = entry.split_once(char::is_whitespace)?;
+        let weight: f64 = weight.trim().parse().ok()?;
+        (!kind.is_empty() && weight.is_finite() && weight > 0.0).then_some((kind, weight))
+    })
+}
+
 fn choose(mix: &[u8], x: f64) -> Option<&[u8]> {
     if !(0.0..1.0).contains(&x) {
         return None;
     }
-    let entries = mix
-        .split(|&b| b == b',')
-        .map(|entry| {
-            let entry = std::str::from_utf8(entry).ok()?.trim();
-            let (kind, weight) = entry.split_once(char::is_whitespace)?;
-            let weight: f64 = weight.trim().parse().ok()?;
-            (!kind.is_empty() && weight.is_finite() && weight > 0.0).then_some((kind, weight))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let target = x * entries.iter().map(|&(_, w)| w).sum::<f64>();
+    let mut sum = 0.0;
+    for entry in mix_entries(mix) {
+        sum += entry?.1;
+    }
+    let target = x * sum;
     let mut total = 0.0;
-    let chosen = entries.iter().find(|&&(_, weight)| {
+    let mut last = None;
+    for (kind, weight) in mix_entries(mix).flatten() {
         total += weight;
-        total > target
-    });
-    chosen.or(entries.last()).map(|&(kind, _)| kind.as_bytes())
+        if total > target {
+            return Some(kind.as_bytes());
+        }
+        last = Some(kind);
+    }
+    last.map(str::as_bytes)
 }
 
 fn unit_hash(args: &[Value<'_>]) -> Value<'static> {
@@ -267,4 +276,69 @@ fn fold<'a>(args: &[Value<'a>], int: fn(i64, i64) -> i64, float: fn(f64, f64) ->
         (Value::Float(a), Value::Float(b)) => Value::Float(float(a, b)),
         _ => Value::Null,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{choose, unit_hash};
+    use crate::Value;
+
+    fn hash(args: &[&str]) -> f64 {
+        let args: Vec<Value<'_>> = args.iter().map(|a| Value::Str(a.as_bytes())).collect();
+        match unit_hash(&args) {
+            Value::Float(x) => x,
+            v => panic!("hash gave {v:?}"),
+        }
+    }
+
+    #[test]
+    fn hash_is_fixed_in_unit_range_and_keeps_arguments_apart() {
+        // Pins the bake's tree kinds, turns and sizes across releases and machines.
+        assert_eq!(hash(&[""]), 0.309_291_187_457_575_67);
+        assert_eq!(hash(&["a"]), 0.098_618_514_995_022_39);
+        let id = "0f3c2a51-7d4e-4b8a-9c61-2e5f8a1d3b70";
+        assert_eq!(hash(&[id]), 0.773_816_276_461_877_2);
+        assert_eq!(hash(&[id, "turn"]), 0.852_164_049_640_710_4);
+        assert_eq!(hash(&["ab", "c"]), 0.576_561_799_023_500_1);
+        assert_eq!(hash(&["a", "bc"]), 0.013_468_039_143_901_489);
+        assert_ne!(hash(&["ab", "c"]), hash(&["a", "bc"]));
+        for i in 0..10_000 {
+            let x = hash(&[&i.to_string()]);
+            assert!((0.0..1.0).contains(&x), "{i}: {x}");
+        }
+    }
+
+    #[test]
+    fn choose_walks_the_running_total_in_written_order() {
+        // Pins how a regional mix becomes a tree kind, and that a broken mix yields null.
+        fn pick(mix: &str, x: f64) -> Option<&str> {
+            choose(mix.as_bytes(), x).map(|k| str::from_utf8(k).unwrap())
+        }
+        let mix = "a 1, b 2, c 1";
+        assert_eq!(pick(mix, 0.0), Some("a"));
+        assert_eq!(pick(mix, 0.3), Some("b"));
+        assert_eq!(pick(mix, 0.8), Some("c"));
+        assert_eq!(pick(mix, 0.999_999), Some("c"));
+        assert_eq!(pick("c 1, b 2, a 1", 0.0), Some("c"));
+        assert_eq!(
+            pick(mix, 0.25),
+            Some("b"),
+            "a boundary goes to the next kind"
+        );
+        assert_eq!(
+            pick(mix, 0.75),
+            Some("c"),
+            "a boundary goes to the next kind"
+        );
+        assert_eq!(pick(" a 1.5 ,b 0.5", 0.7), Some("a"));
+        for broken in ["", "a", "a 1, b", "a 1,, b 2", "a x", "a 1 2", " 1"] {
+            assert_eq!(pick(broken, 0.5), None, "{broken:?}");
+        }
+        for weight in ["0", "-1", "NaN", "inf"] {
+            assert_eq!(pick(&format!("a {weight}, b 1"), 0.5), None, "{weight}");
+        }
+        for x in [-0.1, 1.0, 1.5, f64::NAN] {
+            assert_eq!(pick(mix, x), None, "{x}");
+        }
+    }
 }

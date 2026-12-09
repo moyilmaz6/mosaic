@@ -177,6 +177,13 @@ pub struct LiteralSite {
     pub span: Range<usize>,
 }
 
+// Where a table read takes its key: a schema slot, or the value read from another table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyFrom {
+    Slot(Slot),
+    Table(String),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Out {
     pub name: String,
@@ -232,6 +239,8 @@ pub struct Program {
     pub(crate) outputs: Vec<Out>,
     // Empty after `specialize`.
     pub(crate) literals: Vec<Literal>,
+    pub(crate) keyed: Vec<(String, KeyFrom)>,
+    pub(crate) passed: Vec<(String, String)>,
 }
 
 impl Program {
@@ -260,6 +269,19 @@ impl Program {
                 span: l.span.clone(),
             })
             .collect()
+    }
+
+    // The tables read with a slot or another table's value as key, lets seen through.
+    pub fn table_keys(&self) -> &[(String, KeyFrom)] {
+        &self.keyed
+    }
+
+    // The tables whose value is passed straight to `function` as its first argument, lets seen through.
+    pub fn tables_into<'p>(&'p self, function: &'p str) -> impl Iterator<Item = &'p str> {
+        self.passed
+            .iter()
+            .filter(move |(f, _)| f == function)
+            .map(|(_, table)| table.as_str())
     }
 
     pub fn level(&self, output: usize) -> Level {

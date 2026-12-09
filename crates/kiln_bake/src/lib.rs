@@ -683,3 +683,74 @@ fn drop_reports(rules: &BoundProfile<'_>, drops: &[Drops]) -> Vec<DropReport> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::{BASE_LEVEL, DataType, DatasetId};
+    use kiln_profile::{LayerSource, ProfileError};
+    use kiln_settings::IngestSettings;
+    use kiln_store::StoreBuilder;
+    use tessera::Credit;
+
+    use super::*;
+
+    #[test]
+    fn climate_credit_is_required_used_and_carried_into_the_manifest() {
+        // The Köppen–Geiger grid is CC BY 4.0: whatever reads climate credits it, in the profile and in the baked manifest.
+        let koppen = Credit {
+            text: "Köppen–Geiger: Beck et al. (2023), CC BY 4.0".to_owned(),
+            link: "https://doi.org/10.1038/s41597-023-02549-6".to_owned(),
+        };
+        let profile = |credited: bool, class: &str| {
+            let mut b = Profile::builder("test").credit(
+                DataSource::Overture,
+                "© Overture Maps Foundation",
+                "https://overturemaps.org",
+            );
+            if credited {
+                b = b.credit(DataSource::KoppenGeiger, &koppen.text, &koppen.link);
+            }
+            let land = DatasetId::new(DataType::Land, GeomKind::Polygon);
+            b.layer(LayerSource::new("trees", [land]).class(class, ["a", "b"]))
+                .compile(&Registry::builtin())
+        };
+        let refused = |r: Result<Profile, ProfileError>, why: &str| {
+            let message = r.expect_err("refused").to_string();
+            assert!(message.ends_with(why), "{message}");
+        };
+        let reads = "climate == 'Csa' ? 'a' : 'b'";
+        refused(
+            profile(false, reads),
+            "credits.koppen_geiger is missing: layer \"trees\" reads it",
+        );
+        refused(
+            profile(true, "'a'"),
+            "credits.koppen_geiger is unused: no layer reads it",
+        );
+
+        let profile = profile(true, reads).unwrap();
+        let dir = std::env::temp_dir().join(format!("kiln-credit-{}", std::process::id()));
+        let mut stored = kiln_store::Manifest {
+            format: 0,
+            engine_build: [0; 32],
+            release: String::new(),
+            extent: Extent::Planet,
+            bounds: None,
+            base_level: BASE_LEVEL,
+            root: 0,
+            limits: IngestSettings::load(None).unwrap().limits,
+            sources: Vec::new(),
+            datasets: BTreeMap::new(),
+        };
+        StoreBuilder::create(&dir, &[])
+            .unwrap()
+            .finish(&mut stored)
+            .unwrap();
+        let store = Store::open(&dir).unwrap();
+        let rules = bind(&profile, &store, &Registry::builtin()).unwrap();
+        let zooms = ZoomRange { min: 0, max: 15 };
+        let baked = manifest(&store, &profile, &rules, zooms, None, [0; 32]);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(baked.credits, [koppen]);
+    }
+}

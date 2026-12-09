@@ -14,10 +14,11 @@ mod translit;
 use std::fmt;
 use std::ops::Range;
 
+pub use builtin::mix_entries;
 pub use compile::Unit;
 pub use eval::{Eval, Frame, Saved, Scratch};
 pub use func::{Function, Param, Registry, Signature};
-pub use node::{Expr, LiteralSite, Program};
+pub use node::{Expr, KeyFrom, LiteralSite, Program};
 pub use translit::{Position, Transliteration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

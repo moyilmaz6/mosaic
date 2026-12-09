@@ -2,13 +2,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use kiln_core::{CLIMATE, DatasetId};
+use kiln_core::{CLIMATE, DatasetId, KOPPEN};
 use kiln_expr::{
-    ExprError, Level, LiteralSite, Program, Registry, Schema, Slot, Transliteration, Type,
+    ExprError, KeyFrom, Level, LiteralSite, Program, Registry, Schema, Slot, Transliteration, Type,
+    mix_entries,
 };
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
 use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
+use crate::source::Scalar;
 use crate::zoom::{ClassSchema, ZoomSchema};
 
 // A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
@@ -98,7 +100,59 @@ pub(crate) fn compile(
         })
         .collect::<Result<Vec<_>, String>>()?;
     vocabulary(&compiled).map_err(blame)?;
+    table_values(tables, layer, &compiled)?;
     Ok(compiled)
+}
+
+fn table_values(tables: &[Table], layer: &Layer, compiled: &[Compiled]) -> Result<(), String> {
+    let table = |name: &str| tables.iter().find(|t| t.name == name);
+    let has = |t: &Table, key: &str| t.entries.iter().any(|(k, _)| k == key);
+    for c in compiled {
+        let climate = c.schema.slot(CLIMATE).map(|(slot, ..)| KeyFrom::Slot(slot));
+        let keys = c.program.table_keys();
+        for (name, _) in keys
+            .iter()
+            .filter(|(_, from)| Some(from) == climate.as_ref())
+        {
+            let Some(t) = table(name) else { continue };
+            if let Some(k) = KOPPEN.iter().find(|k| !has(t, k)) {
+                return Err(format!(
+                    "tables.{name} is indexed by climate and has no key {k:?}; it needs all {} Köppen–Geiger symbols",
+                    KOPPEN.len()
+                ));
+            }
+            let into = KeyFrom::Table(name.clone());
+            for (outer, _) in keys.iter().filter(|(_, from)| *from == into) {
+                let Some(o) = table(outer) else { continue };
+                for (k, v) in &t.entries {
+                    if let Scalar::Str(v) = v
+                        && !has(o, v)
+                    {
+                        return Err(format!(
+                            "tables.{name}.{k} = {v:?} is not a key of tables.{outer}, which it indexes"
+                        ));
+                    }
+                }
+            }
+        }
+        for name in c.program.tables_into("choose") {
+            let Some(t) = table(name) else { continue };
+            for (k, v) in &t.entries {
+                let Scalar::Str(mix) = v else { continue };
+                for entry in mix_entries(mix.as_bytes()) {
+                    let Some((kind, _)) = entry else {
+                        return Err(format!(
+                            "tables.{name}.{k} = {mix:?} is not a mix \"kind weight, …\" of positive weights"
+                        ));
+                    };
+                    if !layer.classes.iter().any(|c| c == kind) {
+                        return Err(format!("tables.{name}.{k}: {kind:?} is not in classes"));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn vocabulary(compiled: &[Compiled]) -> Result<(), ExprError> {
