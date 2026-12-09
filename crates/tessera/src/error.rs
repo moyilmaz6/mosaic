@@ -161,8 +161,8 @@ pub enum ModelFault {
     OffTile { x: u16, y: u16 },
     #[error("model {0}, outside the list")]
     Model(u32),
-    #[error("size 0")]
-    Size,
+    #[error("size {0}, outside 1 to 255")]
+    Size(u16),
     #[error("not after the row before in model, y, x order")]
     Order,
 }

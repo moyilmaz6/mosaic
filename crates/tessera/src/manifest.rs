@@ -370,4 +370,27 @@ mod tests {
         m.credits[0].link = "javascript:alert(1)".to_owned();
         assert!(matches!(refused(&m), Error::ManifestCredit { .. }));
     }
+
+    #[test]
+    fn manifest_class_limit_holds_for_shapes_but_not_models() {
+        // A model layer's four-byte index lifts the 256-class limit for it alone.
+        let layer = |kind: Kind, classes: usize| LayerInfo {
+            name: "layer".to_owned(),
+            kind,
+            min_zoom: 0,
+            max_zoom: 15,
+            classes: (0..classes).map(|i| format!("c{i}")).collect(),
+            disputed: BTreeMap::new(),
+            spacing_px: None,
+            cells: None,
+        };
+        let models = Manifest::new(1, vec![layer(Kind::Models, 300)]);
+        let bytes = models.to_json().unwrap();
+        assert_eq!(Manifest::from_json(&bytes).unwrap(), models);
+        let shapes = Manifest::new(1, vec![layer(Kind::Shapes, 257)]);
+        assert!(matches!(
+            refused(&shapes),
+            Error::ManifestLayer { classes: 257, .. }
+        ));
+    }
 }

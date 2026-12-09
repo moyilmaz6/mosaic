@@ -569,7 +569,7 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{END_CUT, END_FIRST, END_LAST, GRID, LayerInfo, NO_LANGUAGE};
+    use crate::{END_CUT, END_FIRST, END_LAST, GRID, LayerInfo, ModelFault, NO_LANGUAGE};
 
     fn manifest() -> Manifest {
         let layer = |name: &str, kind: Kind, classes: &[&str]| LayerInfo {
@@ -820,6 +820,106 @@ mod tests {
         };
         let gpu: &[u8] = bytemuck::cast_slice(&r.rows);
         assert_eq!(gpu[12..24], [144, 1, 188, 2, 0, 192, 32, 0, 1, 0, 0, 0]);
+    }
+
+    #[test]
+    fn model_rows_golden_bytes_and_round_trip_past_one_byte_indices() {
+        // Pins the 12-byte model row and its four-byte model index, which Mosaic reads as they are.
+        let classes = (0..=70_000).map(|i| format!("m{i}")).collect();
+        let m = Manifest::new(
+            9,
+            vec![LayerInfo {
+                name: "models".to_owned(),
+                kind: Kind::Models,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes,
+                disputed: Default::default(),
+                spacing_px: None,
+                cells: None,
+            }],
+        );
+        let row = |at: [u16; 2], turn: u16, size: u16, model: u32| ModelRow {
+            at,
+            turn,
+            size,
+            model,
+        };
+        let t = Tile {
+            layers: vec![Layer::Models(ModelLayer {
+                layer: 0,
+                rows: vec![
+                    row([10, 20], 0, 64, 0),
+                    row([30, 40], 100, 1, 255),
+                    row([5, 6], 65_535, 255, 256),
+                    row([GRID - 1, GRID - 1], 7, 128, 70_000),
+                ],
+            })],
+        };
+        let mut bytes = Vec::new();
+        encode(&m, &t, &mut bytes).unwrap();
+        let golden_body: Vec<u8> = [
+            &[1, 0][..],
+            &[0, 0, 4, 0, 0, 0],
+            &[10, 0, 20, 0, 0, 0, 64, 0, 0, 0, 0, 0],
+            &[20, 0, 20, 0, 100, 0, 193, 255, 255, 0, 0, 0],
+            &[231, 255, 222, 255, 155, 255, 254, 0, 1, 0, 0, 0],
+            &[250, 31, 249, 31, 8, 0, 129, 255, 112, 16, 1, 0],
+        ]
+        .concat();
+        let mut unpacked = Vec::new();
+        DeflateDecoder::new(&bytes[HEADER_LEN..])
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, golden_body);
+        let mut back = Tile::default();
+        Decoder::default().decode(&bytes, &m, &mut back).unwrap();
+        assert_eq!(back, t);
+        let Layer::Models(r) = &back.layers[0] else {
+            panic!("a model layer");
+        };
+        let gpu: &[u8] = bytemuck::cast_slice(&r.rows);
+        assert_eq!(gpu.len(), 4 * 12);
+        assert_eq!(gpu[36..48], [255, 31, 255, 31, 7, 0, 128, 0, 112, 17, 1, 0]);
+    }
+
+    #[test]
+    fn checker_refuses_model_rows_outside_the_format() {
+        // Pins the shared checker, run by both encode and decode, to the model rows of plans/tessera.md.
+        let m = manifest();
+        let fault = |edit: fn(&mut Vec<ModelRow>)| {
+            let mut l = models();
+            edit(&mut l.rows);
+            let t = Tile {
+                layers: vec![Layer::Models(l)],
+            };
+            match check_tile(&m, &t) {
+                Err(Error::Model { row, fault, .. }) => (row, fault),
+                other => panic!("expected a model fault, got {other:?}"),
+            }
+        };
+        assert_eq!(fault(|r| r[1].size = 0), (1, ModelFault::Size(0)));
+        assert_eq!(fault(|r| r[0].size = 256), (0, ModelFault::Size(256)));
+        assert_eq!(fault(|r| r[1].model = 2), (1, ModelFault::Model(2)));
+        assert_eq!(fault(|r| r.swap(0, 1)), (1, ModelFault::Order));
+        assert_eq!(
+            fault(|r| r[1] = ModelRow {
+                at: [499, 600],
+                ..r[0]
+            }),
+            (1, ModelFault::Order)
+        );
+        assert_eq!(
+            fault(|r| r[1] = ModelRow {
+                at: [500, 599],
+                ..r[0]
+            }),
+            (1, ModelFault::Order)
+        );
+        let good = Tile {
+            layers: vec![Layer::Models(models())],
+        };
+        assert!(check_tile(&m, &good).is_ok());
     }
 
     #[test]
