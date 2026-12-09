@@ -41,7 +41,7 @@ Each kind has a fixed set and no more.
 | Models | Which model file each model name uses; tint; floodlight |
 | Labels | Font, size, colour, outline, icon, how dense, which classes win, case, letter-spacing, wrap width, and how long an icon shows |
 | Relief | Strength, ocean depth tint; lit by the one light |
-| Globe and sky | Space, stars, atmosphere, haze, polar caps, the one light, its tints and occlusion |
+| Globe and sky | Space, stars, atmosphere, haze, clouds, polar caps, the one light, its tints and occlusion |
 
 ## Fonts
 
@@ -222,3 +222,9 @@ WebGL2), the iOS simulator and the Android emulators.
   look for day and night": "Yes, add haze".
 - Labels, icons, pins and the app's markers take no haze. Where the haze starts is fixed in the renderer. Haze has
   its own colour name. The main session's rules, told to MOY.
+- `[clouds]`, optional, with both entries: `colour`, a colour name; `strength`, 0 to 1 by zoom. Still clouds
+  drawn over the globe from noise: over every fill and relief layer, under every line, label and pin. They cost
+  nothing where the strength is 0, and a look without the section draws as before. MOY on 9 December 2026, shown
+  a prototype at four distances next to a photograph of Earth and Apple's globe, which has none, and asked whether
+  to keep them for the far-out view only: "Okay, yeah. On the far out, I think it looks nicer". The example look
+  shows them in full to zoom 2.5 and not at all from zoom 3.5.
