@@ -681,9 +681,14 @@ impl Map {
                 uniform: uniform(Pick::whole(key)),
             });
         }
+        let mut clouds = look.clouds(self.camera.zoom);
         for (layer, picks) in look.layers.iter().zip(&chosen) {
             if layer.raised || layer.hidden {
                 continue;
+            }
+            if clouds && look.lines(layer) {
+                calls.push(sky(SkyPass::Clouds));
+                clouds = false;
             }
             let paint = layer.table.as_ref().map(|t| &t.group);
             let drawn: Vec<(Pick, &Drawn)> = picks
@@ -734,6 +739,9 @@ impl Map {
                     }
                 }
             }
+        }
+        if clouds {
+            calls.push(sky(SkyPass::Clouds));
         }
         if shades {
             for &key in &self.plan.bare {

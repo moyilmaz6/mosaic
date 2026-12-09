@@ -164,6 +164,12 @@ pub(crate) struct HazeLook {
 }
 
 #[derive(Debug)]
+pub(crate) struct CloudsLook {
+    pub colour: Stops<usize>,
+    pub strength: Stops<f32>,
+}
+
+#[derive(Debug)]
 pub(crate) struct VolumeLook {
     pub roof: Stops<usize>,
     pub wall: Stops<usize>,
@@ -201,6 +207,7 @@ pub(crate) struct Style {
     pub stars: Option<Stops<usize>>,
     pub atmosphere: AtmosphereLook,
     pub haze: HazeLook,
+    pub clouds: Option<CloudsLook>,
     pub globe: Stops<usize>,
     pub north_cap: Stops<usize>,
     pub south_cap: Stops<usize>,
@@ -233,6 +240,7 @@ struct File {
     light: Option<LightFile>,
     atmosphere: Option<AtmosphereFile>,
     haze: Option<HazeFile>,
+    clouds: Option<CloudsFile>,
     #[serde(default)]
     layer: Vec<LayerFile>,
 }
@@ -268,6 +276,13 @@ struct AtmosphereFile {
 struct HazeFile {
     colour: Option<Named>,
     strength: Option<Num>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CloudsFile {
+    colour: Named,
+    strength: Num,
 }
 
 #[derive(Deserialize)]
@@ -561,6 +576,21 @@ impl Style {
             }
             _ => return Err(StyleError::NoHaze),
         };
+        let clouds = match file.clouds {
+            Some(CloudsFile { colour, strength }) => {
+                if strength.0.any(|v| !(0.0..=1.0).contains(&v)) {
+                    return Err(StyleError::Value {
+                        at: "[clouds]".to_owned(),
+                        rule: "a cloud strength is from 0 to 1",
+                    });
+                }
+                Some(CloudsLook {
+                    colour: names.stops(&|| "[clouds]".to_owned(), colour)?,
+                    strength: strength.0,
+                })
+            }
+            None => None,
+        };
         let stars = match file.stars {
             Hideable::Hidden => None,
             Hideable::Shown(named) => Some(names.stops(&|| "stars".to_owned(), named)?),
@@ -583,6 +613,7 @@ impl Style {
             stars,
             atmosphere,
             haze,
+            clouds,
             day: names.day,
             night: names.night,
             layers,
