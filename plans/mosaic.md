@@ -97,6 +97,16 @@ have the exact culture that this app needs".
   - Present: the rest of Europe, each country's capital and best-known cities, the places everyone knows.
   - Recognised: the rest of the world, its icons, "so that when people travel around, like we also recognize all
     those places, but maybe put less focus on it".
+- Landmarks are placed at runtime, not baked. MOY on 9 December 2026: "I thought the render was passing in these
+  models so that the map is decoupled from the 3D models, and 3D models are put on top of it"; shown the two ways
+  side by side with their cost, and the rule below: "Okay, this makes so much sense"; "Yes, move landmarks to
+  runtime".
+  - What comes from the data is baked: roads, buildings, where trees stand. What we choose by hand is a list the
+    renderer reads: landmarks.
+  - The list says which model stands where and which way it faces. The renderer places each model and hides the
+    buildings under it. Until a model has arrived, the ordinary building stands there.
+  - Adding, moving or removing a landmark changes the list and the models, never the map archive.
+  - Each landmark keeps its own "visible from" zoom (MOY, 8 December 2026: "Yes, per landmark").
 - A country can move up a level at any time: "We can always add france and UK here as well"; "if I want to put
   more attention to a country, I will do it later on".
 - Models are built and judged in batches, "without lowering the quality".

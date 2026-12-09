@@ -107,17 +107,11 @@ A model layer carries one row per placed model and nothing else.
 | Placement | Where it stands, which way it faces, its size |
 
 - A model belongs to the one tile that holds its anchor point, even if it overhangs the edge.
-- A tree and a landmark are the same thing to the format.
-- Where a model replaces a building, Kiln leaves that building's volume out.
-- The bake profile places models by coordinate, MOY on 7 December 2026: `[[model]]` with `model`, `at = [lon, lat]`,
-  and optional `turn` (degrees from north) and `size`, in the layer `[models]` names. The building covering `at` is
-  left out with its parts; on open ground the model just stands there. Models are low poly with flat colours, no
-  textures; soft shading may be baked into their vertices (`look.md`).
-- Each `[[model]]` has its own first zoom, MOY on 8 December 2026, asked whether each landmark gets its own
-  "visible from" zoom: "Yes, per landmark". Optional `min_zoom`, `[models]`'s `min_zoom` when left out, lower or
-  higher than it but never above `[models]`'s `max_zoom`. The layer runs from the lowest first zoom of any entry to
-  `max_zoom`; a tile holds an entry's row from that entry's first zoom on. The building it replaces is left out at
-  every zoom.
+- The format carries only models whose places come from the data, which today is trees. A landmark is not in a
+  tile: the map knows nothing about landmarks (`mosaic.md`, "Where landmark models go"). MOY on 9 December 2026:
+  "Yes, move landmarks to runtime". This replaces the form of 7 and 8 December, where the bake profile placed each
+  landmark by coordinate in `[[model]]` and Kiln left the building under it out of the tile.
+- Models are low poly with flat colours, no textures; soft shading may be baked into their vertices (`look.md`).
 
 ## Labels
 
