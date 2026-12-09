@@ -148,6 +148,10 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
   - A code on an icon is drawn without an outline, in the outline's colour where the label has one. The main
     session's rule, told to MOY at the sign-off.
 - Pins, bubbles and venue names are placed first. A map name that one of them would partly cover is not drawn.
+- A street name is not drawn across a landmark model. MOY on 9 December 2026, shown "Via Nicola Salvi" across the
+  Colosseum's rim and two street names across St Peter's beside Apple's Colosseum, where the landmark's own name
+  sits on the model and the street name on its road, and asked whether to keep street names off landmark models:
+  "sure". A landmark's own name and icon stay on it.
 
 ### Fonts and icons
 
