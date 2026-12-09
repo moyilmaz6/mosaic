@@ -32,16 +32,16 @@ def raking(x0, x1, z, rise, y0, y1, thickness, colour, roof):
 
 profile = [
     (DRUM, 0.0, "brick"),
-    (DRUM, 10.2, "travertine"),
-    (CORNICE, 10.2, "travertine"),
-    (CORNICE, 11.0, "travertine"),
+    (DRUM, 10.2, "brick"),
+    (CORNICE, 10.2, "brick"),
+    (CORNICE, 11.0, "brick"),
     (DRUM, 11.0, "brick"),
-    (DRUM, 20.1, "travertine"),
-    (CORNICE, 20.1, "travertine"),
-    (CORNICE, GHOST, "travertine"),
+    (DRUM, 20.1, "brick"),
+    (CORNICE, 20.1, "brick"),
+    (CORNICE, GHOST, "brick"),
     (DRUM - 0.3, GHOST, "brick"),
-    (DRUM - 0.3, 27.6, "travertine"),
-    (CORNICE, 27.6, "travertine"),
+    (DRUM - 0.3, 27.6, "brick"),
+    (CORNICE, 27.6, "brick"),
     (CORNICE, TOP, "lead"),
     (ATTIC, TOP, "brick"),
     (ATTIC, ATTIC_TOP, "lead"),
@@ -56,8 +56,8 @@ kit.cap(r, z, CROWN - z, "lead", segments=72, oculus=OCULUS, depth=2.0)
 
 kit.box(-BLOCK_X, 14.0, 0.0, BLOCK_X, BLOCK_FRONT - 2.0, 27.6, "brick")
 kit.box(-BLOCK_X, BLOCK_FRONT - 2.0, ENTABLATURE, BLOCK_X, BLOCK_FRONT, 27.6, "brick")
-kit.box(-BLOCK_X - 0.35, 14.0, 20.1, BLOCK_X + 0.35, BLOCK_FRONT + 0.35, GHOST, "travertine")
-kit.box(-BLOCK_X - 0.35, 14.0, 27.6, BLOCK_X + 0.35, BLOCK_FRONT + 0.35, TOP - 0.05, "travertine", top="lead")
+kit.box(-BLOCK_X - 0.35, 14.0, 20.1, BLOCK_X + 0.35, BLOCK_FRONT + 0.35, GHOST, "brick")
+kit.box(-BLOCK_X - 0.35, 14.0, 27.6, BLOCK_X + 0.35, BLOCK_FRONT + 0.35, TOP - 0.05, "brick", top="lead")
 raking(-BLOCK_X, BLOCK_X, GHOST, 6.3, BLOCK_FRONT - 0.3, BLOCK_FRONT + 0.8, 1.0, "travertine", "lead_shade")
 
 bays = [
