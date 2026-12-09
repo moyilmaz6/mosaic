@@ -43,6 +43,7 @@ pub struct Profile {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Models {
     pub name: String,
+    // The lowest first zoom of any entry; `[models]`'s own when there is none.
     pub min_zoom: u8,
     pub max_zoom: u8,
     // The distinct model names in first-appearance order; `PlacedModel::model` indexes them.
@@ -56,6 +57,7 @@ pub struct PlacedModel {
     pub at: [f64; 2],
     pub turn: f64,
     pub size: f64,
+    pub min_zoom: u8,
 }
 
 // The relief layer: heights at the corners of `cells` by `cells` cells per tile, at zooms `min_zoom..=max_zoom`.
@@ -656,6 +658,7 @@ fn models(
             at: [lon, lat],
             turn,
             size,
+            min_zoom,
         } = p;
         if model.is_empty() {
             return Err(format!("[[model]] {n}: model is empty"));
@@ -680,6 +683,13 @@ fn models(
                 "[[model]] {n} ({model:?}): size = {size} must be from 0.015625 to 3.984375, 1/64 to 255/64 of the model as made"
             ));
         }
+        let min_zoom = min_zoom.unwrap_or(m.min_zoom);
+        if min_zoom > m.max_zoom {
+            return Err(format!(
+                "[[model]] {n} ({model:?}): min_zoom = {min_zoom} is above models.max_zoom = {}",
+                m.max_zoom
+            ));
+        }
         let index = match classes.iter().position(|c| *c == model) {
             Some(i) => i,
             None => {
@@ -687,22 +697,20 @@ fn models(
                 classes.len() - 1
             }
         };
-        out.push((index, [lon, lat], turn, size));
+        out.push(PlacedModel {
+            model: index as u32,
+            at: [lon, lat],
+            turn,
+            size,
+            min_zoom,
+        });
     }
     Ok(Some(Models {
         name: m.name,
-        min_zoom: m.min_zoom,
+        min_zoom: out.iter().map(|p| p.min_zoom).min().unwrap_or(m.min_zoom),
         max_zoom: m.max_zoom,
         classes,
-        placed: out
-            .into_iter()
-            .map(|(model, at, turn, size)| PlacedModel {
-                model: model as u32,
-                at,
-                turn,
-                size,
-            })
-            .collect(),
+        placed: out,
     }))
 }
 
@@ -1005,6 +1013,7 @@ mod tests {
             at,
             turn,
             size,
+            min_zoom: None,
         }
     }
 
