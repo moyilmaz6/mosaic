@@ -101,6 +101,8 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
 - Mosaic blends every colour between its night and day values by the light, a number from 0 to 1.
 - A label's colours do not blend: its text, outline and icon tint take the day value from light 0.5 up and the
   night value below it, so a label stays readable at dusk. MOY, 8 December 2026: "A, flip labels".
+  A venue name does the same. MOY on 9 December 2026, asked whether venue names keep switching colour at dusk
+  like map labels: "Yes, keep it".
 - A pixel in the style is a point: a CSS pixel on the web, a point on iOS, a dp on Android. Agreed by MOY on 28
   November 2026, so a width looks the same on every screen. Everything is still drawn at the screen's full
   sharpness.
