@@ -67,6 +67,8 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
 - The app hears a marker tapped, with its id.
 - Labels under a marker give way, as they do under a pin.
 - Lines and polygons are out: routes are routing.
+- Model markers have no cap. Decided by MOY on 8 December 2026, asked whether to lift the cap of 256 on the app's
+  model markers: "yes, we can raise the limit on it too".
 
 ## Decided on 30 November 2026
 

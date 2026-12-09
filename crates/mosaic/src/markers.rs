@@ -15,7 +15,6 @@ const GLIDE: f64 = 1.0;
 const TAP: f64 = 44.0;
 const RING: u32 = 96;
 const HALF: i64 = 1 << 15;
-const MOST_MODELS: usize = CLASSES;
 const MOST_CIRCLES: usize = CLASSES / 2;
 const REBUILD: f64 = 0.02;
 const SIZE_ONE: u16 = tessera::SIZE_ONE;
@@ -80,7 +79,7 @@ pub enum MarkerError {
     NoModel { id: String, name: String },
     #[error("model {name:?}: {why}")]
     Model { name: String, why: String },
-    #[error("there are more than 128 circle markers or more than 256 model markers")]
+    #[error("there are more than 128 circle markers")]
     TooMany,
     #[error("marker {0:?}: the circle reaches past a quarter of the world")]
     TooWide(String),
@@ -153,7 +152,7 @@ impl Markers {
         pins: &Pins,
     ) -> Result<(), MarkerError> {
         let mut ids = HashSet::with_capacity(markers.len());
-        let (mut circles, mut models) = (0, 0);
+        let mut circles = 0;
         for m in &markers {
             if !(m.lon.is_finite() && m.lat.is_finite() && m.lat.abs() <= 90.0) {
                 return Err(MarkerError::Place(m.id.clone()));
@@ -175,13 +174,11 @@ impl Markers {
             if !ids.insert(m.id.as_str()) {
                 return Err(MarkerError::SameId(m.id.clone()));
             }
-            match m.shape {
-                MarkerShape::Circle { .. } => circles += 1,
-                MarkerShape::Model(_) => models += 1,
-                MarkerShape::Image(_) => {}
+            if let MarkerShape::Circle { .. } = m.shape {
+                circles += 1;
             }
         }
-        if circles > MOST_CIRCLES || models > MOST_MODELS {
+        if circles > MOST_CIRCLES {
             return Err(MarkerError::TooMany);
         }
         let old: HashMap<&str, Placed> = self
