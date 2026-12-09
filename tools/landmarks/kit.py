@@ -9,6 +9,7 @@ from pathlib import Path
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "examples/look/models"
@@ -19,6 +20,11 @@ MAX_TRIANGLES = 25_000
 MAX_COLOURS = 7
 SMOOTH_ANGLE = 50.0
 EARTH = 6378137.0
+SHADING = 0.3
+REACH = 4.0
+RAYS = 48
+GROUND = 0.4
+GROUND_M = 8.0
 
 PALETTE = {
     "travertine": "#e3dccf",
@@ -36,9 +42,12 @@ PALETTE = {
 }
 
 
+def _linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
 def linear(hex_colour):
-    srgb = [int(hex_colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
-    return [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in srgb]
+    return [_linear(int(hex_colour[i : i + 2], 16) / 255) for i in (1, 3, 5)]
 
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -592,6 +601,41 @@ def _clean(obj):
         mesh.color_attributes.remove(mesh.color_attributes[0])
 
 
+def _rays():
+    out = []
+    for i in range(RAYS):
+        r, t = (i + 0.5) / RAYS, i * math.pi * (3.0 - math.sqrt(5.0))
+        out.append(Vector((math.sqrt(r) * math.cos(t), math.sqrt(r) * math.sin(t), math.sqrt(1.0 - r))))
+    return out
+
+
+def _shade(obj):
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.normal_update()
+    tree = BVHTree.FromBMesh(bm)
+    rays = _rays()
+    shades = []
+    for v in bm.verts:
+        n = v.normal if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+        turn = n.to_track_quat("Z", "Y").to_matrix()
+        origin = v.co + n * 0.05
+        hidden = 0.0
+        for ray in rays:
+            d = turn @ ray
+            hit, normal, _, distance = tree.ray_cast(origin, d, REACH)
+            if hit is not None and normal.dot(d) < 0.0:
+                hidden += 1.0 - distance / REACH
+        near = GROUND * max(0.0, 1.0 - v.co.z / GROUND_M)
+        dark = 1.0 - (1.0 - min(1.0, 1.5 * hidden / RAYS)) * (1.0 - near)
+        shades.append(1.0 - SHADING * dark)
+    bm.free()
+    shade = obj.data.color_attributes.new("shade", "FLOAT_COLOR", "POINT")
+    shade.data.foreach_set("color", [c for s in shades for c in (_linear(s),) * 3 + (1.0,)])
+    obj.data.color_attributes.active_color = shade
+    return min(shades), sum(shades) / len(shades)
+
+
 def _glb(path):
     data = path.read_bytes()
     magic, version, length = struct.unpack_from("<III", data, 0)
@@ -630,8 +674,8 @@ def _check(path):
     colours = set()
     for prim in meshes[0].get("primitives", []) if meshes else []:
         attributes = prim.get("attributes", {})
-        if sorted(attributes) != ["NORMAL", "POSITION"]:
-            errors.append(f"attributes {sorted(attributes)}, only POSITION and NORMAL wanted")
+        if sorted(attributes) != ["COLOR_0", "NORMAL", "POSITION"]:
+            errors.append(f"attributes {sorted(attributes)}, only POSITION, NORMAL and COLOR_0 wanted")
         if prim.get("mode", 4) != 4 or "indices" not in prim or prim.get("targets"):
             errors.append("a primitive is not indexed triangles")
         for key in ("POSITION", "NORMAL"):
@@ -666,6 +710,7 @@ def _check(path):
 def finish(name):
     obj = _join(name)
     _clean(obj)
+    darkest, mean = _shade(obj)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
@@ -681,7 +726,8 @@ def finish(name):
         export_normals=True,
         export_tangents=False,
         export_materials="EXPORT",
-        export_vertex_color="NONE",
+        export_vertex_color="ACTIVE",
+        export_all_vertex_colors=False,
         export_attributes=False,
         export_image_format="NONE",
         export_cameras=False,
@@ -699,4 +745,5 @@ def finish(name):
     print(
         f"kit: {out.relative_to(ROOT)}: {vertices} vertices, {triangles} triangles, {size / 1024:.0f} KiB, colours {', '.join(colours)}"
     )
+    print(f"kit: shading {SHADING}: darkest {darkest:.2f}, mean {mean:.2f}")
     print(f"kit: bounds x {lo[0]:.1f}..{hi[0]:.1f}  y {lo[1]:.1f}..{hi[1]:.1f}  z {lo[2]:.1f}..{hi[2]:.1f} m")
