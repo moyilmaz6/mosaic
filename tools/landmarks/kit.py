@@ -21,18 +21,18 @@ SMOOTH_ANGLE = 50.0
 EARTH = 6378137.0
 
 PALETTE = {
-    "travertine": "#e8dcc6",
-    "travertine_shade": "#cdbfa6",
-    "void": "#8f8474",
-    "brick": "#c9a27e",
-    "brick_shade": "#a98566",
-    "marble": "#f4f1ea",
-    "marble_shade": "#d9d4c8",
-    "lead": "#9aa3ab",
-    "lead_shade": "#7f8890",
-    "terracotta": "#c98a66",
-    "bronze": "#4f6b5c",
-    "gilt": "#d9b45a",
+    "travertine": "#e3dccf",
+    "travertine_shade": "#c3baab",
+    "void": "#786f66",
+    "brick": "#c2b1a1",
+    "brick_shade": "#a09082",
+    "marble": "#f1eee6",
+    "marble_shade": "#c8c3b7",
+    "lead": "#a0a6ab",
+    "lead_shade": "#81878d",
+    "terracotta": "#b09888",
+    "bronze": "#5a6a60",
+    "gilt": "#ccb078",
 }
 
 
