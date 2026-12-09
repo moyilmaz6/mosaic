@@ -247,3 +247,6 @@ WebGL2), the iOS simulator and the Android emulators.
   a prototype at four distances next to a photograph of Earth and Apple's globe, which has none, and asked whether
   to keep them for the far-out view only: "Okay, yeah. On the far out, I think it looks nicer". The example look
   shows them in full to zoom 2.5 and not at all from zoom 3.5.
+- The clouds are drawn once, not every frame. Measured on MOY's iPhone 15 Pro Max on 9 December 2026, the far-out
+  globe with clouds ran at 49 frames per second where every city view ran at 103 to 120. Offered "draw the clouds
+  once when the map loads, then read that picture each frame", MOY: "Yeah, we can make this."
