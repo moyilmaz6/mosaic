@@ -79,7 +79,7 @@ pub struct Table {
 pub struct Layer {
     pub name: String,
     pub from: Vec<DatasetId>,
-    // Its datasets' sources, and Natural Earth where it reads a division's joined Natural Earth columns.
+    // Its datasets' sources, Natural Earth where it reads a division's joined Natural Earth columns, Köppen–Geiger where it reads climate.
     pub sources: BTreeSet<DataSource>,
     pub kind: GeomKind,
     // The static envelope: task planning and TileJSON; feature zooms only narrow it.
@@ -722,6 +722,7 @@ fn sources(compiled: &[Compiled]) -> BTreeSet<DataSource> {
             [
                 Some(c.dataset.ty.data_source()),
                 joined.then_some(DataSource::NaturalEarth),
+                c.climate.then_some(DataSource::KoppenGeiger),
             ]
         })
         .flatten()
