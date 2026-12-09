@@ -839,6 +839,126 @@ tint = "landmark"
 floodlight = "floodlight"
 landmark = true
 
+[layer.model.trevi_fountain]
+file = "trevi_fountain.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.spanish_steps]
+file = "spanish_steps.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.arch_of_constantine]
+file = "arch_of_constantine.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.sant_agnese]
+file = "sant_agnese.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.santa_maria_maggiore]
+file = "santa_maria_maggiore.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.pyramid_of_cestius]
+file = "pyramid_of_cestius.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.civilta_italiana]
+file = "civilta_italiana.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.duomo_milan]
+file = "duomo_milan.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.galleria_vittorio_emanuele]
+file = "galleria_vittorio_emanuele.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.castello_sforzesco]
+file = "castello_sforzesco.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.arco_della_pace]
+file = "arco_della_pace.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.milano_centrale]
+file = "milano_centrale.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.bosco_verticale_tall]
+file = "bosco_verticale_tall.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.bosco_verticale_short]
+file = "bosco_verticale_short.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.unicredit_tower]
+file = "unicredit_tower.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.torre_velasca]
+file = "torre_velasca.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.santa_maria_delle_grazie]
+file = "santa_maria_delle_grazie.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.torre_isozaki]
+file = "torre_isozaki.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.torre_hadid]
+file = "torre_hadid.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
+[layer.model.torre_libeskind]
+file = "torre_libeskind.glb"
+tint = "landmark"
+floodlight = "floodlight"
+landmark = true
+
 [[layer]]
 name = "places"
 
