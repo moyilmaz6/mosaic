@@ -9,16 +9,17 @@ use std::sync::Arc;
 use tessera::{GRID, LabelLayer, NO_LANGUAGE, anchor_every};
 
 use crate::camera::{Camera, View};
-use crate::globe::{Pick, TileKey, tile_point};
+use crate::globe::{EARTH_RADIUS_M, Pick, TileKey, tile_point};
 use crate::gpu::{Gpu, Sprite};
 use crate::look::LabelLook;
+use crate::model;
 use crate::pins::{Pins, Shown, widened};
 use crate::smoothstep;
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
 use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Spacing, Text};
-use crate::vec::Vec3;
+use crate::vec::{Vec3, hull};
 use path::Laid;
-use place::{Grid, MOVED, NO_OWNER, Rect, contains, grow, widen};
+use place::{Grid, MOVED, NO_OWNER, Rect, bounds, contains, grow, overlaps_convex, spread, widen};
 
 const FADE: f64 = 0.25;
 const EVERY: f64 = 0.25;
@@ -176,6 +177,48 @@ pub(crate) struct Scene<'a> {
     pub blocks: &'a [[f64; 4]],
     pub title: Option<&'a Arc<Title>>,
     pub light: f32,
+    pub landmarks: Vec<Landmark<'a>>,
+}
+
+// A landmark model where a row places it: `turn` in radians clockwise from north, `scale` in metres per model unit.
+pub(crate) struct Landmark<'a> {
+    pub anchor: Vec3,
+    pub turn: f64,
+    pub scale: f64,
+    pub outline: &'a model::Outline,
+}
+
+impl Landmark<'_> {
+    // Each slab's outline on screen, as a convex polygon and its bounding box.
+    fn silhouettes(&self, view: &View) -> Vec<(Vec<[f64; 2]>, Rect)> {
+        let up = self.anchor;
+        let east = Vec3::new(-up.y, up.x, 0.0).normalised();
+        let north = up.cross(east);
+        let (s, c) = self.turn.sin_cos();
+        let (ax, az) = (east * c - north * s, -east * s - north * c);
+        let k = self.scale / EARTH_RADIUS_M;
+        self.outline
+            .slabs
+            .iter()
+            .filter_map(|slab| {
+                let points = [slab.low, slab.high]
+                    .into_iter()
+                    .flat_map(|y| {
+                        slab.ring.iter().map(move |&[x, z]| {
+                            let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+                            up + (ax * x + az * z + up * y) * k
+                        })
+                    })
+                    .filter_map(|p| view.project_point(p))
+                    .collect();
+                let ring = hull(points);
+                (ring.len() >= 3).then(|| {
+                    let bounds = bounds(&ring);
+                    (ring, bounds)
+                })
+            })
+            .collect()
+    }
 }
 
 impl<'a> Scene<'a> {
@@ -198,6 +241,12 @@ impl<'a> Scene<'a> {
             b.map(f64::to_bits).hash(&mut h);
         }
         self.title.is_some().hash(&mut h);
+        for l in &self.landmarks {
+            [l.anchor.x, l.anchor.y, l.anchor.z, l.turn, l.scale]
+                .map(f64::to_bits)
+                .hash(&mut h);
+            std::ptr::from_ref(l.outline).hash(&mut h);
+        }
         h.finish()
     }
 
@@ -425,6 +474,8 @@ struct Fit<'f> {
     icon: Option<&'f IconLook>,
     px: f64,
     pad: f64,
+    // The ground's depth here over its depth at the centre: the clear space around the label grows with it.
+    far: f64,
     spacing: Spacing,
     side: Option<Side>,
     order: u32,
@@ -602,6 +653,11 @@ impl Labels {
             grid.insert(rect, NO_OWNER);
         }
         let mut placed: HashMap<Key, Draw> = HashMap::new();
+        let landmarks: Vec<(Vec<[f64; 2]>, Rect)> = scene
+            .landmarks
+            .iter()
+            .flat_map(|l| l.silhouettes(view))
+            .collect();
 
         if let Some(title) = scene.title.filter(|t| t.size.at(zoom) > 0.0) {
             let px = f64::from(title.size.at(zoom)) * scale;
@@ -771,10 +827,13 @@ impl Labels {
             let Some(&(_, first, _)) = parts.first() else {
                 continue;
             };
+            let Some(far) = view.depth_ratio(o.at) else {
+                continue;
+            };
             let [x, y] = o.at;
             let near = repeats
                 .get(first)
-                .is_some_and(|ps| ps.iter().any(|p| (p[0] - x).hypot(p[1] - y) < repeat));
+                .is_some_and(|ps| ps.iter().any(|p| (p[0] - x).hypot(p[1] - y) < repeat * far));
             if near {
                 continue;
             }
@@ -795,6 +854,7 @@ impl Labels {
                 icon,
                 px,
                 pad,
+                far,
                 spacing: o.look.spacing(zoom),
                 side,
                 order: k as u32,
@@ -805,7 +865,7 @@ impl Labels {
                 0 => self.point_label(
                     text, queue, scene.pins, view, &mut grid, &points, &mut lines, &o, &fit,
                 ),
-                _ => self.path_label(text, queue, view, &mut grid, &o, &fit),
+                _ => self.path_label(text, queue, view, &mut grid, &landmarks, &o, &fit),
             };
             let form = match placing {
                 Placing::Placed(form) => form,
@@ -863,12 +923,14 @@ impl Labels {
         self.stats.placing_ms += ((clock() - start) * 1000.0 - work).max(0.0);
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn path_label(
         &mut self,
         text: &mut Text,
         queue: &wgpu::Queue,
         view: &View,
         grid: &mut Grid,
+        landmarks: &[(Vec<[f64; 2]>, Rect)],
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
@@ -901,7 +963,19 @@ impl Labels {
         if !squares.iter().all(|r| view.on_globe(*r)) {
             return Placing::Skipped;
         }
-        let boxes: Vec<Rect> = squares.into_iter().map(|r| grow(r, fit.pad)).collect();
+        let on_landmark = squares.iter().any(|&r| {
+            let r = grow(r, fit.pad);
+            landmarks
+                .iter()
+                .any(|(ring, bounds)| overlaps_convex(r, ring, *bounds))
+        });
+        if on_landmark {
+            return Placing::Skipped;
+        }
+        let boxes: Vec<Rect> = squares
+            .into_iter()
+            .map(|r| spread(r, fit.pad, fit.far))
+            .collect();
         if boxes.iter().any(|r| grid.hits(*r, NO_OWNER)) {
             return Placing::Skipped;
         }
@@ -986,7 +1060,7 @@ impl Labels {
         let order = &mut order[..sides.len()];
         order.sort_unstable_by(|&a, &b| worth[b].total_cmp(&worth[a]).then(a.cmp(&b)));
         let kind = fit.kinds[fit.order as usize];
-        let apart = LINE_GAP * fit.px;
+        let apart = LINE_GAP * fit.px * fit.far;
         let chosen = held
             .into_iter()
             .chain(
@@ -998,7 +1072,7 @@ impl Labels {
             .find_map(|side| {
                 let drawn = point_boxes(o.at, fit.px, fit.pad, size, icon, side);
                 let drawn = [drawn.0, drawn.1];
-                let boxes = drawn.map(|r| r.map(|r| grow(r, fit.pad)));
+                let boxes = drawn.map(|r| r.map(|r| spread(r, fit.pad, fit.far)));
                 let moved = side != Side::Centre;
                 let beside =
                     |b: u32| fit.kinds[(b & !MOVED) as usize] == kind && (moved || b & MOVED != 0);
