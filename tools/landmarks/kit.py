@@ -46,6 +46,7 @@ PALETTE = {
     "bark_plane": "#b5aa91",
     "bark_pine": "#a08270",
     "bark_palm": "#a39683",
+    "palm_skirt": "#b4a68a",
     "leaf": "#84b876",
     "leaf_young": "#a0c885",
     "stone_pine": "#76a078",
@@ -290,18 +291,21 @@ def crown(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=3, stretch=1.0, wobble=0
 
 
 def _inside(p, lobe, margin):
-    cx, cy, cz, rx, ry, rz = lobe
+    cx, cy, cz, rx, ry, rz = lobe[:6]
     return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + ((p.z - cz) / rz) ** 2 < (1.0 - margin) ** 2
 
 
-# Overlapping soft clumps (cx, cy, cz, rx, ry, rz) round (x, y, z), each a geodesic sphere; faces buried in another are left out.
+# Overlapping soft clumps (cx, cy, cz, rx, ry, rz[, frequency]) round (x, y, z), each a geodesic sphere; faces buried in another are left out.
 def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0, margin=0.02, smooth=True):
     verts = _Verts()
-    sphere = _geodesic(frequency)
+    spheres = {}
     for n, lobe in enumerate(lobes):
-        cx, cy, cz, rx, ry, rz = lobe
+        cx, cy, cz, rx, ry, rz = lobe[:6]
+        f = lobe[6] if len(lobe) > 6 else frequency
+        if f not in spheres:
+            spheres[f] = _geodesic(f)
         others = lobes[:n] + lobes[n + 1 :]
-        for tri in sphere:
+        for tri in spheres[f]:
             points = []
             for d in tri:
                 w = 1.0 + wobble * _wobble(d, seed + n)
@@ -376,6 +380,22 @@ def blade(points, widths, colour, fold=0.3, rib=0.08, smooth=True):
     for row, flip in ((rows[0], False), (rows[-1], True)):
         if len(set(row)) == 3:
             _face(row[::-1] if flip else row, colour)
+
+
+# A stiff fan leaf from hub along `toward`, `radius` long and opening `spread` degrees, its rim pleated `pleat` up and down.
+def fan(hub, toward, radius, spread, colour, rays=7, pleat=0.15, thickness=0.08, smooth=True):
+    hub, d = Vector(hub), Vector(toward).normalized()
+    side = Vector((0.0, 0.0, 1.0)).cross(d)
+    side = side.normalized() if side.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+    up = d.cross(side)
+    rim = []
+    for i in range(rays):
+        a = math.radians(spread * (i / (rays - 1) - 0.5))
+        rim.append(hub + (d * math.cos(a) + side * math.sin(a)) * radius + up * (pleat if i % 2 else -pleat))
+    verts = _Verts()
+    for h, toward_face in ((hub + up * thickness / 2, up), (hub - up * thickness / 2, -up)):
+        for p, q in itertools.pairwise(rim):
+            _facing([h, p, q], toward_face, colour, verts, smooth)
 
 
 def ring(r_in, r_out, z0, z1, colour, x=0.0, y=0.0, segments=48, smooth=True):
