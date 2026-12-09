@@ -53,6 +53,8 @@ pub(crate) struct DrawUniform {
     pub clip: [f32; 4],
     // A model draw's colour, multiplying the model's own.
     pub tint: [f32; 4],
+    // A floodlit model draw's light in the target's space, and the model's top in its own units.
+    pub flood: [f32; 4],
 }
 
 impl DrawUniform {
@@ -153,6 +155,8 @@ pub(crate) struct ModelMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    // The highest point above the model's base, in the model's units.
+    pub top: f32,
 }
 
 // A tile's heights over `base`, sampled by the relief pass; `bytes` is what the texture holds.
@@ -187,6 +191,8 @@ pub(crate) enum Pipe {
     Roof,
     Wall,
     Model,
+    // A model lit from below by its floodlight.
+    Floodlit,
     Relief,
     Sky(SkyPass),
 }
@@ -200,15 +206,15 @@ pub(crate) enum SkyPass {
 
 impl Pipe {
     fn shadowed(self) -> bool {
-        matches!(self, Pipe::Shade | Pipe::Roof | Pipe::Wall | Pipe::Model)
+        matches!(self, Pipe::Shade) || self.casts()
     }
 
     fn casts(self) -> bool {
-        matches!(self, Pipe::Roof | Pipe::Wall | Pipe::Model)
+        matches!(self, Pipe::Wall) || self.covers()
     }
 
     fn covers(self) -> bool {
-        matches!(self, Pipe::Roof | Pipe::Model)
+        matches!(self, Pipe::Roof | Pipe::Model | Pipe::Floodlit)
     }
 }
 
@@ -296,6 +302,7 @@ pub(crate) struct Gpu {
     roof: Clippable,
     wall: Clippable,
     model: Clippable,
+    floodlit: Clippable,
     roof_cast: wgpu::RenderPipeline,
     wall_cast: wgpu::RenderPipeline,
     model_cast: wgpu::RenderPipeline,
@@ -668,7 +675,11 @@ impl Gpu {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &module,
-                    entry_point: Some(if ground { "darken" } else { "shaded" }),
+                    entry_point: Some(match entry {
+                        "shade" => "darken",
+                        "model_lit" => "floodlit",
+                        _ => "shaded",
+                    }),
                     compilation_options: clipping(clipped),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
@@ -757,10 +768,10 @@ impl Gpu {
         let shade = Clippable::new(|c| shaded("shade", &shaded_bare, &corner, cw, c));
         let roof = Clippable::new(|c| shaded("roof", &shaded_volumes, &roof_buffers, cw, c));
         let wall = Clippable::new(|c| shaded("wall", &shaded_volumes, &wall_buffers, cw, c));
-        let model = Clippable::new(|c| {
-            let ccw = wgpu::FrontFace::Ccw;
-            shaded("model", &shaded_bare, &model_buffers, ccw, c)
-        });
+        let ccw = wgpu::FrontFace::Ccw;
+        let model = Clippable::new(|c| shaded("model", &shaded_bare, &model_buffers, ccw, c));
+        let floodlit =
+            Clippable::new(|c| shaded("model_lit", &shaded_bare, &model_buffers, ccw, c));
         let roof_cast = cast("roof_cast", &tinted, &roof_buffers);
         let wall_cast = cast("wall_cast", &tinted, &wall_buffers);
         let model_cast = cast("model_cast", &bare, &model_buffers);
@@ -997,6 +1008,7 @@ impl Gpu {
             roof,
             wall,
             model,
+            floodlit,
             roof_cast,
             wall_cast,
             model_cast,
@@ -1156,6 +1168,10 @@ impl Gpu {
     }
 
     pub(crate) fn model(&self, data: &ModelData) -> ModelMesh {
+        let top = data
+            .vertices
+            .iter()
+            .fold(f32::MIN_POSITIVE, |top, v| top.max(v.position[1]));
         ModelMesh {
             vertices: self.buffer(
                 bytemuck::cast_slice(&data.vertices),
@@ -1166,6 +1182,7 @@ impl Gpu {
                 wgpu::BufferUsages::INDEX,
             ),
             count: data.indices.len() as u32,
+            top,
         }
     }
 
@@ -1373,7 +1390,7 @@ impl Gpu {
                     pipe = Some(call.pipe);
                     pass.set_pipeline(match call.pipe {
                         Pipe::Wall => &self.wall_cast,
-                        Pipe::Model => &self.model_cast,
+                        Pipe::Model | Pipe::Floodlit => &self.model_cast,
                         _ => &self.roof_cast,
                     });
                 }
@@ -1405,7 +1422,7 @@ impl Gpu {
                 if pipe != Some(call.pipe) {
                     pipe = Some(call.pipe);
                     pass.set_pipeline(match call.pipe {
-                        Pipe::Model => &self.model_cover,
+                        Pipe::Model | Pipe::Floodlit => &self.model_cover,
                         _ => &self.roof_cover,
                     });
                     pass.set_bind_group(2, &self.lighting_group, &[]);
@@ -1454,6 +1471,7 @@ impl Gpu {
                         Pipe::Roof => self.roof.get(clipped),
                         Pipe::Wall => self.wall.get(clipped),
                         Pipe::Model => self.model.get(clipped),
+                        Pipe::Floodlit => self.floodlit.get(clipped),
                         Pipe::Relief => self.relief.get(clipped),
                         Pipe::Sky(SkyPass::Stars) => &self.stars,
                         Pipe::Sky(SkyPass::Glow) => &self.glow,

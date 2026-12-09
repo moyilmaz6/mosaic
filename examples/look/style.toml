@@ -25,6 +25,7 @@ space = "#020306"
 star = "#e8ecf4"
 atmosphere = "#dcebfa"
 haze = "#dde7f2"
+floodlight = "#000000"
 abyss = "#4597e9"
 ground = "#e9ece6"
 clear = "#ffffff"
@@ -119,6 +120,7 @@ space = "#010204"
 star = "#d6dbe6"
 atmosphere = "#4a6aa8"
 haze = "#2b3650"
+floodlight = "#ffdcae"
 abyss = "#07122f"
 ground = "#3c4a61"
 clear = "#ffffff"
@@ -748,22 +750,27 @@ name = "models"
 [layer.model.pantheon]
 file = "pantheon.glb"
 tint = "landmark"
+floodlight = "floodlight"
 
 [layer.model.colosseum]
 file = "colosseum.glb"
 tint = "landmark"
+floodlight = "floodlight"
 
 [layer.model.st_peters]
 file = "st_peters.glb"
 tint = "landmark"
+floodlight = "floodlight"
 
 [layer.model.castel_sant_angelo]
 file = "castel_sant_angelo.glb"
 tint = "landmark"
+floodlight = "floodlight"
 
 [layer.model.vittoriano]
 file = "vittoriano.glb"
 tint = "landmark"
+floodlight = "floodlight"
 
 [[layer]]
 name = "places"
