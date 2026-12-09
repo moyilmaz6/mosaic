@@ -35,3 +35,20 @@ pub(crate) fn climate(tiebreak: u64) -> &'static str {
     let row = (((90.0 - lat) * 10.0) as usize).min(HEIGHT - 1);
     KOPPEN[usize::from(GRID[row * WIDTH + column]) - 1]
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_core::{project_pos, tiebreak};
+
+    use super::climate;
+
+    #[test]
+    fn climate_grid_reads_true_in_both_hemispheres_and_both_longitude_signs() {
+        // Pins the grid's orientation: a flipped row or column order would plant the wrong trees everywhere.
+        let at = |lon: f64, lat: f64| climate(tiebreak(project_pos(lon, lat)));
+        assert_eq!(at(12.4924, 41.8902), "Csa", "Rome");
+        assert_eq!(at(103.8198, 1.3521), "Af", "Singapore");
+        assert_eq!(at(151.2093, -33.8688), "Cfa", "Sydney");
+        assert_eq!(at(-122.4194, 37.7749), "Csb", "San Francisco");
+    }
+}
