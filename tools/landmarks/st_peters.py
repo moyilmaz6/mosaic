@@ -297,4 +297,4 @@ for x in (64.0, 82.0, 100.0):
     for y in (25.0, -25.0):
         kit.cap(4.6, ROOF, 3.4, "lead", x, y, segments=32, steps=2)
 
-kit.finish("st_peters")
+kit.finish("st_peters", cell=10.0)

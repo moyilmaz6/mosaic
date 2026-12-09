@@ -25,6 +25,8 @@ REACH = 4.0
 RAYS = 48
 GROUND = 0.4
 GROUND_M = 8.0
+CELL = 8.0
+EVEN = 0.03
 
 PALETTE = {
     "travertine": "#e3dccf",
@@ -587,11 +589,7 @@ def _clean(obj):
     ]
     bmesh.ops.delete(bm, geom=twins, context="FACES_ONLY")
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
-    bmesh.ops.triangulate(bm, faces=bm.faces, quad_method="BEAUTY", ngon_method="EAR_CLIP")
-    limit = math.radians(SMOOTH_ANGLE)
-    for e in bm.edges:
-        if len(e.link_faces) == 2:
-            e.smooth = e.calc_face_angle(0.0) <= limit
+    bmesh.ops.triangulate(bm, faces=bm.faces, quad_method="BEAUTY", ngon_method="BEAUTY")
     bm.to_mesh(obj.data)
     bm.free()
     mesh = obj.data
@@ -609,31 +607,63 @@ def _rays():
     return out
 
 
-def _shade(obj):
+def _shade(obj, cell):
     bm = bmesh.new()
     bm.from_mesh(obj.data)
     bm.normal_update()
     tree = BVHTree.FromBMesh(bm)
     rays = _rays()
-    shades = []
-    for v in bm.verts:
-        n = v.normal if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0))
+
+    def shade(co, n):
+        n = n.normalized() if n.length > 1e-6 else Vector((0.0, 0.0, 1.0))
         turn = n.to_track_quat("Z", "Y").to_matrix()
-        origin = v.co + n * 0.05
+        origin = co + n * 0.05
         hidden = 0.0
         for ray in rays:
             d = turn @ ray
             hit, normal, _, distance = tree.ray_cast(origin, d, REACH)
             if hit is not None and normal.dot(d) < 0.0:
                 hidden += 1.0 - distance / REACH
-        near = GROUND * max(0.0, 1.0 - v.co.z / GROUND_M)
+        near = GROUND * max(0.0, 1.0 - co.z / GROUND_M) * (1.0 - max(0.0, n.z))
         dark = 1.0 - (1.0 - min(1.0, 1.5 * hidden / RAYS)) * (1.0 - near)
-        shades.append(1.0 - SHADING * dark)
+        return 1.0 - SHADING * dark
+
+    shades, spans = {}, {}
+
+    def at(v):
+        key = v.co.to_tuple(4)
+        if key not in shades:
+            shades[key] = shade(v.co, v.normal)
+        return shades[key]
+
+    def varies(e):
+        a, b = e.verts
+        key = frozenset((a.co.to_tuple(4), b.co.to_tuple(4)))
+        if key not in spans:
+            mid = shade((a.co + b.co) / 2, sum((f.normal for f in e.link_faces), Vector()))
+            spans[key] = abs(mid - (at(a) + at(b)) / 2) > EVEN
+        return spans[key]
+
+    def coarse(f):
+        return f.calc_area() > cell * cell / 4 and any(e.calc_length() > cell and varies(e) for e in f.edges)
+
+    while cut := {max(f.edges, key=lambda e: e.calc_length()) for f in bm.faces if coarse(f)}:
+        bmesh.ops.subdivide_edges(bm, edges=list(cut), cuts=1, use_grid_fill=True, use_single_edge=True)
+        bmesh.ops.triangulate(
+            bm, faces=[f for f in bm.faces if len(f.verts) > 3], quad_method="BEAUTY", ngon_method="BEAUTY"
+        )
+        bm.normal_update()
+    limit = math.radians(SMOOTH_ANGLE)
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            e.smooth = e.calc_face_angle(0.0) <= limit
+    values = [at(v) for v in bm.verts]
+    bm.to_mesh(obj.data)
     bm.free()
-    shade = obj.data.color_attributes.new("shade", "FLOAT_COLOR", "POINT")
-    shade.data.foreach_set("color", [c for s in shades for c in (_linear(s),) * 3 + (1.0,)])
-    obj.data.color_attributes.active_color = shade
-    return min(shades), sum(shades) / len(shades)
+    colour = obj.data.color_attributes.new("shade", "FLOAT_COLOR", "POINT")
+    colour.data.foreach_set("color", [c for s in values for c in (_linear(s),) * 3 + (1.0,)])
+    obj.data.color_attributes.active_color = colour
+    return min(values), sum(values) / len(values)
 
 
 def _glb(path):
@@ -707,10 +737,11 @@ def _check(path):
     return vertices, triangles, size, sorted(colours)
 
 
-def finish(name):
+# cell: in metres; larger faces are cut where the baked shading would smear across them.
+def finish(name, cell=CELL):
     obj = _join(name)
     _clean(obj)
-    darkest, mean = _shade(obj)
+    darkest, mean = _shade(obj, cell)
     bpy.ops.object.select_all(action="DESELECT")
     obj.select_set(True)
     bpy.context.view_layer.objects.active = obj
