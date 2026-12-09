@@ -246,6 +246,8 @@ WebGL2), the iOS simulator and the Android emulators.
   less tilted view takes less, and an untilted one none. Decided by MOY on 8 December 2026, asked whether to add "a
   haze that fades far-away ground and buildings toward the sky colour, with its colour and strength set in the
   look for day and night": "Yes, add haze".
+  On 9 December 2026, shown the Colosseum at night with the haze off, at half, as it is and at one and a half
+  times, which are hard to tell apart, MOY on leaving the night haze as it is: "Yes, leave it".
 - Labels, icons, pins and the app's markers take no haze. Where the haze starts is fixed in the renderer. Haze has
   its own colour name. The main session's rules, told to MOY.
 - `[clouds]`, optional, with both entries: `colour`, a colour name; `strength`, 0 to 1 by zoom. Still clouds
