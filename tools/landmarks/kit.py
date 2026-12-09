@@ -382,20 +382,86 @@ def blade(points, widths, colour, fold=0.3, rib=0.08, smooth=True):
             _face(row[::-1] if flip else row, colour)
 
 
-# A stiff fan leaf from hub along `toward`, `radius` long and opening `spread` degrees, its rim pleated `pleat` up and down.
-def fan(hub, toward, radius, spread, colour, rays=7, pleat=0.15, thickness=0.08, smooth=True):
+# A stiff fan leaf from hub along `toward`, `radius` long, opening `spread` degrees: its ribs rise `fold` x their length toward the midrib, run straight to `bend` of it, then droop `droop` degrees to a rim that dips `scallop` between ribs.
+def fan(hub, toward, radius, spread, colour, rays=5, fold=0.12, bend=0.45, droop=35.0, scallop=0.05, steps=2):
     hub, d = Vector(hub), Vector(toward).normalized()
     side = Vector((0.0, 0.0, 1.0)).cross(d)
     side = side.normalized() if side.length > 1e-6 else Vector((1.0, 0.0, 0.0))
     up = d.cross(side)
-    rim = []
+    ribs = []
     for i in range(rays):
-        a = math.radians(spread * (i / (rays - 1) - 0.5))
-        rim.append(hub + (d * math.cos(a) + side * math.sin(a)) * radius + up * (pleat if i % 2 else -pleat))
+        u = 2 * i / (rays - 1) - 1
+        a = math.radians(spread * u / 2)
+        ray = d * math.cos(a) + side * math.sin(a)
+        reach = radius * (1 - 0.06 * u * u) * (1 - scallop * (i % 2))
+        lift = fold * (1 - u * u)
+        p = hub + ray * (bend * reach)
+        rib = [(p + up * (bend * reach * lift), up)]
+        for k in range(1, steps + 1):
+            t = math.radians(droop) * (k - 0.5) / steps
+            p = p + (ray * math.cos(t) - up * math.sin(t)) * ((1 - bend) * reach / steps)
+            t = math.radians(droop) * k / steps
+            n = up * math.cos(t) + ray * math.sin(t)
+            rib.append((p + n * ((bend + (1 - bend) * k / steps) * reach * lift), n))
+        ribs.append(rib)
     verts = _Verts()
-    for h, toward_face in ((hub + up * thickness / 2, up), (hub - up * thickness / 2, -up)):
-        for p, q in itertools.pairwise(rim):
-            _facing([h, p, q], toward_face, colour, verts, smooth)
+    for sign in (1, -1):
+
+        def at(p, n):
+            return p + n * (0.03 * sign)
+
+        h = at(hub, up)
+        for left, right in itertools.pairwise(ribs):
+            _facing([h, at(*left[0]), at(*right[0])], up * sign, colour, verts, True)
+            for k in range(steps):
+                quad = [at(*left[k]), at(*left[k + 1]), at(*right[k + 1]), at(*right[k])]
+                _facing(quad, left[k + 1][1] * sign, colour, verts, True)
+
+
+# A hanging clump from its round top at (x, y, z), `length` long, widest (radius r) `waist` of the way down and pointed below; it swings by lean (dx, dy).
+def drop(x, y, z, r, length, colour, turn=0.0, lean=(0.0, 0.0), waist=0.42, segments=8, rings=5):
+    verts = _Verts()
+
+    def axis(f):
+        return Vector((x + lean[0] * f, y + lean[1] * f, z - f * length))
+
+    def width(f):
+        if f <= waist:
+            return r * math.sin(math.pi / 2 * f / waist) ** 0.6
+        return r * math.cos(math.pi / 2 * (f - waist) / (1 - waist)) ** 0.9
+
+    def circle(f):
+        c, w = axis(f), width(f)
+        angles = [math.radians(turn) + 2 * math.pi * j / segments for j in range(segments)]
+        return [c + Vector((w * math.sin(a), w * math.cos(a), 0.0)) for a in angles]
+
+    rows = [[axis(0.0)] * segments] + [circle((k + 0.5) / rings) for k in range(rings)] + [[axis(1.0)] * segments]
+    for lo, hi in itertools.pairwise(rows):
+        for j in range(segments):
+            k = (j + 1) % segments
+            quad = [lo[j], lo[k], hi[k], hi[j]]
+            face = [p for n, p in enumerate(quad) if p not in quad[:n]]
+            centre = sum(face, Vector()) / len(face)
+            _facing(face, centre - axis((z - centre.z) / length), colour, verts, True)
+
+
+# A bell of `count` pointed fronds hanging from radius r0 at z1 to tips at radius r1 and z0, cut `notch` of the way up between tips, each creased `crease` outward along its midrib.
+def skirt(x, y, z0, z1, r0, r1, count, colour, notch=0.4, turn=0.0, crease=0.0):
+    verts = _Verts()
+
+    def at(radius, z, angle):
+        return (x + radius * math.sin(angle), y + radius * math.cos(angle), z)
+
+    zn, rn = z0 + notch * (z1 - z0), r1 + notch * (r0 - r1)
+    angles = [math.radians(turn) + 2 * math.pi * i / count for i in range(count + 1)]
+    for a, b in itertools.pairwise(angles):
+        m = (a + b) / 2
+        out = (math.sin(m), math.cos(m), 0.0)
+        frond = [at(r0, z1, a), at(rn, zn, a), at(r1, z0, m), at(rn, zn, b), at(r0, z1, b)]
+        ridge = at(rn + crease, zn, m)
+        for p, q in itertools.pairwise(frond + frond[:1]):
+            _facing([ridge, p, q], out, colour, verts)
+    _facing([at(r0, z1, a) for a in angles[:-1]], (0.0, 0.0, 1.0), colour, verts)
 
 
 def ring(r_in, r_out, z0, z1, colour, x=0.0, y=0.0, segments=48, smooth=True):

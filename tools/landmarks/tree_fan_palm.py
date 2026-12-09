@@ -2,17 +2,18 @@ import math
 
 import kit
 
-TOP = (0.15, 0.05, 9.4)
-FANS = 13
-golden = math.pi * (3.0 - math.sqrt(5.0))
+HUB = (0.1, 0.05, 8.3)
+# Tiers of fans: count, turn, elevation, length, spread, droop; raised on top, the outer ones rising and curling down.
+TIERS = [(3, 20, 70, 3.8, 52, 20), (5, 36, 44, 3.4, 60, 50), (6, 0, 16, 3.3, 62, 80)]
 
-kit.tube([(0.0, 0.0, 0.0), (TOP[0], TOP[1], TOP[2] - 1.6)], [0.38, 0.3], "bark_palm", segments=6)
-kit.clumps([(0.0, 0.0, -1.4, 0.95, 0.95, 1.3)], "palm_skirt", x=TOP[0], y=TOP[1], z=TOP[2], frequency=1, wobble=0.1)
-kit.clumps([(0.0, 0.0, 0.0, 0.85, 0.85, 0.8)], "fan_palm", x=TOP[0], y=TOP[1], z=TOP[2], frequency=1)
-for i in range(FANS):
-    b, e = i * golden, math.radians(80 - 120 * (i + 0.5) / FANS)
-    d = (math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e))
-    hub = tuple(t + 0.75 * c for t, c in zip(TOP, d))
-    kit.fan(hub, d, 2.0, 120, "fan_palm", pleat=0.2)
+kit.tube([(0.0, 0.0, 0.0), (HUB[0], HUB[1], HUB[2] - 0.6)], [0.3, 0.25], "bark_palm", segments=6)
+kit.skirt(HUB[0], HUB[1], 6.8, 8.4, 0.75, 0.7, 8, "palm_skirt", notch=0.55, crease=0.35)
+for count, turn, elevation, length, spread, droop in TIERS:
+    e = math.radians(elevation)
+    for k in range(count):
+        b = math.radians(turn + 360 * k / count)
+        d = (math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e))
+        hub = tuple(t + 0.25 * c for t, c in zip(HUB, d))
+        kit.fan(hub, d, length, spread, "fan_palm", droop=droop)
 
 kit.finish("tree_fan_palm")
