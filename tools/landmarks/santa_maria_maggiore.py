@@ -128,15 +128,14 @@ def windows(path, top, rows, colour):
 def part(height, points):
     points = ccw(points)
     top = height - TRIM
-    wall = "travertine" if sum(y for _, y in points) / len(points) < -20 else "brick"
     edges = {
         i: (a, b)
         for i, (a, b) in enumerate(zip(points, points[1:] + points[:1]))
         if math.dist(a, b) >= 3.0 and outer(a, b)
     }
-    kit.prism(inset(points, {i: RECESS for i in edges}), 0.0, top, wall)
+    kit.prism(inset(points, {i: RECESS for i in edges}), 0.0, top, "travertine")
     for a, b in edges.values():
-        windows(kit.Line(b, a), top, REAR_ROWS if a[1] + b[1] < -80 else ROWS, wall)
+        windows(kit.Line(b, a), top, REAR_ROWS if a[1] + b[1] < -80 else ROWS, "travertine")
     for z in COURSES:
         if z < top - 1.0:
             kit.prism(kit.offset(points, 0.2), z, z + 0.4, "travertine")
@@ -145,7 +144,7 @@ def part(height, points):
 
 def statue(x, y, z):
     kit.box(x - 0.55, y - 0.55, z, x + 0.55, y + 0.55, z + 0.6, "travertine")
-    kit.cylinder(0.45, z + 0.6, z + 2.8, "travertine", x, y, segments=6, top=0.3)
+    kit.statue(x, y, z + 0.6, 2.2, "travertine", width=1.3)
 
 
 def segmental(x0, x1, y0, y1, z, rise, thickness=0.9):
@@ -209,12 +208,12 @@ def nave():
 def campanile():
     x, y = TOWER
     h = TOWER_HALF
-    kit.box(x - h, y - h, 0.0, x + h, y + h, 52.5, "terracotta")
-    kit.box(x - h + RECESS, y - h + RECESS, 52.5, x + h - RECESS, y + h - RECESS, TOWER_TOP - 1.0, "terracotta")
+    kit.box(x - h, y - h, 0.0, x + h, y + h, 52.5, "brick")
+    kit.box(x - h + RECESS, y - h + RECESS, 52.5, x + h - RECESS, y + h - RECESS, TOWER_TOP - 1.0, "brick")
     corners = [(x + h, y - h), (x + h, y + h), (x - h, y + h), (x - h, y - h)]
     for a, b in zip(corners, corners[1:] + corners[:1]):
         for z0, z1 in ((52.5, 58.0), (58.0, TOWER_TOP - 1.0)):
-            kit.openings(kit.Line(b, a), 2, z0, z1, 1.6, z0 + 0.9, z1 - 0.9, "terracotta", "void", depth=0.6,
+            kit.openings(kit.Line(b, a), 2, z0, z1, 1.6, z0 + 0.9, z1 - 0.9, "brick", "void", depth=0.6,
                          back=RECESS - 0.6, arch=True)
     for z in (27.5, 34.5, 41.0, 47.0, 52.5, 58.0):
         kit.box(x - h - 0.3, y - h - 0.3, z - 0.25, x + h + 0.3, y + h + 0.3, z + 0.25, "travertine")
@@ -234,7 +233,7 @@ def octagon(apothem, x, y):
 
 
 def dome(x, y):
-    kit.prism(octagon(8.5, x, y), 25.0, ATTIC - 0.6, "brick")
+    kit.prism(octagon(8.5, x, y), 25.0, ATTIC - 0.6, "travertine")
     kit.prism(octagon(8.8, x, y), ATTIC - 0.6, ATTIC, "travertine")
     kit.prism(octagon(7.4 - RECESS, x, y), ATTIC, DRUM, "travertine")
     corners = octagon(7.4, x, y)
