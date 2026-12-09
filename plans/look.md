@@ -189,7 +189,9 @@ Android emulators.
   really good. I think it's just like much closer and like nicer". A file without it draws as before.
 - A model file is fetched when a model first comes into view. A missing file is reported by name.
 - Pins and names are drawn over buildings and models, never hidden by them.
-- `tools/look/tree.swift` makes the example look's one model, a tree.
+- The example look has four tree models (broadleaf, pine, cypress, young), made by `tools/landmarks/`; the bake
+  profile picks each tree's kind, size and turn from the tree's own id. MOY on 9 December 2026, shown them before
+  and after: "these trees are not bad. We can keep them", and "I think we could do better".
 
 ### Relief, stars and atmosphere
 
