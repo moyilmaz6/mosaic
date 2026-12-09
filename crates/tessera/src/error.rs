@@ -5,7 +5,7 @@ pub enum Error {
     #[error("manifest grid is {found}, expected {expected}")]
     ManifestGrid { found: u32, expected: u32 },
     #[error(
-        "manifest layer {layer}: {classes} classes (at most 256) and zooms {min_zoom} to {max_zoom}"
+        "manifest layer {layer}: {classes} classes (at most 256 outside a model layer) and zooms {min_zoom} to {max_zoom}"
     )]
     ManifestLayer {
         layer: String,
@@ -160,7 +160,7 @@ pub enum ModelFault {
     #[error("at ({x}, {y}), off the tile")]
     OffTile { x: u16, y: u16 },
     #[error("model {0}, outside the list")]
-    Model(u8),
+    Model(u32),
     #[error("size 0")]
     Size,
     #[error("not after the row before in model, y, x order")]

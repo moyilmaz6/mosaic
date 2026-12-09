@@ -110,8 +110,8 @@ pub struct VolumeLayer {
 pub struct ModelRow {
     pub at: [u16; 2],
     pub turn: u16,
-    pub model: u8,
-    pub size: u8,
+    pub size: u16,
+    pub model: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use bytemuck::Pod;
 use tessera::{LayerInfo, Manifest};
 
 use crate::camera::Camera;
@@ -28,7 +29,18 @@ pub(crate) struct LayerLook {
     // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
     pub hidden: bool,
-    pub table: Table,
+    // `None` in a model layer, whose draws each carry their tint.
+    pub table: Option<Table>,
+    // A model layer's tint per style entry.
+    tints: Vec<[f32; 4]>,
+}
+
+impl LayerLook {
+    fn write<T: Pod>(&self, gpu: &Gpu, rows: &[T]) {
+        if let Some(table) = &self.table {
+            gpu.write(table, rows);
+        }
+    }
 }
 
 pub(crate) struct LabelLook {
@@ -87,13 +99,14 @@ impl Look {
         Light::new(&self.style.light, zoom as f32, &self.style.blend(light))
     }
 
-    // The model file a model layer's class draws, when it is shown.
-    pub(crate) fn file(&self, layer: &LayerLook, class: u8) -> Option<&str> {
+    // The model file a model layer's class draws and its tint as last painted, when it is shown.
+    pub(crate) fn model(&self, layer: &LayerLook, class: u32) -> Option<(&str, [f32; 4])> {
         let Paint::Model(models) = &self.style.layers[layer.style].paint else {
             return None;
         };
-        let entry = (*layer.shows.get(usize::from(class))?)?;
-        Some(&models[entry].file)
+        let entry = (*layer.shows.get(class as usize)?)?;
+        let tint = layer.tints.get(entry).copied().unwrap_or([1.0; 4]);
+        Some((&models[entry].file, tint))
     }
 
     pub(crate) fn bind(
@@ -115,10 +128,11 @@ impl Look {
                 }),
                 paint => {
                     let kind = match paint {
-                        Paint::Line(_) => TableKind::Paints,
-                        Paint::Volume(_) => TableKind::Tints,
-                        Paint::Relief(_) => TableKind::Shading,
-                        _ => TableKind::Palette,
+                        Paint::Line(_) => Some(TableKind::Paints),
+                        Paint::Volume(_) => Some(TableKind::Tints),
+                        Paint::Relief(_) => Some(TableKind::Shading),
+                        Paint::Model(_) => None,
+                        _ => Some(TableKind::Palette),
                     };
                     self.layers.push(LayerLook {
                         layer: b.layer,
@@ -128,7 +142,8 @@ impl Look {
                         edges: false,
                         raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
                         hidden: false,
-                        table: gpu.table(kind),
+                        table: kind.map(|k| gpu.table(k)),
+                        tints: Vec::new(),
                     });
                 }
             }
@@ -195,11 +210,12 @@ impl Look {
                     write_palette(gpu, l, &values);
                 }
                 Paint::Model(models) => {
-                    let values: Vec<[f32; 4]> = models
-                        .iter()
-                        .map(|m| gpu.colour(m.tint.colour(z, &colours)))
-                        .collect();
-                    write_palette(gpu, l, &values);
+                    l.tints.clear();
+                    l.tints.extend(
+                        models
+                            .iter()
+                            .map(|m| gpu.colour(m.tint.colour(z, &colours))),
+                    );
                 }
                 Paint::Volume(volumes) => {
                     let mut rows = vec![[0.0; 4]; 2 * CLASSES];
@@ -209,7 +225,7 @@ impl Look {
                             rows[CLASSES + class] = gpu.colour(v.wall.colour(z, &colours));
                         }
                     }
-                    gpu.write(&l.table, &rows);
+                    l.write(gpu, &rows);
                 }
                 Paint::Line(lines) => {
                     let values: Vec<[[f32; 4]; 3]> = lines
@@ -254,7 +270,7 @@ impl Look {
                             l.edges |= row[1][3] > 0.0 && row[2][0] > 0.0;
                         }
                     }
-                    gpu.write(&l.table, &rows);
+                    l.write(gpu, &rows);
                 }
                 Paint::Relief(relief) => {
                     let strength = relief.strength.at(z);
@@ -269,7 +285,7 @@ impl Look {
                             SEABED_SHADE,
                         ],
                     };
-                    gpu.write(&l.table, &[shading]);
+                    l.write(gpu, &[shading]);
                 }
                 Paint::Label(_) => {}
             }
@@ -309,5 +325,5 @@ fn write_palette(gpu: &Gpu, layer: &LayerLook, values: &[[f32; 4]]) {
             *row = values[*i];
         }
     }
-    gpu.write(&layer.table, &rows);
+    layer.write(gpu, &rows);
 }

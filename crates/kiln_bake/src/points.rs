@@ -87,13 +87,13 @@ pub(crate) fn models(
         let size = if size.is_nan() {
             SIZE_ONE
         } else {
-            size.clamp(1.0, 255.0) as u8
+            size.clamp(1.0, 255.0) as u16
         };
         let [x, y] = on_tile(grid.point(at)).map(|v| v as u16);
         rows.push(ModelRow {
             at: [x, y],
             turn,
-            model: model as u8,
+            model: model as u32,
             size,
         });
     }

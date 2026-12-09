@@ -344,12 +344,16 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"). The r
 | Field | Width |
 | --- | --- |
 | Layer head | Manifest index `u16`, row count `u32` |
-| Row | 8 bytes: x `u16`, y `u16`, turn `u16`, model `u8`, size `u8` |
+| Row | 12 bytes: x `u16`, y `u16`, turn `u16`, size `u16`, model `u32` |
 
 - The anchor is in the tile, `0 <= x, y < 8192`, and a row belongs to the one tile that holds it.
-- `turn` is clockwise from north in 1/65,536 of a turn. `size` is the model's scale in 1/64 steps, 64 as made.
-- `model` is an index into the layer's class list, which is the list of model names: at most 256 a layer.
+- `turn` is clockwise from north in 1/65,536 of a turn. `size` is the model's scale in 1/64 steps, 64 as made,
+  from 1 to 255; it is two bytes only so the row has no padding.
+- `model` is an index into the layer's class list, which is the list of model names, with no limit on its length.
+  Decided by MOY on 8 December 2026: "there should never be a model limit"; asked whether to store the index in
+  four bytes instead of one, "Yes, four bytes". The format version is 7.
 - Rows are ordered by model, then y, then x. Each field is stored as a wrapping difference from the previous row's.
+- Mosaic draws one instanced draw per model name, and the name's tint goes with that draw, not with the rows.
 
 ### Relief
 

@@ -14,6 +14,7 @@ struct Draw {
     origin: vec4<u32>,
     cap: vec4<f32>,
     clip: vec4<f32>,
+    tint: vec4<f32>,
 }
 
 struct Palette {
@@ -532,14 +533,14 @@ fn model_surface(v: ModelVertex) -> Surface {
     }
     let ax = east * c - north * s;
     let az = -east * s - north * c;
-    let size = f32(v.bits.y >> 8u) / SIZE_ONE * draw.cap.x;
+    let size = f32(v.bits.y) / SIZE_ONE * draw.cap.x;
     let k = size * globals.tilt.w;
     let q = v.position;
     let p = p0 + (ax * q.x + az * q.z + up * q.y) * k;
     let m = v.normal.xyz;
     let normal = ax * m.x + az * m.z + up * m.y;
     let metres = q.y * size;
-    return Surface(p, normalize(normal), v.colour * palette.colours[v.bits.y & 0xffu], metres, metres, vec2<f32>(v.at));
+    return Surface(p, normalize(normal), v.colour * draw.tint, metres, metres, vec2<f32>(v.at));
 }
 
 fn shadow_at(p: vec3<f32>) -> vec3<f32> {
