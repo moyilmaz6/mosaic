@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::func::{Function, Param, Registry, Signature};
 use crate::lex::is_ident;
 use crate::node::{
-    Arith, Bounds, Cmp, Const, Fixed, Id, LetDef, Literal, Node, Op, Out, Path, Program, Set,
-    Table, Ty,
+    Arith, Bounds, Cmp, Const, Fixed, Id, KeyFrom, LetDef, Literal, Node, Op, Out, Path, Program,
+    Set, Table, Ty,
 };
 use crate::parse::{Ast, AstKind, BinOp, Span, UnOp, parse};
 use crate::translit::Transliteration;
@@ -255,6 +255,17 @@ impl<'u> Compiler<'u> {
         self.program.nodes[id as usize].level
     }
 
+    fn through_lets(&self, mut id: Id) -> Id {
+        while let Op::Let(i) = self.program.nodes[id as usize].op {
+            id = self.program.lets[i as usize].root;
+        }
+        id
+    }
+
+    fn table_name(&self, t: u32) -> String {
+        self.fixed.tables[t as usize].name.clone()
+    }
+
     fn tables(&mut self) -> Result<(), ExprError> {
         let unit = self.unit;
         for (name, entries) in &unit.tables {
@@ -455,6 +466,14 @@ impl<'u> Compiler<'u> {
                         span: 0..0,
                     });
                 }
+            }
+            let from = match self.program.nodes[self.through_lets(k) as usize].op {
+                Op::Load(path) => Some(KeyFrom::Slot(path.slot)),
+                Op::Lookup(from, _) => Some(KeyFrom::Table(self.table_name(from))),
+                _ => None,
+            };
+            if let Some(from) = from {
+                self.program.keyed.push((name.clone(), from));
             }
             return Ok(self.push(Op::Lookup(t, k), ty, self.lv(k)));
         }
@@ -897,6 +916,12 @@ impl<'u> Compiler<'u> {
             let what = format!("argument {} of `{name}`", i + 1);
             ids[i] = self.coerce(ids[i], want, &arg.span, &what)?;
             level = level.max(self.lv(ids[i]));
+        }
+        if let Some(&first) = ids.first()
+            && let Op::Lookup(t, _) = self.program.nodes[self.through_lets(first) as usize].op
+        {
+            let table = self.table_name(t);
+            self.program.passed.push((name.to_owned(), table));
         }
         let ret = match sig.returns {
             Param::Type(t) => t.into(),

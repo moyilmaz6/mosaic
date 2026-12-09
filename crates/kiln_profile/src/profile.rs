@@ -1105,4 +1105,96 @@ mod tests {
             assert_eq!(refusal(b), expected);
         }
     }
+
+    #[test]
+    fn a_placed_model_may_start_below_models_min_zoom_but_not_past_its_max() {
+        // The models layer's first zoom is its earliest landmark's, or the bake skips the zooms that landmark asks for.
+        let colosseum = [12.4922, 41.8902];
+        let from = |min_zoom: u8| PlacedSource {
+            min_zoom: Some(min_zoom),
+            ..placed("colosseum", colosseum, 0.0, 1.0)
+        };
+        assert_eq!(
+            refusal(base().model(from(16))),
+            "[[model]] 1 (\"colosseum\"): min_zoom = 16 is above models.max_zoom = 15"
+        );
+        let profile = base()
+            .model(placed("pantheon", colosseum, 0.0, 1.0))
+            .model(from(12))
+            .model(from(13))
+            .compile(&Registry::builtin())
+            .unwrap();
+        let models = profile.models.unwrap();
+        assert_eq!(models.min_zoom, 12);
+        let zooms: Vec<u8> = models.placed.iter().map(|p| p.min_zoom).collect();
+        assert_eq!(zooms, [14, 12, 13]);
+        let profile = base()
+            .model(placed("pantheon", colosseum, 0.0, 1.0))
+            .compile(&Registry::builtin())
+            .unwrap();
+        assert_eq!(profile.models.unwrap().min_zoom, 14);
+    }
+
+    #[test]
+    fn tree_table_mistakes_are_refused_at_load_with_table_and_key() {
+        // Each of these used to pass the load and fail mid-bake on a tile, naming neither the table nor the key.
+        let region = |skip: &str, af: &str| -> Vec<(&str, String)> {
+            let entries = kiln_core::KOPPEN.iter().filter(|k| **k != skip).map(|&k| {
+                let region = match k {
+                    "Af" => af,
+                    _ if k.starts_with('A') => "warm",
+                    _ => "cold",
+                };
+                (k, region.to_owned())
+            });
+            entries.collect()
+        };
+        let trees = |region: Vec<(&str, String)>, warm: &str, cold: &str| {
+            let land = DatasetId::new(DataType::Land, GeomKind::Point);
+            Profile::builder("test")
+                .credit(
+                    DataSource::Overture,
+                    "© Overture",
+                    "https://overturemaps.org",
+                )
+                .credit(
+                    DataSource::KoppenGeiger,
+                    "Beck et al. (2023)",
+                    "https://doi.org",
+                )
+                .table("region", region)
+                .table("mix", [("warm", warm), ("cold", cold)])
+                .layer(
+                    LayerSource::new("trees", [land])
+                        .class("choose(mix[region[climate]], hash(id))", ["a", "b"])
+                        .models("0.0", "1.0"),
+                )
+        };
+        assert!(
+            trees(region("", "warm"), "a 1, b 1", "b 1")
+                .compile(&Registry::builtin())
+                .is_ok()
+        );
+        let cases = [
+            (
+                trees(region("ET", "warm"), "a 1, b 1", "b 1"),
+                "layer \"trees\": tables.region is indexed by climate and has no key \"ET\"; it needs all 30 Köppen–Geiger symbols",
+            ),
+            (
+                trees(region("", "wram"), "a 1, b 1", "b 1"),
+                "layer \"trees\": tables.region.Af = \"wram\" is not a key of tables.mix, which it indexes",
+            ),
+            (
+                trees(region("", "warm"), "a 1, c 1", "b 1"),
+                "layer \"trees\": tables.mix.warm: \"c\" is not in classes",
+            ),
+            (
+                trees(region("", "warm"), "a 1, b 1", "b"),
+                "layer \"trees\": tables.mix.cold = \"b\" is not a mix \"kind weight, …\" of positive weights",
+            ),
+        ];
+        for (b, expected) in cases {
+            assert_eq!(refusal(b), expected);
+        }
+    }
 }
