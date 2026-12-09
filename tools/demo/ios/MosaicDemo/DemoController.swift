@@ -15,6 +15,7 @@ final class DemoController: UIViewController {
     private var venuesLoaded = false
     private var last = ""
     private var logged = false
+    private var measure: Measure?
 
     override func loadView() {
         view = map
@@ -48,6 +49,11 @@ final class DemoController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if let only = argument("-measure") {
+            map.subviews.forEach { $0.isHidden = true }
+            measure = Measure(map: map, resources: resources, only: only)
+            return
+        }
         map.pinsFromZoom = 4
         map.onPinTap = { [weak self] id in self?.show("pin \(id)") }
         map.onMapTap = { [weak self] lon, lat in self?.show(String(format: "map %.5f, %.5f", lon, lat)) }
@@ -76,10 +82,15 @@ final class DemoController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        guard !venuesLoaded else { return }
+        guard measure == nil, !venuesLoaded else { return }
         venuesLoaded = true
         pictureScale = min(3, max(1, Int(traitCollection.displayScale.rounded())))
         loadVenues()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        measure?.start()
     }
 
     @objc private func placeChanged() {

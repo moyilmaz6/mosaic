@@ -9,12 +9,16 @@
 /* Begin PBXBuildFile section */
 		A10000000000000000000001 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* App.swift */; };
 		A10000000000000000000002 /* DemoController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* DemoController.swift */; };
+		A10000000000000000000004 /* Clock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* Clock.swift */; };
+		A10000000000000000000005 /* Measure.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Measure.swift */; };
 		A10000000000000000000003 /* Mosaic in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000001 /* Mosaic */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A20000000000000000000001 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* DemoController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoController.swift; sourceTree = "<group>"; };
+		A20000000000000000000006 /* Clock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Clock.swift; sourceTree = "<group>"; };
+		A20000000000000000000007 /* Measure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Measure.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000004 /* assets.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = assets.sh; sourceTree = "<group>"; };
 		A20000000000000000000005 /* MosaicDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MosaicDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -47,6 +51,8 @@
 			children = (
 				A20000000000000000000001 /* App.swift */,
 				A20000000000000000000002 /* DemoController.swift */,
+				A20000000000000000000006 /* Clock.swift */,
+				A20000000000000000000007 /* Measure.swift */,
 			);
 			path = MosaicDemo;
 			sourceTree = "<group>";
@@ -144,6 +150,8 @@
 			files = (
 				A10000000000000000000001 /* App.swift in Sources */,
 				A10000000000000000000002 /* DemoController.swift in Sources */,
+				A10000000000000000000004 /* Clock.swift in Sources */,
+				A10000000000000000000005 /* Measure.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
