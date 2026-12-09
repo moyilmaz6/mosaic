@@ -163,6 +163,8 @@ pub struct Header {
     pub addressed: u64,
     pub entries: u64,
     pub contents: u64,
+    // Contents in TileID order of first use, a repeat pointing back to its first place.
+    pub clustered: bool,
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: [i32; 4],
@@ -193,7 +195,7 @@ impl Header {
             b[8 + i * 8..16 + i * 8].copy_from_slice(&w.to_le_bytes());
         }
         let internal = if self.gzipped { GZIP } else { NO_COMPRESSION };
-        b[96..100].copy_from_slice(&[0, internal, NO_COMPRESSION, OTHER]);
+        b[96..100].copy_from_slice(&[self.clustered.into(), internal, NO_COMPRESSION, OTHER]);
         b[100] = self.min_zoom;
         b[101] = self.max_zoom;
         for (i, v) in self.bounds.iter().enumerate() {
@@ -233,6 +235,7 @@ impl Header {
             addressed: le_u64(b, 72),
             entries: le_u64(b, 80),
             contents: le_u64(b, 88),
+            clustered: b[96] == 1,
             min_zoom: b[100],
             max_zoom: b[101],
             bounds: [i32_at(102), i32_at(106), i32_at(110), i32_at(114)],
