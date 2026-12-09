@@ -173,6 +173,7 @@ pub(crate) struct VolumeLook {
 pub(crate) struct ModelLook {
     pub file: String,
     pub tint: Stops<usize>,
+    pub floodlight: Option<Stops<usize>>,
 }
 
 #[derive(Debug)]
@@ -288,6 +289,7 @@ struct VolumeFile {
 struct ModelFile {
     file: String,
     tint: Named,
+    floodlight: Option<Named>,
 }
 
 #[derive(Deserialize)]
@@ -508,6 +510,7 @@ impl Style {
                         }
                         Ok(ModelLook {
                             tint: names.stops(at, f.tint)?,
+                            floodlight: f.floodlight.map(|n| names.stops(at, n)).transpose()?,
                             file: f.file,
                         })
                     })?;

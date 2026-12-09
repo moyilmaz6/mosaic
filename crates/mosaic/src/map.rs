@@ -12,7 +12,7 @@ use crate::gpu::{
     Rows, SkyPass, Sprite, Volumes, grid,
 };
 use crate::labels::{self, Labels, Scene, Stats, TileLabels};
-use crate::look::{LayerLook, Look};
+use crate::look::{LayerLook, Look, ModelPaint};
 use crate::markers::{Marker, Markers};
 use crate::model;
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
@@ -752,7 +752,7 @@ impl Map {
         for (i, layer) in look.layers.iter().enumerate() {
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
                 for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
-                    let mut push = |geometry, tint| {
+                    let mut push = |pipe, geometry, tint, flood| {
                         calls.push(DrawCall {
                             pipe,
                             paint: layer.table.as_ref().map(|t| &t.group),
@@ -760,19 +760,31 @@ impl Map {
                             uniform: DrawUniform {
                                 cap: [1.0, 0.0, 0.0, 1.0],
                                 tint,
+                                flood,
                                 ..uniform(pick)
                             },
                         });
                     };
                     match (pipe, drawn) {
-                        (Pipe::Roof, Drawn::Volumes(v)) => push(Geometry::Roofs(v), [0.0; 4]),
-                        (Pipe::Wall, Drawn::Volumes(v)) => push(Geometry::Walls(v), [0.0; 4]),
+                        (Pipe::Roof, Drawn::Volumes(v)) => {
+                            push(pipe, Geometry::Roofs(v), [0.0; 4], [0.0; 4]);
+                        }
+                        (Pipe::Wall, Drawn::Volumes(v)) => {
+                            push(pipe, Geometry::Walls(v), [0.0; 4], [0.0; 4]);
+                        }
                         (Pipe::Model, Drawn::Models(rows)) => {
                             for run in &rows.runs {
-                                if let Some((mesh, tint)) =
+                                if let Some((mesh, paint)) =
                                     ready(look, layer, run.model, &self.models)
                                 {
-                                    push(Geometry::Model(mesh, rows, *run), tint);
+                                    let geometry = Geometry::Model(mesh, rows, *run);
+                                    match paint.flood {
+                                        Some([r, g, b]) => {
+                                            let flood = [r, g, b, mesh.top];
+                                            push(Pipe::Floodlit, geometry, paint.tint, flood);
+                                        }
+                                        None => push(pipe, geometry, paint.tint, [0.0; 4]),
+                                    }
                                 }
                             }
                         }
@@ -1233,10 +1245,10 @@ fn ready<'a>(
     layer: &LayerLook,
     class: u32,
     models: &'a HashMap<String, ModelSlot>,
-) -> Option<(&'a ModelMesh, [f32; 4])> {
-    let (file, tint) = look.model(layer, class)?;
+) -> Option<(&'a ModelMesh, ModelPaint)> {
+    let (file, paint) = look.model(layer, class)?;
     match models.get(file) {
-        Some(ModelSlot::Ready(mesh)) => Some((mesh, tint)),
+        Some(ModelSlot::Ready(mesh)) => Some((mesh, paint)),
         _ => None,
     }
 }
@@ -1247,6 +1259,7 @@ fn uniform(pick: Pick) -> DrawUniform {
         cap: [0.0; 4],
         clip: pick.clip(),
         tint: [0.0; 4],
+        flood: [0.0; 4],
     }
 }
 

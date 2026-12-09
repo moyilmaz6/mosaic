@@ -443,6 +443,7 @@ impl Markers {
                         cap: [(metres / model.width) as f32, faces_screen, 0.0, 0.0],
                         clip: [0.0; 4],
                         tint: [1.0; 4],
+                        flood: [0.0; 4],
                     };
                     rows.push((row, (uniform, name.clone())));
                 }
