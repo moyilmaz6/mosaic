@@ -198,7 +198,6 @@ pub fn bake(
     let writer = ArchiveWriter::create(&opts.out)?;
     let memory = (opts.resources.memory_mb() << 20)
         .saturating_sub(interiors.bytes())
-        .saturating_sub(writer.resident())
         .max(1);
     let budget = Budget::new(memory);
     let alone = tasks.iter().filter(|t| t.bytes >= memory).count();

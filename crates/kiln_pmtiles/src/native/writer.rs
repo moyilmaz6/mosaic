@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -16,23 +17,64 @@ const FIRST_LEAF: usize = 4096;
 const DATA_OFF: u64 = (HEADER_LEN + ROOT_MAX) as u64;
 const DEDUPE_MAX_LEN: u32 = 1024;
 const DEDUPE_SLOTS: usize = 1 << 20;
+const RECORD_LEN: usize = ENTRY_LEN + 1 + 16;
+const COPY_BUF: usize = 1 << 20;
 
-// In append order: each fill once, small tiles deduped by a 24 MiB hash cache, directories gzipped last.
+// Tasks spill as they arrive; finish places them in TileID order: each fill once, small tiles deduped by a
+// 24 MiB hash cache, contents clustered, directories gzipped last.
 pub struct ArchiveWriter {
     out: PathBuf,
     part: PathBuf,
     _cleanup: RemoveOnExit,
     file: File,
-    placed: Mutex<Placed>,
     spill: Mutex<Spill>,
     spill_file: File,
     spill_path: PathBuf,
-    _spill_cleanup: RemoveOnExit,
+    spill_cleanup: RemoveOnExit,
 }
 
+#[derive(Default)]
 struct Spill {
     len: u64,
-    tasks: Vec<(usize, u64, u32)>,
+    tasks: Vec<Spilled>,
+}
+
+struct Spilled {
+    index: usize,
+    at: u64,
+    bytes: u64,
+    count: u32,
+}
+
+#[derive(Clone, Copy)]
+enum Key {
+    Unique,
+    Small([u8; 16]),
+    Fill([u8; 16]),
+}
+
+fn record(e: DirEntry, key: Key) -> [u8; RECORD_LEN] {
+    let (kind, hash) = match key {
+        Key::Unique => (0, [0; 16]),
+        Key::Small(h) => (1, h),
+        Key::Fill(h) => (2, h),
+    };
+    let mut b = [0; RECORD_LEN];
+    b[..ENTRY_LEN].copy_from_slice(&e.to_le_bytes());
+    b[ENTRY_LEN] = kind;
+    b[ENTRY_LEN + 1..].copy_from_slice(&hash);
+    b
+}
+
+fn unrecord(b: &[u8; RECORD_LEN]) -> (DirEntry, Key) {
+    let (entry, rest) = b.split_first_chunk().expect("an entry");
+    let hash = rest[1..].try_into().expect("16 bytes");
+    let key = match rest[0] {
+        0 => Key::Unique,
+        1 => Key::Small(hash),
+        _ => Key::Fill(hash),
+    };
+    (DirEntry::from_le_bytes(entry), key)
 }
 
 #[derive(Default)]
@@ -55,25 +97,41 @@ impl Placed {
         }
         self.recent[slot(&hash)] = (hash, at);
     }
+
+    fn place(&mut self, key: Key, len: u32) -> (u64, bool) {
+        let known = match key {
+            Key::Unique => None,
+            Key::Small(h) => self.recent(h),
+            Key::Fill(h) => self.fills.get(&h).copied(),
+        };
+        if let Some(at) = known {
+            return (at, false);
+        }
+        let at = self.cursor;
+        self.cursor += u64::from(len);
+        self.contents += 1;
+        match key {
+            Key::Unique => {}
+            Key::Small(h) => self.remember(h, at),
+            Key::Fill(h) => {
+                self.fills.insert(h, at);
+            }
+        }
+        (at, true)
+    }
 }
 
 fn slot(hash: &[u8; 16]) -> usize {
     u64::from_le_bytes(hash[..8].try_into().expect("8 bytes")) as usize & (DEDUPE_SLOTS - 1)
 }
 
-struct Span {
-    src: u64,
-    dst: u64,
-    len: u64,
-}
-
 impl ArchiveWriter {
-    // Creates `<out>.tmp` and `<out>.entries.tmp`.
+    // Creates `<out>.tmp` and `<out>.spill.tmp`.
     pub fn create(out: &Path) -> Result<ArchiveWriter> {
         let part = suffixed(out, ".tmp");
         let file = File::create(&part).map_err(io_err(&part))?;
         let cleanup = RemoveOnExit::new(part.clone());
-        let spill_path = suffixed(out, ".entries.tmp");
+        let spill_path = suffixed(out, ".spill.tmp");
         let spill_file = File::options()
             .read(true)
             .write(true)
@@ -86,130 +144,84 @@ impl ArchiveWriter {
             _cleanup: cleanup,
             part,
             file,
-            placed: Mutex::default(),
-            spill: Mutex::new(Spill {
-                len: 0,
-                tasks: Vec::new(),
-            }),
+            spill: Mutex::default(),
             spill_file,
-            _spill_cleanup: RemoveOnExit::new(spill_path.clone()),
+            spill_cleanup: RemoveOnExit::new(spill_path.clone()),
             spill_path,
         })
     }
 
-    pub fn resident(&self) -> u64 {
-        (DEDUPE_SLOTS * size_of::<([u8; 16], u64)>()) as u64
-    }
-
-    // `task` is its position in TileID order.
+    // `task` is its position in TileID order; the order of calls never reaches the archive.
     pub fn append(&self, task: usize, out: TaskOut) -> Result<()> {
-        let mut entries = Vec::with_capacity(out.entries.len() * ENTRY_LEN);
-        let mut spans: Vec<Span> = Vec::new();
-        let mut fill_at: Vec<Option<u64>> = vec![None; out.fills.len()];
-        let hashes: Vec<Option<[u8; 16]>> = out
-            .entries
-            .iter()
-            .map(|e| {
-                let small = e.fill == 0 && e.len <= DEDUPE_MAX_LEN;
-                small.then(|| hash16(&out.bytes[e.offset as usize..][..e.len as usize]))
-            })
-            .collect();
-        {
-            let mut placed = self.placed.lock().unwrap_or_else(PoisonError::into_inner);
-            let placed = &mut *placed;
-            for (e, &hash) in out.entries.iter().zip(&hashes) {
-                let (src, len) = match e.fill {
-                    0 => (e.offset, e.len),
-                    f => (out.fills[f as usize - 1].offset, e.len),
-                };
-                let dst = match e.fill {
-                    0 => hash.and_then(|h| placed.recent(h)),
-                    f => match fill_at[f as usize - 1] {
-                        Some(at) => Some(at),
-                        None => {
-                            let hash = out.fills[f as usize - 1].hash;
-                            let at = placed.fills.get(&hash).copied();
-                            fill_at[f as usize - 1] = at;
-                            at
-                        }
-                    },
-                };
-                let dst = match dst {
-                    Some(at) => at,
-                    None => {
-                        let at = placed.cursor;
-                        placed.cursor += u64::from(len);
-                        placed.contents += 1;
-                        if e.fill != 0 {
-                            let f = e.fill as usize - 1;
-                            fill_at[f] = Some(at);
-                            placed.fills.insert(out.fills[f].hash, at);
-                        } else if let Some(h) = hash {
-                            placed.remember(h, at);
-                        }
-                        match spans.last_mut() {
-                            Some(s) if s.src + s.len == src && s.dst + s.len == at => {
-                                s.len += u64::from(len);
-                            }
-                            _ => spans.push(Span {
-                                src,
-                                dst: at,
-                                len: u64::from(len),
-                            }),
-                        }
-                        at
-                    }
-                };
-                let entry = DirEntry {
-                    tile_id: e.tile_id,
-                    offset: dst,
-                    len: e.len,
-                    run: e.run,
-                };
-                entries.extend_from_slice(&entry.to_le_bytes());
-            }
+        let mut records = Vec::with_capacity(out.entries.len() * RECORD_LEN);
+        for e in &out.entries {
+            let key = match e.fill {
+                0 if e.len <= DEDUPE_MAX_LEN => {
+                    Key::Small(hash16(&out.bytes[e.offset as usize..][..e.len as usize]))
+                }
+                0 => Key::Unique,
+                f => Key::Fill(out.fills[f as usize - 1].hash),
+            };
+            let entry = DirEntry {
+                tile_id: e.tile_id,
+                offset: e.offset,
+                len: e.len,
+                run: e.run,
+            };
+            records.extend_from_slice(&record(entry, key));
         }
-        for s in &spans {
-            let bytes = &out.bytes[s.src as usize..(s.src + s.len) as usize];
-            self.file
-                .write_all_at(bytes, DATA_OFF + s.dst)
-                .map_err(io_err(&self.part))?;
-        }
+        let bytes = out.bytes.len() as u64;
         let at = {
             let mut spill = self.spill.lock().unwrap_or_else(PoisonError::into_inner);
             let at = spill.len;
-            spill.len += entries.len() as u64;
-            let count = (entries.len() / ENTRY_LEN) as u32;
-            spill.tasks.push((task, at, count));
+            spill.len += bytes + records.len() as u64;
+            spill.tasks.push(Spilled {
+                index: task,
+                at,
+                bytes,
+                count: (records.len() / RECORD_LEN) as u32,
+            });
             at
         };
-        self.spill_file
-            .write_all_at(&entries, at)
-            .map_err(io_err(&self.spill_path))
+        let write = |b: &[u8], off: u64| {
+            self.spill_file
+                .write_all_at(b, off)
+                .map_err(io_err(&self.spill_path))
+        };
+        write(&out.bytes, at)?;
+        write(&records, at + bytes)
     }
 
-    // Writes metadata, leaf directories, root and header, then renames the file into place.
+    // Places the tiles, writes metadata, leaf directories, root and header, then renames the file into place.
     pub fn finish(self, meta: &ArchiveMeta, run: &mut Run) -> Result<()> {
         let mut stage = run.stage("bake.finish");
-        let placed = self
-            .placed
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner);
         let Spill { mut tasks, .. } = self
             .spill
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner);
-        tasks.sort_unstable_by_key(|t| t.0);
+        tasks.sort_unstable_by_key(|t| t.index);
         let mut entries: Vec<DirEntry> =
-            Vec::with_capacity(tasks.iter().map(|t| t.2 as usize).sum());
+            Vec::with_capacity(tasks.iter().map(|t| t.count as usize).sum());
+        let mut placed = Placed::default();
         let mut addressed = 0;
-        let mut buf = Vec::new();
-        for (_, at, count) in tasks {
-            buf.resize(count as usize * ENTRY_LEN, 0);
+        let mut task = Vec::new();
+        let mut data = BufWriter::with_capacity(COPY_BUF, &self.file);
+        data.seek(SeekFrom::Start(DATA_OFF))
+            .map_err(io_err(&self.part))?;
+        for t in tasks {
+            task.resize(t.bytes as usize + t.count as usize * RECORD_LEN, 0);
             self.spill_file
-                .read_exact_at(&mut buf, at)
+                .read_exact_at(&mut task, t.at)
                 .map_err(io_err(&self.spill_path))?;
-            for e in buf.as_chunks().0.iter().map(DirEntry::from_le_bytes) {
+            let (bytes, records) = task.split_at(t.bytes as usize);
+            for r in records.as_chunks().0 {
+                let (mut e, key) = unrecord(r);
+                let (at, new) = placed.place(key, e.len);
+                if new {
+                    data.write_all(&bytes[e.offset as usize..][..e.len as usize])
+                        .map_err(io_err(&self.part))?;
+                }
+                e.offset = at;
                 addressed += u64::from(e.run);
                 if let Some(last) = entries.last_mut()
                     && last.offset == e.offset
@@ -223,7 +235,11 @@ impl ArchiveWriter {
                 entries.push(e);
             }
         }
+        data.flush().map_err(io_err(&self.part))?;
+        drop(data);
+        drop(task);
         drop(self.spill_file);
+        drop(self.spill_cleanup);
         let zooms = match (entries.first(), entries.last()) {
             (Some(first), Some(last)) => (zoom(first.tile_id), zoom(last.tile_id)),
             _ => (meta.min_zoom, meta.max_zoom),
@@ -248,6 +264,7 @@ impl ArchiveWriter {
             addressed,
             entries: entries.len() as u64,
             contents: placed.contents,
+            clustered: true,
             min_zoom: zooms.0,
             max_zoom: zooms.1,
             bounds: [e7(b.min_lon), e7(b.min_lat), e7(b.max_lon), e7(b.max_lat)],
