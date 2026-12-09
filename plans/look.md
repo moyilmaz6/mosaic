@@ -38,7 +38,7 @@ Each kind has a fixed set and no more.
 | Shapes | Fill colour |
 | Lines | Width, colour, edge line, dashes, end shape |
 | Volumes | Roof and wall colours |
-| Models | Which model file each model name uses; tint |
+| Models | Which model file each model name uses; tint; floodlight |
 | Labels | Font, size, colour, outline, icon, how dense, which classes win, case, letter-spacing, wrap width, and how long an icon shows |
 | Relief | Strength, ocean depth tint; lit by the one light |
 | Globe and sky | Space, stars, atmosphere, haze, polar caps, the one light, its tints and occlusion |
@@ -168,8 +168,10 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), on th
 Android emulators.
 
 - `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
-- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint }`. `file` is a file in the look's
-  `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own.
+- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint, floodlight }`. `file` is a file in the
+  look's `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own; `floodlight`,
+  optional, is a colour that lights the model from below, strongest at the ground and fading with height. An entry
+  without one draws as before.
 - `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
   from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
   darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
@@ -187,6 +189,12 @@ Android emulators.
 - A model file may carry a colour on each vertex, which multiplies the part's base colour: soft shading baked in
   when the model is made. MOY on 9 December 2026, shown the five Rome landmarks with it: "the new landmarks looks
   really good. I think it's just like much closer and like nicer". A file without it draws as before.
+- Landmarks are floodlit at night, each one by its own choice, since not every landmark is lit in real life. MOY
+  on 9 December 2026, shown a prototype of lit windows, floodlit landmarks and a pool of light on the ground next
+  to Apple Maps at night: "I like that all those like landmarks are shiny"; asked whether to drop the windows and
+  the ground glow and keep floodlit landmarks with a per-landmark off switch: "Okay, let's follow your advice".
+  The example look's `floodlight` colour is black by day and warm (`#ffdcae`) at night; its five Rome landmarks
+  name it, its trees do not.
 - A model file is fetched when a model first comes into view. A missing file is reported by name.
 - Pins and names are drawn over buildings and models, never hidden by them.
 - The example look has four tree models (broadleaf, pine, cypress, young), made by `tools/landmarks/`; the bake
