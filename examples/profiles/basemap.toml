@@ -271,6 +271,31 @@ name = "models"
 min_zoom = 14
 max_zoom = 15
 
+[[model]]
+model = "pantheon"
+at = [12.476834, 41.898555]
+turn = 356.5
+
+[[model]]
+model = "colosseum"
+at = [12.492324, 41.890206]
+turn = 19.6
+
+[[model]]
+model = "st_peters"
+at = [12.453373, 41.902156]
+turn = 359.5
+
+[[model]]
+model = "castel_sant_angelo"
+at = [12.466362, 41.903036]
+turn = 357.0
+
+[[model]]
+model = "vittoriano"
+at = [12.483031, 41.894653]
+turn = 343.0
+
 # Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
 [[layer]]
 name = "earth"
