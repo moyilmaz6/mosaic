@@ -5,6 +5,7 @@ use serde::Deserialize;
 use tessera::{Kind, Manifest};
 use unicode_script::Script;
 
+use crate::globe::MAX_LAT;
 use crate::text::{FaceSpec, Spacing};
 
 #[derive(Debug, thiserror::Error)]
@@ -180,7 +181,18 @@ pub(crate) struct ModelLook {
     pub file: String,
     pub tint: Stops<usize>,
     pub floodlight: Option<Stops<usize>>,
-    pub landmark: bool,
+}
+
+// A landmark model placed by the look: `turn` clockwise from north in 1/65,536 of a turn, `size` in 1/64.
+#[derive(Debug)]
+pub(crate) struct LandmarkLook {
+    pub file: String,
+    pub at: [f64; 2],
+    pub turn: u16,
+    pub size: u16,
+    pub from: f32,
+    pub tint: Stops<usize>,
+    pub floodlight: Option<Stops<usize>>,
 }
 
 #[derive(Debug)]
@@ -213,6 +225,7 @@ pub(crate) struct Style {
     pub north_cap: Stops<usize>,
     pub south_cap: Stops<usize>,
     pub layers: Vec<StyleLayer>,
+    pub landmarks: Vec<LandmarkLook>,
     pub faces: Vec<FaceSpec>,
     pub title: Option<Arc<Title>>,
     pub light: LightLook,
@@ -244,6 +257,8 @@ struct File {
     clouds: Option<CloudsFile>,
     #[serde(default)]
     layer: Vec<LayerFile>,
+    #[serde(default)]
+    landmark: Vec<LandmarkFile>,
 }
 
 #[derive(Deserialize)]
@@ -306,7 +321,18 @@ struct ModelFile {
     file: String,
     tint: Named,
     floodlight: Option<Named>,
-    landmark: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LandmarkFile {
+    file: String,
+    at: [f64; 2],
+    turn: f64,
+    from: f32,
+    tint: Named,
+    floodlight: Option<Named>,
+    size: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -515,21 +541,10 @@ impl Style {
                 }
                 (None, None, None, None, None, Some(model)) => {
                     let (classes, out) = entries(&name, model, |at, f| {
-                        if !f
-                            .file
-                            .strip_suffix(".glb")
-                            .is_some_and(|stem| file_name(stem) && !stem.is_empty())
-                        {
-                            return Err(StyleError::ModelFile {
-                                at: at(),
-                                name: f.file,
-                            });
-                        }
                         Ok(ModelLook {
                             tint: names.stops(at, f.tint)?,
                             floodlight: f.floodlight.map(|n| names.stops(at, n)).transpose()?,
-                            landmark: f.landmark.unwrap_or(false),
-                            file: f.file,
+                            file: model_file(at, f.file)?,
                         })
                     })?;
                     (classes, Paint::Model(out))
@@ -542,6 +557,12 @@ impl Style {
                 paint,
             });
         }
+        let landmarks = file
+            .landmark
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| LandmarkLook::new(i, f, &names))
+            .collect::<Result<_, _>>()?;
         let light = LightLook::new(file.light.ok_or(StyleError::NoLight)?, &names)?;
         let atmosphere = match file.atmosphere {
             Some(AtmosphereFile {
@@ -620,6 +641,7 @@ impl Style {
             day: names.day,
             night: names.night,
             layers,
+            landmarks,
             faces,
             title,
             light,
@@ -786,6 +808,16 @@ fn face(name: String, file: FaceFile) -> Result<FaceSpec, StyleError> {
     })
 }
 
+fn model_file(at: &dyn Fn() -> String, name: String) -> Result<String, StyleError> {
+    match name
+        .strip_suffix(".glb")
+        .is_some_and(|stem| file_name(stem) && !stem.is_empty())
+    {
+        true => Ok(name),
+        false => Err(StyleError::ModelFile { at: at(), name }),
+    }
+}
+
 fn file_name(name: &str) -> bool {
     !(name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']))
 }
@@ -886,6 +918,39 @@ impl LabelStyle {
             tracking: thousandths(self.tracking.at(zoom)),
             wrap: self.wrap.as_ref().map(|w| thousandths(w.at(zoom))),
         }
+    }
+}
+
+impl LandmarkLook {
+    fn new(i: usize, file: LandmarkFile, names: &Names) -> Result<LandmarkLook, StyleError> {
+        let at = || format!("landmark {} ({})", i + 1, file.file);
+        let bad = |rule| StyleError::Value { at: at(), rule };
+        let [lon, lat] = file.at;
+        if !(-180.0..=180.0).contains(&lon) {
+            return Err(bad("a longitude is from -180 to 180"));
+        }
+        if !(-MAX_LAT..=MAX_LAT).contains(&lat) {
+            return Err(bad("a latitude is within the map's ±85.05 degrees"));
+        }
+        if !file.turn.is_finite() {
+            return Err(bad("a turn is a finite number of degrees"));
+        }
+        let size = file.size.unwrap_or(1.0);
+        if !(1.0 / 64.0..=255.0 / 64.0).contains(&size) {
+            return Err(bad("a size is from 1/64 to 255/64"));
+        }
+        if !(0.0..=24.0).contains(&file.from) {
+            return Err(bad("from is a zoom from 0 to 24"));
+        }
+        Ok(LandmarkLook {
+            turn: (file.turn / 360.0 * 65_536.0).round().rem_euclid(65_536.0) as u16,
+            size: (size * 64.0).round() as u16,
+            from: file.from,
+            at: file.at,
+            tint: names.stops(&at, file.tint)?,
+            floodlight: file.floodlight.map(|n| names.stops(&at, n)).transpose()?,
+            file: model_file(&at, file.file.clone())?,
+        })
     }
 }
 

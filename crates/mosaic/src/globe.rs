@@ -22,6 +22,17 @@ pub(crate) fn world_y(lat: f64) -> u32 {
     y.round().clamp(1.0, Y_STEPS - 1.0) as u32
 }
 
+// A draw origin at a point itself, as `TileKey::origin` gives at zoom 19, for a row at [0, 0].
+pub(crate) fn anchor_origin(lon: f64, lat: f64) -> [u32; 4] {
+    [world_x(lon), world_y(lat), 0, 0]
+}
+
+// Whether a point lies in the tile.
+pub(crate) fn holds(key: TileKey, lon: f64, lat: f64) -> bool {
+    let shift = |steps: u32, bits: u32| u64::from(steps) >> (bits - u32::from(key.z));
+    shift(world_x(lon), 32) == u64::from(key.x) && shift(world_y(lat), 31) == u64::from(key.y)
+}
+
 pub(crate) fn mercator(lat: f64) -> f64 {
     lat.tan().asinh()
 }

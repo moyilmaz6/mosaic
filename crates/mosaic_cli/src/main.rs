@@ -213,8 +213,13 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
+        let wants = map.wanted().ranges;
+        let fetched = !wants.is_empty();
+        for range in wants {
+            map.deliver(range, archive.range(range.offset, range.len));
+        }
         check(map.reports())?;
-        if !answered && !map.busy() {
+        if !answered && !fetched && !map.busy() {
             break;
         }
     }

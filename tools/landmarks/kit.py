@@ -13,7 +13,7 @@ from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "examples/look/models"
-PROFILE = ROOT / "examples/profiles/basemap.toml"
+LOOK = ROOT / "examples/look/style.toml"
 
 MAX_VERTICES = 65_535
 MAX_COLOURS = 7
@@ -787,10 +787,10 @@ def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
 
 
 def placement(name):
-    for entry in tomllib.loads(PROFILE.read_text()).get("model", []):
-        if entry["model"] == name:
+    for entry in tomllib.loads(LOOK.read_text()).get("landmark", []):
+        if entry["file"] == f"{name}.glb":
             return entry
-    raise KeyError(f"no [[model]] named {name!r} in {PROFILE}")
+    raise KeyError(f"no [[landmark]] with file {name}.glb in {LOOK}")
 
 
 def at(name):
