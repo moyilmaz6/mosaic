@@ -75,8 +75,8 @@ fn check_models(classes: &[String], layer: &ModelLayer) -> Result<(), (usize, Mo
         if r.model as usize >= classes.len() {
             return Err((row, ModelFault::Model(r.model)));
         }
-        if r.size == 0 {
-            return Err((row, ModelFault::Size));
+        if !(1..=255).contains(&r.size) {
+            return Err((row, ModelFault::Size(r.size)));
         }
         let key = (r.model, y, x);
         if prev.is_some_and(|p| key < p) {
