@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DataSource, DataType, DatasetId, GeomKind, MAX_LAT, TERRARIUM_MAX_ZOOM};
+use kiln_core::{DataSource, DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 use kiln_overture::NE_PLACE;
 use tessera::Credit;
 
 use crate::source::{
-    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ModelsSource, PlacedSource,
-    ProfileSource, ReliefSource, Scalar, TransliterationSource, ZoomValue,
+    Attribute, ColumnType, LabelGrid, LayerSource, Merge, ProfileSource, ReliefSource, Scalar,
+    TransliterationSource, ZoomValue,
 };
 use crate::typed::Compiled;
 use crate::{ProfileError, example, names, typed};
@@ -35,29 +35,7 @@ pub struct Profile {
     pub lets: Vec<(String, String)>,
     pub transliteration: Option<Arc<Transliteration>>,
     pub layers: Vec<Layer>,
-    pub models: Option<Models>,
     pub relief: Option<Relief>,
-}
-
-// The layer of the models placed by coordinate, after every layer and before relief.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Models {
-    pub name: String,
-    // The lowest first zoom of any entry; `[models]`'s own when there is none.
-    pub min_zoom: u8,
-    pub max_zoom: u8,
-    // The distinct model names in first-appearance order; `PlacedModel::model` indexes them.
-    pub classes: Vec<String>,
-    pub placed: Vec<PlacedModel>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PlacedModel {
-    pub model: u32,
-    pub at: [f64; 2],
-    pub turn: f64,
-    pub size: f64,
-    pub min_zoom: u8,
 }
 
 // The relief layer: heights at the corners of `cells` by `cells` cells per tile, at zooms `min_zoom..=max_zoom`.
@@ -170,9 +148,6 @@ impl Layer {
 }
 
 impl Profile {
-    // The table the bake fills with the ids of the buildings placed models stand on.
-    pub const REPLACED: &'static str = "replaced";
-
     pub fn load(path: &Path) -> Result<Profile, ProfileError> {
         Self::load_with(path, &Registry::builtin(), &Keys::new())
     }
@@ -216,12 +191,6 @@ impl Profile {
             message,
         };
         zoom("max_zoom", source.max_zoom).map_err(invalid)?;
-        if source.tables.contains_key(Profile::REPLACED) {
-            return Err(invalid(format!(
-                "tables.{0} is refused: the bake fills the table {0} with the ids of the buildings placed models stand on",
-                Profile::REPLACED
-            )));
-        }
         let tables: Vec<Table> = source
             .tables
             .into_iter()
@@ -257,14 +226,6 @@ impl Profile {
                 "layer {name:?} is defined twice; a tile has one layer of a name"
             )));
         }
-        let models = models(
-            source.models,
-            source.placed,
-            source.max_zoom,
-            &source.layers,
-            source.relief.as_ref(),
-        )
-        .map_err(invalid)?;
         let relief = source
             .relief
             .map(|r| relief(r, source.max_zoom, &source.layers))
@@ -335,15 +296,14 @@ impl Profile {
             lets: shared,
             transliteration: translit,
             layers,
-            models,
             relief,
         })
     }
 
-    // Outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>` and `rank`; `replaced` fills the table `replaced`.
-    pub fn unit(&self, layer: &Layer, replaced: &[String]) -> Unit {
+    // Outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>` and `rank`.
+    pub fn unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
-        layer_unit(&self.tables, &self.lets, translit, layer, replaced)
+        layer_unit(&self.tables, &self.lets, translit, layer)
     }
 
     // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
@@ -382,11 +342,6 @@ impl Profile {
                 }
             }
         }
-        if self.models.as_ref().is_some_and(|m| !m.placed.is_empty()) {
-            reads
-                .entry(DatasetId::new(DataType::Building, GeomKind::Polygon))
-                .or_default();
-        }
         Ok(reads)
     }
 
@@ -401,10 +356,9 @@ pub(crate) fn layer_unit(
     shared: &[(String, String)],
     translit: Option<&Arc<Transliteration>>,
     layer: &Layer,
-    replaced: &[String],
 ) -> Unit {
     let mut unit = Unit::new();
-    add_common(&mut unit, tables, shared, translit, replaced);
+    add_common(&mut unit, tables, shared, translit);
     for (name, source) in &layer.lets {
         unit.define(name, source);
     }
@@ -448,7 +402,7 @@ pub(crate) fn zoom_unit(
     per_class: bool,
 ) -> Unit {
     let mut unit = Unit::new();
-    add_common(&mut unit, tables, shared, translit, &[]);
+    add_common(&mut unit, tables, shared, translit);
     for (k, (key, value)) in Layer::KNOBS.into_iter().zip(layer.knobs()).enumerate() {
         if let Some(ZoomValue::Expr(source)) = value
             && Layer::CLASS_KNOBS.contains(&k) == per_class
@@ -464,7 +418,6 @@ fn add_common(
     tables: &[Table],
     shared: &[(String, String)],
     translit: Option<&Arc<Transliteration>>,
-    replaced: &[String],
 ) {
     if let Some(t) = translit {
         unit.transliteration(Arc::clone(t));
@@ -486,10 +439,6 @@ fn add_common(
             }),
         );
     }
-    unit.table(
-        Profile::REPLACED,
-        replaced.iter().map(|id| (id.as_str(), Value::Bool(true))),
-    );
 }
 
 fn zoom(key: &str, z: u8) -> Result<(), String> {
@@ -608,110 +557,6 @@ fn relief(r: ReliefSource, max_zoom: u8, layers: &[LayerSource]) -> Result<Relie
         max_zoom: r.max_zoom,
         cells: r.cells,
     })
-}
-
-fn models(
-    models: Option<ModelsSource>,
-    placed: Vec<PlacedSource>,
-    max_zoom: u8,
-    layers: &[LayerSource],
-    relief: Option<&ReliefSource>,
-) -> Result<Option<Models>, String> {
-    let Some(m) = models else {
-        if placed.is_empty() {
-            return Ok(None);
-        }
-        return Err("[[model]] needs [models], the layer placed models go in".to_owned());
-    };
-    if m.name.is_empty() {
-        return Err("models.name is empty".to_owned());
-    }
-    if layers.iter().any(|l| l.name == m.name) {
-        return Err(format!(
-            "models.name = {:?} is also a layer's name; a tile has one layer of a name",
-            m.name
-        ));
-    }
-    if relief.is_some_and(|r| r.name == m.name) {
-        return Err(format!(
-            "models.name = {:?} is also relief.name; a tile has one layer of a name",
-            m.name
-        ));
-    }
-    if m.min_zoom > m.max_zoom {
-        return Err(format!(
-            "models.min_zoom = {} is above models.max_zoom = {}",
-            m.min_zoom, m.max_zoom
-        ));
-    }
-    if m.max_zoom > max_zoom {
-        return Err(format!(
-            "models.max_zoom = {} is above the profile's max_zoom = {max_zoom}",
-            m.max_zoom
-        ));
-    }
-    let mut classes: Vec<String> = Vec::new();
-    let mut out = Vec::with_capacity(placed.len());
-    for (n, p) in (1..).zip(placed) {
-        let PlacedSource {
-            model,
-            at: [lon, lat],
-            turn,
-            size,
-            min_zoom,
-        } = p;
-        if model.is_empty() {
-            return Err(format!("[[model]] {n}: model is empty"));
-        }
-        if !(-180.0..180.0).contains(&lon) {
-            return Err(format!(
-                "[[model]] {n} ({model:?}): at = [{lon}, {lat}]: the longitude must be from -180 up to 180, 180 excluded"
-            ));
-        }
-        if !(-MAX_LAT..=MAX_LAT).contains(&lat) {
-            return Err(format!(
-                "[[model]] {n} ({model:?}): at = [{lon}, {lat}]: the latitude must be from -{MAX_LAT} to {MAX_LAT}, where the tiles end"
-            ));
-        }
-        if !turn.is_finite() {
-            return Err(format!(
-                "[[model]] {n} ({model:?}): turn = {turn} must be a finite number of degrees"
-            ));
-        }
-        if !(1.0..=255.0).contains(&(size * f64::from(tessera::SIZE_ONE)).round()) {
-            return Err(format!(
-                "[[model]] {n} ({model:?}): size = {size} must be from 0.015625 to 3.984375, 1/64 to 255/64 of the model as made"
-            ));
-        }
-        let min_zoom = min_zoom.unwrap_or(m.min_zoom);
-        if min_zoom > m.max_zoom {
-            return Err(format!(
-                "[[model]] {n} ({model:?}): min_zoom = {min_zoom} is above models.max_zoom = {}",
-                m.max_zoom
-            ));
-        }
-        let index = match classes.iter().position(|c| *c == model) {
-            Some(i) => i,
-            None => {
-                classes.push(model);
-                classes.len() - 1
-            }
-        };
-        out.push(PlacedModel {
-            model: index as u32,
-            at: [lon, lat],
-            turn,
-            size,
-            min_zoom,
-        });
-    }
-    Ok(Some(Models {
-        name: m.name,
-        min_zoom: out.iter().map(|p| p.min_zoom).min().unwrap_or(m.min_zoom),
-        max_zoom: m.max_zoom,
-        classes,
-        placed: out,
-    }))
 }
 
 fn sources(compiled: &[Compiled]) -> BTreeSet<DataSource> {
@@ -1000,139 +845,11 @@ mod tests {
     use super::*;
     use crate::Builder;
 
-    fn models(name: &str, min_zoom: u8, max_zoom: u8) -> ModelsSource {
-        ModelsSource {
-            name: name.to_owned(),
-            min_zoom,
-            max_zoom,
-        }
-    }
-
-    fn placed(model: &str, at: [f64; 2], turn: f64, size: f64) -> PlacedSource {
-        PlacedSource {
-            model: model.to_owned(),
-            at,
-            turn,
-            size,
-            min_zoom: None,
-        }
-    }
-
-    fn base() -> Builder {
-        Profile::builder("test").models(models("models", 14, 15))
-    }
-
     fn refusal(b: Builder) -> String {
         match b.compile(&Registry::builtin()) {
             Err(ProfileError::Invalid { message, .. }) => message,
             other => panic!("expected a refusal, got {other:?}"),
         }
-    }
-
-    // Every refusal of [models], [[model]] and the table replaced keeps its wording.
-    #[test]
-    fn refusals() {
-        let colosseum = [12.4922, 41.8902];
-        let cases = [
-            (
-                base().table("replaced", [("a", true)]),
-                "tables.replaced is refused: the bake fills the table replaced with the ids of the buildings placed models stand on".to_owned(),
-            ),
-            (
-                Profile::builder("test").model(placed("tree", colosseum, 0.0, 1.0)),
-                "[[model]] needs [models], the layer placed models go in".to_owned(),
-            ),
-            (
-                Profile::builder("test").models(models("", 14, 15)),
-                "models.name is empty".to_owned(),
-            ),
-            (
-                base().layer(LayerSource::new(
-                    "models",
-                    [DatasetId::new(DataType::Building, GeomKind::Polygon)],
-                )),
-                "models.name = \"models\" is also a layer's name; a tile has one layer of a name"
-                    .to_owned(),
-            ),
-            (
-                base().relief(ReliefSource {
-                    name: "models".to_owned(),
-                    min_zoom: 0,
-                    max_zoom: 10,
-                    cells: 256,
-                }),
-                "models.name = \"models\" is also relief.name; a tile has one layer of a name"
-                    .to_owned(),
-            ),
-            (
-                Profile::builder("test").models(models("models", 15, 14)),
-                "models.min_zoom = 15 is above models.max_zoom = 14".to_owned(),
-            ),
-            (
-                Profile::builder("test").models(models("models", 14, 16)),
-                "models.max_zoom = 16 is above the profile's max_zoom = 15".to_owned(),
-            ),
-            (
-                base().model(placed("", colosseum, 0.0, 1.0)),
-                "[[model]] 1: model is empty".to_owned(),
-            ),
-            (
-                base()
-                    .model(placed("tree", colosseum, 0.0, 1.0))
-                    .model(placed("tree", [180.0, 0.0], 0.0, 1.0)),
-                "[[model]] 2 (\"tree\"): at = [180, 0]: the longitude must be from -180 up to 180, 180 excluded".to_owned(),
-            ),
-            (
-                base().model(placed("tree", [0.0, 86.0], 0.0, 1.0)),
-                format!(
-                    "[[model]] 1 (\"tree\"): at = [0, 86]: the latitude must be from -{MAX_LAT} to {MAX_LAT}, where the tiles end"
-                ),
-            ),
-            (
-                base().model(placed("tree", colosseum, f64::NAN, 1.0)),
-                "[[model]] 1 (\"tree\"): turn = NaN must be a finite number of degrees".to_owned(),
-            ),
-            (
-                base().model(placed("tree", colosseum, 0.0, 4.0)),
-                "[[model]] 1 (\"tree\"): size = 4 must be from 0.015625 to 3.984375, 1/64 to 255/64 of the model as made".to_owned(),
-            ),
-            (
-                base().model(placed("tree", colosseum, 0.0, 0.0)),
-                "[[model]] 1 (\"tree\"): size = 0 must be from 0.015625 to 3.984375, 1/64 to 255/64 of the model as made".to_owned(),
-            ),
-        ];
-        for (b, expected) in cases {
-            assert_eq!(refusal(b), expected);
-        }
-    }
-
-    #[test]
-    fn a_placed_model_may_start_below_models_min_zoom_but_not_past_its_max() {
-        // The models layer's first zoom is its earliest landmark's, or the bake skips the zooms that landmark asks for.
-        let colosseum = [12.4922, 41.8902];
-        let from = |min_zoom: u8| PlacedSource {
-            min_zoom: Some(min_zoom),
-            ..placed("colosseum", colosseum, 0.0, 1.0)
-        };
-        assert_eq!(
-            refusal(base().model(from(16))),
-            "[[model]] 1 (\"colosseum\"): min_zoom = 16 is above models.max_zoom = 15"
-        );
-        let profile = base()
-            .model(placed("pantheon", colosseum, 0.0, 1.0))
-            .model(from(12))
-            .model(from(13))
-            .compile(&Registry::builtin())
-            .unwrap();
-        let models = profile.models.unwrap();
-        assert_eq!(models.min_zoom, 12);
-        let zooms: Vec<u8> = models.placed.iter().map(|p| p.min_zoom).collect();
-        assert_eq!(zooms, [14, 12, 13]);
-        let profile = base()
-            .model(placed("pantheon", colosseum, 0.0, 1.0))
-            .compile(&Registry::builtin())
-            .unwrap();
-        assert_eq!(profile.models.unwrap().min_zoom, 14);
     }
 
     #[test]
