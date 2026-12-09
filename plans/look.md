@@ -242,6 +242,9 @@ WebGL2), the iOS simulator and the Android emulators.
   view went from 120 to 114 to 118 frames per second and no other view moved. MOY: "Yes, keep all three".
 - St Peter's is repainted, not rebuilt: a pale blue-grey dome and grey nave roofs where it had a dark dome and
   terracotta roofs. MOY on 9 December 2026, shown the model beside photographs: "Yes, repaint".
+- The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
+  with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
+  December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
 - `stars`, required: a colour name or `"hidden"`. The stars are generated, not a catalogue.
 - `[atmosphere]`, required, with both entries: `colour`, and `width`, the glow inside the globe's edge as a
   fraction of its radius, 0 to 0.25.
