@@ -1230,7 +1230,7 @@ fn budget(
         }
         costs.insert((i, pick.key), cost);
     }
-    let mut order: Vec<((usize, TileKey), (f64, u64, u64))> = costs.into_iter().collect();
+    let mut order: Vec<_> = costs.into_iter().collect();
     order.sort_by(|((i, k), a), ((j, l), b)| {
         j.cmp(i)
             .then(a.0.total_cmp(&b.0))
