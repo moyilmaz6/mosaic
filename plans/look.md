@@ -200,6 +200,13 @@ Android emulators.
 - The example look has four tree models (broadleaf, pine, cypress, young), made by `tools/landmarks/`; the bake
   profile picks each tree's kind, size and turn from the tree's own id. MOY on 9 December 2026, shown them before
   and after: "these trees are not bad. We can keep them", and "I think we could do better".
+- Trees are a regional mix. MOY on 9 December 2026, asked whether to start with a regional tree mix: "Yes, regional
+  mix"; asked whether the bake learns a tree's region from a world climate map kept in the repository: "Yes,
+  climate map"; and of the map's file, "Yes, you can download and use it". The example look now has eighteen tree
+  kinds, made by `tools/landmarks/`. The bake profile reads the Köppen–Geiger climate (Beck et al. 2023, CC BY 4.0,
+  credited in the tiles) where each tree stands, maps it to one of eight regions (mediterranean, oceanic,
+  continental, boreal, subtropical, tropical, desert, steppe), and picks the kind from that region's weighted mix
+  by the tree's own id.
 
 ### Relief, stars and atmosphere
 
