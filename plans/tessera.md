@@ -233,6 +233,9 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
   The credits: for each source the bake used, its credit text and link, from the bake config. Decided by MOY on
   30 November 2026 (#33).
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
+- Two bakes of the same data by the same Kiln give the same file, byte for byte. Until 9 December 2026 the tiles
+  were identical but each sat wherever its worker finished. Told the cost (tile data written twice, the archive's
+  size again in disk while it finishes, one more pass at the end), MOY: "Yes, build it".
 
 ### Lines
 
