@@ -41,6 +41,11 @@ PALETTE = {
     "terracotta": "#b09888",
     "bronze": "#5a6a60",
     "gilt": "#ccb078",
+    "bark": "#8c7b6c",
+    "leaf": "#84b876",
+    "leaf_young": "#a0c885",
+    "pine": "#76a078",
+    "cypress": "#5f8f6b",
 }
 
 
@@ -197,6 +202,12 @@ def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False)
 
 def cylinder(r, z0, z1, colour, x=0.0, y=0.0, segments=12, top=None, smooth=True):
     lathe([(r, z0), (r if top is None else top, z1)], colour, x, y, segments, smooth)
+
+
+# An ellipsoid centred at (x, y, z), radius r across and rise up and down; a low-poly crown.
+def blob(r, rise, colour, x=0.0, y=0.0, z=0.0, segments=8, steps=4, smooth=True):
+    profile = [(r * math.sin(math.pi * i / steps), z - rise * math.cos(math.pi * i / steps)) for i in range(steps + 1)]
+    lathe(profile, colour, x, y, segments, smooth)
 
 
 def ring(r_in, r_out, z0, z1, colour, x=0.0, y=0.0, segments=48, smooth=True):

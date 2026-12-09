@@ -192,7 +192,7 @@ religious_roof = "#4f5470"
 religious_wall = "#4a4f69"
 sunlight = "#fffaf2"
 skylight = "#e3e4e8"
-tree = "#7d8494"
+tree = "#5a6b80"
 landmark = "#6b7694"
 cover_trees = "#2f6462"
 cover_shrub = "#3e675c"
@@ -726,8 +726,20 @@ wall = "religious_wall"
 [[layer]]
 name = "trees"
 
-[layer.model.tree]
-file = "tree.glb"
+[layer.model.broadleaf]
+file = "tree_broadleaf.glb"
+tint = "tree"
+
+[layer.model.pine]
+file = "tree_pine.glb"
+tint = "tree"
+
+[layer.model.young]
+file = "tree_young.glb"
+tint = "tree"
+
+[layer.model.cypress]
+file = "tree_cypress.glb"
 tint = "tree"
 
 [[layer]]
