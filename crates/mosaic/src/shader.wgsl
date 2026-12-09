@@ -8,6 +8,7 @@ struct Globals {
     shadow_x: vec4<f32>,
     shadow_y: vec4<f32>,
     shadow_z: vec4<f32>,
+    haze: vec4<f32>,
 }
 
 struct Draw {
@@ -132,6 +133,8 @@ const STAR_CHANCE: u32 = 32u;
 const RELIEF_HOLLOW: f32 = 0.35;
 const COS_POLAR: f32 = 0.17364818;
 const COS_CAP: f32 = 0.08715574;
+const HAZE_FROM: f32 = 1.25;
+const HAZE_FULL: f32 = 2.5;
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -614,7 +617,7 @@ fn lit(s: Surface) -> Raised {
     out.light = vec4<f32>(received(s.p, n), max(toward, 0.0) + select(0.0, thrown * globals.sun.z, toward > 0.0));
     out.cover = vec4<f32>(cover_at(s.p), s.metres, s.above);
     let skyward = (1.0 + n.z) * 0.5 + thrown;
-    out.facing = vec4<f32>(n.x, n.y, skyward, 0.0);
+    out.facing = vec4<f32>(n.x, n.y, skyward, out.position.w / globals.frame.w);
     out.at = s.at;
     return out;
 }
@@ -692,7 +695,11 @@ fn shaded(in: Raised) -> @location(0) vec4<f32> {
     let v = visibility(in.light.xyz);
     let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
     let l = light_of(in.light.w, in.facing.z, v, o);
-    return vec4<f32>(in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y)), 1.0);
+    var colour = in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y));
+    if globals.haze.a > 0.0 && draw.cap.w > 0.5 {
+        colour = mix(colour, globals.haze.rgb, haze_of(in.facing.w));
+    }
+    return vec4<f32>(colour, 1.0);
 }
 
 @vertex
@@ -809,6 +816,10 @@ fn rim(d: vec3<f32>) -> f32 {
     return select(length(to_centre), across, dot(to_centre, d) > 0.0);
 }
 
+fn haze_of(r: f32) -> f32 {
+    return globals.haze.a * smoothstep(HAZE_FROM, HAZE_FULL, r);
+}
+
 fn pcg(v: u32) -> u32 {
     let state = v * 747796405u + 2891336453u;
     let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -882,4 +893,18 @@ fn glow(in: SkyOut) -> @location(0) vec4<f32> {
     let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
     let band = clamp(t, 0.0, 1.0);
     return vec4<f32>(space.glow.rgb, select(0.0, space.fade.x * band * band * edge, t >= 0.0));
+}
+
+// The ground's view depth over the eye distance, from the ray's sphere test solved about the view's centre for precision.
+@fragment
+fn haze(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = view_ray(in.ndc);
+    let w = globals.frame.w;
+    let c = 2.0 * globals.tilt.x + w;
+    let b = d.z - w;
+    let disc = b * b - dot(d, d) * w * c;
+    if b >= 0.0 || disc < 0.0 {
+        discard;
+    }
+    return vec4<f32>(globals.haze.rgb, haze_of(c / (sqrt(disc) - b)));
 }

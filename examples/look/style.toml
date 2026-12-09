@@ -16,10 +16,15 @@ sky = "skylight"
 colour = "atmosphere"
 width = 0.06
 
+[haze]
+colour = "haze"
+strength = [[11, 0.0], [14, 0.4], [16, 0.55]]
+
 [colours.day]
 space = "#020306"
 star = "#e8ecf4"
 atmosphere = "#dcebfa"
+haze = "#dde7f2"
 abyss = "#4597e9"
 ground = "#e9ece6"
 clear = "#ffffff"
@@ -113,6 +118,7 @@ cover_barren_far = "#dcdba9"
 space = "#010204"
 star = "#d6dbe6"
 atmosphere = "#4a6aa8"
+haze = "#2b3650"
 abyss = "#07122f"
 ground = "#3c4a61"
 clear = "#ffffff"
