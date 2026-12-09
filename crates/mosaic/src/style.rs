@@ -87,7 +87,7 @@ pub(crate) struct Line {
     pub end: End,
 }
 
-// A colour by zoom as its day and night values, so it blends without the colour sets.
+// A colour by zoom as its day and night values, without the colour sets; it flips at light 0.5.
 #[derive(Clone, Debug)]
 pub(crate) struct Tone(Stops<[Rgb; 2]>);
 

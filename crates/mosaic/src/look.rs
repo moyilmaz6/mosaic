@@ -132,10 +132,7 @@ impl Look {
             return None;
         };
         let entry = (*layer.shows.get(class as usize)?)?;
-        let paint = layer.models.get(entry).copied().unwrap_or(ModelPaint {
-            tint: [1.0; 4],
-            flood: None,
-        });
+        let paint = *layer.models.get(entry)?;
         Some((&models[entry].file, paint))
     }
 

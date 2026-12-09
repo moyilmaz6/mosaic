@@ -508,7 +508,16 @@ struct Raised {
     @location(2) cover: vec4<f32>,
     @location(3) facing: vec4<f32>,
     @location(4) at: vec2<f32>,
-    // A floodlit model's own colour facing the floodlights, and the share of its height.
+}
+
+// Raised, with a floodlit model's own colour facing the floodlights and the share of its height.
+struct Floodlit {
+    @builtin(position) position: vec4<f32>,
+    @location(0) colour: vec4<f32>,
+    @location(1) light: vec4<f32>,
+    @location(2) cover: vec4<f32>,
+    @location(3) facing: vec4<f32>,
+    @location(4) at: vec2<f32>,
     @location(5) own: vec4<f32>,
 }
 
@@ -699,11 +708,11 @@ fn model(v: ModelVertex) -> Raised {
 }
 
 @vertex
-fn model_lit(v: ModelVertex) -> Raised {
+fn model_lit(v: ModelVertex) -> Floodlit {
     let s = model_surface(v);
-    var out = lit(s);
-    out.own = vec4<f32>(v.colour.rgb * (FLOOD_SIDE - FLOOD_UP * s.normal.z), v.position.y / draw.flood.w);
-    return out;
+    let r = lit(s);
+    let own = vec4<f32>(v.colour.rgb * (FLOOD_SIDE - FLOOD_UP * s.normal.z), v.position.y / draw.flood.w);
+    return Floodlit(r.position, r.colour, r.light, r.cover, r.facing, r.at, own);
 }
 
 @vertex
@@ -761,13 +770,14 @@ fn shaded(in: Raised) -> @location(0) vec4<f32> {
 }
 
 @fragment
-fn floodlit(in: Raised) -> @location(0) vec4<f32> {
+fn floodlit(in: Floodlit) -> @location(0) vec4<f32> {
     let pixel = fwidth(in.at);
     if !kept(in.at, pixel) {
         discard;
     }
+    let r = Raised(in.position, in.colour, in.light, in.cover, in.facing, in.at);
     let fall = mix(1.0, FLOOD_TOP, clamp(in.own.a, 0.0, 1.0));
-    return hazed(surface(in) + in.own.rgb * draw.flood.rgb * fall, in);
+    return hazed(surface(r) + in.own.rgb * draw.flood.rgb * fall, r);
 }
 
 @vertex

@@ -625,4 +625,75 @@ mod tests {
         oversized[bin_at..bin_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(read(&oversized, true).is_err());
     }
+
+    #[test]
+    fn vertex_colours_are_read_in_the_gltf_forms_and_nothing_else() {
+        // Pins which COLOR_0 forms the reader takes, so a tree file that would draw wrongly is refused instead.
+        let with = |kind: &str, component: u64, count: usize, colours: &[u8]| {
+            let (mut root, mut bin) = triangle();
+            bin.resize(80, 0);
+            bin.extend_from_slice(colours);
+            root["buffers"][0]["byteLength"] = json!(bin.len());
+            root["bufferViews"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "buffer": 0, "byteOffset": 80, "byteLength": colours.len() }));
+            root["accessors"].as_array_mut().unwrap().push(
+                json!({ "bufferView": 3, "componentType": component, "count": count, "type": kind }),
+            );
+            root["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(3);
+            read(&glb(&root, &bin), true).map(|m| {
+                m.vertices
+                    .iter()
+                    .map(|v| v.colour)
+                    .collect::<Vec<[u8; 4]>>()
+            })
+        };
+        let shorts = |v: &[u16]| v.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>();
+        let floats = |v: &[f32]| v.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>();
+        let u8_rgb = [255, 0, 0, 0, 128, 255, 10, 20, 30];
+        let u16_rgba = shorts(&[
+            65_535, 0, 0, 7, 0, 25_700, 65_535, 0, 2_570, 5_140, 7_710, 9,
+        ]);
+        let f32_rgb = floats(&[1.0, 0.5, 0.0, 0.25, 2.0, -1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            with("VEC3", 5121, 3, &u8_rgb).unwrap(),
+            [[255, 0, 0, 255], [0, 128, 255, 255], [10, 20, 30, 255]]
+        );
+        assert_eq!(
+            with("VEC4", 5123, 3, &u16_rgba).unwrap(),
+            [[255, 0, 0, 255], [0, 100, 255, 255], [10, 20, 30, 255]]
+        );
+        assert_eq!(
+            with("VEC3", 5126, 3, &f32_rgb).unwrap(),
+            [[255, 128, 0, 255], [64, 255, 0, 255], [0, 0, 255, 255]]
+        );
+        assert!(with("VEC2", 5121, 3, &u8_rgb).is_err(), "VEC2");
+        assert!(with("VEC3", 5120, 3, &u8_rgb).is_err(), "signed bytes");
+        assert!(
+            with("VEC3", 5122, 3, &shorts(&[0; 9])).is_err(),
+            "signed shorts"
+        );
+        assert!(
+            with("VEC3", 5121, 2, &u8_rgb).is_err(),
+            "a count unlike POSITION's"
+        );
+
+        let (root, bin) = triangle();
+        let plain = read(&glb(&root, &bin), true).unwrap();
+        let vertices: Vec<_> = plain
+            .vertices
+            .iter()
+            .map(|v| (v.position, v.normal, v.colour))
+            .collect();
+        let up = [0, 0, 127, 0];
+        assert_eq!(
+            vertices,
+            [
+                ([0.0, 0.0, 0.0], up, [255; 4]),
+                ([1.0, 0.0, 0.0], up, [255; 4]),
+                ([0.0, 1.0, 0.0], up, [255; 4]),
+            ]
+        );
+    }
 }
