@@ -97,8 +97,8 @@ def inset(points, depths):
 
 
 # A block on a clockwise outline whose listed edges carry rows of recessed panels: {edge: count}, rows of (z0, z1, sill, head).
-def panelled(points, z0, z1, edges, rows, width, colour="marble", shade="marble_shade", depth=0.8):
-    kit.prism(inset(points, {i: RECESS for i in edges}), z0, z1, colour)
+def panelled(points, z0, z1, edges, rows, width, colour="marble", shade="marble_shade", depth=0.8, cap=None):
+    kit.prism(inset(points, {i: RECESS for i in edges}), z0, z1, colour, cap=cap)
     for i, count in edges.items():
         line = kit.Line(points[i], points[(i + 1) % len(points)])
         for r0, r1, sill, head in rows:
@@ -149,6 +149,7 @@ panelled(
     {4: 2, 5: 6, 7: 5, 9: 6, 10: 2, 20: 4, 21: 8, 23: 5, 24: 2},
     [(0.0, 11.0, 4.5, 9.0), (11.0, BASE, 14.0, 19.5)],
     2.0,
+    cap="marble_shade",
 )
 parapet(MAIN, BASE, closed=True)
 
@@ -226,10 +227,10 @@ for mirror in (False, True):
             kit.column(x, y, 35.0, 9.5, 0.6, "marble", segments=10)
             kit.box(x - 0.7, y - 0.6, 44.5, x + 0.7, y + 0.6, 47.5, "gilt")
 
-        kit.box(33.5, 9.0 - 0.3, 0.0, 57.2, 18.5, 16.0, "marble")
+        kit.box(33.5, 9.0 - 0.3, 0.0, 57.2, 18.5, 16.0, "marble", top="marble_shade")
         parapet([(33.5, 18.5), (57.2, 18.5), (57.2, 8.7)], 16.0)
         steps(33.5, 57.2, 18.5, 28.5, 14.0, 9.0, 6, "marble")
-        kit.box(37.2, 28.5, 0.0, 57.2, 46.7, 8.0, "marble")
+        kit.box(37.2, 28.5, 0.0, 57.2, 46.7, 8.0, "marble", top="marble_shade")
         parapet([(37.2, 46.7), (57.2, 46.7), (57.2, 28.5)], 8.0)
         steps(17.2, 33.5, 3.9 - 0.3, 20.2, 18.0, 7.0, 12, "marble")
         for x, group in ((38.4, "bronze"), (54.0, "marble")):
@@ -257,7 +258,7 @@ altar_front = [
 ]
 terrace = terrace_half + altar_front
 terrace += [(-x, y) for x, y in reversed(terrace[1:-1])]
-kit.prism(terrace, 0.0, 6.0, "marble")
+kit.prism(terrace, 0.0, 6.0, "marble", cap="marble_shade")
 for mirror in (False, True):
     with kit.frame(mirror=mirror):
         parapet(terrace_half[1:9], 6.0)
@@ -272,13 +273,12 @@ kit.prism(altar, 17.0, 20.0, "marble")
 notch = [p for p in altar_half if p[0] > niche]
 notch += [(niche, 29.6 - altar_r + math.sqrt(altar_r**2 - niche**2)), (niche, 27.6), (0.0, 27.6)]
 notched = notch + [(-x, y) for x, y in reversed(notch[:-1])]
-colours = ["marble"] * len(notched)
-for i, (a, b) in enumerate(zip(notched, notched[1:] + notched[:1])):
-    if abs(a[1] - 27.6) < 1e-6 and abs(b[1] - 27.6) < 1e-6:
-        colours[i] = "gilt"
-    elif abs(abs(a[0]) - niche) < 1e-6 and abs(abs(b[0]) - niche) < 1e-6:
-        colours[i] = "marble_shade"
+colours = [
+    "marble_shade" if max(abs(a[0]), abs(b[0])) < niche + 1e-6 else "marble"
+    for a, b in zip(notched, notched[1:] + notched[:1])
+]
 kit.prism(notched, 8.0, 17.0, "marble", edges=colours)
+kit.box(-1.4, 27.3, 11.5, 1.4, 27.8, 15.5, "gilt")
 
 kit.box(-4.0, 7.0, 20.0, 4.0, 22.0, 25.0, "marble")
 kit.box(-3.0, 8.0, 25.0, 3.0, 21.0, 31.0, "marble")
