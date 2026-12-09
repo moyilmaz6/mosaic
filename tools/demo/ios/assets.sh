@@ -13,6 +13,10 @@ done
 [ "$missing" -eq 0 ] || exit 1
 mkdir -p "$dest"
 cp -p "$root/tools/viewer/tiles/world.pmtiles" "$root/tools/viewer/tiles/rome.pmtiles" "$dest/"
+rm -f "$dest/rome_boreal.pmtiles"
+if [ -e "$root/tools/viewer/tiles/rome_boreal.pmtiles" ]; then
+  cp -p "$root/tools/viewer/tiles/rome_boreal.pmtiles" "$dest/"
+fi
 rm -rf "$dest/venues" "$dest/look"
-cp -Rp "$root/tools/venues/out" "$dest/venues"
-cp -Rp "$root/examples/look" "$dest/look"
+cp -RLp "$root/tools/venues/out" "$dest/venues"
+cp -RLp "$root/examples/look" "$dest/look"
