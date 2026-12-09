@@ -83,6 +83,26 @@ The renderer draws kinds of things, not specific things. Each is built once.
 - The look and the app config decide what shows and how it looks. Hiding something is a setting.
 - The renderer hard-codes nothing in and nothing out.
 
+## Where landmark models go
+
+MOY, 9 December 2026. The audience and the launch are Europe as a whole, continental Europe and not only the EU.
+Within it the focus follows where people go out to eat, drink and have coffee together: "Italian and Spanish will
+probably use this app more than someone from Poland"; "We also pay attention to Turkey quite a bit because they
+have the exact culture that this app needs".
+
+- Only significant places get a model: "Our classification shouldn't be a landmark. It should be like the
+  significant ones, not all of it": the attractions people go to and the important ones.
+- Three levels, shown to MOY as a table: "having a full focus, be present, and then like to recognize".
+  - Full focus: Italy, Spain and Turkey, their biggest cities, every significant place.
+  - Present: the rest of Europe, each country's capital and best-known cities, the places everyone knows.
+  - Recognised: the rest of the world, its icons, "so that when people travel around, like we also recognize all
+    those places, but maybe put less focus on it".
+- A country can move up a level at any time: "We can always add france and UK here as well"; "if I want to put
+  more attention to a country, I will do it later on".
+- Models are built and judged in batches, "without lowering the quality".
+- How models reach the app (a CDN, by region, cached on the device, compressed) is decided after the map feels
+  live: "for now, let's just focus on like making this map feel as live as we can".
+
 ## Out
 
 - Raised 3D terrain. The ground is flat; relief is shading.
