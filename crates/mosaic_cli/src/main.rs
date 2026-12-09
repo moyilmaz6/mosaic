@@ -471,7 +471,10 @@ fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {
         if let Report::Style(e) = report {
             return Err(e.into());
         }
-        gpu += usize::from(matches!(report, Report::Gpu(_)));
+        if matches!(report, Report::Archive(_)) {
+            return Err(format!("{report}; no image written").into());
+        }
+        gpu +=usize::from(matches!(report, Report::Gpu(_)));
         eprintln!("mosaic: {report}");
     }
     if gpu > 0 {
