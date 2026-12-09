@@ -1,4 +1,4 @@
-use kiln_core::{DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
+use kiln_core::{CLIMATE, DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
@@ -12,7 +12,8 @@ const ROLE_SLOTS: [Slot; 2] = [SUBTYPE, CLASS];
 const FACT: Slot = Slot(3);
 const SCALE: Slot = Slot(4);
 const ID: Slot = Slot(5);
-const COLUMNS: u32 = 6;
+const CLIMATE_SLOT: Slot = Slot(6);
+const COLUMNS: u32 = 7;
 
 const CLASS_LEVEL: Level = Level(1);
 const ROW_LEVEL: Level = Level(2);
@@ -110,7 +111,11 @@ impl LogicalSchema {
     pub fn vocabularies(&self) -> Vec<(Slot, &'static str)> {
         let columns = self.spec.columns.iter().filter(|c| !c.values.is_empty());
         let mut out: Vec<(Slot, &'static str)> = Vec::new();
-        for name in ROLES.into_iter().chain(columns.map(|c| c.path)) {
+        for name in ROLES
+            .into_iter()
+            .chain([CLIMATE])
+            .chain(columns.map(|c| c.path))
+        {
             if let Some((slot, ..)) = self.slot(name)
                 && !out.iter().any(|(s, _)| *s == slot)
             {
@@ -121,7 +126,7 @@ impl LogicalSchema {
         out
     }
 
-    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale and the id.
+    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale, the id and the climate.
     pub fn stored(&self, slot: Slot) -> Option<&'static str> {
         let i = slot.0.checked_sub(COLUMNS)? as usize;
         match self.spec.columns.get(i) {
@@ -155,7 +160,7 @@ impl LogicalSchema {
     }
 
     fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        ["zoom", "class", "subtype", MERCATOR_SCALE, "id"]
+        ["zoom", "class", "subtype", MERCATOR_SCALE, "id", CLIMATE]
             .into_iter()
             .filter(|n| self.slot(n).is_some())
             .chain(self.fact)
@@ -213,6 +218,7 @@ impl Schema for LogicalSchema {
             "zoom" => Some((ZOOM, Type::Int, Level(0))),
             MERCATOR_SCALE => Some((SCALE, Type::Float, ROW_LEVEL)),
             "id" => Some((ID, Type::Str, ROW_LEVEL)),
+            CLIMATE => Some((CLIMATE_SLOT, Type::Str, ROW_LEVEL)),
             _ if let Some(r) = self.role(name) => vocabulary(self.spec, self.key[r])
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),

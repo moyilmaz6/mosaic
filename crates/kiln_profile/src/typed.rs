@@ -1,8 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use kiln_core::DatasetId;
+use kiln_core::{CLIMATE, DatasetId};
 use kiln_expr::{
     ExprError, Level, LiteralSite, Program, Registry, Schema, Slot, Transliteration, Type,
 };
@@ -18,12 +18,14 @@ pub(crate) struct Compiled {
     pub schema: LogicalSchema,
     pub program: Program,
     pub reads: BTreeSet<&'static str>,
+    pub climate: bool,
 }
 
 struct Recording<'a> {
     schema: UnionSchema<'a>,
     own: LogicalSchema,
     read: RefCell<BTreeSet<&'static str>>,
+    climate: Cell<bool>,
 }
 
 impl Schema for Recording<'_> {
@@ -33,6 +35,9 @@ impl Schema for Recording<'_> {
             && let Some(stored) = self.own.stored(slot)
         {
             self.read.borrow_mut().insert(stored);
+        }
+        if name == CLIMATE && found.is_some() {
+            self.climate.set(true);
         }
         found
     }
@@ -80,6 +85,7 @@ pub(crate) fn compile(
                 schema: UnionSchema::new(&members, at),
                 own: schema,
                 read: RefCell::default(),
+                climate: Cell::default(),
             };
             let program = Program::compile(&unit, &recording, registry).map_err(blame)?;
             Ok(Compiled {
@@ -87,6 +93,7 @@ pub(crate) fn compile(
                 schema,
                 program,
                 reads: recording.read.into_inner(),
+                climate: recording.climate.get(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

@@ -1,4 +1,5 @@
-use kiln_expr::{LiteralSite, Program, Type};
+use kiln_core::{CLIMATE, KOPPEN};
+use kiln_expr::{LiteralSite, Program, Schema, Type};
 
 use crate::{LogicalSchema, TypeSpec};
 
@@ -11,6 +12,7 @@ pub(crate) fn vocabulary(spec: &TypeSpec, path: &str) -> Option<(Vec<&'static st
             let open = spec.classes.iter().any(|set| set.classes.is_empty());
             (known.collect(), open)
         }),
+        CLIMATE => Some((KOPPEN.to_vec(), false)),
         _ => {
             let column = spec.columns.iter().find(|c| c.path == path)?;
             Some((column.values.to_vec(), column.values.is_empty()))
@@ -27,15 +29,16 @@ pub(crate) fn check_value(spec: &TypeSpec, path: &str, value: &str) -> Result<()
     if open || known.contains(&value) {
         return Ok(());
     }
+    let what = match path {
+        CLIMATE => CLIMATE.to_owned(),
+        _ => format!("{name} {path}"),
+    };
     Err(match nearest(known.iter().copied(), value) {
-        Some(k) => format!("unknown {name} {path} '{value}'; did you mean '{k}'?"),
+        Some(k) => format!("unknown {what} '{value}'; did you mean '{k}'?"),
         None if known.len() <= 16 => {
-            format!(
-                "unknown {name} {path} '{value}'; one of {}",
-                known.join(", ")
-            )
+            format!("unknown {what} '{value}'; one of {}", known.join(", "))
         }
-        None => format!("unknown {name} {path} '{value}'"),
+        None => format!("unknown {what} '{value}'"),
     })
 }
 
@@ -54,15 +57,21 @@ pub fn check_column(spec: &TypeSpec, path: &str, ty: Type) -> Result<(), String>
     }
 }
 
-// The literals compared with a name that has a vocabulary that the vocabulary rejects, with the reason.
+// The literals compared with a name that has a vocabulary that the vocabulary rejects, with the reason; of table keys, only climate's.
 pub fn rejected_literals(schema: &LogicalSchema, program: &Program) -> Vec<(LiteralSite, String)> {
+    let climate = schema.slot(CLIMATE).map(|(slot, ..)| slot);
     let mut out = Vec::new();
     for (slot, path) in schema.vocabularies() {
         for site in program.literals_for(slot) {
-            if site.span.is_empty() {
+            let key = site.span.is_empty();
+            if key && Some(slot) != climate {
                 continue;
             }
             if let Err(message) = schema.check(path, &site.value) {
+                let message = match key {
+                    true => format!("a table indexed by climate: {message}"),
+                    false => message,
+                };
                 out.push((site, message));
             }
         }

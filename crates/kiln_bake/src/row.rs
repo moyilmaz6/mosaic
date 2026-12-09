@@ -2,11 +2,15 @@ use std::cell::{Cell, OnceCell};
 use std::fmt::{self, Display, Formatter};
 use std::io::Write;
 
-use kiln_core::{DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale};
+use kiln_core::{
+    CLIMATE, DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale,
+};
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_profile::{ClassSchema, ZoomSchema};
 use kiln_settings::AttrKind;
 use kiln_store::{Column, DatasetView, Value as Stored};
+
+use crate::climate::climate;
 
 pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
 const CLASS: Slot = ClassSchema::CLASS;
@@ -17,7 +21,8 @@ pub(crate) const FACT: Slot = Slot(3);
 pub(crate) const SCALE: Slot = Slot(4);
 // The feature's GERS id as text, lowercase with dashes.
 pub(crate) const ID: Slot = Slot(5);
-const PATHS: u32 = 6;
+pub(crate) const CLIMATE_SLOT: Slot = Slot(6);
+const PATHS: u32 = 7;
 const ID_LEN: usize = 36;
 
 pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
@@ -162,6 +167,7 @@ impl LayerSchema {
             "subtype" => (SUBTYPE, Type::Str, CLASS_LEVEL),
             MERCATOR_SCALE => (SCALE, Type::Float, ROW_LEVEL),
             "id" => (ID, Type::Str, ROW_LEVEL),
+            CLIMATE => (CLIMATE_SLOT, Type::Str, ROW_LEVEL),
             _ => {
                 let i = self.names.iter().position(|n| n.name == name)?;
                 let held = self.names[i].held()?;
@@ -361,6 +367,9 @@ impl Row for StoreRow<'_, '_> {
         }
         if slot == ID {
             return self.id_text();
+        }
+        if slot == CLIMATE_SLOT {
+            return Value::Str(climate(self.tiebreak).as_bytes());
         }
         match self.stored(slot) {
             Some(Stored::Bool(b)) => Value::Bool(b),
