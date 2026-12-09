@@ -210,10 +210,10 @@ for s in (1, -1):
     kit.box(WALL - 6.0, s * 47.1 - 4.5, ROOF, FRONT + 0.3, s * 47.1 + 4.5, 50.0, "travertine")
 
 with kit.frame(turn=90):
-    kit.gable(-14.2, 14.2, -62.0, 119.5, ROOF, 7.4, "travertine", "terracotta")
-kit.gable(-14.2, 14.2, -60.5, 60.5, ROOF, 7.4, "travertine", "terracotta")
+    kit.gable(-14.2, 14.2, -62.0, 119.5, ROOF, 7.4, "travertine", "lead")
+kit.gable(-14.2, 14.2, -60.5, 60.5, ROOF, 7.4, "travertine", "lead")
 for x, y in ((-62.0, 0.0), (0.0, 60.5), (0.0, -60.5)):
-    kit.lathe([(14.2, ROOF), (0.0, ROOF + 7.4)], "terracotta", x, y, segments=16)
+    kit.lathe([(14.2, ROOF), (0.0, ROOF + 7.4)], "lead", x, y, segments=16)
 
 kit.prism([(32.0, 15.5), (15.5, 32.0), (-15.5, 32.0), (-32.0, 15.5), (-32.0, -15.5), (-15.5, -32.0), (15.5, -32.0), (32.0, -15.5)], ROOF, 49.0, "travertine")
 kit.lathe([(31.0, 49.0), (31.0, 50.2), (29.6, 50.2), (29.6, 58.9), (30.4, 58.9), (30.4, DRUM_BASE)], "travertine", segments=48)
@@ -252,7 +252,7 @@ def dome_radius(z):
     return DOME[-1][0]
 
 
-kit.lathe(DOME, "lead", segments=64)
+kit.lathe(DOME, "lead_pale", segments=64)
 kit.ribs(DOME, 16, 2.5, 0.7, "travertine_shade", start=90.0 - BUTTRESSES[0])
 for b in WINDOWS:
     with kit.frame(turn=b):
@@ -268,7 +268,7 @@ for b in BUTTRESSES:
         kit.box(-0.7, 4.2, 112.0, 0.7, 6.0, 118.0, "travertine")
 kit.cylinder(6.4, 118.0, 119.4, "travertine", segments=32)
 kit.cylinder(5.3, 119.4, 121.3, "travertine", segments=32)
-kit.lathe([(4.2, 121.3), (2.5, 123.4), (1.4, 126.0), (0.7, 129.8)], "lead", segments=32)
+kit.lathe([(4.2, 121.3), (2.5, 123.4), (1.4, 126.0), (0.7, 129.8)], "lead_pale", segments=32)
 kit.lathe([(0.0, 129.7), (0.8, 130.2), (1.15, 131.0), (0.8, 131.8), (0.0, 132.3)], "gilt", segments=12)
 kit.box(-0.35, -0.35, 132.2, 0.35, 0.35, 136.6, "gilt")
 kit.box(-0.35, -1.0, 134.6, 0.35, 1.0, 135.3, "gilt")
@@ -287,14 +287,14 @@ for cx in (37.0, -37.0):
             with kit.frame(cx, cy, turn=22.5 + 45 * k):
                 kit.box(-0.8, 7.0, 47.5, 0.8, 8.4, 60.6, "travertine")
         kit.cylinder(8.3, 60.6, 61.6, "travertine", cx, cy, segments=32)
-        kit.dome(7.5, 61.6, 8.4, "lead", cx, cy, segments=32, steps=5)
+        kit.dome(7.5, 61.6, 8.4, "lead_pale", cx, cy, segments=32, steps=5)
         minor = [(7.5 * math.cos(math.radians(a)), 61.6 + 8.4 * math.sin(math.radians(a))) for a in (0, 24, 48, 66, 74)]
         kit.ribs(minor, 8, 1.0, 0.35, "travertine_shade", cx, cy, start=67.5)
         kit.cylinder(1.7, 69.5, 74.4, "travertine", cx, cy, segments=12)
-        kit.lathe([(1.9, 74.4), (0.2, 78.4)], "lead", cx, cy, segments=12)
+        kit.lathe([(1.9, 74.4), (0.2, 78.4)], "lead_pale", cx, cy, segments=12)
 
 for x in (64.0, 82.0, 100.0):
     for y in (25.0, -25.0):
-        kit.cap(4.6, ROOF, 3.4, "lead", x, y, segments=32, steps=2)
+        kit.cap(4.6, ROOF, 3.4, "lead_pale", x, y, segments=32, steps=2)
 
 kit.finish("st_peters", cell=10.0)
