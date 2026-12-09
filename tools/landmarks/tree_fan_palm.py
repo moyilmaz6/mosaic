@@ -2,14 +2,17 @@ import math
 
 import kit
 
-TOP = (0.1, 0.0, 8.2)
-
-kit.tube([(0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (0.1, 0.0, 7.6)], [0.42, 0.38, 0.35], "bark_palm")
-kit.tube([(0.1, 0.0, 8.0), (0.1, 0.0, 4.8)], [1.25, 0.55], "bark_palm", segments=6, cap=True)
-kit.clumps([(0.0, 0.0, 0.0, 1.9, 1.9, 1.7)], "fan_palm", x=TOP[0], y=TOP[1], z=TOP[2], wobble=0.12)
+TOP = (0.15, 0.05, 9.4)
+FANS = 13
 golden = math.pi * (3.0 - math.sqrt(5.0))
-for i in range(6):
-    rise = 60 - 80 * (i + 0.5) / 6
-    kit.blade(kit.arch(TOP, math.degrees(i * golden), rise, 2.9, 15), [0.1, 0.8, 0.95, 0.0], "fan_palm", fold=0.12)
+
+kit.tube([(0.0, 0.0, 0.0), (TOP[0], TOP[1], TOP[2] - 1.6)], [0.38, 0.3], "bark_palm", segments=6)
+kit.clumps([(0.0, 0.0, -1.4, 0.95, 0.95, 1.3)], "palm_skirt", x=TOP[0], y=TOP[1], z=TOP[2], frequency=1, wobble=0.1)
+kit.clumps([(0.0, 0.0, 0.0, 0.85, 0.85, 0.8)], "fan_palm", x=TOP[0], y=TOP[1], z=TOP[2], frequency=1)
+for i in range(FANS):
+    b, e = i * golden, math.radians(80 - 120 * (i + 0.5) / FANS)
+    d = (math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e))
+    hub = tuple(t + 0.75 * c for t, c in zip(TOP, d))
+    kit.fan(hub, d, 2.0, 120, "fan_palm", pleat=0.2)
 
 kit.finish("tree_fan_palm")
