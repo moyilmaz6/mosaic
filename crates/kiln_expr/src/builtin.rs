@@ -181,7 +181,33 @@ pub(crate) const BUILTINS: &[Builtin] = &[
             _ => Value::Null,
         },
     },
+    // A number in [0, 1) spread evenly by its arguments, the same on every run and machine.
+    Builtin {
+        name: "hash",
+        params: &[STR],
+        variadic: true,
+        returns: FLOAT,
+        call: |args, _| unit_hash(args),
+    },
 ];
+
+fn unit_hash(args: &[Value<'_>]) -> Value<'static> {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    for arg in args {
+        let Value::Str(s) = arg else {
+            return Value::Null;
+        };
+        for &b in s.iter().chain(&[0xff]) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 31;
+    Value::Float((h >> 11) as f64 / (1u64 << 53) as f64)
+}
 
 fn int(r: f64) -> Value<'static> {
     if (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&r) {
