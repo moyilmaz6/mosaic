@@ -33,6 +33,9 @@ const JSON_CHUNK: u32 = 0x4E4F_534A;
 const BIN_CHUNK: u32 = 0x004E_4942;
 
 const FLOAT: u64 = 5126;
+const UNSIGNED_BYTE: u64 = 5121;
+const UNSIGNED_SHORT: u64 = 5123;
+const UNSIGNED_INT: u64 = 5125;
 
 pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
     let (json, bin) = chunks(bytes)?;
@@ -265,31 +268,45 @@ struct Accessor<'a> {
     component: u64,
 }
 
-fn accessor<'a>(root: &Value, bin: &'a [u8], index: u64, kind: &str) -> Result<Accessor<'a>> {
+fn accessor<'a>(
+    root: &Value,
+    bin: &'a [u8],
+    index: u64,
+    kinds: &[&str],
+    components: &[u64],
+) -> Result<Accessor<'a>> {
     let Some(acc) = array(root, "accessors").get(size(index)) else {
         return refuse("an accessor does not exist");
     };
     if acc.get("sparse").is_some() {
         return refuse("sparse accessors are not read");
     }
-    if acc.get("type").and_then(Value::as_str) != Some(kind) {
-        return refuse(format!("an accessor is not {kind}"));
+    let kind = acc.get("type").and_then(Value::as_str).unwrap_or("");
+    let length = match kind {
+        "SCALAR" => 1,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        _ => 0,
+    };
+    if length == 0 || !kinds.contains(&kind) {
+        return refuse(format!("an accessor is not {}", kinds.join(" or ")));
     }
     let component = acc
         .get("componentType")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let width = match (kind, component) {
-        ("VEC3", FLOAT) => 12,
-        ("SCALAR", 5121) => 1,
-        ("SCALAR", 5123) => 2,
-        ("SCALAR", 5125) => 4,
-        _ => {
-            return refuse(format!(
-                "an accessor's component type {component} is not read"
-            ));
-        }
+    let bytes = match component {
+        UNSIGNED_BYTE => 1,
+        UNSIGNED_SHORT => 2,
+        UNSIGNED_INT | FLOAT => 4,
+        _ => 0,
     };
+    if bytes == 0 || !components.contains(&component) {
+        return refuse(format!(
+            "an accessor's component type {component} is not read"
+        ));
+    }
+    let width = length * bytes;
     let number = |v: &Value, key: &str| size(v.get(key).and_then(Value::as_u64).unwrap_or(0));
     let count = number(acc, "count");
     if count == 0 || count > bin.len() / width {
@@ -344,10 +361,25 @@ impl Accessor<'_> {
     fn index(&self, i: usize) -> u32 {
         let at = i * self.stride;
         match self.component {
-            5121 => u32::from(self.data[at]),
-            5123 => u32::from(u16::from_le_bytes([self.data[at], self.data[at + 1]])),
+            UNSIGNED_BYTE => u32::from(self.data[at]),
+            UNSIGNED_SHORT => u32::from(u16::from_le_bytes([self.data[at], self.data[at + 1]])),
             _ => u32::from_le_bytes(std::array::from_fn(|k| self.data[at + k])),
         }
+    }
+
+    fn rgb(&self, i: usize) -> [f64; 3] {
+        let at = i * self.stride;
+        std::array::from_fn(|k| match self.component {
+            UNSIGNED_BYTE => f64::from(self.data[at + k]) / 255.0,
+            UNSIGNED_SHORT => {
+                let b = &self.data[at + k * 2..at + k * 2 + 2];
+                f64::from(u16::from_le_bytes([b[0], b[1]])) / 65535.0
+            }
+            _ => {
+                let b = &self.data[at + k * 4..at + k * 4 + 4];
+                f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            }
+        })
     }
 }
 
@@ -374,10 +406,12 @@ fn read_primitive(
     };
     let mut position = None;
     let mut normal = None;
+    let mut shade = None;
     for (name, index) in attributes {
         match name.as_str() {
             "POSITION" => position = index.as_u64(),
             "NORMAL" => normal = index.as_u64(),
+            "COLOR_0" => shade = index.as_u64(),
             n if n.starts_with("TEXCOORD_") => {}
             n => return refuse(format!("attribute {n} is not read")),
         }
@@ -385,20 +419,41 @@ fn read_primitive(
     let (Some(position), Some(normal)) = (position, normal) else {
         return refuse("a primitive needs POSITION and NORMAL");
     };
-    let positions = accessor(root, bin, position, "VEC3")?;
-    let normals = accessor(root, bin, normal, "VEC3")?;
+    let positions = accessor(root, bin, position, &["VEC3"], &[FLOAT])?;
+    let normals = accessor(root, bin, normal, &["VEC3"], &[FLOAT])?;
     if positions.count != normals.count {
         return refuse("POSITION and NORMAL differ in count");
+    }
+    let shades = shade
+        .map(|s| {
+            accessor(
+                root,
+                bin,
+                s,
+                &["VEC3", "VEC4"],
+                &[FLOAT, UNSIGNED_BYTE, UNSIGNED_SHORT],
+            )
+        })
+        .transpose()?;
+    if shades.as_ref().is_some_and(|s| s.count != positions.count) {
+        return refuse("POSITION and COLOR_0 differ in count");
     }
     let Some(indices) = primitive.get("indices").and_then(Value::as_u64) else {
         return refuse("a primitive needs indices");
     };
-    let indices = accessor(root, bin, indices, "SCALAR")?;
+    let indices = accessor(
+        root,
+        bin,
+        indices,
+        &["SCALAR"],
+        &[UNSIGNED_BYTE, UNSIGNED_SHORT, UNSIGNED_INT],
+    )?;
     if indices.count % 3 != 0 {
         return refuse("indices are not whole triangles");
     }
 
-    let colour = colour(root, primitive, srgb)?;
+    let factor = base_colour(root, primitive)?;
+    let flat = encode(factor, srgb);
     let base = data.vertices.len();
     if base + positions.count > MAX_VERTICES {
         return refuse(format!("more than {MAX_VERTICES} vertices"));
@@ -420,7 +475,13 @@ fn read_primitive(
         data.vertices.push(ModelVertex {
             position: moved.map(|v| v as f32),
             normal: [snorm(turned[0]), snorm(turned[1]), snorm(turned[2]), 0],
-            colour,
+            colour: match &shades {
+                Some(shades) => {
+                    let shade = shades.rgb(i);
+                    encode(std::array::from_fn(|k| factor[k] * shade[k]), srgb)
+                }
+                None => flat,
+            },
         });
     }
     let first = data.indices.len();
@@ -439,7 +500,7 @@ fn read_primitive(
     Ok(())
 }
 
-fn colour(root: &Value, primitive: &Value, srgb: bool) -> Result<[u8; 4]> {
+fn base_colour(root: &Value, primitive: &Value) -> Result<[f64; 3]> {
     let mut factor = [1.0; 4];
     if let Some(index) = primitive.get("material").and_then(Value::as_u64) {
         let Some(material) = array(root, "materials").get(size(index)) else {
@@ -468,6 +529,10 @@ fn colour(root: &Value, primitive: &Value, srgb: bool) -> Result<[u8; 4]> {
             }
         }
     }
+    Ok([factor[0], factor[1], factor[2]])
+}
+
+fn encode(linear: [f64; 3], srgb: bool) -> [u8; 4] {
     let channel = |c: f64| {
         let c = c.clamp(0.0, 1.0);
         let c = match srgb {
@@ -477,12 +542,12 @@ fn colour(root: &Value, primitive: &Value, srgb: bool) -> Result<[u8; 4]> {
         };
         (c * 255.0).round() as u8
     };
-    Ok([
-        channel(factor[0]),
-        channel(factor[1]),
-        channel(factor[2]),
+    [
+        channel(linear[0]),
+        channel(linear[1]),
+        channel(linear[2]),
         255,
-    ])
+    ]
 }
 
 #[cfg(test)]
