@@ -1,11 +1,14 @@
+use std::collections::HashSet;
 use std::f32::consts::PI;
 use std::num::NonZeroU64;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
 use tessera::{LinePoint, ModelRow, VolumeCorner};
 use wgpu::util::DeviceExt;
 
+use crate::landmarks::Covered;
 use crate::light::{COVER_SIDE, SHADOW_SIDE};
 use crate::model::{ModelData, ModelVertex};
 use crate::style::Rgb;
@@ -134,12 +137,52 @@ pub(crate) struct Run {
 }
 
 // A volume tile's corners, read as roofs through its indices and as walls from each corner to the next.
+// The kept pieces come first, then each group a landmark covers, drawn only while that landmark is not.
 pub(crate) struct Volumes {
     corners: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
     roof: u32,
-    walls: u32,
+    count: u32,
     pub triangles: u64,
+    groups: Vec<Covered>,
+}
+
+impl Volumes {
+    // Its triangles less the groups of the landmarks drawn.
+    pub(crate) fn shown_triangles(&self, drawn: &HashSet<u64>) -> u64 {
+        let hidden: u64 = self
+            .groups
+            .iter()
+            .filter(|g| drawn.contains(&g.key))
+            .map(|g| g.triangles)
+            .sum();
+        self.triangles - hidden
+    }
+
+    // The kept prefix and each group not hidden, as ranges of one part, neighbours merged.
+    fn shown(
+        &self,
+        drawn: &HashSet<u64>,
+        total: u32,
+        part: impl Fn(&Covered) -> Range<u32>,
+        mut each: impl FnMut(Range<u32>),
+    ) {
+        let mut open = 0..self.groups.first().map_or(total, |g| part(g).start);
+        for g in self.groups.iter().filter(|g| !drawn.contains(&g.key)) {
+            let r = part(g);
+            if r.start == open.end {
+                open.end = r.end;
+            } else {
+                if !open.is_empty() {
+                    each(open);
+                }
+                open = r;
+            }
+        }
+        if !open.is_empty() {
+            each(open);
+        }
+    }
 }
 
 pub(crate) struct Rows {
@@ -225,8 +268,8 @@ impl Pipe {
 pub(crate) enum Geometry<'a> {
     Mesh(&'a Mesh),
     Run(&'a Lines, Run),
-    Roofs(&'a Volumes),
-    Walls(&'a Volumes),
+    Roofs(&'a Volumes, &'a HashSet<u64>),
+    Walls(&'a Volumes, &'a HashSet<u64>),
     Model(&'a ModelMesh, &'a Rows, ModelRun),
     Relief(&'a Mesh, &'a Relief),
     Screen,
@@ -1222,15 +1265,21 @@ impl Gpu {
         }
     }
 
-    pub(crate) fn volumes(&self, corners: &[VolumeCorner], indices: &[u32]) -> Volumes {
+    pub(crate) fn volumes(
+        &self,
+        corners: &[VolumeCorner],
+        indices: &[u32],
+        groups: Vec<Covered>,
+    ) -> Volumes {
         let walls = corners.iter().filter(|c| c.wall == 1).count() as u64;
         Volumes {
             corners: self.buffer(bytemuck::cast_slice(corners), wgpu::BufferUsages::VERTEX),
             indices: (!indices.is_empty())
                 .then(|| self.buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX)),
             roof: indices.len() as u32,
-            walls: corners.len().saturating_sub(1) as u32,
+            count: corners.len() as u32,
             triangles: indices.len() as u64 / 3 + 2 * walls,
+            groups,
         }
     }
 
@@ -1608,21 +1657,41 @@ impl Gpu {
                 pass.set_index_buffer(self.template_indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..TEMPLATE_LEN, 0, 0..run.count - 1);
             }
-            Geometry::Roofs(volumes) => {
+            Geometry::Roofs(volumes, drawn) => {
                 if let Some(indices) = &volumes.indices {
                     pass.set_vertex_buffer(0, volumes.corners.slice(..));
                     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..volumes.roof, 0, 0..1);
+                    volumes.shown(
+                        drawn,
+                        volumes.roof,
+                        |g| g.roof.clone(),
+                        |r| {
+                            pass.draw_indexed(r, 0, 0..1);
+                        },
+                    );
                 }
             }
-            Geometry::Walls(volumes) => {
-                if volumes.walls > 0 {
-                    let n = u64::from(volumes.walls);
-                    pass.set_vertex_buffer(0, self.wall_template.slice(..));
-                    pass.set_vertex_buffer(1, volumes.corners.slice(..n * CORNER));
-                    pass.set_vertex_buffer(2, volumes.corners.slice(CORNER..(n + 1) * CORNER));
-                    pass.draw(0..4, 0..volumes.walls);
-                }
+            Geometry::Walls(volumes, drawn) => {
+                pass.set_vertex_buffer(0, self.wall_template.slice(..));
+                volumes.shown(
+                    drawn,
+                    volumes.count,
+                    |g| g.walls.clone(),
+                    |r| {
+                        if r.len() > 1 {
+                            let (a, b) = (u64::from(r.start), u64::from(r.end));
+                            pass.set_vertex_buffer(
+                                1,
+                                volumes.corners.slice(a * CORNER..(b - 1) * CORNER),
+                            );
+                            pass.set_vertex_buffer(
+                                2,
+                                volumes.corners.slice((a + 1) * CORNER..b * CORNER),
+                            );
+                            pass.draw(0..4, 0..r.len() as u32 - 1);
+                        }
+                    },
+                );
             }
             Geometry::Model(mesh, rows, run) => {
                 let (first, last) = (u64::from(run.first), u64::from(run.first + run.count));
