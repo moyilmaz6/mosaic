@@ -444,7 +444,7 @@ impl View {
         let Some(under) = self.grip(at) else {
             return *self;
         };
-        let axis = cross(under, place);
+        let axis = under.cross(place);
         let sin = axis.length();
         if sin <= 0.0 {
             return *self;
@@ -456,7 +456,7 @@ impl View {
         let mut view = *self;
         for _ in 0..steps as u32 {
             let t = view.target;
-            let (lon, lat) = lon_lat(t * c + cross(axis, t) * s + axis * (axis.dot(t) * (1.0 - c)));
+            let (lon, lat) = lon_lat(t * c + axis.cross(t) * s + axis * (axis.dot(t) * (1.0 - c)));
             view = view.centred(lon, lat);
         }
         view
@@ -566,6 +566,13 @@ impl View {
             self.width / 2.0 + self.focal * rel.dot(self.right) / depth,
             self.height / 2.0 - self.focal * up / depth,
         ])
+    }
+
+    // The depth of flat ground at a screen point's row over its depth at the centre, at least 1; `None` above its horizon.
+    pub(crate) fn depth_ratio(&self, at: [f64; 2]) -> Option<f64> {
+        let rise = self.sin_tilt / self.cos_tilt * (self.height / 2.0 - at[1]) / self.focal;
+        let below = 1.0 - rise;
+        (below > 0.0).then(|| (1.0 / below).max(1.0))
     }
 
     pub(crate) fn on_globe(&self, r: [f64; 4]) -> bool {
@@ -793,14 +800,6 @@ fn covering_lons(mut lons: Vec<f64>) -> (f64, f64) {
         }
     }
     (gap.1, gap.2)
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    Vec3::new(
-        a.y * b.z - a.z * b.y,
-        a.z * b.x - a.x * b.z,
-        a.x * b.y - a.y * b.x,
-    )
 }
 
 fn chord(angle: f64) -> f64 {

@@ -28,6 +28,8 @@ pub(crate) struct LayerLook {
     pub edges: bool,
     // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
+    // A model layer with an entry flagged as a landmark.
+    pub landmarks: bool,
     pub hidden: bool,
     // `None` in a model layer, whose draws each carry their tint.
     pub table: Option<Table>,
@@ -136,6 +138,16 @@ impl Look {
         Some((&models[entry].file, paint))
     }
 
+    // The model file a model layer's class draws when it is shown and flagged as a landmark.
+    pub(crate) fn landmark(&self, layer: &LayerLook, class: u32) -> Option<&str> {
+        let Paint::Model(models) = &self.style.layers[layer.style].paint else {
+            return None;
+        };
+        let entry = (*layer.shows.get(class as usize)?)?;
+        let model = models.get(entry).filter(|m| m.landmark)?;
+        Some(&model.file)
+    }
+
     pub(crate) fn bind(
         &mut self,
         gpu: &Gpu,
@@ -168,6 +180,7 @@ impl Look {
                         plain: b.classes,
                         edges: false,
                         raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
+                        landmarks: matches!(paint, Paint::Model(m) if m.iter().any(|m| m.landmark)),
                         hidden: false,
                         table: kind.map(|k| gpu.table(k)),
                         models: Vec::new(),
