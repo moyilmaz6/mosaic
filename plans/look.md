@@ -181,6 +181,9 @@ Android emulators.
   close around. Buildings and models cast shadows on the ground and on each other.
 - A model file is binary glTF 2.0 with one node and one mesh: positions, normals, indices and each part's base
   colour. Textures, skins and animation are not read; a file with them is reported by name and not drawn.
+- A model file may carry a colour on each vertex, which multiplies the part's base colour: soft shading baked in
+  when the model is made. MOY on 9 December 2026, shown the five Rome landmarks with it: "the new landmarks looks
+  really good. I think it's just like much closer and like nicer". A file without it draws as before.
 - A model file is fetched when a model first comes into view. A missing file is reported by name.
 - Pins and names are drawn over buildings and models, never hidden by them.
 - `tools/look/tree.swift` makes the example look's one model, a tree.

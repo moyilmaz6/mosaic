@@ -112,7 +112,7 @@ A model layer carries one row per placed model and nothing else.
 - The bake profile places models by coordinate, MOY on 7 December 2026: `[[model]]` with `model`, `at = [lon, lat]`,
   and optional `turn` (degrees from north) and `size`, in the layer `[models]` names. The building covering `at` is
   left out with its parts; on open ground the model just stands there. Models are low poly with flat colours, no
-  textures.
+  textures; soft shading may be baked into their vertices (`look.md`).
 - Each `[[model]]` has its own first zoom, MOY on 8 December 2026, asked whether each landmark gets its own
   "visible from" zoom: "Yes, per landmark". Optional `min_zoom`, `[models]`'s `min_zoom` when left out, lower or
   higher than it but never above `[models]`'s `max_zoom`. The layer runs from the lowest first zoom of any entry to
