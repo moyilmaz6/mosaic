@@ -72,7 +72,7 @@ fn check_models(classes: &[String], layer: &ModelLayer) -> Result<(), (usize, Mo
         if x >= GRID || y >= GRID {
             return Err((row, ModelFault::OffTile { x, y }));
         }
-        if usize::from(r.model) >= classes.len() {
+        if r.model as usize >= classes.len() {
             return Err((row, ModelFault::Model(r.model)));
         }
         if r.size == 0 {

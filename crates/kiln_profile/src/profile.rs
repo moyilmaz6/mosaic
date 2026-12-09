@@ -52,7 +52,7 @@ pub struct Models {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedModel {
-    pub model: u8,
+    pub model: u32,
     pub at: [f64; 2],
     pub turn: f64,
     pub size: f64,
@@ -689,12 +689,6 @@ fn models(
         };
         out.push((index, [lon, lat], turn, size));
     }
-    if classes.len() > usize::from(u8::MAX) + 1 {
-        return Err(format!(
-            "[[model]] names {} models; the models layer holds at most 256",
-            classes.len()
-        ));
-    }
     Ok(Some(Models {
         name: m.name,
         min_zoom: m.min_zoom,
@@ -703,7 +697,7 @@ fn models(
         placed: out
             .into_iter()
             .map(|(model, at, turn, size)| PlacedModel {
-                model: model as u8,
+                model: model as u32,
                 at,
                 turn,
                 size,
@@ -791,7 +785,7 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
     if l.classes.is_empty() {
         return Err(format!("{what} needs classes, the list of its classes"));
     }
-    if l.classes.len() > usize::from(u8::MAX) + 1 {
+    if raised != Some(Raised::Models) && l.classes.len() > tessera::MAX_CLASSES {
         return Err(format!(
             "classes lists {} classes; {what} holds at most 256",
             l.classes.len()
@@ -1029,9 +1023,6 @@ mod tests {
     #[test]
     fn refusals() {
         let colosseum = [12.4922, 41.8902];
-        let many = (0..257).fold(base(), |b, i| {
-            b.model(placed(&format!("m{i}"), colosseum, 0.0, 1.0))
-        });
         let cases = [
             (
                 base().table("replaced", [("a", true)]),
@@ -1098,10 +1089,6 @@ mod tests {
             (
                 base().model(placed("tree", colosseum, 0.0, 0.0)),
                 "[[model]] 1 (\"tree\"): size = 0 must be from 0.015625 to 3.984375, 1/64 to 255/64 of the model as made".to_owned(),
-            ),
-            (
-                many,
-                "[[model]] names 257 models; the models layer holds at most 256".to_owned(),
             ),
         ];
         for (b, expected) in cases {

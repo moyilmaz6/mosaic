@@ -15,7 +15,7 @@ pub const HEADER_LEN: usize = 20;
 const LAYER_HEAD_LEN: usize = 6;
 const POINT_LEN: usize = 12;
 const CORNER_LEN: usize = 12;
-const ROW_LEN: usize = 8;
+const ROW_LEN: usize = 12;
 const CANDIDATE_LEN: usize = 20;
 const PATH_POINT_LEN: usize = 4;
 const DEFLATE_RATIO: u64 = 1032;
@@ -110,8 +110,8 @@ fn write_models(body: &mut Vec<u8>, layer: &ModelLayer) -> Result<(), Error> {
         body.extend_from_slice(&r.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
         body.extend_from_slice(&r.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
         body.extend_from_slice(&r.turn.wrapping_sub(prev.turn).to_le_bytes());
-        body.push(r.model.wrapping_sub(prev.model));
-        body.push(r.size.wrapping_sub(prev.size));
+        body.extend_from_slice(&r.size.wrapping_sub(prev.size).to_le_bytes());
+        body.extend_from_slice(&r.model.wrapping_sub(prev.model).to_le_bytes());
         prev = *r;
     }
     Ok(())
@@ -384,8 +384,10 @@ fn read_models(cursor: &mut Cursor, index: u16, layer: &mut ModelLayer) -> Resul
                         prev.at[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
                     ],
                     turn: prev.turn.wrapping_add(u16::from_le_bytes([c[4], c[5]])),
-                    model: prev.model.wrapping_add(c[6]),
-                    size: prev.size.wrapping_add(c[7]),
+                    size: prev.size.wrapping_add(u16::from_le_bytes([c[6], c[7]])),
+                    model: prev
+                        .model
+                        .wrapping_add(u32::from_le_bytes([c[8], c[9], c[10], c[11]])),
                 };
                 prev
             }),
@@ -783,13 +785,13 @@ mod tests {
             &[56, 255, 56, 255, 0, 0, 0, 0, 0, 0, 255, 255],
             &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
             &[5, 0, 2, 0, 0, 0],
-            &[244, 1, 88, 2, 0, 64, 0, 64],
-            &[156, 255, 100, 0, 0, 128, 1, 224],
+            &[244, 1, 88, 2, 0, 64, 64, 0, 0, 0, 0, 0],
+            &[156, 255, 100, 0, 0, 128, 224, 255, 1, 0, 0, 0],
         ]
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &6u32.to_le_bytes(),
+            &7u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]
@@ -817,7 +819,7 @@ mod tests {
             panic!("a model layer");
         };
         let gpu: &[u8] = bytemuck::cast_slice(&r.rows);
-        assert_eq!(gpu[8..16], [144, 1, 188, 2, 0, 192, 1, 32]);
+        assert_eq!(gpu[12..24], [144, 1, 188, 2, 0, 192, 32, 0, 1, 0, 0, 0]);
     }
 
     #[test]

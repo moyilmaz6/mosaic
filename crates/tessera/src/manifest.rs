@@ -4,13 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 // A height step of a volume, in metres.
 pub const HEIGHT_STEP_M: f32 = 0.1;
 // The `size` of a model drawn as it is.
-pub const SIZE_ONE: u8 = 64;
+pub const SIZE_ONE: u16 = 64;
 pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
+// The most classes a layer has; a model layer names any number of models.
 pub const MAX_CLASSES: usize = 256;
 // The most cells a relief tile's edge has.
 pub const MAX_CELLS: u16 = 256;
@@ -149,7 +150,8 @@ impl Manifest {
             c.check()?;
         }
         for l in &self.layers {
-            if l.classes.len() > MAX_CLASSES || l.min_zoom > l.max_zoom {
+            if (l.kind != Kind::Models && l.classes.len() > MAX_CLASSES) || l.min_zoom > l.max_zoom
+            {
                 return Err(Error::ManifestLayer {
                     layer: l.name.clone(),
                     classes: l.classes.len(),

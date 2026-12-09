@@ -18,7 +18,7 @@ const HALF: i64 = 1 << 15;
 const MOST_MODELS: usize = CLASSES;
 const MOST_CIRCLES: usize = CLASSES / 2;
 const REBUILD: f64 = 0.02;
-const SIZE_ONE: u8 = tessera::SIZE_ONE;
+const SIZE_ONE: u16 = tessera::SIZE_ONE;
 
 // One of the app's own things on the map; it never groups, and draws above pins and bubbles.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +122,6 @@ pub(crate) struct Markers {
     circles: Vec<Circle>,
     rows: Option<(Rows, Vec<(DrawUniform, String)>)>,
     fills: Option<Table>,
-    tints: Option<Table>,
     stale: bool,
     hits: Vec<(Hit, usize)>,
     blocks: Vec<[f64; 4]>,
@@ -139,7 +138,6 @@ impl Markers {
             circles: Vec::new(),
             rows: None,
             fills: None,
-            tints: None,
             stale: false,
             hits: Vec::new(),
             blocks: Vec::new(),
@@ -439,7 +437,7 @@ impl Markers {
                     let row = tessera::ModelRow {
                         at: [0, 0],
                         turn,
-                        model: rows.len() as u8,
+                        model: rows.len() as u32,
                         size: SIZE_ONE,
                     };
                     let faces_screen = f32::from(u8::from(!m.metres));
@@ -447,6 +445,7 @@ impl Markers {
                         origin: [world_x(lon), world_y(lat), 1, 0],
                         cap: [(metres / model.width) as f32, faces_screen, 0.0, 0.0],
                         clip: [0.0; 4],
+                        tint: [1.0; 4],
                     };
                     rows.push((row, (uniform, name.clone())));
                 }
@@ -484,7 +483,7 @@ impl Markers {
 
     // Models, drawn and lit with the raised layers.
     pub(crate) fn models<'a>(&'a self, out: &mut Vec<DrawCall<'a>>) {
-        let (Some((rows, uniforms)), Some(tints)) = (&self.rows, &self.tints) else {
+        let Some((rows, uniforms)) = &self.rows else {
             return;
         };
         for (run, (uniform, name)) in rows.runs.iter().zip(uniforms) {
@@ -493,7 +492,7 @@ impl Markers {
             };
             out.push(DrawCall {
                 pipe: Pipe::Model,
-                paint: Some(&tints.group),
+                paint: None,
                 geometry: Geometry::Model(&model.mesh, rows, *run),
                 uniform: *uniform,
             });
@@ -504,10 +503,6 @@ impl Markers {
         let fills = self
             .fills
             .get_or_insert_with(|| gpu.table(TableKind::Palette));
-        let tints = self
-            .tints
-            .get_or_insert_with(|| gpu.table(TableKind::Palette));
-        gpu.write(tints, &[[1.0f32; 4]; CLASSES][..]);
         let mut colours: Box<Palette> = Box::new([[0.0; 4]; CLASSES]);
         let mut circles = Vec::new();
         for (i, (m, &p)) in self.markers.iter().zip(placed).enumerate() {
