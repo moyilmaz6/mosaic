@@ -612,6 +612,7 @@ impl Map {
         let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
         let light = look.light(self.camera.zoom, self.light);
         let look = self.look.as_ref().expect("checked above");
+        globals.haze = look.haze(&self.gpu, view.camera(), self.light);
         let mut found = raised_tiles(look, &chosen, &self.cache);
         let (kept, raised) = budget(&view, look, &found, &self.models);
         found.retain(|(_, pick, _)| kept.contains(&pick.key));
@@ -744,6 +745,9 @@ impl Map {
                 });
             }
         }
+        if globals.haze[3] > 0.0 {
+            calls.push(sky(SkyPass::Haze));
+        }
         self.markers.circles(&mut calls);
         for (i, layer) in look.layers.iter().enumerate() {
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
@@ -754,7 +758,7 @@ impl Map {
                             paint: layer.table.as_ref().map(|t| &t.group),
                             geometry,
                             uniform: DrawUniform {
-                                cap: [1.0, 0.0, 0.0, 0.0],
+                                cap: [1.0, 0.0, 0.0, 1.0],
                                 tint,
                                 ..uniform(pick)
                             },

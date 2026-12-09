@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bytemuck::Pod;
 use tessera::{LayerInfo, Manifest};
 
-use crate::camera::Camera;
+use crate::camera::{Camera, MAX_TILT};
 use crate::gpu::{CLASSES, Gpu, Shading, Sky, Table, TableKind, linear};
 use crate::light::Light;
 use crate::relief::{DEPTH_HALF_M, SEABED_SHADE, exaggeration};
@@ -97,6 +97,15 @@ impl Look {
     // The light at the camera's zoom, its tints blended by `light`, the day and night number.
     pub(crate) fn light(&self, zoom: f64, light: f32) -> Light {
         Light::new(&self.style.light, zoom as f32, &self.style.blend(light))
+    }
+
+    // The haze colour in the target's space and its strength at the camera's tilt, 0 untilted.
+    pub(crate) fn haze(&self, gpu: &Gpu, camera: Camera, light: f32) -> [f32; 4] {
+        let z = camera.zoom as f32;
+        let haze = &self.style.haze;
+        let tilted = camera.tilt.to_radians().sin() / MAX_TILT.to_radians().sin();
+        let [r, g, b, _] = gpu.colour(haze.colour.colour(z, &self.style.blend(light)));
+        [r, g, b, haze.strength.at(z) * tilted as f32]
     }
 
     // The model file a model layer's class draws and its tint as last painted, when it is shown.

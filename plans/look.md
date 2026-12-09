@@ -41,7 +41,7 @@ Each kind has a fixed set and no more.
 | Models | Which model file each model name uses; tint |
 | Labels | Font, size, colour, outline, icon, how dense, which classes win, case, letter-spacing, wrap width, and how long an icon shows |
 | Relief | Strength, ocean depth tint; lit by the one light |
-| Globe and sky | Space, stars, atmosphere, polar caps, the one light, its tints and occlusion |
+| Globe and sky | Space, stars, atmosphere, haze, polar caps, the one light, its tints and occlusion |
 
 ## Fonts
 
@@ -199,3 +199,10 @@ WebGL2), the iOS simulator and the Android emulators.
   facing away.
 - A relief layer is a ground layer. It shades every fill drawn before it and nothing drawn after it, so the style
   places it under roads, borders and labels.
+- `[haze]`, required, with both entries: `colour`, a colour name, the colour far-away ground, buildings and the
+  look's models fade toward; `strength`, 0 to 1, how much of it the far edge of a view at the most tilt takes. A
+  less tilted view takes less, and an untilted one none. Decided by MOY on 8 December 2026, asked whether to add "a
+  haze that fades far-away ground and buildings toward the sky colour, with its colour and strength set in the
+  look for day and night": "Yes, add haze".
+- Labels, icons, pins and the app's markers take no haze. Where the haze starts is fixed in the renderer. Haze has
+  its own colour name. The main session's rules, told to MOY.

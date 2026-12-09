@@ -763,6 +763,7 @@ impl View {
             shadow_x: [0.0; 4],
             shadow_y: [0.0; 4],
             shadow_z: [0.0; 4],
+            haze: [0.0; 4],
         }
     }
 }

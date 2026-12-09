@@ -41,6 +41,8 @@ pub(crate) struct Globals {
     pub shadow_x: [f32; 4],
     pub shadow_y: [f32; 4],
     pub shadow_z: [f32; 4],
+    // The haze colour in the target's space; its strength at the far edge of a tilted view, 0 for none.
+    pub haze: [f32; 4],
 }
 
 #[repr(C)]
@@ -193,6 +195,7 @@ pub(crate) enum Pipe {
 pub(crate) enum SkyPass {
     Stars,
     Glow,
+    Haze,
 }
 
 impl Pipe {
@@ -301,6 +304,7 @@ pub(crate) struct Gpu {
     relief: Clippable,
     stars: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
+    haze: wgpu::RenderPipeline,
     template: wgpu::Buffer,
     template_indices: wgpu::Buffer,
     wall_template: wgpu::Buffer,
@@ -855,6 +859,7 @@ impl Gpu {
         });
         let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
         let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
+        let haze = blended("haze", &sky, "sky", &[], "haze", blend, false);
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
             entries: &[picture(2), picture(3), filtering(4)],
@@ -1000,6 +1005,7 @@ impl Gpu {
             relief,
             stars,
             glow,
+            haze,
             template,
             template_indices,
             wall_template,
@@ -1451,6 +1457,7 @@ impl Gpu {
                         Pipe::Relief => self.relief.get(clipped),
                         Pipe::Sky(SkyPass::Stars) => &self.stars,
                         Pipe::Sky(SkyPass::Glow) => &self.glow,
+                        Pipe::Sky(SkyPass::Haze) => &self.haze,
                     });
                     if call.pipe.shadowed()
                         && let Some(maps) = &self.light_maps
