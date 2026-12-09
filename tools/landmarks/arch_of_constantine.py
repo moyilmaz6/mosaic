@@ -1,8 +1,5 @@
 import math
 
-import bmesh
-import bpy
-
 import kit
 
 HALF_W = 12.8
@@ -47,32 +44,6 @@ DACIAN = [
 ]
 
 
-def solid(name, build):
-    saved, kit._bm = kit._bm, bmesh.new()
-    try:
-        build()
-    finally:
-        bm, kit._bm = kit._bm, saved
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    for colour in kit._slots:
-        mesh.materials.append(kit.material(colour))
-    obj = bpy.data.objects.new(name, mesh)
-    bpy.context.scene.collection.objects.link(obj)
-    return obj
-
-
-def carve(body, cutter):
-    mod = body.modifiers.new("carve", "BOOLEAN")
-    mod.operation, mod.solver, mod.material_mode, mod.object = "DIFFERENCE", "EXACT", "TRANSFER", cutter
-    mod.use_self = True
-    mesh = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    body.modifiers.clear()
-    body.data = mesh
-    bpy.data.objects.remove(cutter)
-
-
 def arch_outline(x, w, z0, top, segments=12):
     spring = top - w / 2
     head = [(x + w / 2 * math.cos(math.pi * i / segments), spring + w / 2 * math.sin(math.pi * i / segments)) for i in range(segments + 1)]
@@ -112,7 +83,7 @@ def cuts():
         for x0, x1 in PANELS:
             sunk(rect(s * x0, PANEL_Z[0], s * x1, PANEL_Z[1]), 0.35)
     w, z0, z1 = INSCRIPTION
-    sunk(rect(-w, z0, w, z1), 0.25, back="marble")
+    sunk(rect(-w, z0, w, z1), 0.4)
     sunk(rect(-HALF_D + 0.35, FRIEZE[0], HALF_D - 0.35, FRIEZE[1]), 0.3, end=True)
     sunk(disc(0.0, ROUNDEL_Z + 0.4, ROUNDEL_R), 0.4, end=True)
     w, z0, z1 = TRAJAN
@@ -122,23 +93,14 @@ def cuts():
         kit.box(a, -PASSAGE_PANEL[0], PASSAGE_PANEL[1], b, PASSAGE_PANEL[0], PASSAGE_PANEL[2], "marble_shade")
 
 
-# A figure revolved from (r, z) points at (x, y), its rings ellipses `squash` x as deep as wide.
-def figure(profile, x, y, z0, squash=0.7, segments=12):
-    rings = []
-    for r, z in profile:
-        if r <= 1e-6:
-            rings.append([kit._vert((x, y, z0 + z))] * segments)
-        else:
-            angles = [2 * math.pi * j / segments for j in range(segments)]
-            rings.append([kit._vert((x + r * math.cos(t), y + squash * r * math.sin(t), z0 + z)) for t in angles])
-    for lo, hi in zip(rings, rings[1:]):
-        for j in range(segments):
-            k = (j + 1) % segments
-            quad = [lo[j], lo[k], hi[k], hi[j]]
-            unique = [v for n, v in enumerate(quad) if v not in quad[:n]]
-            if len(unique) >= 3:
-                kit._face(unique, "marble", smooth=True)
-    kit._face(rings[0][::-1], "marble")
+def archivolts(band=0.6, proud=0.3, segments=12):
+    for x, w, h in ((0.0, CENTRE_W, CENTRE_H), (-SIDE_X, SIDE_W, SIDE_H), (SIDE_X, SIDE_W, SIDE_H)):
+        spring, r = h - w / 2, w / 2
+        angles = [math.pi * i / segments for i in range(segments + 1)]
+        ring = [(x + (r + band) * math.cos(a), spring + (r + band) * math.sin(a)) for a in angles]
+        ring += [(x + r * math.cos(a), spring + r * math.sin(a)) for a in reversed(angles)]
+        for s in (1, -1):
+            kit.prism(ring, s * (HALF_D - 0.05), s * (HALF_D + proud), "marble", axis="y")
 
 
 def span(y0, y1):
@@ -167,11 +129,11 @@ def bay(x, s):
     ybox(x - 1.1, HALF_D - 0.1, CORNICE, x + 1.1, COLUMN_Y + 1.15, ENTABLATURE, "marble", s)
     ybox(x - 0.75, HALF_D - 0.1, ENTABLATURE, x + 0.75, COLUMN_Y + 0.75, STATUE_BASE - 0.25, "marble", s)
     ybox(x - 0.85, HALF_D - 0.1, STATUE_BASE - 0.25, x + 0.85, COLUMN_Y + 0.85, STATUE_BASE, "marble", s)
-    figure(DACIAN, x, y, STATUE_BASE)
+    kit.statue(x, y, STATUE_BASE, DACIAN[-1][1], "marble", squash=0.7, segments=12, profile=DACIAN)
 
 
-core = solid("core", body)
-carve(core, solid("cuts", cuts))
+kit.carve(body, cuts)
+archivolts()
 
 for s in (1, -1):
     for c in COLUMNS:

@@ -3,7 +3,7 @@ import random
 
 import kit
 
-STUCCO = "brick"
+STUCCO = "ochre"
 ROOF = "terracotta"
 FRONT = "marble"
 
@@ -54,36 +54,6 @@ FLOORS = [(0.0, 3.6, 1.4, 0.6, 2.8), (3.6, 10.0, 1.6, 5.2, 8.2), (10.0, 15.6, 1.
 ROCKS = [(0.0, 11.6), (3.0, 11.2), (6.0, 10.6), (9.0, 10.0), (11.5, 9.0), (13.2, 7.0), (14.3, 4.0), (14.8, 1.5), (15.0, 0.0)]
 
 
-def hip(x0, y0, x1, y1, z, rise, colour):
-    along = x1 - x0 >= y1 - y0
-    h = (min(x1 - x0, y1 - y0)) / 2
-    if along:
-        ym = (y0 + y1) / 2
-        r0, r1 = (x0 + h, ym, z + rise), (x1 - h, ym, z + rise)
-    else:
-        xm = (x0 + x1) / 2
-        r0, r1 = (xm, y0 + h, z + rise), (xm, y1 - h, z + rise)
-    a, b, c, d = (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)
-    verts = kit._Verts()
-    if along:
-        faces = [([a, b, r1, r0], (0, -1, 1)), ([c, d, r0, r1], (0, 1, 1)), ([d, a, r0], (-1, 0, 1)), ([b, c, r1], (1, 0, 1))]
-    else:
-        faces = [([b, c, r1, r0], (1, 0, 1)), ([d, a, r0, r1], (-1, 0, 1)), ([a, b, r0], (0, -1, 1)), ([c, d, r1], (0, 1, 1))]
-    for points, toward in faces:
-        unique = [p for n, p in enumerate(points) if p not in points[:n]]
-        kit._facing(unique, toward, colour, verts)
-    kit._facing([a, d, c, b], (0, 0, -1), colour, verts)
-
-
-def figure(x, y, z, height, colour="marble", width=1.0, segments=8):
-    s, w = height / 3.6, width
-    profile = [
-        (0.55 * w, 0.0), (0.5 * w, 0.25), (0.42 * w, 0.5), (0.5 * w, 1.6), (0.55 * w, 2.5), (0.4 * w, 2.85),
-        (0.18 * w, 2.95), (0.26 * w, 3.15), (0.2 * w, 3.45), (0.0, 3.6),
-    ]
-    kit.lathe([(r * s, z + h * s) for r, h in profile], colour, x, y, segments)
-
-
 def rock(x, y, height, radius, rnd, colour="travertine"):
     sides = rnd.choice((5, 6, 7))
     start = rnd.uniform(0, 2 * math.pi)
@@ -92,13 +62,13 @@ def rock(x, y, height, radius, rnd, colour="travertine"):
     shoulder = height * rnd.uniform(0.5, 0.75)
     high = [(x + (p[0] - x) * rnd.uniform(0.55, 0.8), y + (p[1] - y) * rnd.uniform(0.55, 0.8), shoulder * rnd.uniform(0.85, 1.1)) for p in low]
     apex = (x + radius * rnd.uniform(-0.3, 0.3), y + radius * rnd.uniform(-0.3, 0.3), height)
-    verts = kit._Verts()
-    for i in range(sides):
-        j = (i + 1) % sides
-        out = ((low[i][0] + low[j][0]) / 2 - x, (low[i][1] + low[j][1]) / 2 - y, 0.3)
-        kit._facing([low[i], low[j], high[j], high[i]], out, colour, verts)
-        mid = ((high[i][0] + high[j][0]) / 2 - x, (high[i][1] + high[j][1]) / 2 - y, 1.0)
-        kit._facing([high[i], high[j], apex], mid, colour, verts)
+    with kit.welded():
+        for i in range(sides):
+            j = (i + 1) % sides
+            out = ((low[i][0] + low[j][0]) / 2 - x, (low[i][1] + low[j][1]) / 2 - y, 0.3)
+            kit.face([low[i], low[j], high[j], high[i]], out, colour)
+            mid = ((high[i][0] + high[j][0]) / 2 - x, (high[i][1] + high[j][1]) / 2 - y, 1.0)
+            kit.face([high[i], high[j], apex], mid, colour)
 
 
 def outset(points, d):
@@ -125,7 +95,7 @@ def palace():
         for z0, z1, width, sill, head in FLOORS:
             kit.openings(kit.Line(a, b), count, z0, z1, width, sill, head, STUCCO, "void", depth=0.4, back=0.3)
     for x0, y0, x1, y1 in ROOFS:
-        hip(x0, y0, x1, y1, EAVES - 0.05, 0.25 * min(x1 - x0, y1 - y0), ROOF)
+        kit.hip(x0, x1, y0, y1, EAVES - 0.05, 0.25 * min(x1 - x0, y1 - y0), ROOF)
 
 
 def wings():
@@ -166,7 +136,7 @@ def centre():
         kit.openings(line, 1, NOBILE, ORDER, 3.0, 11.0, 14.4, FRONT, "marble", depth=0.3, back=2.9)
         lo, hi = sorted((s * COLUMNS[1], s * BLOCK))
         kit.box(lo, -2.6, 0.0, hi, CENTRE, ORDER, FRONT)
-        figure(s * 7.95, CENTRE - 0.75, 3.7, 5.2, width=1.15)
+        kit.statue(s * 7.95, CENTRE - 0.75, 3.7, 5.2, FRONT, width=1.15)
         lo, hi = sorted((s * COLUMNS[0], s * BLOCK))
         kit.box(lo, -2.6, NOBILE - 0.35, hi, CENTRE + 0.3, NOBILE, FRONT)
         lo, hi = sorted((s * 2.4, s * 3.8))
@@ -182,7 +152,7 @@ def centre():
             kit.column(u, COLUMN_V, BASE, ORDER - BASE, COLUMN_R, FRONT, segments=12)
             kit.box(u - 1.2, CENTRE, ORDER, u + 1.2, COLUMN_V + 1.05, FRIEZE, FRONT)
             kit.box(u - 1.4, CENTRE, FRIEZE, u + 1.4, COLUMN_V + 1.35, CORNICE, FRONT)
-            figure(u, COLUMN_V + 0.4, CORNICE, 3.6)
+            kit.statue(u, COLUMN_V + 0.4, CORNICE, 3.6, FRONT)
             kit.box(u - 1.1, CENTRE, CORNICE, u + 1.1, CENTRE + 0.4, ATTIC, FRONT)
         for v in (0.1, -1.7):
             kit.column(s * 3.0, v, BASE, NOBILE - BASE, 0.42, FRONT, segments=10)
@@ -233,7 +203,7 @@ def scogliera():
             u += rnd.uniform(2.0, 2.6)
         v += 2.1
     kit.clumps([(0.0, 0.0, 0.0, 2.0, 1.5, 0.6)], "marble", 0.0, 1.8, 3.1)
-    figure(0.0, -0.6, 3.4, 5.8, width=1.5)
+    kit.statue(0.0, -0.6, 3.4, 5.8, FRONT, width=1.5)
     for s in (-1, 1):
         kit.clumps([(0.0, 0.0, 0.0, 0.85, 1.7, 0.85), (0.0, 1.5, 1.1, 0.5, 0.7, 1.0)], "marble", s * 4.8, 5.8, 3.2)
         kit.clumps([(0.0, 0.0, 0.0, 0.7, 0.7, 1.1)], "marble", s * 7.6, 6.4, 3.0)

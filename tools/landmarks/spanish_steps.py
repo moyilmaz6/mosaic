@@ -82,26 +82,21 @@ def rail(points, colour="marble", width=RAIL_W, base=0.0):
         s = m * (width / 2 / max(0.3, m.dot(b)))
         left.append(p + s)
         right.append(p - s)
-    verts = kit._Verts()
 
     def at(p, z):
         return (p.x, p.y, z)
 
-    for i, d in enumerate(dirs):
-        j = i + 1
-        n3 = Vector((normals[i].x, normals[i].y, 0.0))
-        kit._facing([at(left[i], base), at(left[j], base), at(left[j], tops[j]), at(left[i], tops[i])], n3, colour, verts)
-        kit._facing([at(right[i], base), at(right[j], base), at(right[j], tops[j]), at(right[i], tops[i])], -n3, colour, verts)
-        kit._facing([at(left[i], tops[i]), at(left[j], tops[j]), at(right[j], tops[j]), at(right[i], tops[i])], (0, 0, 1), colour, verts)
-        if base > 0.0:
-            kit._facing([at(left[i], base), at(left[j], base), at(right[j], base), at(right[i], base)], (0, 0, -1), colour, verts)
-    for k, toward in ((0, -dirs[0]), (-1, dirs[-1])):
-        kit._facing(
-            [at(left[k], base), at(right[k], base), at(right[k], tops[k]), at(left[k], tops[k])],
-            (toward.x, toward.y, 0.0),
-            colour,
-            verts,
-        )
+    with kit.welded():
+        for i in range(len(dirs)):
+            j = i + 1
+            n3 = Vector((normals[i].x, normals[i].y, 0.0))
+            kit.face([at(left[i], base), at(left[j], base), at(left[j], tops[j]), at(left[i], tops[i])], n3, colour)
+            kit.face([at(right[i], base), at(right[j], base), at(right[j], tops[j]), at(right[i], tops[i])], -n3, colour)
+            kit.face([at(left[i], tops[i]), at(left[j], tops[j]), at(right[j], tops[j]), at(right[i], tops[i])], (0, 0, 1), colour)
+            if base > 0.0:
+                kit.face([at(left[i], base), at(left[j], base), at(right[j], base), at(right[i], base)], (0, 0, -1), colour)
+        for k, toward in ((0, -dirs[0]), (-1, dirs[-1])):
+            kit.face([at(left[k], base), at(right[k], base), at(right[k], tops[k]), at(left[k], tops[k])], (toward.x, toward.y, 0.0), colour)
 
 
 LEVELS = []
@@ -211,12 +206,26 @@ for t0, t1, shade, width, sill in (
 kit.wall(kit.Arc(WALL_R, start=LEFT_END, end=RIGHT_END, x=C[0], y=C[1]), TOP, TOP + RAIL, RAIL_W, "travertine")
 
 BACK = [(23.5, 45.5), (22.0, 43.2), (2.1, 42.3), (-7.9, 41.3), (-15.2, 39.6), (-27.2, 41.0)]
-terrace = [polar(34.0, LEFT_END)] + [polar(WALL_R - 0.3, t) for t in sweep(LEFT_END, RIGHT_END)] + [polar(34.0, RIGHT_END)] + BACK
-kit.prism(terrace, 0.0, TOP, "travertine")
-edge = [polar(34.0 - h, RIGHT_END)] + BACK + [polar(34.0 - h, LEFT_END)]
-rail([(x, y, TOP + RAIL) for x, y in edge], base=TOP)
+BACK_STEPS, BACK_RUN = 20, 0.75
 
-with kit.frame(-0.6, 44.9, TOP, turn=-2.4):
+
+# The terrace steps down to the road behind it over BACK_RUN of its depth, front at TOP, back at the ground.
+def back_steps():
+    front = [polar(34.0, LEFT_END)] + [polar(WALL_R - 0.3, t) for t in sweep(LEFT_END, RIGHT_END)] + [polar(34.0, RIGHT_END), BACK[0]]
+    back = [polar(34.0, LEFT_END)] + BACK[::-1]
+    coarse = [polar(WALL_R - 0.3, t) for t in sweep(LEFT_END, RIGHT_END)][::3]
+    xs = sorted({round(x, 3) for x, _ in front[:2] + coarse + front[-3:] + back})
+    rows = [(x, lookup(back, x), lookup(front, x) - lookup(back, x)) for x in xs]
+    cuts = [BACK_RUN * k / BACK_STEPS for k in range(BACK_STEPS)] + [1.0]
+    for k, (f0, f1) in enumerate(zip(cuts, cuts[1:])):
+        band = [(x, y + d * f1) for x, y, d in rows] + [(x, y + d * f0) for x, y, d in reversed(rows)]
+        band = [p for i, p in enumerate(band) if math.dist(p, band[i - 1]) > 1e-3]
+        kit.prism(band, 0.0, TOP * (k + 1) / BACK_STEPS, "travertine")
+
+
+back_steps()
+
+with kit.frame(-0.6, 44.9, 0.0, turn=-2.4):
     kit.box(-2.0, -2.0, 0.0, 2.0, 2.0, 0.5, "travertine")
     kit.box(-1.8, -1.8, 0.5, 1.8, 1.8, 1.0, "travertine")
     kit.box(-1.6, -1.6, 1.0, 1.6, 1.6, 5.8, "travertine")
