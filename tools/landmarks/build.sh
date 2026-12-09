@@ -1,5 +1,5 @@
 #!/bin/sh
-# build.sh <name> [preview] | all: exports examples/look/models/<name>.glb headless; preview renders its turntable.
+# build.sh <name> [preview [folder]] | all: exports examples/look/models/<name>.glb headless; preview renders its turntable into folder.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 blender=${BLENDER:-blender}
@@ -22,7 +22,7 @@ build() {
 
 case "${1:-}" in
 "" | kit | preview)
-    echo "usage: build.sh <name> [preview] | all" >&2
+    echo "usage: build.sh <name> [preview [folder]] | all" >&2
     exit 2
     ;;
 all)
@@ -37,7 +37,7 @@ all)
     test -f "$here/$1.py" || { echo "no $here/$1.py" >&2; exit 2; }
     build "$1"
     if [ "${2:-}" = preview ]; then
-        run --python "$here/preview.py" -- "$1"
+        run --python "$here/preview.py" -- "$1" ${3:+"$3"}
     fi
     ;;
 esac
