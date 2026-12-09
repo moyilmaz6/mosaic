@@ -229,6 +229,13 @@ impl Display for Explain<'_, '_> {
                 p.rows.len(),
                 m.classes.len()
             )?;
+            let shown: Vec<String> = (p.min_zoom..=p.max_zoom)
+                .map(|z| {
+                    let n = p.rows.iter().filter(|r| r.min_zoom <= z).count();
+                    format!("{z}: {n}")
+                })
+                .collect();
+            writeln!(f, "  rows per zoom: {}", shown.join(", "))?;
             writeln!(
                 f,
                 "  replaced: {} buildings, each left out with its parts where a layer's where reads replaced",

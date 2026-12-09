@@ -113,6 +113,11 @@ A model layer carries one row per placed model and nothing else.
   and optional `turn` (degrees from north) and `size`, in the layer `[models]` names. The building covering `at` is
   left out with its parts; on open ground the model just stands there. Models are low poly with flat colours, no
   textures.
+- Each `[[model]]` has its own first zoom, MOY on 8 December 2026, asked whether each landmark gets its own
+  "visible from" zoom: "Yes, per landmark". Optional `min_zoom`, `[models]`'s `min_zoom` when left out, lower or
+  higher than it but never above `[models]`'s `max_zoom`. The layer runs from the lowest first zoom of any entry to
+  `max_zoom`; a tile holds an entry's row from that entry's first zoom on. The building it replaces is left out at
+  every zoom.
 
 ## Labels
 
@@ -224,8 +229,9 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
   1032 times the packed length is refused.
 - Body, raw Deflate: layer count `u16`, then the layers in manifest order.
 - Manifest: JSON in the archive's metadata slot. Version, bake stamp, tile grid, the languages (at most 255), and
-  per layer its name, kind, zoom range and class list. A layer has at most 256 classes. The credits: for each source
-  the bake used, its credit text and link, from the bake config. Decided by MOY on 30 November 2026 (#33).
+  per layer its name, kind, zoom range and class list. A layer has at most 256 classes, a model layer any number.
+  The credits: for each source the bake used, its credit text and link, from the bake config. Decided by MOY on
+  30 November 2026 (#33).
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
 
 ### Lines

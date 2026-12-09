@@ -77,7 +77,7 @@ pub struct ModelsSource {
     pub max_zoom: u8,
 }
 
-// `at` is `[lon, lat]`; `turn` is degrees clockwise from north; `size` is 1.0 as made.
+// `at` is `[lon, lat]`; `turn` is degrees clockwise from north; `size` is 1.0 as made; `min_zoom` is `[models]`'s unless given.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlacedSource {
@@ -87,6 +87,8 @@ pub struct PlacedSource {
     pub turn: f64,
     #[serde(default = "size_one")]
     pub size: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_zoom: Option<u8>,
 }
 
 fn size_one() -> f64 {

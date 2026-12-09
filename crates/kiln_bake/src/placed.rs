@@ -20,6 +20,7 @@ pub(crate) struct PlacedRow {
     pub turn: u16,
     pub model: u32,
     pub size: u16,
+    pub min_zoom: u8,
 }
 
 // A model standing on buildings: the ids of every building it replaces.
@@ -55,6 +56,7 @@ pub(crate) fn find(models: &Models, store: &Store, layer: u16) -> Placed {
             turn: turn_steps(p.turn),
             model: p.model,
             size: (p.size * f64::from(SIZE_ONE)).round() as u16,
+            min_zoom: p.min_zoom,
         });
         let ids = buildings
             .as_ref()
@@ -104,6 +106,7 @@ impl Placed {
         let mut rows: Vec<ModelRow> = self
             .rows_in(tile)
             .iter()
+            .filter(|r| r.min_zoom <= tile.z)
             .map(|r| {
                 let p = frame.to_grid(WorldXY::from(r.at));
                 ModelRow {
@@ -224,6 +227,7 @@ mod tests {
                     turn: 0,
                     model: 0,
                     size: 64,
+                    min_zoom: 0,
                 }
             })
             .collect();

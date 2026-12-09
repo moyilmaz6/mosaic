@@ -366,7 +366,8 @@ impl Walk<'_, '_> {
             }
         };
         let quiet = || !self.window.busy(CellBox::of(reach_of(node, self.reach)));
-        let placed = (self.rules.placed_at(self.zoom)).is_some_and(|p| !p.rows_in(node).is_empty());
+        let placed = (self.rules.placed_at(self.zoom))
+            .is_some_and(|p| p.rows_in(node).iter().any(|r| r.min_zoom <= self.zoom));
         if node.z == self.zoom || (whole && self.relief.is_none() && !placed && quiet()) {
             let up = 2 * u32::from(self.zoom - node.z);
             let first = Node::from_hilbert(self.zoom, node.hilbert() << up);
