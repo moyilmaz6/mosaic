@@ -3,8 +3,8 @@ use kiln_expr::Registry;
 use tessera::Credit;
 
 use crate::source::{
-    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ModelsSource,
-    PlacedSource, ProfileSource, ReliefSource, Scalar, TransliterationSource, ZoomValue,
+    Attribute, ColumnType, ExampleSource, LabelGrid, LayerSource, Merge, ProfileSource,
+    ReliefSource, Scalar, TransliterationSource, ZoomValue,
 };
 use crate::{Keys, Profile, ProfileError};
 
@@ -22,9 +22,7 @@ impl Profile {
                 lets: Vec::new(),
                 transliteration: None,
                 relief: None,
-                models: None,
                 layers: Vec::new(),
-                placed: Vec::new(),
             },
         }
     }
@@ -88,16 +86,6 @@ impl Builder {
 
     pub fn relief(mut self, relief: ReliefSource) -> Self {
         self.source.relief = Some(relief);
-        self
-    }
-
-    pub fn models(mut self, models: ModelsSource) -> Self {
-        self.source.models = Some(models);
-        self
-    }
-
-    pub fn model(mut self, placed: PlacedSource) -> Self {
-        self.source.placed.push(placed);
         self
     }
 

@@ -41,15 +41,9 @@ pub struct ProfileSource {
     // Shaded relief from the elevation source: one more layer, after every `[[layer]]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relief: Option<ReliefSource>,
-    // The layer the `[[model]]` entries go in, after every `[[layer]]` and before relief.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub models: Option<ModelsSource>,
     // Array order = layer order in every tile.
     #[serde(rename = "layer")]
     pub layers: Vec<LayerSource>,
-    // Models placed by coordinate; each replaces the building covering its spot, with its parts.
-    #[serde(default, rename = "model", skip_serializing_if = "Vec::is_empty")]
-    pub placed: Vec<PlacedSource>,
 }
 
 impl ProfileSource {
@@ -67,32 +61,6 @@ pub struct ReliefSource {
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub cells: u16,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelsSource {
-    pub name: String,
-    pub min_zoom: u8,
-    pub max_zoom: u8,
-}
-
-// `at` is `[lon, lat]`; `turn` is degrees clockwise from north; `size` is 1.0 as made; `min_zoom` is `[models]`'s unless given.
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlacedSource {
-    pub model: String,
-    pub at: [f64; 2],
-    #[serde(default)]
-    pub turn: f64,
-    #[serde(default = "size_one")]
-    pub size: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_zoom: Option<u8>,
-}
-
-fn size_one() -> f64 {
-    1.0
 }
 
 // `include` is a file of this shape, relative to the profile.

@@ -10,7 +10,6 @@ use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
-use crate::placed::{self, Placed};
 use crate::relief::ReliefRule;
 use crate::row::{CLASS_LEVEL, CLIMATE_SLOT, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
@@ -29,8 +28,6 @@ pub struct BoundProfile<'s> {
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
     // Per layer, what `explain` prints; empty unless bound for it.
     pub(crate) notes: Vec<LayerNote>,
-    // The models layer, after every layer and before relief.
-    pub(crate) placed: Option<Placed>,
     pub(crate) relief: Option<ReliefRule>,
 }
 
@@ -43,13 +40,9 @@ impl<'s> BoundProfile<'s> {
         self.relief.filter(|r| r.at(z))
     }
 
-    pub(crate) fn placed_at(&self, z: u8) -> Option<&Placed> {
-        self.placed.as_ref().filter(|p| p.at(z))
-    }
-
-    // The manifest's layers: every layer, then the models layer, then relief.
+    // The manifest's layers: every layer, then relief.
     pub(crate) fn layer_count(&self) -> usize {
-        self.layers.len() + usize::from(self.placed.is_some()) + usize::from(self.relief.is_some())
+        self.layers.len() + usize::from(self.relief.is_some())
     }
 
     pub(crate) fn check_union(&mut self, on: bool) {
@@ -90,18 +83,7 @@ impl<'s> BoundProfile<'s> {
             let mut keep = listed.iter().copied();
             self.notes.retain(|_| keep.next() == Some(true));
         }
-        let mut layer = self.layers.len() as u16;
-        self.placed = self
-            .placed
-            .take()
-            .filter(|p| p.min_zoom <= zooms.max && p.max_zoom >= zooms.min)
-            .map(|p| Placed {
-                layer,
-                min_zoom: p.min_zoom.max(zooms.min),
-                max_zoom: p.max_zoom.min(zooms.max),
-                ..p
-            });
-        layer += u16::from(self.placed.is_some());
+        let layer = self.layers.len() as u16;
         self.relief = self
             .relief
             .filter(|r| r.min_zoom <= zooms.max && r.max_zoom >= zooms.min)
@@ -142,7 +124,7 @@ pub fn bind<'s>(
 // Per layer and zoom: the classes kept, the residual expressions and the output columns.
 pub fn explain(profile: &Profile, store: &Store, registry: &Registry) -> Result<String, BindError> {
     Ok(bind_with(profile, store, registry, true)?
-        .explain(profile.models.as_ref())
+        .explain()
         .to_string())
 }
 
@@ -157,13 +139,8 @@ fn bind_with<'s>(
     let mut zooms: Vec<Vec<Rule<'s>>> = Vec::new();
     let mut notes = Vec::with_capacity(profile.layers.len());
     let mut frame = Frame::new();
-    let placed = profile
-        .models
-        .as_ref()
-        .map(|m| placed::find(m, store, profile.layers.len() as u16));
-    let replaced = placed.as_ref().map_or(&[][..], |p| p.replaced.as_slice());
     for (index, layer) in profile.layers.iter().enumerate() {
-        let shape = Shape::new(profile, layer, index, store, registry, replaced)?;
+        let shape = Shape::new(profile, layer, index, store, registry)?;
         let top = layer.max_zoom.min(profile.max_zoom);
         if top > limits.max_zoom {
             return Err(shape.limit(
@@ -228,7 +205,7 @@ fn bind_with<'s>(
         });
     }
     let relief = profile.relief.as_ref().map(|r| ReliefRule {
-        layer: layers.len() as u16 + u16::from(placed.is_some()),
+        layer: layers.len() as u16,
         min_zoom: r.min_zoom,
         max_zoom: r.max_zoom,
         cells: r.cells,
@@ -238,7 +215,6 @@ fn bind_with<'s>(
         languages: profile.languages.clone(),
         zooms,
         notes,
-        placed,
         relief,
     })
 }
@@ -269,7 +245,6 @@ impl<'a, 's> Shape<'a, 's> {
         index: usize,
         store: &'s Store,
         registry: &Registry,
-        replaced: &[String],
     ) -> Result<Shape<'a, 's>, BindError> {
         let mut ids = layer.from.clone();
         ids.sort_unstable();
@@ -296,8 +271,7 @@ impl<'a, 's> Shape<'a, 's> {
             return Ok(shape);
         }
         let schema = LayerSchema::new(layer.kind, &shape.datasets);
-        let (program, outputs) =
-            compile(profile, layer, &schema, registry, replaced).map_err(expr)?;
+        let (program, outputs) = compile(profile, layer, &schema, registry).map_err(expr)?;
         let mut views = vec![program];
         let mut lacking: Vec<Vec<usize>> = vec![Vec::new()];
         let mut view_of = Vec::with_capacity(shape.datasets.len());
@@ -307,8 +281,7 @@ impl<'a, 's> Shape<'a, 's> {
                 Some(v) => v,
                 None => {
                     let (view, _) =
-                        compile(profile, layer, &schema.seen_from(d), registry, replaced)
-                            .map_err(expr)?;
+                        compile(profile, layer, &schema.seen_from(d), registry).map_err(expr)?;
                     views.push(view);
                     lacking.push(lacks);
                     views.len() - 1
@@ -760,9 +733,8 @@ fn compile(
     layer: &Layer,
     schema: &dyn Schema,
     registry: &Registry,
-    replaced: &[String],
 ) -> Result<(Program, Outputs), ExprError> {
-    let program = Program::compile(&profile.unit(layer, replaced), schema, registry)?;
+    let program = Program::compile(&profile.unit(layer), schema, registry)?;
     let typed = |name: &str| {
         let i = program.output(name).expect("the layer's unit declares it");
         (i, out_type(program.output_type(i)))
