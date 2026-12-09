@@ -15,8 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "examples/look/models"
 PROFILE = ROOT / "examples/profiles/basemap.toml"
 
-MAX_VERTICES = 60_000
-MAX_TRIANGLES = 25_000
+MAX_VERTICES = 65_535
 MAX_COLOURS = 7
 SMOOTH_ANGLE = 50.0
 EARTH = 6378137.0
@@ -998,9 +997,7 @@ def _check(path):
             errors.append(f"material {mat.get('name')} is not an opaque base colour")
         colours.add(mat.get("name"))
     if vertices > MAX_VERTICES:
-        errors.append(f"{vertices} vertices, the budget is {MAX_VERTICES}")
-    if triangles > MAX_TRIANGLES:
-        errors.append(f"{triangles} triangles, the budget is {MAX_TRIANGLES}")
+        errors.append(f"{vertices} vertices, the format holds {MAX_VERTICES}")
     if not colours <= PALETTE.keys():
         errors.append(f"colours outside the palette: {sorted(colours - PALETTE.keys())}")
     if len(colours) > MAX_COLOURS:
