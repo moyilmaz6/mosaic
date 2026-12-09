@@ -207,6 +207,13 @@ Android emulators.
   credited in the tiles) where each tree stands, maps it to one of eight regions (mediterranean, oceanic,
   continental, boreal, subtropical, tropical, desert, steppe), and picks the kind from that region's weighted mix
   by the tree's own id.
+- A tree model has no fixed triangle limit. MOY on 9 December 2026, when the fan palm could not match its concept
+  inside a limit of 226 triangles the main session had set: "Yes we can have more triangles! I've never set the
+  magic 200 number", "let's not do something subpar just because of magic numbers!". A tree takes the triangles its
+  shape needs, and the cost is measured in frame time on the map.
+- A tree that does not come out well from photographs is built from a concept image in the map's own tree style,
+  drawn by an image model from our trees and a photograph: MOY's idea on 9 December 2026 for the birch and the fan
+  palm, and of the six concepts shown, "Yes, build both" (the third birch, the first fan palm).
 
 ### Relief, stars and atmosphere
 
