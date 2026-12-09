@@ -38,6 +38,7 @@ PALETTE = {
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",
     "lead_shade": "#81878d",
+    "lead_pale": "#c8d6e3",
     "terracotta": "#b09888",
     "bronze": "#5a6a60",
     "gilt": "#ccb078",
