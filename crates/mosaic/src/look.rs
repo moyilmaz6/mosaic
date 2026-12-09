@@ -31,8 +31,15 @@ pub(crate) struct LayerLook {
     pub hidden: bool,
     // `None` in a model layer, whose draws each carry their tint.
     pub table: Option<Table>,
-    // A model layer's tint per style entry.
-    tints: Vec<[f32; 4]>,
+    // A model layer's paint per style entry.
+    models: Vec<ModelPaint>,
+}
+
+// A model entry's colours as last painted, in the target's space: its tint, and its floodlight where it is lit.
+#[derive(Clone, Copy)]
+pub(crate) struct ModelPaint {
+    pub tint: [f32; 4],
+    pub flood: Option<[f32; 3]>,
 }
 
 impl LayerLook {
@@ -108,14 +115,17 @@ impl Look {
         [r, g, b, haze.strength.at(z) * tilted as f32]
     }
 
-    // The model file a model layer's class draws and its tint as last painted, when it is shown.
-    pub(crate) fn model(&self, layer: &LayerLook, class: u32) -> Option<(&str, [f32; 4])> {
+    // The model file a model layer's class draws and its paint as last painted, when it is shown.
+    pub(crate) fn model(&self, layer: &LayerLook, class: u32) -> Option<(&str, ModelPaint)> {
         let Paint::Model(models) = &self.style.layers[layer.style].paint else {
             return None;
         };
         let entry = (*layer.shows.get(class as usize)?)?;
-        let tint = layer.tints.get(entry).copied().unwrap_or([1.0; 4]);
-        Some((&models[entry].file, tint))
+        let paint = layer.models.get(entry).copied().unwrap_or(ModelPaint {
+            tint: [1.0; 4],
+            flood: None,
+        });
+        Some((&models[entry].file, paint))
     }
 
     pub(crate) fn bind(
@@ -152,7 +162,7 @@ impl Look {
                         raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
                         hidden: false,
                         table: kind.map(|k| gpu.table(k)),
-                        tints: Vec::new(),
+                        models: Vec::new(),
                     });
                 }
             }
@@ -219,12 +229,15 @@ impl Look {
                     write_palette(gpu, l, &values);
                 }
                 Paint::Model(models) => {
-                    l.tints.clear();
-                    l.tints.extend(
-                        models
-                            .iter()
-                            .map(|m| gpu.colour(m.tint.colour(z, &colours))),
-                    );
+                    l.models.clear();
+                    l.models.extend(models.iter().map(|m| ModelPaint {
+                        tint: gpu.colour(m.tint.colour(z, &colours)),
+                        flood: m.floodlight.as_ref().and_then(|f| {
+                            let rgb = f.colour(z, &colours);
+                            let [r, g, b, _] = gpu.colour(rgb);
+                            rgb.iter().any(|&c| c > 0.0).then_some([r, g, b])
+                        }),
+                    }));
                 }
                 Paint::Volume(volumes) => {
                     let mut rows = vec![[0.0; 4]; 2 * CLASSES];

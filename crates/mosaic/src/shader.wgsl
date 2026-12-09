@@ -16,6 +16,7 @@ struct Draw {
     cap: vec4<f32>,
     clip: vec4<f32>,
     tint: vec4<f32>,
+    flood: vec4<f32>,
 }
 
 struct Palette {
@@ -135,6 +136,9 @@ const COS_POLAR: f32 = 0.17364818;
 const COS_CAP: f32 = 0.08715574;
 const HAZE_FROM: f32 = 1.25;
 const HAZE_FULL: f32 = 2.5;
+const FLOOD_SIDE: f32 = 0.675;
+const FLOOD_UP: f32 = 0.225;
+const FLOOD_TOP: f32 = 0.5;
 
 fn sin_s(a: f32) -> f32 {
     if abs(a) >= 0.5 {
@@ -468,6 +472,8 @@ struct Raised {
     @location(2) cover: vec4<f32>,
     @location(3) facing: vec4<f32>,
     @location(4) at: vec2<f32>,
+    // A floodlit model's own colour facing the floodlights, and the share of its height.
+    @location(5) own: vec4<f32>,
 }
 
 struct Shaded {
@@ -657,6 +663,14 @@ fn model(v: ModelVertex) -> Raised {
 }
 
 @vertex
+fn model_lit(v: ModelVertex) -> Raised {
+    let s = model_surface(v);
+    var out = lit(s);
+    out.own = vec4<f32>(v.colour.rgb * (FLOOD_SIDE - FLOOD_UP * s.normal.z), v.position.y / draw.flood.w);
+    return out;
+}
+
+@vertex
 fn roof_cast(c: VolumeCorner) -> @builtin(position) vec4<f32> {
     return caster(roof_surface(c));
 }
@@ -686,20 +700,38 @@ fn cover_height(in: Covered) -> @location(0) vec4<f32> {
     return vec4<f32>(floor(max(in.metres, 0.0)) / COVER_TOP_M, 0.0, 0.0, 1.0);
 }
 
+fn surface(in: Raised) -> vec3<f32> {
+    let v = visibility(in.light.xyz);
+    let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
+    let l = light_of(in.light.w, in.facing.z, v, o);
+    return in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y));
+}
+
+fn hazed(colour: vec3<f32>, in: Raised) -> vec4<f32> {
+    var out = colour;
+    if globals.haze.a > 0.0 && draw.cap.w > 0.5 {
+        out = mix(out, globals.haze.rgb, haze_of(in.facing.w));
+    }
+    return vec4<f32>(out, 1.0);
+}
+
 @fragment
 fn shaded(in: Raised) -> @location(0) vec4<f32> {
     let pixel = fwidth(in.at);
     if !kept(in.at, pixel) {
         discard;
     }
-    let v = visibility(in.light.xyz);
-    let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
-    let l = light_of(in.light.w, in.facing.z, v, o);
-    var colour = in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y));
-    if globals.haze.a > 0.0 && draw.cap.w > 0.5 {
-        colour = mix(colour, globals.haze.rgb, haze_of(in.facing.w));
+    return hazed(surface(in), in);
+}
+
+@fragment
+fn floodlit(in: Raised) -> @location(0) vec4<f32> {
+    let pixel = fwidth(in.at);
+    if !kept(in.at, pixel) {
+        discard;
     }
-    return vec4<f32>(colour, 1.0);
+    let fall = mix(1.0, FLOOD_TOP, clamp(in.own.a, 0.0, 1.0));
+    return hazed(surface(in) + in.own.rgb * draw.flood.rgb * fall, in);
 }
 
 @vertex
