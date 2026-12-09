@@ -70,7 +70,7 @@ pub(crate) struct Rule<'s> {
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // Per-range outputs read length_m or mercator_scale here: rows are (stroke, tuple), not tuples.
+    // Per-range outputs read length_m, mercator_scale, id or climate here: rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
     pub label: Option<LabelRule>,

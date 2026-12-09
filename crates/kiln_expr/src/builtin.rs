@@ -189,7 +189,40 @@ pub(crate) const BUILTINS: &[Builtin] = &[
         returns: FLOAT,
         call: |args, _| unit_hash(args),
     },
+    // The first kind of "kind weight, kind weight, …" whose running weight passes x times the total; x in [0, 1).
+    Builtin {
+        name: "choose",
+        params: &[STR, FLOAT],
+        variadic: false,
+        returns: STR,
+        call: |args, _| match *args {
+            [Value::Str(mix), Value::Float(x)] => choose(mix, x).map_or(Value::Null, Value::Str),
+            _ => Value::Null,
+        },
+    },
 ];
+
+fn choose(mix: &[u8], x: f64) -> Option<&[u8]> {
+    if !(0.0..1.0).contains(&x) {
+        return None;
+    }
+    let entries = mix
+        .split(|&b| b == b',')
+        .map(|entry| {
+            let entry = std::str::from_utf8(entry).ok()?.trim();
+            let (kind, weight) = entry.split_once(char::is_whitespace)?;
+            let weight: f64 = weight.trim().parse().ok()?;
+            (!kind.is_empty() && weight.is_finite() && weight > 0.0).then_some((kind, weight))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let target = x * entries.iter().map(|&(_, w)| w).sum::<f64>();
+    let mut total = 0.0;
+    let chosen = entries.iter().find(|&&(_, weight)| {
+        total += weight;
+        total > target
+    });
+    chosen.or(entries.last()).map(|&(kind, _)| kind.as_bytes())
+}
 
 fn unit_hash(args: &[Value<'_>]) -> Value<'static> {
     let mut h = 0xcbf2_9ce4_8422_2325_u64;

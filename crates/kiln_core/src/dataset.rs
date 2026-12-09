@@ -118,6 +118,7 @@ pub enum DataSource {
     TerrainTiles,
     NaturalEarth,
     Daylight,
+    KoppenGeiger,
 }
 
 impl DataSource {
@@ -127,6 +128,7 @@ impl DataSource {
             DataSource::TerrainTiles => "terrain_tiles",
             DataSource::NaturalEarth => "natural_earth",
             DataSource::Daylight => "daylight",
+            DataSource::KoppenGeiger => "koppen_geiger",
         }
     }
 }
@@ -175,6 +177,16 @@ pub const GAP_M: &str = "gap_m";
 
 // Every dataset's per-feature Mercator scale, 1 / cos(lat), at its tiebreak position.
 pub const MERCATOR_SCALE: &str = "mercator_scale";
+
+// Every feature's Köppen–Geiger climate at its tiebreak position, one of `KOPPEN`.
+pub const CLIMATE: &str = "climate";
+
+// The Köppen–Geiger symbols in the legend order of Beck et al. (2023): class k is `KOPPEN[k - 1]`.
+pub const KOPPEN: [&str; 30] = [
+    "Af", "Am", "Aw", "BWh", "BWk", "BSh", "BSk", "Csa", "Csb", "Csc", "Cwa", "Cwb", "Cwc", "Cfa",
+    "Cfb", "Cfc", "Dsa", "Dsb", "Dsc", "Dsd", "Dwa", "Dwb", "Dwc", "Dwd", "Dfa", "Dfb", "Dfc",
+    "Dfd", "ET", "EF",
+];
 
 // Written "segment.line" or "water.polygon.label"; `kind` is the source geometry, `geom()` what is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

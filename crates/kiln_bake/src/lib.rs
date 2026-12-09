@@ -1,6 +1,7 @@
 mod attrs;
 mod bind;
 mod chain;
+mod climate;
 mod clock;
 mod explain;
 mod labels;
@@ -356,6 +357,7 @@ fn manifest(
         .datasets
         .keys()
         .map(|id| id.ty.data_source())
+        .chain([DataSource::KoppenGeiger])
         .collect();
     let used: BTreeSet<DataSource> = profile
         .layers

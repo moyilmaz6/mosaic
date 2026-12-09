@@ -12,7 +12,7 @@ use kiln_store::{Column, DatasetView, Store};
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::placed::{self, Placed};
 use crate::relief::ReliefRule;
-use crate::row::{CLASS_LEVEL, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
+use crate::row::{CLASS_LEVEL, CLIMATE_SLOT, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
     Anchors, ClassProgram, Cut, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE, OutType,
     Outputs, Rule, ShardRule, Smooth, Source, margin,
@@ -734,11 +734,11 @@ fn class_program_of(
 fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool {
     programs.iter().any(|cp| {
         let columns = outputs.columns.iter().map(|&(i, _)| i);
-        cp.gate
-            .range
-            .outputs()
-            .chain(columns)
-            .any(|i| [FACT, SCALE, ID].iter().any(|&s| cp.program.reads(i, s)))
+        cp.gate.range.outputs().chain(columns).any(|i| {
+            [FACT, SCALE, ID, CLIMATE_SLOT]
+                .iter()
+                .any(|&s| cp.program.reads(i, s))
+        })
     })
 }
 
