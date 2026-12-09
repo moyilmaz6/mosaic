@@ -152,6 +152,10 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
   Colosseum's rim and two street names across St Peter's beside Apple's Colosseum, where the landmark's own name
   sits on the model and the street name on its road, and asked whether to keep street names off landmark models:
   "sure". A landmark's own name and icon stay on it.
+- On a tilted view a label keeps more clear space around it the farther away it is, so the far half is as calm as
+  the near half; a flat view is unchanged. MOY on 9 December 2026, shown a tilted night view of Rome with 189 of
+  our labels beside Apple's, which has roughly a third as many and spreads them evenly from near to far, and asked
+  whether to thin out far labels on tilted views: "Yes, thin them".
 
 ### Fonts and icons
 
