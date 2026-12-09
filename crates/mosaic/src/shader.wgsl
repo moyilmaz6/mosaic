@@ -153,6 +153,17 @@ const CLOUD_FRONT: f32 = 0.45;
 const CLOUD_LIFT: f32 = 0.012;
 const CLOUD_SHADOW: f32 = 0.35;
 const CLOUD_RELIEF: f32 = 1.5;
+const CLOUD_LOW: f32 = -0.13;
+const CLOUD_HIGH: f32 = 0.36;
+// A cube face's major axis and the axes its texels' s and t run along, as cube sampling reads them.
+const CUBE_FACES = array<mat3x3<f32>, 6>(
+    mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -1.0, 0.0),
+    mat3x3<f32>(-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0),
+    mat3x3<f32>(0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0),
+    mat3x3<f32>(0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0),
+    mat3x3<f32>(0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, -1.0, 0.0),
+    mat3x3<f32>(0.0, 0.0, -1.0, -1.0, 0.0, 0.0, 0.0, -1.0, 0.0),
+);
 const OCTAVE: mat3x3<f32> = mat3x3<f32>(0.0, 1.624, 1.218, -1.624, 0.7308, -0.9744, -1.218, -0.9744, 1.2992);
 const OCTAVE_STEP: f32 = 2.03;
 const STORM_COUNT: u32 = 16u;
@@ -1105,6 +1116,26 @@ fn cloud_shape(v: vec2<f32>) -> vec2<f32> {
     return 0.15 * smoothstep(vec2<f32>(-0.12), vec2<f32>(0.0), v) + 0.85 * body;
 }
 
+@group(0) @binding(2) var<uniform> cube_face: vec4<f32>;
+@group(2) @binding(7) var cloud_map: texture_cube<f32>;
+@group(2) @binding(8) var cloud_linear: sampler;
+
+// One face of one level of the cloud map: the face's index and its texels per side in `cube_face`.
+@fragment
+fn cloud_bake(in: SkyOut) -> @location(0) vec4<f32> {
+    var faces = CUBE_FACES;
+    let st = in.position.xy / cube_face.y * 2.0 - 1.0;
+    let g = normalize(faces[u32(cube_face.x)] * vec3<f32>(1.0, st));
+    let pixel = max(length(dpdx(g)), length(dpdy(g)));
+    let cloud = cloud_at(g);
+    let v = cloud_fbm(cloud.p, CLOUD_OCTAVES, pixel * CLOUD_FREQ * CLOUD_STRETCH) + cloud.shift;
+    return vec4<f32>(saturate((v - CLOUD_LOW) / (CLOUD_HIGH - CLOUD_LOW)), 0.0, 1.0);
+}
+
+fn cloud_field(g: vec3<f32>) -> vec2<f32> {
+    return CLOUD_LOW + (CLOUD_HIGH - CLOUD_LOW) * textureSample(cloud_map, cloud_linear, g).xy;
+}
+
 // Clouds over the globe's ground, lit from the sun's side, with their shadow beneath, premultiplied.
 @fragment
 fn clouds(in: SkyOut) -> @location(0) vec4<f32> {
@@ -1120,20 +1151,16 @@ fn clouds(in: SkyOut) -> @location(0) vec4<f32> {
     let north = vec3<f32>(-k.z * k.x, -k.z * k.y, k.w);
     let up = vec3<f32>(k.w * k.x, k.w * k.y, k.z);
     let g = normalize(at.x * east + at.y * north + at.z * up);
-    let pixel = max(length(dpdx(g)), length(dpdy(g)));
     let rho = rim(d);
     let edge = clamp((1.0 - rho) / fwidth(rho) + 0.5, 0.0, 1.0);
-    if b >= 0.0 || disc < 0.0 {
-        discard;
-    }
     let sun = globals.sun.x * east + globals.sun.y * north + globals.sun.z * up;
     let high = dot(g, sun);
     let lift = (sun - g * high) * (CLOUD_LIFT / max(high, 0.3));
-    let cloud = cloud_at(g);
-    let scale = vec3<f32>(1.0, 1.0, CLOUD_STRETCH) * CLOUD_FREQ;
-    let size = pixel * CLOUD_FREQ * CLOUD_STRETCH;
-    let here = cloud_shape(cloud_fbm(cloud.p, CLOUD_OCTAVES, size) + cloud.shift);
-    let toward = cloud_shape(cloud_fbm(cloud.p + lift * scale, CLOUD_BROAD, size) + cloud.shift).x;
+    let here = cloud_shape(cloud_field(g));
+    let toward = cloud_shape(cloud_field(normalize(g + lift))).x;
+    if b >= 0.0 || disc < 0.0 {
+        discard;
+    }
     let strength = space.clouds.a * edge;
     let alpha = strength * here.y;
     let shadow = CLOUD_SHADOW * strength * toward;
