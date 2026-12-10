@@ -444,6 +444,7 @@ impl Markers {
                         clip: [0.0; 4],
                         tint: [1.0; 4],
                         flood: [0.0; 4],
+                        reach: [0.0; 4],
                     };
                     rows.push((row, (uniform, name.clone())));
                 }

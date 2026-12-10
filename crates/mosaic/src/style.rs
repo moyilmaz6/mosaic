@@ -212,6 +212,7 @@ pub(crate) struct StyleLayer {
     name: String,
     classes: BTreeMap<String, Option<usize>>,
     pub paint: Paint,
+    pub shadows_from: Option<f32>,
 }
 
 #[derive(Debug)]
@@ -395,6 +396,7 @@ struct LayerFile {
     relief: Option<ReliefFile>,
     volume: Option<BTreeMap<String, Hideable<VolumeFile>>>,
     model: Option<BTreeMap<String, Hideable<ModelFile>>>,
+    shadows_from: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -503,6 +505,21 @@ impl Style {
             if raised && (l.fill.is_some() || l.line.is_some() || l.relief.is_some()) {
                 return Err(StyleError::Raised(name));
             }
+            if let Some(zoom) = l.shadows_from {
+                let at = format!("layer {name}");
+                if !(0.0..=24.0).contains(&zoom) {
+                    return Err(StyleError::Value {
+                        at,
+                        rule: "shadows_from is a zoom from 0 to 24",
+                    });
+                }
+                if l.model.is_none() {
+                    return Err(StyleError::Value {
+                        at,
+                        rule: "shadows_from is for a model layer",
+                    });
+                }
+            }
             let (classes, paint) = match (l.fill, l.line, l.label, l.relief, l.volume, l.model) {
                 (Some(fill), None, None, None, None, None) => {
                     let (classes, out) = entries(&name, fill, |at, c| names.stops(at, c))?;
@@ -557,6 +574,7 @@ impl Style {
                 name,
                 classes,
                 paint,
+                shadows_from: l.shadows_from,
             });
         }
         let landmarks = file

@@ -161,6 +161,24 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             request()
         }
 
+    // The zoom at placed models (trees) from which they cast shadows, 0 to 24; null takes the look's.
+    var placedShadowsFrom: Double? = null
+        set(zoom) {
+            if (offMain("placedShadowsFrom")) return
+            field = zoom
+            if (handle != 0L) Native.setPlacedShadowsFrom(handle, zoom != null, zoom ?: 0.0)
+            request()
+        }
+
+    // The most triangles a frame draws of the tiles' raised layers, nearest first.
+    var raisedTriangleLimit: Int = 2_000_000
+        set(limit) {
+            if (offMain("raisedTriangleLimit")) return
+            field = limit
+            if (handle != 0L) Native.setRaisedTriangleLimit(handle, limit)
+            request()
+        }
+
     var interactive: Boolean = true
         set(on) {
             if (offMain("interactive")) return
@@ -378,6 +396,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         sendLimits()
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
         Native.setPinsFromZoom(view, pinsFromZoom)
+        Native.setPlacedShadowsFrom(view, placedShadowsFrom != null, placedShadowsFrom ?: 0.0)
+        Native.setRaisedTriangleLimit(view, raisedTriangleLimit)
         sendLanguages()
         sendImages()
         sendBubble()

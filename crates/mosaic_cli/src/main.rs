@@ -60,6 +60,12 @@ struct Shot {
     /// The camera zoom from which pins and bubbles show.
     #[arg(long = "pins-from", default_value_t = 0.0)]
     pins_from: f64,
+    /// The zoom at placed models (trees) from which they cast shadows, 0 to 24. Absent, the look's.
+    #[arg(long = "placed-shadows-from")]
+    placed_shadows_from: Option<f64>,
+    /// The most triangles a frame draws of the tiles' raised layers, nearest first. Absent, 2,000,000.
+    #[arg(long = "raised-triangle-limit")]
+    raised_triangle_limit: Option<u32>,
     /// The language order, most preferred first: <tag,tag>. Absent, every label shows its local name.
     #[arg(long, value_delimiter = ',')]
     languages: Vec<String>,
@@ -149,6 +155,10 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     map.set_style(&style);
     map.set_border_view(shot.view.as_deref());
     map.set_light(shot.light);
+    map.set_placed_shadows_from(shot.placed_shadows_from);
+    if let Some(limit) = shot.raised_triangle_limit {
+        map.set_raised_triangle_limit(limit);
+    }
     map.set_languages(&shot.languages);
     loop {
         let wants = map.wanted().ranges;

@@ -92,7 +92,7 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
   they reduced the tree amount rather than lowered resolution." The main session's rule, told to MOY: among volume
   and model layers, one listed later in the style is kept before one listed earlier, each from its nearest tile
   outward; the example look lists trees, then buildings. Landmarks are kept before both.
-  The limit is 2,000,000 raised triangles a frame. On 9 December 2026, told that the richer trees bring a wide
+  The limit starts at 2,000,000 raised triangles a frame (the SDK's `raisedTriangleLimit`). On 9 December 2026, told that the richer trees bring a wide
   tilted view of Rome on a 2560x1600 screen to 1.97 million, that plane-heavy test cities lose their farthest 15
   to 27% of trees there, and that the phone uses about a third of it, MOY on leaving it at 2 million: "Yes, leave
   it".
@@ -210,6 +210,18 @@ Android emulators.
   (MOY, 29 November 2026: "Yes, go for Apple's warmth"). A roof or the ground out of the sun darkens by `shadow`;
   a wall sees half the sky and darkens more; every face and the ground darken by `occlusion` where heights stand
   close around. Buildings and models cast shadows on the ground and on each other.
+- Models the tiles place (trees) cast their shadow and soft shade near the eye only. A model layer's
+  `shadows_from` is a zoom, 0 to 24, as seen at the model: from there the shadow grows, whole half a zoom nearer;
+  absent, such models cast at every distance. MOY on 10 December 2026, shown that tree-heavy views of Milan and
+  Florence run at 80 to 100 frames a second on an iPhone 15 Pro Max because every tree is drawn three times
+  (picture, shadow, soft shade), that without tree shadows the far view does not visibly change while close up
+  the trees look unanchored, and Apple's close trees on a soft dark patch with none far away, and asked whether to
+  build "trees keep their shadows close up only": "Yes, build it". The example look's 16.5 is the main session's
+  number. Landmarks, markers and buildings cast as before.
+- The shadow reach and the triangle limit are values an app sets at run time. MOY on 10 December 2026: "why not
+  make these config or SDK values or something we can dynamically choose per device to tune it?"; told that the
+  look holds the default reach, the SDK overrides it, the triangle limit is an SDK value, and the map does not
+  tune itself: "sounds good". They are `placedShadowsFrom` and `raisedTriangleLimit` (`plans/sdk.md`).
 - The example look's light, MOY on 9 December 2026, shown four settings side by side: "Yes, B2". Elevation 40,
   shadow 0.4, occlusion 0.55, a near-neutral sun (`#ffecd0`) and a cooler sky (`#e4ecf8`): stronger form, and the
   city keeps its colour.

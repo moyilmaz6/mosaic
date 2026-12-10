@@ -62,6 +62,16 @@ public final class MapView: UIView {
         didSet { applyPinsFromZoom() }
     }
 
+    // The zoom at placed models (trees) from which they cast shadows, 0 to 24; nil takes the look's.
+    public var placedShadowsFrom: Double? {
+        didSet { applyPlacedShadowsFrom() }
+    }
+
+    // The most triangles a frame draws of the tiles' raised layers, nearest first.
+    public var raisedTriangleLimit: Int = 2_000_000 {
+        didSet { applyRaisedTriangleLimit() }
+    }
+
     public var interactive = true {
         didSet { applySwitches() }
     }
@@ -311,6 +321,8 @@ public final class MapView: UIView {
         applyLimits()
         mosaic_set_camera(made, held.core)
         applyPinsFromZoom()
+        applyPlacedShadowsFrom()
+        applyRaisedTriangleLimit()
         applyImages()
         applyPins()
         applyBubble()
@@ -675,6 +687,21 @@ public final class MapView: UIView {
     private func applyPinsFromZoom() {
         guard let core else { return }
         mosaic_set_pins_from_zoom(core, pinsFromZoom)
+        wake()
+    }
+
+    private func applyPlacedShadowsFrom() {
+        guard let core else { return }
+        if var zoom = placedShadowsFrom { mosaic_set_placed_shadows_from(core, &zoom) } else { mosaic_set_placed_shadows_from(core, nil) }
+        wake()
+    }
+
+    private func applyRaisedTriangleLimit() {
+        guard let core else { return }
+        guard let limit = UInt32(exactly: raisedTriangleLimit) else {
+            return report(.map, "map: the raised triangle limit \(raisedTriangleLimit) is not from 0 to \(UInt32.max), so the one before is kept")
+        }
+        mosaic_set_raised_triangle_limit(core, limit)
         wake()
     }
 

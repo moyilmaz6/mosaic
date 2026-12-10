@@ -335,6 +335,16 @@ impl MapViewCore {
         self.view.set_pins_from_zoom(zoom);
     }
 
+    #[wasm_bindgen(js_name = setPlacedShadowsFrom)]
+    pub fn set_placed_shadows_from(&mut self, zoom: Option<f64>) {
+        self.view.set_placed_shadows_from(zoom);
+    }
+
+    #[wasm_bindgen(js_name = setRaisedTriangleLimit)]
+    pub fn set_raised_triangle_limit(&mut self, limit: u32) {
+        self.view.set_raised_triangle_limit(limit);
+    }
+
     #[wasm_bindgen(js_name = setPicture)]
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
         self.view.set_picture(name, width, height, pixels);

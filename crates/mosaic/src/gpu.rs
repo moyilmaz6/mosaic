@@ -60,11 +60,17 @@ pub(crate) struct DrawUniform {
     pub tint: [f32; 4],
     // A floodlit model draw's light in the target's space, and the model's top in its own units.
     pub flood: [f32; 4],
+    // Placed models' shadow reach as view depths: whole within; gone beyond; the tile's least; 0. Zeros: no limit.
+    pub reach: [f32; 4],
 }
 
 impl DrawUniform {
     fn clipped(&self) -> bool {
         self.clip[2] > 0.0
+    }
+
+    fn in_reach(&self) -> bool {
+        self.reach[1] <= 0.0 || self.reach[2] < self.reach[1]
     }
 }
 
@@ -1522,7 +1528,7 @@ impl Gpu {
             });
             let mut pipe = None;
             for (i, call) in calls.iter().enumerate() {
-                if !call.pipe.casts() {
+                if !call.pipe.casts() || !call.uniform.in_reach() {
                     continue;
                 }
                 if pipe != Some(call.pipe) {
@@ -1555,7 +1561,7 @@ impl Gpu {
             });
             let mut pipe = None;
             for (i, call) in calls.iter().enumerate() {
-                if !call.pipe.covers() {
+                if !call.pipe.covers() || !call.uniform.in_reach() {
                     continue;
                 }
                 if pipe != Some(call.pipe) {

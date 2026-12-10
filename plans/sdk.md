@@ -163,6 +163,8 @@ The map is `MapView`, a view the app places on screen.
 | `markers` | All markers, each a `Marker` |
 | `models` | The markers' binary glTF files, by name |
 | `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
+| `placedShadowsFrom` | The zoom, as seen at a placed model (a tree), from which it casts its shadow and soft shade; unset, the look's `shadows_from`. 0: always; 24: never. A value outside 0 to 24 is reported (kind `map`) and the one before kept |
+| `raisedTriangleLimit` | The most triangles a frame draws of the tiles' raised layers; over it, far trees drop first. It starts at 2,000,000 |
 | `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title`, else its kind's image name (a circle: its `id`); a bubble reads `bubble`'s `accessibilityLabel` with `{count}` replaced by its count, else the count. Tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important pin (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. Markers come first, then pins and bubbles by importance. On the web they are real buttons, reachable by keyboard |
 | `setPicture(name, image)` | Hands over one venue's own picture, when the map asked for it |
 

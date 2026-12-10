@@ -196,6 +196,8 @@ export class MapView {
   #models = new Map<string, Uint8Array>();
   #bubble: Bubble | null = null;
   #pinsFromZoom = 0;
+  #placedShadowsFrom: number | undefined = undefined;
+  #raisedTriangleLimit = 2_000_000;
   #languages: string[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
@@ -434,6 +436,28 @@ export class MapView {
     this.#request();
   }
 
+  // The zoom at placed models (trees) from which they cast shadows, 0 to 24; undefined takes the look's.
+  get placedShadowsFrom(): number | undefined {
+    return this.#placedShadowsFrom;
+  }
+
+  set placedShadowsFrom(zoom: number | undefined) {
+    this.#placedShadowsFrom = zoom;
+    this.#core?.setPlacedShadowsFrom(zoom);
+    this.#request();
+  }
+
+  // The most triangles a frame draws of the tiles' raised layers, nearest first; a whole number from 0 to 2³² − 1.
+  get raisedTriangleLimit(): number {
+    return this.#raisedTriangleLimit;
+  }
+
+  set raisedTriangleLimit(limit: number) {
+    this.#raisedTriangleLimit = limit;
+    this.#sendRaisedTriangleLimit();
+    this.#request();
+  }
+
   get languages(): string[] {
     return this.#languages;
   }
@@ -522,6 +546,8 @@ export class MapView {
     const camera = this.#camera;
     if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
     core.setPinsFromZoom(this.#pinsFromZoom);
+    core.setPlacedShadowsFrom(this.#placedShadowsFrom);
+    this.#sendRaisedTriangleLimit();
     this.#sendLanguages();
     this.#sendImages();
     this.#sendBubble();
@@ -656,6 +682,17 @@ export class MapView {
     const bounds = b === null ? new Float64Array(0) : new Float64Array([b.west, b.south, b.east, b.north]);
     core.setLimits(this.#minZoom, this.#maxZoom, bounds);
     this.#request();
+  }
+
+  #sendRaisedTriangleLimit(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const limit = this.#raisedTriangleLimit;
+    if (!Number.isInteger(limit) || limit < 0 || limit > 0xffffffff) {
+      this.#report("map", `map: the raised triangle limit ${limit} is not a whole number from 0 to ${0xffffffff}, so the one before is kept`);
+      return;
+    }
+    core.setRaisedTriangleLimit(limit);
   }
 
   #sendLanguages(): void {

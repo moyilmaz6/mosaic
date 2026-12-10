@@ -486,6 +486,18 @@ impl MapView {
         self.dirty = true;
     }
 
+    // Placed models cast from this zoom at them; `None` takes the look's. One outside 0 to 24 is reported and ignored.
+    pub fn set_placed_shadows_from(&mut self, zoom: Option<f64>) {
+        self.map.set_placed_shadows_from(zoom);
+        self.dirty = true;
+    }
+
+    // The most triangles a frame draws of the tiles' raised layers.
+    pub fn set_raised_triangle_limit(&mut self, limit: u32) {
+        self.map.set_raised_triangle_limit(limit);
+        self.dirty = true;
+    }
+
     // The language order, most preferred first; empty shows every label's local name.
     pub fn set_languages(&mut self, order: &[String]) {
         self.map.set_languages(order);
