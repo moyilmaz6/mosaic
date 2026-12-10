@@ -581,6 +581,20 @@ def offset(points, d):
     return out
 
 
+# The stretches of u0..u1 left between gaps (u, u'), in any order, overlapping or reaching outside; only those longer than `least`.
+def spans(u0, u1, gaps, least=0.05):
+    out, at = [], u0
+    for lo, hi in sorted(gaps):
+        if hi <= at or lo >= u1:
+            continue
+        if lo > at:
+            out.append((at, lo))
+        at = max(at, hi)
+    if at < u1:
+        out.append((at, u1))
+    return [(p, q) for p, q in out if q - p > least]
+
+
 # Terraces: steps of (height, inset), each level the outline drawn in by the insets so far.
 def stepped(points, z0, steps, colour, top=None):
     z, inset = z0, 0.0
@@ -913,13 +927,27 @@ def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
             column(0.0, 0.0, z0, height, r, colour, **column_args)
 
 
+# Merlons along a path, one centred in each of max(1, round(length / pitch)) equal bays: `width` wide, `height` tall from z, faces at v = offset and `depth` behind; notch cuts a V that deep into each top (a swallowtail).
+def merlons(path, pitch, z, height, width, depth, colour, offset=0.0, notch=0.0):
+    count = max(1, round(path.length / pitch))
+    w = width / 2
+    top = [(w, z + height), (0.0, z + height - notch), (-w, z + height)] if notch else [(w, z + height), (-w, z + height)]
+    outline = [(-w, z), (w, z)] + top
+    for k in range(count):
+        u = (k + 0.5) * path.length / count
+        x, y = path.point(u, offset)
+        _, n = path.at(u)
+        with frame(x, y, turn=math.degrees(math.atan2(n.x, n.y))):
+            prism(outline, -depth, 0.0, colour, axis="y")
+
+
 # A gabled block x0..x1, its ridge along y0..y1, eaves at z; roof colours the slopes, front the end at y1.
 def gable(x0, x1, y0, y1, z, rise, colour, roof, front=None):
     xm = (x0 + x1) / 2
     prism([(x0, z), (x1, z), (xm, z + rise)], y0, y1, colour, axis="y", cap=front, edges=[colour, roof, roof])
 
 
-# A hipped roof over x0..x1, y0..y1 from eaves at z, its ridge `rise` up along the longer side.
+# A hipped roof over x0..x1, y0..y1 from eaves at z, its ridge `rise` up along the longer side; a pyramid when the plan is square.
 def hip(x0, x1, y0, y1, z, rise, roof):
     along = x1 - x0 >= y1 - y0
     h = min(x1 - x0, y1 - y0) / 2
@@ -929,6 +957,8 @@ def hip(x0, x1, y0, y1, z, rise, roof):
     else:
         xm = (x0 + x1) / 2
         r0, r1 = (xm, y0 + h, z + rise), (xm, y1 - h, z + rise)
+    if abs((x1 - x0) - (y1 - y0)) < 1e-3:
+        r1 = r0
     a, b, c, d = (x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)
     verts = _Verts()
     if along:
@@ -1027,6 +1057,18 @@ def surround(outline, band, proud, colour, back=-0.05):
             away = ((a[0] + b[0] - c[0] - d[0]) / 2, 0.0, (a[1] + b[1] - c[1] - d[1]) / 2)
             rim = [(a[0], back, a[1]), (b[0], back, b[1]), (b[0], proud, b[1]), (a[0], proud, a[1])]
             _facing(rim, away, colour, verts, smooth=True)
+
+
+# Points (a, z) of the circular arc from (a0, z) to (a1, z) rising `rise` at its middle: a segmental arch (rise at most half the span).
+def segmental(a0, a1, z, rise, steps=12):
+    half = (a1 - a0) / 2
+    radius = (half * half + rise * rise) / (2 * rise)
+    middle, low = (a0 + a1) / 2, z + rise - radius
+    spread = math.asin(half / radius)
+    return [
+        (middle + radius * math.sin(spread * (2 * i / steps - 1)), low + radius * math.cos(spread * (2 * i / steps - 1)))
+        for i in range(steps + 1)
+    ]
 
 
 def _half_ellipse(mid, half, z, rise, steps):

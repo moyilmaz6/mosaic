@@ -52,9 +52,7 @@ def crenel(a, b, z, colour, height=1.4, width=1.3, depth=0.6, pitch=2.6):
 
 
 def ring_merlons(x, y, r, z, colour, height=1.7, width=1.4, depth=0.7, pitch=2.5):
-    for f in around(x, y, r, round(2 * math.pi * r / pitch)):
-        with f:
-            kit.box(-width / 2, -depth, z, width / 2, 0.0, z + height, colour)
+    kit.merlons(kit.Arc(r, x=x, y=y), pitch, z, height, width, depth, colour)
 
 
 # Openings in a row along the face a to b, inside carve's cuts; head is the spring, round-headed with arch.

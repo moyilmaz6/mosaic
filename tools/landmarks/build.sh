@@ -21,14 +21,14 @@ build() {
 }
 
 case "${1:-}" in
-"" | kit | preview)
+"" | kit | preview | bosco_verticale)
     echo "usage: build.sh <name> [preview [folder]] | all" >&2
     exit 2
     ;;
 all)
     for script in "$here"/*.py; do
         name=$(basename "$script" .py)
-        case "$name" in kit | preview) continue ;; esac
+        case "$name" in kit | preview | bosco_verticale) continue ;; esac
         echo "== $name"
         build "$name"
     done

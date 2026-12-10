@@ -100,14 +100,7 @@ def block(x0, x1, y0, y1, z0, z1, top=STONE, **faces):
 # A segmental barrel over x0..x1, y0..y1 from z, its axis along "x" or "y", rising `rise`; `end` colours its two end faces.
 def vault(x0, x1, y0, y1, z, rise, colour, along, end=STONE, steps=12):
     a0, a1, e0, e1 = (y0, y1, x0, x1) if along == "x" else (x0, x1, y0, y1)
-    half = (a1 - a0) / 2
-    radius = (half * half + rise * rise) / (2 * rise)
-    middle, low = (a0 + a1) / 2, z + rise - radius
-    spread = math.asin(half / radius)
-    arc = [
-        (middle + radius * math.sin(spread * (2 * i / steps - 1)), low + radius * math.cos(spread * (2 * i / steps - 1)))
-        for i in range(steps + 1)
-    ]
+    arc = kit.segmental(a0, a1, z, rise, steps)
     kit.prism(arc, e0, e1, colour, axis=along, cap=end, base=end, smooth=True)
 
 

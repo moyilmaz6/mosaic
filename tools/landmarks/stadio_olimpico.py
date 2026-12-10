@@ -116,29 +116,6 @@ def tube(v, z, r, colour=STEEL, sides=8):
     sweep([(a, b, colour) for a, b in ring], closed=True)
 
 
-def _cross(d):
-    side = Vector((0.0, 0.0, 1.0)).cross(d)
-    side = side.normalized() if side.length > 1e-6 else Vector((1.0, 0.0, 0.0))
-    return side, d.cross(side).normalized()
-
-
-# A round bar from p to q of radius r; capped, unless its ends are buried in what it joins.
-def bar(p, q, r, colour=STEEL, sides=4, capped=True):
-    p, q = Vector(p), Vector(q)
-    d = (q - p).normalized()
-    side, up = _cross(d)
-    angles = [2 * math.pi * (i + 0.5) / sides for i in range(sides)]
-    rings = [[c + (side * math.cos(a) + up * math.sin(a)) * r for a in angles] for c in (p, q)]
-    with kit.welded():
-        for i in range(sides):
-            j = (i + 1) % sides
-            quad = [rings[0][i], rings[0][j], rings[1][j], rings[1][i]]
-            kit.face(quad, sum(quad, Vector()) / 4 - (p + q) / 2, colour, smooth=True)
-        if capped:
-            kit.face(rings[0], -d, colour)
-            kit.face(rings[1], d, colour)
-
-
 # A flat strip from p to q, `width` across and `thick` along `up`, its faces flat.
 def strip(p, q, width, thick, up, colour):
     p, q, up = Vector(p), Vector(q), Vector(up).normalized()
@@ -180,10 +157,10 @@ def truss():
     for k in range(BAYS):
         top = at(MIDS[k], TOP_V, TOP_Z)
         for v in (TRUSS_OUT, TRUSS_IN):
-            bar(at(BOUNDS[k], v, CHORD_Z), top, 0.6, sides=6, capped=False)
-            bar(top, at(BOUNDS[(k + 1) % BAYS], v, CHORD_Z), 0.6, sides=6, capped=False)
+            kit.bar(at(BOUNDS[k], v, CHORD_Z), top, 0.6, STEEL, sides=6, capped=False)
+            kit.bar(top, at(BOUNDS[(k + 1) % BAYS], v, CHORD_Z), 0.6, STEEL, sides=6, capped=False)
         t = BOUNDS[k]
-        bar(at(t, TRUSS_IN, CHORD_Z), at(t, EDGE, ROOF_IN_Z - 0.3), 0.22, capped=False)
+        kit.bar(at(t, TRUSS_IN, CHORD_Z), at(t, EDGE, ROOF_IN_Z - 0.3), 0.22, STEEL, capped=False)
 
 
 def pylons():

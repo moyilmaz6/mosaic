@@ -44,12 +44,6 @@ DACIAN = [
 ]
 
 
-def arch_outline(x, w, z0, top, segments=12):
-    spring = top - w / 2
-    head = [(x + w / 2 * math.cos(math.pi * i / segments), spring + w / 2 * math.sin(math.pi * i / segments)) for i in range(segments + 1)]
-    return [(x - w / 2, z0), (x + w / 2, z0)] + head
-
-
 def disc(cx, cz, r, segments=24):
     return [(cx + r * math.cos(2 * math.pi * i / segments), cz + r * math.sin(2 * math.pi * i / segments)) for i in range(segments)]
 
@@ -75,7 +69,7 @@ def body():
 
 def cuts():
     for x, w, h in ((0.0, CENTRE_W, CENTRE_H), (-SIDE_X, SIDE_W, SIDE_H), (SIDE_X, SIDE_W, SIDE_H)):
-        kit.prism(arch_outline(x, w, -1.0, h), -HALF_D - 1.0, HALF_D + 1.0, "marble_shade", axis="y")
+        kit.prism(kit.opening(w, -1.0, h - w / 2, h, u=x, steps=6), -HALF_D - 1.0, HALF_D + 1.0, "marble_shade", axis="y")
     for s in (1, -1):
         sunk(rect(s * (COLUMNS[0] + 0.55), FRIEZE[0], s * (COLUMNS[1] - 0.55), FRIEZE[1]), 0.3)
         for dx in (-ROUNDEL_DX, ROUNDEL_DX):

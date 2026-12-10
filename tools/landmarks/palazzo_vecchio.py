@@ -39,15 +39,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
 
 
-def spans(u0, u1, gaps):
-    edges, u = [], u0
-    for g0, g1 in sorted(gaps):
-        edges.append((u, g0))
-        u = g1
-    edges.append((u, u1))
-    return [(a, b) for a, b in edges if b - a > 0.05]
-
-
 def row(parts, z0, z1, width, sill, head, colour, count=None, pitch=5.0, arch=False, depth=0.6):
     for a, b in parts:
         n = count or max(1, round((b - a) / pitch))
@@ -55,20 +46,11 @@ def row(parts, z0, z1, width, sill, head, colour, count=None, pitch=5.0, arch=Fa
 
 
 def merlons(a, b, z, height, proud, width, pitch):
-    n = max(1, round((b - a) / pitch))
-    step = (b - a) / n
-    for k in range(n):
-        u = a + (k + 0.5) * step
-        kit.box(u - width / 2, proud - 0.8, z, u + width / 2, proud, z + height, STONE)
+    kit.merlons(kit.Line((a, 0.0), (b, 0.0)), pitch, z, height, width, 0.8, STONE, offset=proud)
 
 
 def swallowtails(a, b, z, height, proud, width, pitch, notch=0.7, depth=0.6):
-    n = max(1, round((b - a) / pitch))
-    step = (b - a) / n
-    for k in range(n):
-        u, h = a + (k + 0.5) * step, width / 2
-        tail = [(u - h, z), (u + h, z), (u + h, z + height), (u, z + height - notch), (u - h, z + height)]
-        kit.prism(tail, proud - depth, proud, STONE, axis="y")
+    kit.merlons(kit.Line((a, 0.0), (b, 0.0)), pitch, z, height, width, depth, STONE, offset=proud, notch=notch)
 
 
 # Inside a side frame: corbels carrying an arcade band `proud` off the face, then the gallery wall with its windows, then the battlements.
@@ -85,7 +67,7 @@ def crown(length, proud, bay, pier, levels, windows, battlement, skip=()):
         a, b = max(u0, u - pier / 2), min(u1, u + pier / 2)
         kit.prism([(0.0, corbel), (0.3, corbel), (proud, knee), (proud, arcade), (0.0, arcade)], a, b, STONE, axis="x")
     width, sill, head, pitch, arch = windows
-    for a, b in spans(u0, u1, skip):
+    for a, b in kit.spans(u0, u1, skip):
         count = max(1, round((b - a) / pitch))
         kit.openings(kit.Line((a, proud), (b, proud)), count, gallery, parapet, width, sill, head, STONE, VOID, depth=0.4, back=proud - 0.4, arch=arch, segments=4)
         battlement(a, b)

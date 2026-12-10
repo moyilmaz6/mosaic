@@ -47,19 +47,6 @@ def outside(points):
     return list(zip(pts, pts[1:] + pts[:1]))
 
 
-def spans(a, b, blocked):
-    out, at = [], a
-    for lo, hi in sorted(blocked):
-        if hi <= at or lo >= b:
-            continue
-        if lo > at:
-            out.append((at, lo))
-        at = max(at, hi)
-    if at < b:
-        out.append((at, b))
-    return [(p, q) for p, q in out if q - p > 0.3]
-
-
 # Inside a side frame: verde strips framing white panels, verticals about `step` apart and horizontals at `levels`, kept out of each (u0, u1, z0, z1).
 def panels(length, z0, z1, step, levels, keep=(), width=0.38, proud=0.12, colour=GREEN):
     half = width / 2
@@ -67,11 +54,11 @@ def panels(length, z0, z1, step, levels, keep=(), width=0.38, proud=0.12, colour
     for i in range(count + 1):
         u = min(max(length * i / count, half), length - half)
         blocked = [(k[2], k[3]) for k in keep if k[0] - half < u < k[1] + half]
-        for a, b in spans(z0, z1, blocked):
+        for a, b in kit.spans(z0, z1, blocked, least=0.3):
             kit.box(u - half, -0.05, a, u + half, proud, b, colour)
     for z in levels:
         blocked = [(k[0], k[1]) for k in keep if k[2] - half < z < k[3] + half]
-        for a, b in spans(0.0, length, blocked):
+        for a, b in kit.spans(0.0, length, blocked, least=0.3):
             kit.box(a, -0.05, z - half, b, proud, z + half, colour)
 
 

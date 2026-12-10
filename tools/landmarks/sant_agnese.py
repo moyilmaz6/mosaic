@@ -69,13 +69,7 @@ def front_line(inset=0.0):
 
 
 def hole(width, z0, z1, depth, back="void", arch=False):
-    w = width / 2
-    if arch:
-        spring = z1 - w
-        points = [(-w, z0), (w, z0)] + [(w * math.cos(math.pi * i / 6), spring + w * math.sin(math.pi * i / 6)) for i in range(7)]
-    else:
-        points = [(-w, z0), (w, z0), (w, z1), (-w, z1)]
-    kit.prism(points, -depth, 0.6, "travertine_shade", axis="y", base=back)
+    kit.hole(kit.opening(width, z0, z1 - width / 2 if arch else z1, z1, steps=3), depth, "travertine_shade", back, proud=0.6)
 
 
 def facade():

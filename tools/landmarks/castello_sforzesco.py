@@ -31,37 +31,15 @@ INNER_ROWS = [(0.0, 5.6, 1.8, 1.0, 4.6), (5.6, INNER_LOW, 1.4, 6.8, 9.6)]
 PORTICO = (0.0, 7.5, 3.8, 0.0, 6.6)
 
 
-# A straight face from a to b, walked so the outside is on its left: inside frame(), u runs along it, v out, z up.
-class Side:
-    def __init__(self, a, b):
-        self.a = a
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        self.length = math.hypot(dx, dy)
-        self.turn = math.degrees(math.atan2(dx, dy)) - 90.0
-
-    def frame(self):
-        return kit.frame(self.a[0], self.a[1], turn=self.turn)
-
-
 def square(x0, x1, y0, y1):
     corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
-    return [Side(a, b) for a, b in zip(corners, corners[1:] + corners[:1])]
+    return list(zip(corners, corners[1:] + corners[:1]))
 
 
 def row(side, z0, z1, width, sill, head, colour, shade, pitch, v=SKIN, depth=0.6, arch=True, segments=4):
-    count = max(1, round(side.length / pitch))
-    with side.frame():
-        line = kit.Line((0.0, v), (side.length, v))
-        kit.openings(line, count, z0, z1, width, sill, head, colour, shade, depth=depth, back=max(0.3, v + 0.3 - depth), arch=arch, segments=segments)
-
-
-def spans(length, gaps):
-    edges, u = [], 0.0
-    for g0, g1 in sorted(gaps):
-        edges.append((u, g0))
-        u = g1
-    edges.append((u, length))
-    return [(a, b) for a, b in edges if b - a > 0.05]
+    with kit.side(*side) as length:
+        line = kit.Line((0.0, v), (length, v))
+        kit.openings(line, max(1, round(length / pitch)), z0, z1, width, sill, head, colour, shade, depth=depth, back=max(0.3, v + 0.3 - depth), arch=arch, segments=segments)
 
 
 # Corbels under a band, their tops and backs hidden in it and in the wall.
@@ -103,12 +81,12 @@ def gallery(u0, u1, z0, eave, proud, pitch, gap=1.3, sill=0.8, lintel=1.0, depth
 def dress(side, eave, base=True, windows=0.0, gates=()):
     gaps = [(u - w / 2 - 0.3, u + w / 2 + 0.3) for u, w, _ in gates]
     z0 = eave - 4.0
-    with side.frame():
+    with kit.side(*side) as length:
         if base:
-            for u0, u1 in spans(side.length, gaps):
+            for u0, u1 in kit.spans(0.0, length, gaps):
                 kit.box(u0, -0.5, 0.0, u1, LEDGE, SCARP, STONE)
-        gallery(0.0, side.length, z0, eave, PROUD, 3.1)
-        corbels(0.0, side.length, z0 - 1.5, z0, PROUD - 0.1, 2.4, 0.9)
+        gallery(0.0, length, z0, eave, PROUD, 3.1)
+        corbels(0.0, length, z0 - 1.5, z0, PROUD - 0.1, 2.4, 0.9)
         for u, width, head in gates:
             line = kit.Line((u - width / 2 - 0.3, LEDGE + 0.05), (u + width / 2 + 0.3, LEDGE + 0.05))
             kit.openings(line, 1, 0.0, head + 1.2, width, 0.0, head, BRICK, VOID, depth=2.0, back=0.4, arch=True, segments=8)
@@ -143,40 +121,40 @@ def lean(x0, x1, y0, y1, z_low, z_high, wall):
 def crown(x0, x1, y0, y1, corbel, eave, over, pitch=2.8, sill=0.8, lintel=1.0):
     z0 = corbel + 1.8
     for side in square(x0, x1, y0, y1):
-        with side.frame():
-            gallery(-over, side.length + over, z0, eave, over, pitch, sill=sill, lintel=lintel)
-            corbels(0.0, side.length, corbel, z0, over - 0.1, 1.6, 0.7)
+        with kit.side(*side) as length:
+            gallery(-over, length + over, z0, eave, over, pitch, sill=sill, lintel=lintel)
+            corbels(0.0, length, corbel, z0, over - 0.1, 1.6, 0.7)
 
 
 def front():
     block(-79.8, 93.4, 83.0, 90.5, CURTAIN, (BRICK,) * 4)
     hipped(-79.8, 93.4, 83.0, 90.5, CURTAIN, OVER + 0.2)
     for a, b in (((-74.4, 90.5), (F_X0, 90.5)), ((F_X1, 90.5), (90.7, 90.5))):
-        dress(Side(a, b), CURTAIN)
+        dress((a, b), CURTAIN)
     for a, b in (((93.4, 83.0), (F_X1, 83.0)), ((F_X0, 83.0), (-79.8, 83.0))):
-        dress(Side(a, b), CURTAIN, base=False)
+        dress((a, b), CURTAIN, base=False)
 
     lean(-79.8, F_X0, 74.2, 83.0, INNER_LOW, INNER_HIGH, PLASTER)
     lean(-79.8, -66.5, 70.9, 83.0, INNER_LOW - 0.4, INNER_HIGH, PLASTER)
     lean(F_X1, 93.4, 74.0, 83.0, INNER_LOW, INNER_HIGH, PLASTER)
     for a, b in (((F_X0, 74.2), (-66.5, 74.2)), ((-66.5, 70.9), (-79.8, 70.9)), ((84.3, 74.0), (F_X1, 74.0))):
-        court(Side(a, b), INNER_ROWS, pitch=5.0)
+        court((a, b), INNER_ROWS, pitch=5.0)
 
 
 def sides():
     block(-86.2, -79.8, -26.0, 80.9, CURTAIN, (BRICK,) * 4)
     hipped(-86.2, -79.8, -26.0, 80.9, CURTAIN, OVER + 0.2)
-    dress(Side((-86.2, -26.0), (-86.2, 80.0)), CURTAIN, gates=[(65.0, 4.4, 8.0)])
-    dress(Side((-79.8, 70.9), (-79.8, -26.0)), CURTAIN, base=False)
+    dress(((-86.2, -26.0), (-86.2, 80.0)), CURTAIN, gates=[(65.0, 4.4, 8.0)])
+    dress(((-79.8, 70.9), (-79.8, -26.0)), CURTAIN, base=False)
 
     block(93.4, 101.0, -23.6, 83.0, CURTAIN, (BRICK,) * 4)
     hipped(93.4, 101.0, -23.6, 83.0, CURTAIN, OVER + 0.2)
-    dress(Side((101.0, 80.0), (101.0, -23.6)), CURTAIN, gates=[(81.5, 4.4, 8.0)])
-    dress(Side((93.4, -23.6), (93.4, 83.0)), CURTAIN, base=False)
+    dress(((101.0, 80.0), (101.0, -23.6)), CURTAIN, gates=[(81.5, 4.4, 8.0)])
+    dress(((93.4, -23.6), (93.4, 83.0)), CURTAIN, base=False)
 
     kit.prism([(84.3, 0.0), (93.4, 0.0), (93.4, INNER_HIGH), (84.3, INNER_LOW)], -4.0, 74.0, PLASTER, axis="y", edges=[PLASTER, PLASTER, ROOF, PLASTER])
-    court(Side((84.3, -4.0), (84.3, 74.0)), INNER_ROWS, pitch=5.0)
-    court(Side((93.4, -4.0), (84.3, -4.0)), INNER_ROWS, pitch=5.0)
+    court(((84.3, -4.0), (84.3, 74.0)), INNER_ROWS, pitch=5.0)
+    court(((93.4, -4.0), (84.3, -4.0)), INNER_ROWS, pitch=5.0)
 
 
 def torrione(x, y, r, rc=12.4):
@@ -199,15 +177,15 @@ def filarete():
     crown(F_X0, F_X1, F_Y0, F_Y1, F_CORBEL, F_EAVE, 1.1, sill=3.6, lintel=1.4)
     kit.hip(F_X0 - 1.9, F_X1 + 1.9, F_Y0 - 1.9, F_Y1 + 1.9, F_EAVE, 3.0, ROOF)
     middle = (F_X1 - F_X0) / 2
-    for side in (Side((F_X0, F_Y1), (F_X1, F_Y1)), Side((F_X1, F_Y0), (F_X0, F_Y0))):
-        with side.frame():
+    for side in (((F_X0, F_Y1), (F_X1, F_Y1)), ((F_X1, F_Y0), (F_X0, F_Y0))):
+        with kit.side(*side):
             line = kit.Line((middle - 3.6, 0.2), (middle + 3.6, 0.2))
             kit.openings(line, 1, 0.0, 11.5, 5.0, 0.0, 9.6, BRICK, VOID, depth=2.6, back=0.4, arch=True, segments=10)
-    with Side((F_X0, F_Y1), (F_X1, F_Y1)).frame():
+    with kit.side((F_X0, F_Y1), (F_X1, F_Y1)):
         kit.box(middle - 1.8, 0.0, 18.2, middle + 1.8, 0.35, 22.6, STONE)
         for s in (-1, 1):
             kit.box(middle + s * 4.4 - 1.3, 0.0, 19.0, middle + s * 4.4 + 1.3, 0.3, 21.8, STONE)
-    with Side((F_X1, F_Y0), (F_X0, F_Y0)).frame():
+    with kit.side((F_X1, F_Y0), (F_X0, F_Y0)):
         kit.box(middle - 3.4, 0.0, 12.2, middle + 3.4, 0.3, 20.6, STONE)
         line = kit.Line((middle - 2.6, 0.35), (middle + 2.6, 0.35))
         kit.openings(line, 1, 12.8, 20.0, 3.4, 13.6, 19.2, STONE, VOID, depth=0.8, back=0.3, arch=True, segments=8)
@@ -216,10 +194,10 @@ def filarete():
     kit.box(x0, y0, F_EAVE, x1, y1, F2_TOP, BRICK)
     kit.box(x0 - 0.6, y0 - 0.6, F2_RAIL, x1 + 0.6, y1 + 0.6, F2_MERLON, BRICK)
     for side in square(x0, x1, y0, y1):
-        with side.frame():
-            corbels(0.0, side.length, F2_TOP, F2_RAIL, 0.5, 1.4, 0.6)
+        with kit.side(*side) as length:
+            corbels(0.0, length, F2_TOP, F2_RAIL, 0.5, 1.4, 0.6)
             n = 4
-            step = (side.length + 1.2) / n
+            step = (length + 1.2) / n
             for k in range(n):
                 u = -0.6 + (k + 0.5) * step
                 notch = [(u - 0.6, F2_MERLON), (u + 0.6, F2_MERLON), (u + 0.6, F2_MERLON + 2.0), (u, F2_MERLON + 1.4), (u - 0.6, F2_MERLON + 2.0)]
@@ -233,17 +211,16 @@ def filarete():
     x0, x1, y0, y1 = FX - F3, FX + F3, FY - F3, FY + F3
     kit.box(x0, y0, F2_TOP, x1, y1, F3_TOP, BRICK)
     for side in square(x0, x1, y0, y1):
-        u = side.length / 2
-        with side.frame():
+        with kit.side(*side) as length:
+            u = length / 2
             line = kit.Line((u - 2.0, SKIN), (u + 2.0, SKIN))
             kit.openings(line, 1, F2_MERLON + 1.0, F3_TOP - 0.6, 2.8, F2_MERLON + 2.0, F3_TOP - 1.4, BRICK, VOID, depth=1.0, back=0.3, arch=True, segments=8)
     kit.box(x0 - 0.4, y0 - 0.4, F3_TOP, x1 + 0.4, y1 + 0.4, LOGGIA_BASE, STONE)
 
     octagon = [(FX + LOGGIA_R * math.cos(math.radians(22.5 + 45 * k)), FY + LOGGIA_R * math.sin(math.radians(22.5 + 45 * k))) for k in range(8)]
     for k in range(8):
-        side = Side(octagon[(k + 1) % 8], octagon[k])
-        with side.frame():
-            line = kit.Line((0.0, 0.0), (side.length, 0.0))
+        with kit.side(octagon[(k + 1) % 8], octagon[k]) as length:
+            line = kit.Line((0.0, 0.0), (length, 0.0))
             kit.openings(line, 1, LOGGIA_BASE, LOGGIA_TOP, 1.3, LOGGIA_BASE + 0.8, LOGGIA_TOP - 0.6, BRICK, VOID, depth=0.8, back=0.2, arch=True, segments=6)
     kit.cylinder(LOGGIA_R - 1.1, LOGGIA_BASE, LOGGIA_TOP, BRICK, FX, FY, segments=8, smooth=False)
     kit.lathe([(LOGGIA_R + 0.35, LOGGIA_TOP, STONE), (LOGGIA_R + 0.35, LOGGIA_TOP + 0.5, STONE), (0.0, LOGGIA_TOP + 0.5, STONE)], STONE, FX, FY, segments=8, smooth=False)
@@ -257,10 +234,10 @@ def corner_tower(x0, x1, y0, y1, outer):
     crown(x0, x1, y0, y1, CORNER_TOWER - 6.0, CORNER_TOWER, 0.8, pitch=3.0)
     hipped(x0, x1, y0, y1, CORNER_TOWER, 1.5)
     for k, side in enumerate(square(x0, x1, y0, y1)):
-        with side.frame():
-            kit.box(0.0, -0.5, 0.0, side.length, LEDGE, 6.5, STONE)
+        with kit.side(*side) as length:
+            kit.box(0.0, -0.5, 0.0, length, LEDGE, 6.5, STONE)
         if k in outer:
-            row(side, 7.0, 18.5, 3.0, 9.0, 17.0, BRICK, VOID, side.length / 2, v=LEDGE + SKIN)
+            row(side, 7.0, 18.5, 3.0, 9.0, 17.0, BRICK, VOID, math.dist(*side) / 2, v=LEDGE + SKIN)
 
 
 def wing(x0, x1, y0, y1, faces, eave=PALACE):
@@ -305,8 +282,8 @@ def palaces():
         ((1.2, -15.2), (15.0, -15.2), 15.0, 0.0),
         ((15.0, -15.2), (15.0, -26.0), 15.0, 0.0),
     ):
-        dress(Side(a, b), eave, windows=windows)
-    dress(Side((28.5, -96.7), (-14.0, -96.7)), 17.0, gates=[(21.5, 4.0, 7.5)])
+        dress((a, b), eave, windows=windows)
+    dress(((28.5, -96.7), (-14.0, -96.7)), 17.0, gates=[(21.5, 4.0, 7.5)])
 
     for a, b, portico in (
         ((3.6, -42.8), (-58.7, -42.8), False),
@@ -321,16 +298,16 @@ def palaces():
         ((40.4, -71.8), (75.3, -71.8), True),
         ((40.4, -36.7), (40.4, -71.8), False),
     ):
-        court(Side(a, b), COURT_ROWS, portico=portico)
-    court(Side((1.5, -78.2), (27.1, -78.2)), COURT_ROWS[:2])
+        court((a, b), COURT_ROWS, portico=portico)
+    court(((1.5, -78.2), (27.1, -78.2)), COURT_ROWS[:2])
 
 
 def ponticella():
     block(-110.3, -86.4, -84.0, -73.0, 9.5, (BRICK,) * 4)
     hipped(-110.3, -86.4, -84.0, -73.0, 9.5, 0.6)
-    north = Side((-110.3, -73.0), (-86.4, -73.0))
-    for side in (north, Side((-86.4, -84.0), (-110.3, -84.0))):
-        row(side, 0.0, 5.5, 4.6, 0.0, 5.0, BRICK, VOID, side.length / 3, depth=1.6)
+    north = ((-110.3, -73.0), (-86.4, -73.0))
+    for side in (north, ((-86.4, -84.0), (-110.3, -84.0))):
+        row(side, 0.0, 5.5, 4.6, 0.0, 5.0, BRICK, VOID, math.dist(*side) / 3, depth=1.6)
     row(north, 5.5, 9.5, 1.6, 6.0, 9.0, STONE, VOID, 2.6, v=0.3, depth=1.2, arch=False)
 
 

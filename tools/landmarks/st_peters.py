@@ -96,14 +96,7 @@ def carve(body, cutter):
 
 
 def hole(width, z0, z1, depth, back="void", arch=False):
-    w = width / 2
-    if arch:
-        spring = z1 - w
-        head = [(w * math.cos(math.pi * i / 4), spring + w * math.sin(math.pi * i / 4)) for i in range(5)]
-        points = [(-w, z0), (w, z0)] + head
-    else:
-        points = [(-w, z0), (w, z0), (w, z1), (-w, z1)]
-    kit.prism(points, -CORE_INSET - depth, 0.5, "travertine_shade", axis="y", base=back)
+    kit.hole(kit.opening(width, z0, z1 - width / 2 if arch else z1, z1, steps=2), CORE_INSET + depth, "travertine_shade", back, proud=0.5)
 
 
 def rhythm(points):
