@@ -6,7 +6,7 @@ from mathutils import Vector
 import kit
 
 WALL, TOWER, SHADE, VOID, BRICK, GOLD, BLUE = (
-    "brick_red", "brick_ochre", "brick_red_shade", "void", "brick_vermilion", "albero", "seat_blue_deep",
+    "brick_ochre", "brick_ochre", "ochre_shade", "void", "brick_vermilion", "albero", "seat_blue_deep",
 )
 
 RING = [

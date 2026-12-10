@@ -1,7 +1,7 @@
 import kit
 
-WALL, SHADE, VOID, ROOF = "marble", "marble_shade", "void", "tile"
-BRICK, STUCCO, WATER = "travertine", "brick_ochre", "glass_pale"
+WALL, SHADE, VOID, ROOF = "marble", "marble_shade", "void", "brick_red"
+BRICK, STUCCO, WATER = "travertine", "brick_ochre", "seat_blue"
 
 AXIS = 2.35
 COURT = (-3.0, 7.7, -23.1, 27.5)
