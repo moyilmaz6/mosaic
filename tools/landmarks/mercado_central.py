@@ -62,18 +62,7 @@ def tidy(poly):
 
 # The part of a counter-clockwise polygon left of the line a -> b.
 def clip(poly, a, b):
-    def side(p):
-        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
-
-    out = []
-    for p, q in zip(poly, poly[1:] + poly[:1]):
-        sp, sq = side(p), side(q)
-        if sp >= 0:
-            out.append(p)
-        if (sp >= 0) != (sq >= 0):
-            t = sp / (sp - sq)
-            out.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
-    return tidy(out)
+    return tidy(kit.clip(poly, a, b))
 
 
 def box_clip(poly, x0, x1, y0, y1):

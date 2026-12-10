@@ -60,15 +60,6 @@ def roundel(r, z, depth, reveal, back=VOID, u=0.0):
     kit.hole(kit.trace(kit.Polygon(r, 16, x=u, y=z)), depth, reveal, back)
 
 
-def lean(x0, x1, y0, y1, z, rise, toward):
-    if toward in ("+x", "-x"):
-        hi, lo = (x0, x1) if toward == "+x" else (x1, x0)
-        kit.prism([(hi, z), (lo, z), (hi, z + rise)], y0, y1, STONE, axis="y", edges=[STONE, SLATE, STONE])
-    else:
-        hi, lo = (y0, y1) if toward == "+y" else (y1, y0)
-        kit.prism([(hi, z), (lo, z), (hi, z + rise)], x0, x1, STONE, axis="x", edges=[STONE, SLATE, STONE])
-
-
 def cross(x, y, z, height, colour=SLATE, t=0.2):
     kit.box(x - t, y - t, z, x + t, y + t, z + height, colour)
     kit.box(x - 0.32 * height, y - t, z + 0.62 * height, x + 0.32 * height, y + t, z + 0.62 * height + 2 * t, colour)
@@ -328,9 +319,9 @@ def wings():
 def church_roofs():
     kit.gable(-NAVE - 0.4, NAVE + 0.4, NAVE_Y0, TW_BACK, EAVES, RIDGE - EAVES, STONE, SLATE)
     for s in (1, -1):
-        lean(*sorted((s * NAVE, s * AISLE)), NAVE_Y0, TW_BACK, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, "+x" if s > 0 else "-x")
-        lean(s * CROSS_X, s * TRANS_FACE, CROSS_Y0, TRANS_Y0, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, "-y")
-        lean(s * CROSS_X, s * TRANS_FACE, TRANS_Y1, NAVE_Y0, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, "+y")
+        kit.lean_to(*sorted((s * NAVE, s * AISLE)), NAVE_Y0, TW_BACK, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, STONE, SLATE, "+x" if s > 0 else "-x")
+        kit.lean_to(s * CROSS_X, s * TRANS_FACE, CROSS_Y0, TRANS_Y0, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, STONE, SLATE, "-y")
+        kit.lean_to(s * CROSS_X, s * TRANS_FACE, TRANS_Y1, NAVE_Y0, AISLE_TOP, AISLE_RIDGE - AISLE_TOP, STONE, SLATE, "+y")
         kit.hip(*sorted((s * 18.6, s * 27.0)), -36.2, CROSS_Y0, CHAPEL_TOP, 2.6, SLATE)
     for s in (1, -1):
         x0, x1 = sorted((s * CROSS_X, s * TRANS_WALL))
