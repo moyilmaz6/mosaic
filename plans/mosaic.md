@@ -93,7 +93,8 @@ have the exact culture that this app needs".
 - Only significant places get a model: "Our classification shouldn't be a landmark. It should be like the
   significant ones, not all of it": the attractions people go to and the important ones.
 - Three levels, shown to MOY as a table: "having a full focus, be present, and then like to recognize".
-  - Full focus: Italy, Spain and Turkey, their biggest cities, every significant place.
+  - Full focus: Italy, Spain, Turkey and Ukraine, their biggest cities, every significant place. Ukraine was
+    added by MOY on 10 December 2026: "we should add Ukraine to our high focused country list".
   - Present: the rest of Europe, each country's capital and best-known cities, the places everyone knows.
   - Recognised: the rest of the world, its icons, "so that when people travel around, like we also recognize all
     those places, but maybe put less focus on it".
