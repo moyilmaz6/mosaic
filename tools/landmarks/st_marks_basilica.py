@@ -246,13 +246,6 @@ def ornaments():
                 tabernacle(u, -SCREEN / 2, front.valley, width)
 
 
-def pyramid(x, y, h, z, rise, colour):
-    corners = [(x - h, y - h, z), (x + h, y - h, z), (x + h, y + h, z), (x - h, y + h, z)]
-    for a, b in zip(corners, corners[1:] + corners[:1]):
-        kit.face([a, b, (x, y, z + rise)], ((a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y, h), colour)
-    kit.face(corners, (0, 0, -1), colour)
-
-
 def masses():
     kit.box(7.3, ARM_Y[1], BASE, NORTH_FACE - SCREEN, UPPER_BACK, FILL, "brick_orange", top="lead")
     kit.box(SOUTH_FACE + SCREEN, 22.9, BASE, ARM_X[0], UPPER_BACK, FILL, "brick_orange", top="lead")
@@ -264,7 +257,7 @@ def masses():
     kit.vault(SOUTH_END + SCREEN, NORTH_END - SCREEN, ARM_Y[0], ARM_Y[1], EAVES, VAULT_RISE, "lead", along="x", end="brick_orange")
     for x, y, h in BASES:
         kit.box(x - h, y - h, BASE, x + h, y + h, DOME_EAVES, "brick_orange")
-        pyramid(x, y, h, DOME_EAVES, DOME_ROOF, "lead")
+        kit.hip(x - h, x + h, y - h, y + h, DOME_EAVES, DOME_ROOF, "lead")
 
 
 def dome(x, y, r, drum, height):

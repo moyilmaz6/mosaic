@@ -79,17 +79,6 @@ class Side:
         return [(u - self.width / 2, u + self.width / 2) for u in self.ribs]
 
 
-def spans(lo, hi, covered):
-    out, u = [], lo
-    for a, b in sorted(covered):
-        if a > u:
-            out.append((u, a))
-        u = max(u, b)
-    if u < hi:
-        out.append((u, hi))
-    return out
-
-
 def pocket(side, ua, ub, za, zb, depth, back):
     kit.face([side.at(ua, 0.0, za), side.at(ua, 0.0, zb), side.at(ua, -depth, zb), side.at(ua, -depth, za)], side.along(1), SHADE)
     kit.face([side.at(ub, 0.0, za), side.at(ub, 0.0, zb), side.at(ub, -depth, zb), side.at(ub, -depth, za)], side.along(-1), SHADE)
@@ -105,7 +94,7 @@ def storey(side, z0, z1, holes):
     levels = sorted({z0, z1, *(h[2] for h in holes), *(h[3] for h in holes)})
     for zl, zh in itertools.pairwise(levels):
         covered = side.solid() + [(h[0], h[1]) for h in holes if h[2] <= zl and h[3] >= zh]
-        for u0, u1 in spans(-edge, edge, covered):
+        for u0, u1 in kit.spans(-edge, edge, covered, least=0.0):
             side.rect(u0, u1, zl, zh, WALL)
     for hole in holes:
         pocket(side, *hole)

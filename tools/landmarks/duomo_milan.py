@@ -32,23 +32,9 @@ def mirrored(points):
     return [(x, y) for x, y in points] + [(-x, y) for x, y in reversed(points)]
 
 
-# A pointed (or flat, when crown == spring) opening's outline in (u, z), u across the wall.
-def opening(w, sill, spring, crown, steps=3):
-    b = w / 2
-    h = crown - spring
-    if h <= 1e-3:
-        return [(-b, sill), (b, sill), (b, spring), (-b, spring)]
-    c = (b * b - h * h) / (2 * b)
-    r = b - c
-    top = math.atan2(h, -c)
-    right = [(c + r * math.cos(top * i / steps), spring + r * math.sin(top * i / steps)) for i in range(steps)]
-    left = [(-u, z) for u, z in reversed(right)]
-    return [(-b, sill), (b, sill)] + right + [(0.0, crown)] + left
-
-
 def hole(x, y, turn, w, sill, spring, crown, depth=1.2, back=GLASS):
     with kit.frame(x, y, turn=turn):
-        kit.prism(opening(w, sill, spring, crown), -depth, 0.8, SHADE, axis="y", base=back)
+        kit.hole(kit.opening(w, sill, spring, crown, steps=3), depth, SHADE, back)
 
 
 def wall_box(x0, y0, z0, x1, y1, z1):
@@ -155,13 +141,6 @@ def cuts():
 FIGURE = [(0.42, 0.0), (0.46, 1.4), (0.55, 2.3), (0.22, 2.6), (0.28, 2.9), (0.0, 3.3)]
 
 
-def needle(x, y, z0, z1, r, sides=8):
-    apex = (x, y, z1)
-    ring = [(x + r * math.cos(2 * math.pi * (k + 0.5) / sides), y + r * math.sin(2 * math.pi * (k + 0.5) / sides), z0) for k in range(sides)]
-    for a, b in zip(ring, ring[1:] + ring[:1]):
-        kit.face([a, b, apex], ((a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y, 0.3), STONE)
-
-
 def shaft(x, y, z0, z1, h):
     corners = [(x - h, y - h), (x + h, y - h), (x + h, y + h), (x - h, y + h)]
     for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1]):
@@ -177,8 +156,8 @@ def pinnacle(x, y, z0, z1, tip, w, statue=True, spikes=True):
     if spikes:
         for dx in (-1, 1):
             for dy in (-1, 1):
-                needle(x + dx * 0.8 * h, y + dy * 0.8 * h, z1, z1 + 0.3 * (top - z1), 0.2 * h * 1.41, sides=4)
-    needle(x, y, z1, top, 0.5 * h)
+                kit.needle(x + dx * 0.8 * h, y + dy * 0.8 * h, z1, z1 + 0.3 * (top - z1), 0.2 * h * 1.41, STONE, sides=4)
+    kit.needle(x, y, z1, top, 0.5 * h, STONE)
     if statue:
         kit.statue(x, y, top - 0.4, 3.7, STONE, segments=6, profile=FIGURE)
 
@@ -262,9 +241,9 @@ def facade_top():
             n = 5
             for k in range(1, n):
                 t = k / n
-                needle(s * (x0 + (x1 - x0) * t), mid, z0 + (z1 - z0) * t - 0.3, z0 + (z1 - z0) * t + 4.5, 0.6, sides=4)
+                kit.needle(s * (x0 + (x1 - x0) * t), mid, z0 + (z1 - z0) * t - 0.3, z0 + (z1 - z0) * t + 4.5, 0.6, STONE, sides=4)
         for x in (2.5, 6.5):
-            needle(s * x, mid, 49.3, 54.0, 0.6, sides=4)
+            kit.needle(s * x, mid, 49.3, 54.0, 0.6, STONE, sides=4)
     pinnacle(0.0, mid, 54.5, 56.0, 60.5, 1.2, statue=False, spikes=False)
 
 
@@ -283,9 +262,9 @@ def tiburio():
     for z in (78.5, TOWER_TOP):
         kit.prism(gallery, z, z + 0.9, STONE)
         for gx, gy in gallery:
-            needle(gx, gy, z + 0.9, z + 3.4, 0.3, sides=4)
+            kit.needle(gx, gy, z + 0.9, z + 3.4, 0.3, STONE, sides=4)
     kit.prism(octagon(3.4, 0.0, CROSS_Y), TOWER_TOP + 0.9, NEEDLE_BASE, STONE)
-    needle(0.0, CROSS_Y, NEEDLE_BASE, NEEDLE_TOP, 2.7)
+    kit.needle(0.0, CROSS_Y, NEEDLE_BASE, NEEDLE_TOP, 2.7, STONE)
     kit.lathe([(0.0, NEEDLE_TOP - 0.6), (0.7, NEEDLE_TOP - 0.3), (0.6, NEEDLE_TOP + 0.2), (0.0, NEEDLE_TOP + 0.3)], STONE, 0.0, CROSS_Y, segments=8)
     kit.statue(0.0, CROSS_Y, NEEDLE_TOP + 0.2, MADONNINA, GOLD, segments=10)
 

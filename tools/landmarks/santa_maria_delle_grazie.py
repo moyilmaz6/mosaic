@@ -41,10 +41,8 @@ def gable_z(x):
     return EAVES + (HALF - abs(x)) * (APEX - EAVES) / HALF
 
 
-def arched(width, sill, head, segments=8):
-    w = width / 2
-    spring = head - w
-    return [(-w, sill), (w, sill)] + [(w * math.cos(math.pi * i / segments), spring + w * math.sin(math.pi * i / segments)) for i in range(segments + 1)]
+def arched(width, sill, head):
+    return kit.opening(width, sill, head - width / 2, head)
 
 
 def circle(r, z, segments=24):
@@ -53,7 +51,7 @@ def circle(r, z, segments=24):
 
 # In a frame whose wall face is y = 0 with the outside toward +y: an opening `depth` deep, its reveals `side`, its back `back`.
 def hole(points, depth, side=RECESS, back=GLASS, u=0.0):
-    kit.prism([(p + u, q) for p, q in points], -depth, 0.8, side, axis="y", base=back)
+    kit.hole([(p + u, q) for p, q in points], depth, side, back)
 
 
 # A band in the wall plane between two (u, z) polylines walked the same way, from y0 to y1; its rims smooth, its ends capped unless closed.

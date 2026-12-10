@@ -56,18 +56,8 @@ def hood(y, depth, steps=6):
     def at(u, phi):
         return Vector((HALF * math.cos(phi) * math.cos(u), y + depth * math.sin(u), SPRING + RISE * math.sin(phi) * math.cos(u)))
 
+    kit.hood(-HALF, HALF, y, SPRING, RISE, depth, PANE, steps=ARC, rings=steps)
     us = [math.pi / 2 * i / steps for i in range(steps + 1)]
-    phis = [math.pi * j / ARC for j in range(ARC + 1)]
-    centre = Vector((0.0, y, SPRING))
-    with kit.welded():
-        for u0, u1 in zip(us, us[1:]):
-            for p0, p1 in zip(phis, phis[1:]):
-                quad = [at(u0, p0), at(u0, p1), at(u1, p1), at(u1, p0)]
-                unique = [q for n, q in enumerate(quad) if all((q - r).length > 1e-6 for r in quad[:n])]
-                mid = sum(unique, Vector()) / len(unique)
-                kit.face(unique, mid - centre, PANE, smooth=True)
-    kit.face([at(u, 0.0) for u in us] + [at(u, math.pi) for u in us[::-1][1:]], (0, 0, -1), PANE)
-    kit.face([at(0.0, p) for p in phis], (0, -1, 0), PANE)
     for k in range(1, 6):
         phi = math.pi * k / 6
         points = [at(u, phi) for u in us]
