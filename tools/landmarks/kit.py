@@ -1,3 +1,4 @@
+import bisect
 import itertools
 import json
 import math
@@ -205,9 +206,13 @@ def face(points, toward, colour, smooth=False):
     _facing(points, toward, colour, _welds[-1] if _welds else None, smooth)
 
 
+def _area(points):
+    points = list(points)
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
+
+
 def _ccw(points):
-    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
-    return list(points) if area > 0 else list(points)[::-1]
+    return list(points) if _area(points) > 0 else list(points)[::-1]
 
 
 _AXES = {
@@ -600,6 +605,9 @@ class Ellipse:
     def _p(self, t):
         return Vector((self.x + self.a * math.sin(t), self.y + self.b * math.cos(t)))
 
+    def _n(self, t):
+        return Vector((math.sin(t) / self.a, math.cos(t) / self.b)).normalized()
+
     def at(self, u):
         n = len(self.table) - 1
         u = min(max(u, 0.0), self.length)
@@ -609,7 +617,7 @@ class Ellipse:
             lo, hi = (mid, hi) if self.table[mid] <= u else (lo, mid)
         span = self.table[hi] - self.table[lo]
         t = self._t(lo + ((u - self.table[lo]) / span if span else 0.0), n)
-        normal = Vector((math.sin(t) / self.a, math.cos(t) / self.b)).normalized()
+        normal = self._n(t)
         return self._p(t), -normal if self.inward else normal
 
     def point(self, u, v=0.0):
@@ -619,6 +627,27 @@ class Ellipse:
 
 def Arc(r, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
     return Ellipse(r, r, start, end, x, y, inward)
+
+
+def _signed(s, e):
+    return math.copysign(abs(s) ** e, s)
+
+
+# A path round the superellipse |x/a|^power + |y/b|^power = 1 (2: an ellipse, higher: squarer), as Ellipse.
+class Superellipse(Ellipse):
+    def __init__(self, a, b, power, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
+        self.power = power
+        super().__init__(a, b, start, end, x, y, inward)
+
+    def _p(self, t):
+        e = 2 / self.power
+        return Vector((self.x + self.a * _signed(math.sin(t), e), self.y + self.b * _signed(math.cos(t), e)))
+
+    def _n(self, t):
+        p = self._p(t) - Vector((self.x, self.y))
+        e = self.power - 1
+        g = Vector((_signed(p.x / self.a, e) / self.a, _signed(p.y / self.b, e) / self.b))
+        return g.normalized() if g.length > 1e-12 else Vector((math.sin(t), math.cos(t)))
 
 
 # A straight path from a to b; it faces left, looking from a to b.
@@ -639,11 +668,56 @@ class Line:
         return tuple(p + n * v)
 
 
+# A closed path round plan points from the first, walked clockwise so it faces out; at a corner it faces the mitre, so offsets meet.
+class Loop:
+    closed = True
+
+    def __init__(self, points):
+        points = list(points)
+        if _area(points) > 0:
+            points = points[:1] + points[1:][::-1]
+        self.points = [Vector(p) for p in points]
+        n = len(self.points)
+        self.bends = [0.0]
+        for i in range(n):
+            self.bends.append(self.bends[-1] + (self.points[(i + 1) % n] - self.points[i]).length)
+        self.length = self.bends[-1]
+
+    def _side(self, i):
+        n = len(self.points)
+        d = (self.points[(i + 1) % n] - self.points[i % n]).normalized()
+        return Vector((-d.y, d.x))
+
+    def at(self, u):
+        n = len(self.points)
+        u = min(max(u, 0.0), self.length)
+        i = min(bisect.bisect_right(self.bends, u) - 1, n - 1)
+        corner = i if u - self.bends[i] < 1e-6 else i + 1 if self.bends[i + 1] - u < 1e-6 else None
+        if corner is not None:
+            n0, n1 = self._side(corner - 1), self._side(corner)
+            mid = (n0 + n1).normalized()
+            return self.points[corner % n].copy(), mid / max(0.2, mid.dot(n0))
+        f = (u - self.bends[i]) / (self.bends[i + 1] - self.bends[i])
+        return self.points[i].lerp(self.points[(i + 1) % n], f), self._side(i)
+
+    def point(self, u, v=0.0):
+        p, n = self.at(u)
+        return tuple(p + n * v)
+
+
+# A regular polygon path of `sides` corners on radius r round (x, y), its first corner at bearing `start`.
+def Polygon(r, sides, start=0.0, x=0.0, y=0.0):
+    bearings = [math.radians(start + 360.0 * k / sides) for k in range(sides)]
+    return Loop([(x + r * math.sin(b), y + r * math.cos(b)) for b in bearings])
+
+
 def _curved(path):
-    return not isinstance(path, Line)
+    return not isinstance(path, (Line, Loop))
 
 
 def _samples(path, cuts, step):
+    if isinstance(path, Loop):
+        return sorted({*cuts, *path.bends})
     if _curved(path):
         dense = [
             path.length * i / max(1, math.ceil(path.length / step)) for i in range(math.ceil(path.length / step) + 1)
@@ -692,6 +766,52 @@ def wall(path, z0, z1, thickness, colour, offset=0.0, step=3.0):
     verts = _Verts()
     _strips(path, us, offset - thickness, offset, z0, z1, colour, verts, _curved(path))
     _ends(path, us, offset - thickness, offset, z0, z1, colour, verts)
+
+
+# Plan points along a path, v out from it: at its corners, and every `step` metres along a curve.
+def trace(path, v=0.0, step=3.0):
+    us = _samples(path, [0.0, path.length], step)
+    return [path.point(u, v) for u in (us[:-1] if path.closed else us)]
+
+
+# A section of (v, z[, colour]) points, v out from the path, swept along it, walked up the outside (solid on the left); colour i paints the band from point i, closed joins the last point to the first, cap fills the last point's ring facing up.
+def sweep(path, section, colour, closed=False, cap=None, step=3.0, smooth=True):
+    pts = [(p[0], p[1], p[2] if len(p) > 2 else colour) for p in section]
+    us = _samples(path, [0.0, path.length], step)
+    rows = [[_at3(path, u, v, z) for u in us] for v, z, _ in pts]
+    if path.closed:
+        for row in rows:
+            row[-1] = row[0]
+    verts = _Verts()
+    for i in range(len(pts) if closed else len(pts) - 1):
+        (v0, z0, c), (v1, z1, _) = pts[i], pts[(i + 1) % len(pts)]
+        lo, hi = rows[i], rows[(i + 1) % len(pts)]
+        for j in range(len(us) - 1):
+            _, n = path.at((us[j] + us[j + 1]) / 2)
+            toward = (n.x * (z1 - z0), n.y * (z1 - z0), -(v1 - v0))
+            _facing([lo[j], lo[j + 1], hi[j + 1], hi[j]], toward, c, verts, smooth)
+    if cap:
+        _facing(rows[-1][:-1] if path.closed else rows[-1], (0, 0, 1), cap, verts)
+
+
+# Faces between plan rings (z, points[, colour]) walked up the outside (solid on the left); ring i's colour paints the band above it, edges[j] (unless None) side j; cap fills the last ring.
+def loft(rings, colour, edges=None, cap=None, smooth=True):
+    rings = [(r[0], [tuple(p) for p in r[1]], r[2] if len(r) > 2 else colour) for r in rings]
+    n = len(rings[0][1])
+    if _area(next(p for _, p, _ in rings if abs(_area(p)) > 1e-9)) < 0:
+        rings = [(z, p[::-1], c) for z, p, c in rings]
+        edges = edges and [edges[(-j - 2) % n] for j in range(n)]
+    verts = _Verts()
+    grid = [[verts((x, y, z)) for x, y in points] for z, points, _ in rings]
+    for (lo, hi), (_, _, c) in zip(itertools.pairwise(grid), rings):
+        for j in range(n):
+            k = (j + 1) % n
+            quad = [lo[j], lo[k], hi[k], hi[j]]
+            unique = [v for m, v in enumerate(quad) if v not in quad[:m]]
+            if len(unique) >= 3:
+                _face(unique, edges[j] if edges and edges[j] else c, smooth)
+    if cap:
+        _face(grid[-1], cap)
 
 
 # A band z0..z1 of `count` bays, each opening `width` wide from sill to head (arch crown), `depth` deep in shade, `back` behind.
@@ -863,6 +983,149 @@ def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
                 _facing([lo[j], lo[j + 1], hi[j + 1], hi[j]], toward, colour)
         _facing(rows[0], -along[0], colour)
         _facing(rows[-1], along[-1], colour)
+
+
+# Inside, x runs along a wall face from a to b, y out of it (the outside is left of a to b), z up; yields the face's length.
+@contextmanager
+def side(a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    with frame(a[0], a[1], turn=math.degrees(math.atan2(dx, dy)) - 90.0):
+        yield math.hypot(dx, dy)
+
+
+# An opening's outline in (u, z), `width` wide round u from its sill: flat-headed at spring when crown <= spring, round when crown = spring + width / 2, pointed when higher.
+def opening(width, sill, spring, crown, u=0.0, steps=4):
+    b, h = width / 2, crown - spring
+    if h <= 1e-3:
+        return [(u - b, sill), (u + b, sill), (u + b, spring), (u - b, spring)]
+    c = (b * b - h * h) / (2 * b)
+    r, top = b - c, math.atan2(h, -c)
+    right = [(c + r * math.cos(top * i / steps), spring + r * math.sin(top * i / steps)) for i in range(steps)]
+    arc = right + [(0.0, crown)] + [(-p, q) for p, q in reversed(right)]
+    return [(u - b, sill), (u + b, sill)] + [(u + p, q) for p, q in arc]
+
+
+# For carve's cuts, inside a side frame: an outline (u, z) pushed `depth` into the wall face, its reveals `reveal` and its back `back`.
+def hole(outline, depth, reveal, back, proud=0.8):
+    prism(outline, -depth, proud, reveal, axis="y", base=back)
+
+
+# Inside a side frame: a flat band `band` wide round an outline (u, z) on the wall, from y = back out to `proud`; a ring round a round outline.
+def surround(outline, band, proud, colour, back=-0.05):
+    inner = _ccw(outline)
+    outer = offset(inner, band)
+    verts = _Verts()
+    for i in range(len(inner)):
+        j = (i + 1) % len(inner)
+        quad = [inner[i], outer[i], outer[j], inner[j]]
+        _facing([(p, proud, q) for p, q in quad], (0, 1, 0), colour, verts)
+        _facing([(p, back, q) for p, q in quad], (0, -1, 0), colour, verts)
+        for (a, b), (c, d) in (((outer[i], outer[j]), (inner[i], inner[j])), ((inner[i], inner[j]), (outer[i], outer[j]))):
+            away = ((a[0] + b[0] - c[0] - d[0]) / 2, 0.0, (a[1] + b[1] - c[1] - d[1]) / 2)
+            rim = [(a[0], back, a[1]), (b[0], back, b[1]), (b[0], proud, b[1]), (a[0], proud, a[1])]
+            _facing(rim, away, colour, verts, smooth=True)
+
+
+def _half_ellipse(mid, half, z, rise, steps):
+    return [(mid + half * math.cos(math.pi * i / steps), z + rise * math.sin(math.pi * i / steps)) for i in range(steps + 1)]
+
+
+# A barrel over x0..x1, y0..y1 from z, its axis along "x" or "y": a half ellipse across, `rise` high (half the span: round); end colours its two end faces.
+def vault(x0, x1, y0, y1, z, rise, colour, along="y", end=None, steps=12):
+    a0, a1, e0, e1 = (y0, y1, x0, x1) if along == "x" else (x0, x1, y0, y1)
+    arc = _half_ellipse((a0 + a1) / 2, (a1 - a0) / 2, z, rise, steps)
+    prism(arc, e0, e1, colour, axis=along, cap=end, base=end, smooth=True)
+
+
+# A half dome closing a vault along "y" (or "x") at `at`: the vault's half ellipse a0..a1 across and `rise` high from z, reaching `depth` beyond (negative: back).
+def hood(a0, a1, at, z, rise, depth, colour, along="y", steps=12, rings=6):
+    mid, half = (a0 + a1) / 2, (a1 - a0) / 2
+
+    def put(c, a, h):
+        return Vector((c, a, h) if along == "y" else (a, c, h))
+
+    def point(u, phi):
+        return put(mid + half * math.cos(phi) * math.cos(u), at + depth * math.sin(u), z + rise * math.sin(phi) * math.cos(u))
+
+    us = [math.pi / 2 * i / rings for i in range(rings + 1)]
+    phis = [math.pi * j / steps for j in range(steps + 1)]
+    centre = put(mid, at, z)
+    verts = _Verts()
+    for u0, u1 in itertools.pairwise(us):
+        for p0, p1 in itertools.pairwise(phis):
+            quad = [point(u0, p0), point(u0, p1), point(u1, p1), point(u1, p0)]
+            unique = [q for n, q in enumerate(quad) if all((q - r).length > 1e-6 for r in quad[:n])]
+            _facing(unique, sum(unique, Vector()) / len(unique) - centre, colour, verts, smooth=True)
+    _facing([point(u, 0.0) for u in us] + [point(u, math.pi) for u in us[::-1][1:]], (0, 0, -1), colour, verts)
+    _facing([point(0.0, p) for p in phis], put(0.0, -depth, 0.0), colour, verts)
+
+
+# A straight round bar from p to q, radius r, of `sides` faces; capped at both ends unless capped=False (ends buried in what it joins).
+def bar(p, q, r, colour, sides=4, capped=True):
+    p, q = Vector(p), Vector(q)
+    d = (q - p).normalized()
+    across = Vector((0.0, 0.0, 1.0)).cross(d)
+    across = across.normalized() if across.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+    up = d.cross(across).normalized()
+    angles = [2 * math.pi * (i + 0.5) / sides for i in range(sides)]
+    ends = [[c + (across * math.cos(a) + up * math.sin(a)) * r for a in angles] for c in (p, q)]
+    verts = _Verts()
+    for i in range(sides):
+        j = (i + 1) % sides
+        quad = [ends[0][i], ends[0][j], ends[1][j], ends[1][i]]
+        _facing(quad, sum(quad, Vector()) / 4 - (p + q) / 2, colour, verts, smooth=True)
+    if capped:
+        _facing(ends[0], -d, colour, verts)
+        _facing(ends[1], d, colour, verts)
+
+
+# A Warren truss in plan from a to b: chords `chord` deep, the bottom from z0 and the top up to z1, climbing rise0 and rise1 by b; diagonals `brace` wide about `panel` apart in each web (x0, x1) across its width.
+def truss(a, b, z0, z1, width, chord, colour, panel=9.0, brace=1.0, webs=None, rise0=0.0, rise1=0.0):
+    length = math.dist(a, b)
+    w = width / 2
+
+    def low(y):
+        return z0 + rise0 * y / length
+
+    def high(y):
+        return z1 + rise1 * y / length
+
+    with frame(a[0], a[1], turn=math.degrees(math.atan2(b[0] - a[0], b[1] - a[1]))):
+        prism([(0.0, z0), (length, low(length)), (length, low(length) + chord), (0.0, z0 + chord)], -w, w, colour, axis="x")
+        prism([(0.0, z1 - chord), (length, high(length) - chord), (length, high(length)), (0.0, z1)], -w, w, colour, axis="x")
+        n = max(1, round(length / panel))
+        for i in range(n):
+            y0, y1 = i * length / n, (i + 1) * length / n
+            if i % 2:
+                y0, y1 = y1, y0
+            zb, zt = low(y0) + chord / 2, high(y1) - chord / 2
+            diagonal = [(y0 - brace / 2, zb), (y0 + brace / 2, zb), (y1 + brace / 2, zt), (y1 - brace / 2, zt)]
+            for xa, xb in webs or [(-w, w)]:
+                prism(diagonal, xa, xb, colour, axis="x")
+
+
+# A pointed pyramid of `sides` faces on (x, y): base radius r at z0, its point at z1; no base face.
+def needle(x, y, z0, z1, r, colour, sides=8):
+    ring = [(x + r * math.cos(2 * math.pi * (k + 0.5) / sides), y + r * math.sin(2 * math.pi * (k + 0.5) / sides), z0) for k in range(sides)]
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        _facing([a, b, (x, y, z1)], ((a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y, 0.3), colour)
+
+
+_FINIAL = [(0.42, 0.0), (0.46, 1.4), (0.55, 2.3), (0.22, 2.6), (0.28, 2.9), (0.0, 3.3)]
+
+
+# A pinnacle on (x, y) from z0: a square shaft `width` wide to z1, four corner spikes unless spikes=False, a needle to tip, topped by a figure `figure` tall.
+def pinnacle(x, y, z0, z1, tip, width, colour, spikes=True, figure=0.0):
+    h = width / 2
+    box(x - h, y - h, z0, x + h, y + h, z1, colour)
+    top = tip - 0.9 * figure
+    if spikes:
+        for dx in (-1, 1):
+            for dy in (-1, 1):
+                needle(x + dx * 0.8 * h, y + dy * 0.8 * h, z1, z1 + 0.3 * (top - z1), 0.2 * 1.41 * h, colour, sides=4)
+    needle(x, y, z1, top, 0.5 * h, colour)
+    if figure:
+        statue(x, y, top - 0.1 * figure, figure, colour, segments=6, profile=_FINIAL)
 
 
 def _solid(name, build):
