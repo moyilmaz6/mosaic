@@ -4,9 +4,9 @@ from mathutils import Vector
 
 import kit
 
-BRICK, STONE, ROOF, VOID, BLUE = "brick_orange", "marble", "piperno", "void", "seat_blue"
+BRICK, STONE, ROOF, VOID, BLUE, DOME = "brick_orange", "marble", "piperno", "void", "seat_blue", "lead"
 
-SHIFT, TURN = -0.4, 0.37
+SHIFT = -0.4
 A, B, CY = 135.8, 115.1, 77.5
 END = 96.4
 DEPTH, UPPER, GALLERY = 28.0, 7.0, 4.0
@@ -163,7 +163,7 @@ def tower():
         x, y = dx * s, dy * s
         kit.cylinder(2.0, 0.0, 21.0, BRICK, x, y, segments=8)
         kit.cylinder(2.3, 21.0, 21.7, STONE, x, y, segments=8)
-        kit.dome(2.0, 21.7, 2.6, STONE, x, y, segments=8, steps=3)
+        kit.dome(2.0, 21.7, 2.6, DOME, x, y, segments=8, steps=3)
         kit.needle(x, y, 24.2, 25.6, 0.3, STONE, sides=4)
     for k in range(4):
         with kit.frame(turn=90.0 * k):
@@ -182,7 +182,7 @@ def tower():
     kit.openings(kit.Polygon(3.0, 8, start=22.5), 8, 53.1, 57.4, 1.0, 54.0, 56.6, BRICK, VOID, depth=0.4, back=0.4, arch=True)
     kit.prism(kit.trace(kit.Polygon(3.4, 8, start=22.5)), 57.4, 58.0, STONE)
     profile = [(2.9 * math.cos(math.pi / 2 * i / 8), 58.0 + 3.8 * math.sin(math.pi / 2 * i / 8)) for i in range(9)]
-    kit.lathe(profile[:-1] + [(0.0, profile[-1][1])], STONE, segments=16)
+    kit.lathe(profile[:-1] + [(0.0, profile[-1][1])], DOME, segments=16)
     kit.ribs(profile[:-2], 8, 0.35, 0.18, BLUE, start=22.5)
     kit.cylinder(1.1, 61.4, 64.6, STONE, segments=8)
     kit.lathe([(1.3, 64.6), (1.25, 65.2), (0.8, 66.2), (0.35, 66.7), (0.0, 66.8)], BLUE, segments=8)
@@ -221,7 +221,7 @@ def end():
     for x, y in TURRETS:
         kit.cylinder(2.6, 0.0, 21.0, BRICK, x, y, segments=8)
         kit.cylinder(2.9, 21.0, 21.7, STONE, x, y, segments=8)
-        kit.dome(2.5, 21.7, 2.8, STONE, x, y, segments=8, steps=3)
+        kit.dome(2.5, 21.7, 2.8, DOME, x, y, segments=8, steps=3)
         kit.needle(x, y, 24.4, 26.0, 0.3, STONE, sides=4)
 
 
@@ -341,7 +341,7 @@ def half():
     centre_half()
 
 
-with kit.frame(x=SHIFT, turn=TURN):
+with kit.frame(x=SHIFT):
     half()
     with kit.frame(mirror=True):
         half()

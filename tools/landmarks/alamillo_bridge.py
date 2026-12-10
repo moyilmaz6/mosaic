@@ -4,8 +4,6 @@ import kit
 
 WHITE, SOFFIT, ROAD, CABLE, DARK = "marble", "marble_shade", "steel", "lead", "void"
 
-SOUTH, TWIST = 16.0, 0.9
-
 LEAN = math.radians(58.0)
 BACK = (0.0, -math.cos(LEAN), math.sin(LEAN))
 FRONT = (0.0, math.sin(LEAN), math.cos(LEAN))
@@ -180,13 +178,12 @@ def cables():
             kit.bar((x, foot, DECK + SPINE - 0.2), (x, y - 0.4 * cot, z + 0.4), RADIUS, CABLE, sides=6)
 
 
-with kit.frame(x=SOUTH, turn=TWIST):
-    pylon()
-    lookout()
-    for side in (-1, 1):
-        eye(side)
-    deck(fillet())
-    ramps()
-    cables()
+pylon()
+lookout()
+for side in (-1, 1):
+    eye(side)
+deck(fillet())
+ramps()
+cables()
 
 kit.finish("alamillo_bridge")
