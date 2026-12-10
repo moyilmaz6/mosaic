@@ -334,6 +334,13 @@ WebGL2), the iOS simulator and the Android emulators.
   its photograph and on the map by day and at night, and told where they fall short (the Palau's shells meet at
   a blunter point than the real one; the Àgora's upper half is plain grey glazing; the Torres' moat shows as two
   stone aprons at the towers' feet; the Lonja's orange roof is its strongest colour): "Yes, sign off".
+- Granada has five, which completes Spain's forty-one: three for the Alhambra (the Alcazaba, the Nasrid Palaces
+  and the Palace of Charles V, side by side as one place in one stone), the Generalife, and the Cathedral with
+  the Royal Chapel. MOY on 10 December 2026, shown each beside its photograph and on the map by day and at
+  night, the Alhambra's three together, and told where they fall short (on flat ground the Comares Tower rises
+  27 m above the courts, not the 45 m seen from the valley, and the Generalife's tower stands only a little
+  above its hall; the Palace of Charles V's roof is its largest surface from the map's tilt; the cathedral's
+  front is plainer than the real one): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
