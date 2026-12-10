@@ -63,6 +63,8 @@ PALETTE = {
     "granite": "#bfc3c5",
     "brick_ochre": "#dcb088",
     "albero": "#d8a64e",
+    "trencadis": "#f3f5f6",
+    "trencadis_blue": "#4853ae",
     "marble": "#f1eee6",
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",

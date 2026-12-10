@@ -2,7 +2,7 @@ import math
 
 import kit
 
-TILE, GLAZING, WHITE, FOOT = "seat_blue_deep", "glass_pale", "marble", "glass"
+TILE, GLAZING, WHITE, FOOT = "trencadis_blue", "glass_pale", "trencadis", "glass"
 
 A, B = 51.8, 33.1
 R = (A * A + B * B) / (2 * B)

@@ -2,7 +2,7 @@ import math
 
 import kit
 
-SHELL, WHITE, WHITE_SHADE, LID, WALL, DARK = "granite", "marble", "marble_shade", "glass", "glass_pale", "void"
+SHELL, WHITE, WHITE_SHADE, LID, WALL, DARK = "steel", "trencadis", "marble_shade", "glass", "glass_pale", "void"
 
 HALF = 50.0
 WIDE = 24.0
