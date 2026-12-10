@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-STONE, SHADE, VOID, GOLD, RED, BLUE = "travertine", "travertine_shade", "void", "gilt", "girder_red", "seat_blue_deep"
+STONE, SHADE, VOID, GOLD, RED, BLUE = "ochre", "ochre_shade", "void", "gilt", "girder_red", "seat_blue_deep"
 
 WEST = [(-6.4, -10.3), (-6.4, 1.6), (-9.7, 5.2), (-15.0, 5.2), (-18.6, 1.6), (-18.6, -10.3)]
 EAST = [(19.0, -10.4), (19.0, 2.0), (15.4, 5.3), (9.4, 5.3), (5.8, 2.0), (5.8, -10.4)]
@@ -206,7 +206,7 @@ def stair():
 
 def moat():
     for plan, wall in ((WEST_MOAT, WEST_MOAT_WALL), (EAST_MOAT, EAST_MOAT_WALL)):
-        kit.prism(plan, 0.0, 0.2, VOID)
+        kit.prism(plan, 0.0, 0.2, SHADE)
         strip(wall, 0.0, 0.45, 0.0, 1.0, STONE)
 
 

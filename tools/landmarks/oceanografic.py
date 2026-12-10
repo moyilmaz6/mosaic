@@ -2,7 +2,7 @@ import math
 
 import kit
 
-SHELL, GLASS = "marble", "glass"
+SHELL, GLASS = "trencadis", "glass"
 
 LOBES = 8
 HALF = math.pi / LOBES

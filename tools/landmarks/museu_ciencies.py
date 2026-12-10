@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WHITE, ROOF, DARK, GLAZE = "marble", "steel", "glass", "glass_pale"
+WHITE, ROOF, DARK, GLAZE = "trencadis", "steel", "glass_pale", "glass_pale"
 
 # The look's frame: +y runs east along the building, +x south toward L'Umbracle, so the north side is at -x.
 PITCH, END = 10.05, 100.0
