@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-MARBLE, SHADE, GREEN, PINK, TILE, GOLD, VOID = "marble", "marble_shade", "verde", "rose", "tile", "gilt", "void"
+MARBLE, SHADE, GREEN, PINK, TILE, GOLD, VOID = "marble", "marble_shade", "verde_dark", "rose", "tile", "gilt", "void"
 
 AXIS = 1.0
 Y0 = -29.8

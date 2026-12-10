@@ -2,7 +2,7 @@ import math
 
 import kit
 
-MARBLE, SHADE, GREEN, STONE, ROOF, GLASS, PINK = "marble", "marble_shade", "verde", "brick", "tile", "glass", "rose"
+MARBLE, SHADE, GREEN, STONE, ROOF, GLASS, PINK = "marble", "marble_shade", "verde_dark", "brick", "tile", "glass", "rose"
 
 AXIS = 4.05
 HALF = 16.5
