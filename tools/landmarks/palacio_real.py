@@ -178,21 +178,11 @@ def vase(x, y, z):
     kit.lathe([(r, z + h) for r, h in VASE], STONE, x, y, segments=6)
 
 
-# Inside a side frame: a block standing `out` from the wall face, without the back it would hide.
-def relief(u0, u1, z0, z1, out, colour=STONE, bottom=False):
-    kit.face([(u0, out, z0), (u1, out, z0), (u1, out, z1), (u0, out, z1)], (0, 1, 0), colour)
-    kit.face([(u0, -0.05, z1), (u1, -0.05, z1), (u1, out, z1), (u0, out, z1)], (0, 0, 1), colour)
-    kit.face([(u0, -0.05, z0), (u0, out, z0), (u0, out, z1), (u0, -0.05, z1)], (-1, 0, 0), colour)
-    kit.face([(u1, -0.05, z0), (u1, out, z0), (u1, out, z1), (u1, -0.05, z1)], (1, 0, 0), colour)
-    if bottom:
-        kit.face([(u0, -0.05, z0), (u1, -0.05, z0), (u1, out, z0), (u0, out, z0)], (0, 0, -1), colour)
-
-
 def column(u, z0, z1):
-    relief(u - 1.0, u + 1.0, z0, z0 + 0.6, 1.15)
+    kit.relief(u - 1.0, u + 1.0, z0, z0 + 0.6, 1.15, STONE)
     kit.cylinder(0.8, z0 + 0.6, z1 - 0.8, STONE, x=u, y=0.25, segments=12, top=0.7)
-    relief(u - 1.05, u + 1.05, z1 - 0.8, ENT, 1.2, bottom=True)
-    relief(u - 1.4, u + 1.4, ENT, CORNICE, 1.6, bottom=True)
+    kit.relief(u - 1.05, u + 1.05, z1 - 0.8, ENT, 1.2, STONE, bottom=True)
+    kit.relief(u - 1.4, u + 1.4, ENT, CORNICE, 1.6, STONE, bottom=True)
 
 
 # Inside a side frame: a balustrade on z along the face, its front `out` from it.
@@ -211,7 +201,7 @@ def order(length, n, columns, z0=BASE, hoods=True):
         if inner and (columns == "all" or (columns and columns[0] <= k <= columns[1])):
             column(u, z0, ORDER)
         else:
-            relief(min(max(u - 0.55, 0.0), length - 1.1), min(max(u + 0.55, 1.1), length), z0, ORDER, 0.35)
+            kit.relief(min(max(u - 0.55, 0.0), length - 1.1), min(max(u + 0.55, 1.1), length), z0, ORDER, 0.35, STONE)
     for u in [length * (k + 0.5) / n for k in range(n)] if hoods else []:
         kit.prism([(u - 1.5, 17.1), (u + 1.5, 17.1), (u + 1.5, 17.5), (u, 18.3), (u - 1.5, 17.5)], -0.05, 0.4, STONE, axis="y")
 

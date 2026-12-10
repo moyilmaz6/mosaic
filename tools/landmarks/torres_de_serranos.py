@@ -36,21 +36,6 @@ def normal(a, b):
     return Vector((-d.y, d.x))
 
 
-# An open polyline moved d to its left, its corners mitred.
-def shifted(points, d):
-    out = []
-    for i, p in enumerate(points):
-        ns = [normal(points[j], points[j + 1]) for j in (i - 1, i) if 0 <= j < len(points) - 1]
-        mid = sum(ns, Vector((0.0, 0.0))).normalized()
-        out.append(tuple(Vector(p) + mid * (d / mid.dot(ns[0]))))
-    return out
-
-
-# A band along a polyline, from v0 to v1 to its left (the outside), z0 to z1.
-def strip(points, v0, v1, z0, z1, colour, base=None, cap=None):
-    kit.prism(shifted(points, v1) + shifted(points, v0)[::-1], z0, z1, colour, base=base, cap=cap)
-
-
 def edges(points):
     return list(zip(points, points[1:] + points[:1]))
 
@@ -66,8 +51,8 @@ def corbel(reach):
 
 
 def gallery():
-    strip(GALLERY, -BURY, PROUD, FLOOR, WALK, STONE, base=SHADE)
-    strip(GALLERY, PROUD - LIP, PROUD, WALK, GALLERY_TOP, STONE)
+    kit.strip(GALLERY, -BURY, PROUD, FLOOR, WALK, STONE, base=SHADE)
+    kit.strip(GALLERY, PROUD - LIP, PROUD, WALK, GALLERY_TOP, STONE)
     n = len(GALLERY) - 1
     w = CORBEL_W / 2
 
@@ -178,8 +163,8 @@ def centre():
             kit.box(u + du - 0.5, -0.05, 7.6, u + du + 0.5, 0.25, 8.9, STONE)
     with kit.side(*rear):
         kit.surround(kit.opening(hall[0], *hall[1:], u=CENTRE_X1 - GATE_X, steps=6), 0.55, 0.2, STONE)
-    strip([(BLOCK_X1, CENTRE_BACK), (BLOCK_X1, BLOCK_Y0), (BLOCK_X0, BLOCK_Y0), (BLOCK_X0, CENTRE_BACK)], -0.4, 0.0, BLOCK_TOP, BLOCK_TOP + 0.9, STONE)
-    strip([rear[0], rear[1]], -0.4, 0.0, CENTRE_ROOF, CENTRE_ROOF + 0.8, STONE)
+    kit.strip([(BLOCK_X1, CENTRE_BACK), (BLOCK_X1, BLOCK_Y0), (BLOCK_X0, BLOCK_Y0), (BLOCK_X0, CENTRE_BACK)], -0.4, 0.0, BLOCK_TOP, BLOCK_TOP + 0.9, STONE)
+    kit.strip([rear[0], rear[1]], -0.4, 0.0, CENTRE_ROOF, CENTRE_ROOF + 0.8, STONE)
     front_edge = CENTRE_FRONT + PROUD
     kit.merlons(kit.Line((CENTRE_X0 + PROUD, front_edge), (CENTRE_X1 - PROUD, front_edge)), 2.0, GALLERY_TOP, 1.9, 1.3, LIP, STONE)
 
@@ -207,7 +192,7 @@ def stair():
 def moat():
     for plan, wall in ((WEST_MOAT, WEST_MOAT_WALL), (EAST_MOAT, EAST_MOAT_WALL)):
         kit.prism(plan, 0.0, 0.2, SHADE)
-        strip(wall, 0.0, 0.45, 0.0, 1.0, STONE)
+        kit.strip(wall, 0.0, 0.45, 0.0, 1.0, STONE)
 
 
 def senyera(x, y):

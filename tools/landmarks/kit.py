@@ -186,7 +186,10 @@ def _facing(points, toward, colour, verts=None, smooth=False):
     points = [tuple(p) for p in points]
     if _normal(points).dot(Vector(toward)) < 0:
         points = points[::-1]
-    _face([verts(p) for p in points] if verts else [_vert(p) for p in points], colour, smooth)
+    vs = [verts(p) for p in points] if verts else [_vert(p) for p in points]
+    vs = [v for i, v in enumerate(vs) if v is not vs[i - 1]]
+    if len(vs) >= 3:
+        _face(vs, colour, smooth)
 
 
 class _Welded:
@@ -214,7 +217,7 @@ def welded():
         _welds.pop()
 
 
-# One flat face through points, wound so its front looks along `toward`.
+# One flat face through points, wound so its front looks along `toward`; welded, a corner repeated next to itself counts once.
 def face(points, toward, colour, smooth=False):
     _facing(points, toward, colour, _welds[-1] if _welds else None, smooth)
 
@@ -605,6 +608,39 @@ def spans(u0, u1, gaps, least=0.05):
     return [(p, q) for p, q in out if q - p > least]
 
 
+# The part of a plan polygon left of the line through a toward b, cut where it crosses; [] when fewer than three points are left.
+def clip(points, a, b):
+    def side(p):
+        return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+
+    out = []
+    for p, q in zip(points, points[1:] + points[:1]):
+        sp, sq = side(p), side(q)
+        if sp >= 0:
+            out.append(p)
+        if (sp >= 0) != (sq >= 0):
+            t = sp / (sp - sq)
+            out.append((p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])))
+    return out if len(out) >= 3 else []
+
+
+def _shifted(points, d):
+    out = []
+    for i, p in enumerate(points):
+        ns = []
+        for a, b in itertools.pairwise(points[max(0, i - 1) : i + 2]):
+            e = (Vector(b) - Vector(a)).normalized()
+            ns.append(Vector((-e.y, e.x)))
+        mid = sum(ns, Vector((0.0, 0.0))).normalized()
+        out.append(tuple(Vector(p) + mid * (d / mid.dot(ns[0]))))
+    return out
+
+
+# A solid band along an open line of plan points, v0 to v1 to its left, z0 to z1, its corners mitred; base and cap colour its bottom and top.
+def strip(points, v0, v1, z0, z1, colour, base=None, cap=None):
+    prism(_shifted(points, v1) + _shifted(points, v0)[::-1], z0, z1, colour, base=base, cap=cap)
+
+
 # Terraces: steps of (height, inset), each level the outline drawn in by the insets so far.
 def stepped(points, z0, steps, colour, top=None):
     z, inset = z0, 0.0
@@ -821,10 +857,14 @@ def sweep(path, section, colour, closed=False, cap=None, step=3.0, smooth=True):
         _facing(rows[-1][:-1] if path.closed else rows[-1], (0, 0, 1), cap, verts)
 
 
-# Faces between plan rings (z, points[, colour]) walked up the outside (solid on the left); ring i's colour paints the band above it, edges[j] (unless None) side j; cap fills the last ring.
-def loft(rings, colour, edges=None, cap=None, smooth=True):
+# Faces between plan rings (z, points[, colour]) walked up the outside (solid on the left); ring i's colour paints the band above it, edges[j] (unless None) side j; cap fills the last ring; base closes the first with a fan from its middle, so a boolean can cut it.
+def loft(rings, colour, edges=None, cap=None, smooth=True, base=None):
     rings = [(r[0], [tuple(p) for p in r[1]], r[2] if len(r) > 2 else colour) for r in rings]
     n = len(rings[0][1])
+    if base:
+        z, points, _ = rings[0]
+        middle = (sum(x for x, _ in points) / n, sum(y for _, y in points) / n)
+        rings = [(z, [middle] * n, base)] + rings
     if _area(next(p for _, p, _ in rings if abs(_area(p)) > 1e-9)) < 0:
         rings = [(z, p[::-1], c) for z, p, c in rings]
         edges = edges and [edges[(-j - 2) % n] for j in range(n)]
@@ -895,7 +935,9 @@ def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, b
         _strips(path, us, v0, 0.0, z0, z1, colour, verts, smooth, ("back", "top"))
         _strips(path, [u0, ua], v0, 0.0, z0, z1, colour, verts, smooth, ("bottom",))
         _strips(path, [ub, u1], v0, 0.0, z0, z1, colour, verts, smooth, ("bottom",))
-        _strips(path, [ua, ub], v0, -depth if sill <= z0 else 0.0, z0, z1, colour, verts, smooth, ("bottom",))
+        under = -depth if sill <= z0 else 0.0
+        if under > v0:
+            _strips(path, [ua, ub], v0, under, z0, z1, colour, verts, smooth, ("bottom",))
     _ends(path, all_us, v0, 0.0, z0, z1, colour, verts)
 
 
@@ -955,6 +997,16 @@ def merlons(path, pitch, z, height, width, depth, colour, offset=0.0, notch=0.0)
 def gable(x0, x1, y0, y1, z, rise, colour, roof, front=None):
     xm = (x0 + x1) / 2
     prism([(x0, z), (x1, z), (xm, z + rise)], y0, y1, colour, axis="y", cap=front, edges=[colour, roof, roof])
+
+
+# A lean-to over x0..x1, y0..y1 from eaves at z, rising `rise` to the side opposite `toward` ("+x", "-x", "+y", "-y", the way its slope faces); roof colours the slope.
+def lean_to(x0, x1, y0, y1, z, rise, colour, roof, toward):
+    if toward in ("+x", "-x"):
+        hi, lo = (x0, x1) if toward == "+x" else (x1, x0)
+        prism([(hi, z), (lo, z), (hi, z + rise)], y0, y1, colour, axis="y", edges=[colour, roof, colour])
+    else:
+        hi, lo = (y0, y1) if toward == "+y" else (y1, y0)
+        prism([(hi, z), (lo, z), (hi, z + rise)], x0, x1, colour, axis="x", edges=[colour, roof, colour])
 
 
 # A hipped roof over x0..x1, y0..y1 from eaves at z, its ridge `rise` up along the longer side; a pyramid when the plan is square.
@@ -1053,9 +1105,9 @@ def hole(outline, depth, reveal, back, proud=0.8):
     prism(outline, -depth, proud, reveal, axis="y", base=back)
 
 
-# Inside a side frame: a flat band `band` wide round an outline (u, z) on the wall, from y = back out to `proud`; a ring round a round outline.
+# Inside a side frame: a flat band `band` wide round an outline (u, z) on the wall, from y = back out to `proud`; a ring round a round outline; corners repeated next to each other count once (an arch on its springing line).
 def surround(outline, band, proud, colour, back=-0.05):
-    inner = _ccw(outline)
+    inner = _ccw([p for i, p in enumerate(outline) if math.dist(p, outline[i - 1]) > 1e-6])
     outer = offset(inner, band)
     verts = _Verts()
     for i in range(len(inner)):
@@ -1067,6 +1119,16 @@ def surround(outline, band, proud, colour, back=-0.05):
             away = ((a[0] + b[0] - c[0] - d[0]) / 2, 0.0, (a[1] + b[1] - c[1] - d[1]) / 2)
             rim = [(a[0], back, a[1]), (b[0], back, b[1]), (b[0], proud, b[1]), (a[0], proud, a[1])]
             _facing(rim, away, colour, verts, smooth=True)
+
+
+# Inside a side frame: a block u0..u1, z0..z1 standing `out` proud of the wall face, without the back it would hide; bottom closes its underside.
+def relief(u0, u1, z0, z1, out, colour, bottom=False):
+    face([(u0, out, z0), (u1, out, z0), (u1, out, z1), (u0, out, z1)], (0, 1, 0), colour)
+    face([(u0, -0.05, z1), (u1, -0.05, z1), (u1, out, z1), (u0, out, z1)], (0, 0, 1), colour)
+    face([(u0, -0.05, z0), (u0, out, z0), (u0, out, z1), (u0, -0.05, z1)], (-1, 0, 0), colour)
+    face([(u1, -0.05, z0), (u1, out, z0), (u1, out, z1), (u1, -0.05, z1)], (1, 0, 0), colour)
+    if bottom:
+        face([(u0, -0.05, z0), (u1, -0.05, z0), (u1, out, z0), (u0, out, z0)], (0, 0, -1), colour)
 
 
 # Points (a, z) of the circular arc from (a0, z) to (a1, z) rising `rise` at its middle: a segmental arch (rise at most half the span).

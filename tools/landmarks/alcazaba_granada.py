@@ -58,20 +58,6 @@ def normal(a, b):
     return Vector((-d.y, d.x))
 
 
-# An open polyline moved d to its left, its corners mitred.
-def shifted(points, d):
-    out = []
-    for i, p in enumerate(points):
-        ns = [normal(points[j], points[j + 1]) for j in (i - 1, i) if 0 <= j < len(points) - 1]
-        mid = sum(ns, Vector((0.0, 0.0))).normalized()
-        out.append(tuple(Vector(p) + mid * (d / mid.dot(ns[0]))))
-    return out
-
-
-def strip(points, v0, v1, z0, z1, colour):
-    kit.prism(shifted(points, v1) + shifted(points, v0)[::-1], z0, z1, colour)
-
-
 def edges(points):
     return list(zip(points, points[1:] + points[:1]))
 
@@ -96,8 +82,8 @@ def curtain():
 
 
 def outer_wall():
-    strip(OUTER, -OUTER_THICK, 0.0, 0.0, OUTER_WALK, WALL)
-    strip(OUTER, -PARAPET, 0.0, OUTER_WALK, OUTER_WALK + 0.5, WALL)
+    kit.strip(OUTER, -OUTER_THICK, 0.0, 0.0, OUTER_WALK, WALL)
+    kit.strip(OUTER, -PARAPET, 0.0, OUTER_WALK, OUTER_WALK + 0.5, WALL)
     for a, b in zip(OUTER, OUTER[1:]):
         battlement(a, b, OUTER_WALK + 0.5, WALL)
 

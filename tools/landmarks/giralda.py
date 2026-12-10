@@ -56,23 +56,6 @@ def face(k, half=HALF):
         yield
 
 
-# The convex polygon `points` (u, z) cut to the rectangle u0..u1, z0..z1.
-def clip(points, u0, u1, z0, z1):
-    for axis, bound, keep in ((0, u0, 1), (0, u1, -1), (1, z0, 1), (1, z1, -1)):
-        out = []
-        for a, b in zip(points, points[1:] + points[:1]):
-            ina, inb = keep * (a[axis] - bound) >= 0, keep * (b[axis] - bound) >= 0
-            if ina:
-                out.append(a)
-            if ina != inb:
-                t = (bound - a[axis]) / (b[axis] - a[axis])
-                out.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
-        points = out
-        if len(points) < 3:
-            return []
-    return points
-
-
 def area(points):
     return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))) / 2
 
@@ -87,7 +70,9 @@ def sebka(uc, z0, z1):
         shift = 0.0 if j % 2 else CELL_U / 2
         for i in range(-3, 4):
             u = uc + shift + i * CELL_U
-            cell = clip([(u, z - dz), (u + du, z), (u, z + dz), (u - du, z)], u0 + BAR, u1 - BAR, z0 + BAR, z1 - BAR)
+            cell = [(u, z - dz), (u + du, z), (u, z + dz), (u - du, z)]
+            for a, b in (((u0 + BAR, 1.0), (u0 + BAR, 0.0)), ((u1 - BAR, 0.0), (u1 - BAR, 1.0)), ((0.0, z0 + BAR), (1.0, z0 + BAR)), ((1.0, z1 - BAR), (0.0, z1 - BAR))):
+                cell = kit.clip(cell, a, b)
             if cell and area(cell) > 0.08:
                 kit.hole(cell, CELL_DEPTH, BACK, BACK)
 

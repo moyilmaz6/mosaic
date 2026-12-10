@@ -68,8 +68,7 @@ def gate_rings(y0, y1, width, z):
 
 # A battered block from its base ring to its top ring at z, closed below so a boolean can cut it.
 def block(base, top, z):
-    middle = (sum(x for x, _ in base) / len(base), sum(y for _, y in base) / len(base))
-    kit.loft([(0.0, [middle] * len(base)), (0.0, base), (z, top)], STONE, cap=STONE, smooth=False)
+    kit.loft([(0.0, base), (z, top)], STONE, cap=STONE, base=STONE, smooth=False)
 
 
 def body():

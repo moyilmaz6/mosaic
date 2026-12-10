@@ -126,16 +126,6 @@ def cuts():
                 front_holes(name, *span)
 
 
-# Inside a side frame: a block standing `out` from the wall face, without the back it would hide.
-def relief(u0, u1, z0, z1, out, colour=STONE, bottom=False):
-    kit.face([(u0, out, z0), (u1, out, z0), (u1, out, z1), (u0, out, z1)], (0, 1, 0), colour)
-    kit.face([(u0, -0.05, z1), (u1, -0.05, z1), (u1, out, z1), (u0, out, z1)], (0, 0, 1), colour)
-    kit.face([(u0, -0.05, z0), (u0, out, z0), (u0, out, z1), (u0, -0.05, z1)], (-1, 0, 0), colour)
-    kit.face([(u1, -0.05, z0), (u1, out, z0), (u1, out, z1), (u1, -0.05, z1)], (1, 0, 0), colour)
-    if bottom:
-        kit.face([(u0, -0.05, z0), (u1, -0.05, z0), (u1, out, z0), (u0, out, z0)], (0, 0, -1), colour)
-
-
 def pediment(u, z, half, rise, colour, segmental=False, out=0.35):
     if segmental:
         kit.prism(kit.segmental(u - half, u + half, z, rise, steps=6), -0.05, out, colour, axis="y")
@@ -149,9 +139,9 @@ def walls():
             bays, lines, span = grid(name, start, length)
             for u in lines:
                 inner = 0.6 < u < length - 0.6
-                relief(max(0.0, u - 0.65), min(length, u + 0.65), PLINTH, LOW_ENT, 0.35)
-                relief(max(0.0, u - 0.75), min(length, u + 0.75), UP_BASE, UP_PED, 0.45)
-                relief(max(0.0, u - 0.5), min(length, u + 0.5), UP_PED, UP_ENT, 0.3)
+                kit.relief(max(0.0, u - 0.65), min(length, u + 0.65), PLINTH, LOW_ENT, 0.35, STONE)
+                kit.relief(max(0.0, u - 0.75), min(length, u + 0.75), UP_BASE, UP_PED, 0.45, STONE)
+                kit.relief(max(0.0, u - 0.5), min(length, u + 0.5), UP_PED, UP_ENT, 0.3, STONE)
                 if inner:
                     kit.surround(round_(u, 2.6, 0.3, 8), 0.13, 0.55, DARK, back=0.3)
             for k, (u0, u1) in enumerate(bays):

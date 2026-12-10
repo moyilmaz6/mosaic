@@ -40,17 +40,6 @@ def face(x):
     return FT if x < XE or x > XW else F
 
 
-def clip(points, y):
-    out = []
-    for p, q in zip(points, points[1:] + points[:1]):
-        if p[1] <= y:
-            out.append(p)
-        if (p[1] - y) * (q[1] - y) < 0:
-            t = (y - p[1]) / (q[1] - p[1])
-            out.append((p[0] + t * (q[0] - p[0]), y))
-    return out
-
-
 # A box standing `out` proud of the front from x0 to x1, split where the towers step forward.
 def front_box(x0, x1, z0, z1, out, colour):
     for a, b in ((x0, min(x1, XE)), (max(x0, XE), min(x1, XW)), (max(x0, XW), x1)):
@@ -83,7 +72,7 @@ COURT = [((8.70, -4.85), (-9.59, -4.87)), ((-9.59, -4.87), (-9.55, -12.30)), ((8
 
 
 def upper():
-    kit.prism(clip(OUTLINE, BACK), ARC, EAVE, PAINT, base=DARK, cap=SLATE)
+    kit.prism(kit.clip(OUTLINE, (0.0, BACK), (-1.0, BACK)), ARC, EAVE, PAINT, base=DARK, cap=SLATE)
 
 
 def court_windows():
@@ -96,7 +85,7 @@ def court_windows():
 
 
 def body():
-    kit.prism(clip(OUTLINE, WALK), 0.0, ARC, PAINT)
+    kit.prism(kit.clip(OUTLINE, (0.0, WALK), (-1.0, WALK)), 0.0, ARC, PAINT)
     kit.carve(upper, court_windows)
     kit.box(X0, WALK, 0.0, X0 + 0.6, BACK, ARC, STONE)
     kit.box(X1 - 0.6, WALK, 0.0, X1, BACK, ARC, STONE)
