@@ -56,6 +56,7 @@ def roof_z(v):
 
 def bowl():
     kit.sweep(FACE, BOWL, CONCRETE)
+    kit.sweep(FACE, [(0.0, TRACK_Z), (BOWL[0][0], TRACK_Z)], CONCRETE)
     kit.sweep(FACE, THIRD, CONCRETE, closed=True)
     kit.sweep(FACE, GIRDER, WHITE, closed=True)
     for k in range(PYLONS * 2):

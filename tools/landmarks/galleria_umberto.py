@@ -9,8 +9,11 @@ PANE, IRON, RIDGE = "glass_light", "anthracite", "lead"
 CROSSING = (8.85, 10.32)
 TURN = 182.95 - 54.0
 
+# The height of the block the cross sits on: 25.0 is the Galleria's own, 15.0 the map's corner blocks round it.
+BLOCK = 15.0
+NEIGHBOURS = 15.0
 CORNICE, TOP = 25.0, 26.0
-SPRING, HALF = 25.0, 8.4
+SPRING, HALF = BLOCK, 8.4
 RISE = HALF
 CROWN = SPRING + RISE
 RANGE = 12.4
@@ -25,12 +28,12 @@ END_WALL, END_PROUD = 1.2, 0.9
 # Arms as (turn in the crossing's frame, length to the portal, portal depth); the San Carlo arm's portal is the exedra's.
 ARMS = [(0.0, 47.8, 0.0), (90.0, 84.3, 5.6), (180.0, 61.2, 6.2), (270.0, 56.5, 2.8)]
 
-DRUM_TOP = 34.6
-DOME_BASE = 35.2
+DRUM_TOP = BLOCK + 9.6
+DOME_BASE = BLOCK + 10.2
 DOME_R, STILT, DOME_RISE, EYE = 18.6, 2.2, 16.4, 4.2
 LANTERN_R, LANTERN_TALL = 2.6, 1.6
 HAT = [(3.0, 0.0), (3.0, 0.25), (2.2, 0.7), (1.0, 1.0), (0.0, 1.1)]
-SPIRE = 57.0
+SPIRE = BLOCK + 32.0
 
 EXEDRA = (-4.0, 91.0)
 FRONT_R, PORTICO_R, BACK_R = 36.0, 40.5, 43.0
@@ -76,10 +79,11 @@ def rib(y, width=RIB, proud=PROUD, colour=IRON):
 
 
 def mass():
-    kit.prism([a for a, _, _ in outline()], 0.0, CORNICE, STONE, cap=SHADE)
+    kit.prism([a for a, _, _ in outline()], 0.0, BLOCK, STONE, cap=SHADE)
 
 
 def range_windows():
+    lift = BLOCK - CORNICE
     for a, b, windowed in outline():
         if not windowed:
             continue
@@ -87,14 +91,17 @@ def range_windows():
             n = max(1, round(length / BAY))
             for k in range(n):
                 for width, sill, spring, crown in WINDOWS:
-                    kit.hole(kit.opening(width, sill, spring, crown, u=length * (k + 0.5) / n), 0.6, SHADE, VOID)
+                    kit.hole(kit.opening(width, sill + lift, spring + lift, crown + lift, u=length * (k + 0.5) / n), 0.6, SHADE, VOID)
 
 
 def cross():
-    kit.carve(mass, range_windows)
+    if BLOCK > NEIGHBOURS:
+        kit.carve(mass, range_windows)
+    else:
+        mass()
     plan = kit.Loop([a for a, _, _ in outline()])
-    kit.wall(plan, 24.2, CORNICE, 1.0, STONE, offset=0.6)
-    kit.wall(plan, CORNICE, TOP - 0.1, 0.45, STONE)
+    kit.wall(plan, BLOCK - 0.8, BLOCK, 1.0, STONE, offset=0.6)
+    kit.wall(plan, BLOCK, BLOCK + 0.9, 0.45, STONE)
 
 
 def arm(length):
@@ -112,14 +119,14 @@ def arm(length):
 
 
 def drum():
-    kit.prism(drum_plan(), CORNICE, DRUM_TOP, STONE, cap=STONE)
+    kit.prism(drum_plan(), BLOCK, DRUM_TOP, STONE, cap=STONE)
 
 
 def lunettes():
     plan = drum_plan()
     for i in range(1, len(plan), 2):
         with kit.side(plan[(i + 1) % len(plan)], plan[i]) as length:
-            kit.hole(kit.opening(9.0, 27.6, 29.0, 33.5, u=length / 2), 0.8, SHADE, VOID)
+            kit.hole(kit.opening(9.0, BLOCK + 2.6, BLOCK + 4.0, BLOCK + 8.5, u=length / 2), 0.8, SHADE, VOID)
 
 
 def dome():
