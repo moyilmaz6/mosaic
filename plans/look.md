@@ -91,7 +91,7 @@ Signed off by MOY on 27 November 2026 as built in step 2. This replaces the step
   the trees: "I want to keep it simple. We can also measure the effect of this. Also, from what I see with Apple,
   they reduced the tree amount rather than lowered resolution." The main session's rule, told to MOY: among volume
   and model layers, one listed later in the style is kept before one listed earlier, each from its nearest tile
-  outward; the example look lists trees, then buildings, then landmarks.
+  outward; the example look lists trees, then buildings. Landmarks are kept before both.
   The limit is 2,000,000 raised triangles a frame. On 9 December 2026, told that the richer trees bring a wide
   tilted view of Rome on a 2560x1600 screen to 1.97 million, that plane-heavy test cities lose their farthest 15
   to 27% of trees there, and that the phone uses about a third of it, MOY on leaving it at 2 million: "Yes, leave
@@ -187,11 +187,20 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), on th
 Android emulators.
 
 - `[layer.volume]`: one entry per class, `"hidden"` or `{ roof, wall }`, both colour names.
-- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint, floodlight, landmark }`. `file` is a file
+- `[layer.model]`: one entry per model name, `"hidden"` or `{ file, tint, floodlight }`. `file` is a file
   in the look's `models/` folder, ending in `.glb`; `tint` is a colour that multiplies the model's own;
   `floodlight`, optional, is a colour that lights the model from below, strongest at the ground and fading with
-  height. An entry without one draws as before. `landmark = true`, optional, marks the model as a landmark that
-  street names keep off; the main session's form, told to MOY on 9 December 2026.
+  height. An entry without one draws as before. These are the models the tiles place, which today is trees.
+- `[[landmark]]`: one entry per landmark, placed by the renderer and not by the tiles (`mosaic.md`, "Where
+  landmark models go"; MOY on 9 December 2026: "Yes, move landmarks to runtime"). The main session's form:
+  `file`, `tint` and `floodlight` as in `[layer.model]`; `at`, longitude and latitude of the model's origin;
+  `turn`, degrees clockwise from north that the model's +y faces; `from`, the first zoom it is drawn at; `size`,
+  optional, a scale from 1/64 to 255/64, 1 if left out. All but `floodlight` and `size` are required.
+  - A building piece at least half under a drawn landmark's ground plan is not drawn. Below `from`, and until
+    the model's file has arrived, the ordinary building shows; the swap is one frame, with no fade.
+  - The file is asked for one zoom before `from`, when the landmark's surroundings are in view.
+  - Street names keep off every landmark; its own name and icon stay on it.
+  - In a view too heavy to draw whole, landmarks are kept first.
 - `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
   from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
   darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
