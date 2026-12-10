@@ -5,7 +5,7 @@ from mathutils import Vector
 
 import kit
 
-ROOF, ROOF_UNDER, STEEL = "marble", "marble_shade", "steel"
+ROOF, ROOF_UNDER, STEEL = "marble", "marble_shade", "marble"
 SEATS, CONCRETE, DARK, TRACK = "seat_blue", "concrete", "anthracite", "glass_pale"
 
 A, B, POWER = 116.0, 152.0, 2.3
@@ -18,7 +18,7 @@ EDGE = -54.5
 ROOF_OUT_Z, ROOF_IN_Z = 24.9, 27.4
 SKIN = 0.4
 ROWS = 5
-TENT = 1.6
+TENT = 1.0
 RIDGE = (0.25, 0.75)
 
 PYLONS = [2.40, 7.17, 11.50, 16.73, 23.19, 28.50, 32.94, 37.85]
@@ -174,14 +174,14 @@ def membrane():
 
 def truss():
     for v in (TRUSS_OUT, TRUSS_IN):
-        tube(v, CHORD_Z, 0.45)
-    tube(TOP_V, TOP_Z, 0.6)
-    tube(EDGE, ROOF_IN_Z - 0.3, 0.45)
+        tube(v, CHORD_Z, 0.7)
+    tube(TOP_V, TOP_Z, 0.9)
+    tube(EDGE, ROOF_IN_Z - 0.3, 0.6)
     for k in range(BAYS):
         top = at(MIDS[k], TOP_V, TOP_Z)
         for v in (TRUSS_OUT, TRUSS_IN):
-            bar(at(BOUNDS[k], v, CHORD_Z), top, 0.3, capped=False)
-            bar(top, at(BOUNDS[(k + 1) % BAYS], v, CHORD_Z), 0.3, capped=False)
+            bar(at(BOUNDS[k], v, CHORD_Z), top, 0.6, sides=6, capped=False)
+            bar(top, at(BOUNDS[(k + 1) % BAYS], v, CHORD_Z), 0.6, sides=6, capped=False)
         t = BOUNDS[k]
         bar(at(t, TRUSS_IN, CHORD_Z), at(t, EDGE, ROOF_IN_Z - 0.3), 0.22, capped=False)
 
