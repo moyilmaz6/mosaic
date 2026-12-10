@@ -75,7 +75,7 @@ pub struct Layer {
     pub views: bool,
     // Label layers: attributes `class`, `name`, `name:<tag>` per language, then `language` and `code` when set.
     pub labels: Option<Labels>,
-    // Volume layers: attributes `class`, `top`, `base`; model layers: `class`, `turn`, `size`.
+    // Volume layers: attributes `class`, `top`, `base`, then `yields` when set; model layers: `class`, `turn`, `size`.
     pub raised: Option<Raised>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
@@ -116,6 +116,7 @@ impl Layer {
     pub const CODE: &'static str = "code";
     pub const TOP: &'static str = "top";
     pub const BASE: &'static str = "base";
+    pub const YIELDS: &'static str = "yields";
     pub const TURN: &'static str = "turn";
     pub const SIZE: &'static str = "size";
 
@@ -379,10 +380,12 @@ pub(crate) fn layer_unit(
         let number = layer
             .raised
             .is_some_and(|r| r.numbers().contains(&name.as_str()));
+        let flag = layer.raised == Some(Raised::Volumes) && name == Layer::YIELDS;
         let name = format!("attributes.{name}");
         match a.ty {
             Some(ColumnType::F32) => unit.output(name, Type::Float, &a.expr),
             None if number => unit.output(name, Type::Float, &a.expr),
+            None if flag => unit.output(name, Type::Bool, &a.expr),
             None if level => unit.output(name, Type::Int, &a.expr),
             None if text => unit.output(name, Type::Str, &a.expr),
             None => unit.output_any(name, &a.expr),
@@ -716,6 +719,12 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
             _ => {}
         }
     }
+    if l.yields.is_some() && raised != Some(Raised::Volumes) {
+        return Err(format!(
+            "{} is only for volume layers (volumes = true)",
+            Layer::YIELDS
+        ));
+    }
     if kind != GeomKind::Polygon && l.smooth.is_some() {
         return Err("smooth is only for shape layers".to_owned());
     }
@@ -802,6 +811,9 @@ fn layer(l: LayerSource, shared: &[(String, String)]) -> Result<Layer, String> {
             let expr = expr.expect("checked above");
             attributes.push((key.to_owned(), Attribute { expr, ty: None }));
         }
+    }
+    if let Some(expr) = l.yields {
+        attributes.push((Layer::YIELDS.to_owned(), Attribute { expr, ty: None }));
     }
     if line && labels.is_none() {
         attributes.push((

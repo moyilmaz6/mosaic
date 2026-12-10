@@ -131,6 +131,7 @@ impl LayerSource {
             volumes: false,
             top: None,
             base: None,
+            yields: None,
             models: false,
             turn: None,
             size: None,
@@ -234,6 +235,12 @@ impl LayerSource {
         self.volumes = true;
         self.top = Some(top.into());
         self.base = Some(base.into());
+        self
+    }
+
+    // Volume layers: the Bool expression of a footprint that yields to the layer's grounded volumes.
+    pub fn yields(mut self, expr: impl Into<String>) -> Self {
+        self.yields = Some(expr.into());
         self
     }
 

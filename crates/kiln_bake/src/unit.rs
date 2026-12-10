@@ -26,7 +26,10 @@ use crate::row::StoreRow;
 use crate::rule::{Cut, EXTENT, LayerOut, Rule, ShardRule};
 use crate::seams::OnEdge;
 use crate::task::RaisedStats;
-use crate::volume::{Heights, VolumeFeature, VolumeScratch, volume};
+use crate::volume::{
+    Heights, Kept, VolumeFeature, VolumeRow, VolumeScratch, YieldScratch, border_spans, remainder,
+    volume,
+};
 use crate::window::{CELL_SHIFT, CELLS, CellBox, DatasetWindow, WinCell, Window};
 
 const WORLD: i64 = 1 << 32;
@@ -119,6 +122,12 @@ pub(crate) struct UnitScratch {
     ids: Vec<(u8, u128, u32)>,
     beyond: Chains,
     volume: VolumeScratch,
+    rows: Vec<VolumeRow>,
+    ground: Vec<(u32, [i32; 4])>,
+    borders: Vec<Border>,
+    spans: Vec<Kept>,
+    over: Vec<u32>,
+    yielding: YieldScratch,
     pub(crate) raised: RaisedStats,
 }
 
@@ -156,32 +165,86 @@ impl UnitScratch {
             let Some(class) = class_of(layer, &self.edge_cols, f) else {
                 continue;
             };
-            let key = match rule.raised {
+            let (key, role) = match rule.raised {
                 Some(Raised::Volumes) => {
                     let h = heights(&self.edge_cols, f, class, &mut 0);
                     if h.base >= h.top {
                         continue;
                     }
-                    VolumeCorner {
-                        class: h.class,
-                        base: h.base,
-                        top: h.top,
-                        ..VolumeCorner::default()
-                    }
-                    .seam_key()
+                    let role = if yields(&self.edge_cols, f, rule.yields) {
+                        Role::Yields
+                    } else if rule.yields.is_some() && h.base == 0 {
+                        Role::Grounded
+                    } else {
+                        Role::Other
+                    };
+                    (seam_key(h), role)
                 }
-                _ => class as u64,
+                _ => (class as u64, Role::Other),
             };
-            self.on_edge.push(OnEdge {
+            self.borders.push(Border {
                 side,
-                layer: rule.layer,
-                key,
                 lo,
                 hi,
                 inward,
+                key,
+                role,
             });
         }
+        border_records(rule.layer, &self.borders, &mut self.on_edge);
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Border {
+    side: u8,
+    lo: u16,
+    hi: u16,
+    inward: bool,
+    key: u64,
+    role: Role,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Other,
+    Grounded,
+    Yields,
+}
+
+// Each stretch's own record, then one facing the other way wherever a grounded volume on the same side covers a yielding stretch, which keeps no roof there.
+fn border_records(layer: u16, borders: &[Border], on_edge: &mut Vec<OnEdge>) {
+    let record = |b: &Border, lo: u16, hi: u16, inward: bool| OnEdge {
+        side: b.side,
+        layer,
+        key: b.key,
+        lo,
+        hi,
+        inward,
+    };
+    on_edge.extend(borders.iter().map(|b| record(b, b.lo, b.hi, b.inward)));
+    let grounded = borders.iter().filter(|g| g.role == Role::Grounded);
+    for y in borders.iter().filter(|y| y.role == Role::Yields) {
+        for g in grounded
+            .clone()
+            .filter(|g| (g.side, g.inward) == (y.side, y.inward))
+        {
+            let (lo, hi) = (y.lo.max(g.lo), y.hi.min(g.hi));
+            if lo < hi {
+                on_edge.push(record(y, lo, hi, !y.inward));
+            }
+        }
+    }
+}
+
+fn seam_key(h: Heights) -> u64 {
+    VolumeCorner {
+        class: h.class,
+        base: h.base,
+        top: h.top,
+        ..VolumeCorner::default()
+    }
+    .seam_key()
 }
 
 fn store_row<'r, 's>(
@@ -446,6 +509,7 @@ pub(crate) fn unit(
     s.edge_found.clear();
     s.edge_feat.clear();
     s.walls.clear();
+    s.borders.clear();
     s.gather.clear();
     s.skipped.clear();
     for (si, src) in rule.sources.iter().enumerate() {
@@ -517,25 +581,18 @@ fn volumes(
     counts: &mut Counts,
 ) -> Result<VolumeLayer, BakeError> {
     let UnitScratch {
-        out,
         feats,
         order,
         cols,
-        walls,
-        volume: scratch,
+        rows,
         raised,
         ..
-    } = s;
+    } = &mut *s;
     order.sort_unstable_by_key(|&f| {
         let o = &feats[f as usize];
         (o.id, o.src, o.shard, o.row)
     });
-    walls.sort_unstable();
-    let mut volumes = VolumeLayer {
-        layer: rule.layer,
-        ..VolumeLayer::default()
-    };
-    let mut kept = Vec::new();
+    rows.clear();
     for &f in order.iter() {
         let Some(class) = class_of(layer, cols, f) else {
             return Err(BakeError::Class {
@@ -551,30 +608,121 @@ fn volumes(
             raised.dropped += 1;
             continue;
         }
+        rows.push(VolumeRow {
+            f,
+            h,
+            yields: yields(cols, f, rule.yields),
+        });
+    }
+    raise(rule.layer, rule.check_union, s, counts).ok_or_else(|| at.union_failed())
+}
+
+// The volumes of `rows` in order, each that yields less the grounded volumes it meets; None when a union fails.
+fn raise(layer: u16, check: bool, s: &mut UnitScratch, counts: &mut Counts) -> Option<VolumeLayer> {
+    let UnitScratch {
+        out,
+        walls,
+        rows,
+        ground,
+        borders,
+        spans,
+        over,
+        yielding,
+        on_edge,
+        clock,
+        volume: scratch,
+        raised,
+        ..
+    } = s;
+    walls.sort_unstable();
+    ground.clear();
+    if rows.iter().any(|r| r.yields) {
+        let grounded = rows.iter().filter(|r| !r.yields && r.h.base == 0);
+        ground.extend(grounded.map(|r| (r.f, bounds(out, r.f as usize))));
+    }
+    let grounded = borders.iter().filter(|b| b.role == Role::Grounded);
+    let mut volumes = VolumeLayer {
+        layer,
+        ..VolumeLayer::default()
+    };
+    let mut kept = Vec::new();
+    for &VolumeRow { f, h, yields } in rows.iter() {
         let from = walls.partition_point(|w| w.0 < f);
         let to = walls.partition_point(|w| w.0 <= f);
         kept.clear();
         kept.extend(walls[from..to].iter().map(|w| (w.1, w.2, w.3)));
+        let (mut rings, mut g) = (&*out, f as usize);
+        if yields {
+            if grounded.clone().next().is_some() {
+                border_spans(out, g, spans);
+                let key = seam_key(h);
+                for c in grounded.clone() {
+                    for &(_, a, b) in spans.iter().filter(|e| e.0 == c.side) {
+                        let (lo, hi) = (c.lo.max(a), c.hi.min(b));
+                        if lo >= hi {
+                            continue;
+                        }
+                        on_edge.push(OnEdge {
+                            side: c.side,
+                            layer,
+                            key,
+                            lo,
+                            hi,
+                            inward: !c.inward,
+                        });
+                        if !c.inward {
+                            kept.push((c.side, lo, hi));
+                        }
+                    }
+                }
+            }
+            let b = bounds(out, g);
+            over.clear();
+            over.extend(
+                ground
+                    .iter()
+                    .filter(|(_, c)| b[0] < c[2] && c[0] < b[2] && b[1] < c[3] && c[1] < b[3])
+                    .map(|&(c, _)| c),
+            );
+            if !over.is_empty() {
+                raised.yielded += 1;
+                clock.to(Phase::Union);
+                let cut = remainder(out, g, over, check, yielding);
+                clock.to(Phase::Shapes);
+                match cut {
+                    Status::Failed => return None,
+                    Status::Empty => {
+                        raised.covered += 1;
+                        continue;
+                    }
+                    Status::Done | Status::Moved => (rings, g) = (&yielding.rest, 0),
+                }
+            }
+        }
         let (corners, triangles) = (volumes.corners.len(), volumes.indices.len());
         if !volume(
             VolumeFeature {
-                rings: out,
-                f: f as usize,
+                rings,
+                f: g,
                 h,
                 kept: &kept,
             },
-            rule.check_union,
+            check,
             scratch,
             &mut volumes,
             raised,
         ) {
-            return Err(at.union_failed());
+            return None;
         }
         counts[Counter::FeaturesOut] += 1;
         counts[Counter::VerticesOut] += (volumes.corners.len() - corners) as u64;
         counts[Counter::TrianglesOut] += ((volumes.indices.len() - triangles) / 3) as u64;
     }
-    Ok(volumes)
+    Some(volumes)
+}
+
+fn yields(cols: &Columns, f: u32, column: Option<usize>) -> bool {
+    column.is_some_and(|c| cols.get(c, f) == Some(1))
 }
 
 // The rounded heights of a volume row: columns 1 and 2 hold its top and base in metres, null as 0.
@@ -1750,6 +1898,8 @@ fn vertices(out: &Rings, order: &[u32]) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use kiln_core::{Pos, along_steps};
     use kiln_geom::{CutPiece, CutScratch, Part, TriScratch, cut, triangulate, winding_at};
     use kiln_store::RangeRow;
@@ -1761,6 +1911,7 @@ mod tests {
     use super::*;
     use crate::chain::join_part;
     use crate::line::{ChainRef, Drawing, Drawn, locate};
+    use crate::seams::{self, Block, Seams};
 
     type Stroke = (Vec<Pos>, Vec<KeepZoom>, Vec<(u32, u8)>);
 
@@ -2176,6 +2327,127 @@ mod tests {
                             j + 1
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn yielding_footprints_meet_their_neighbours_whichever_tile_finds_the_border() {
+        // A yielding building cut by a grounded volume on a tile border must pass the seam check whichever tile's scan finds that border.
+        const Z: u8 = 15;
+        let manifest = Manifest::new(
+            1,
+            vec![LayerInfo {
+                name: "buildings".to_owned(),
+                kind: Kind::Volumes,
+                min_zoom: 0,
+                max_zoom: 15,
+                classes: vec!["building".to_owned()],
+                disputed: Default::default(),
+                spacing_px: None,
+                cells: None,
+            }],
+        );
+        let e = EXTENT as i32;
+        let building = Heights {
+            class: 0,
+            base: 0,
+            top: 100,
+        };
+        let part = Heights {
+            top: 150,
+            ..building
+        };
+        let (b, c) = ((e / 4, 3 * e / 4), (3 * e / 8, 5 * e / 8));
+        let cases = [
+            ("both in the first tile", (e / 2, e), (3 * e / 4, e)),
+            ("both in the second tile", (e, 3 * e / 2), (e, 5 * e / 4)),
+            (
+                "the building crosses, the part in the first",
+                (e / 2, 3 * e / 2),
+                (3 * e / 4, e),
+            ),
+            (
+                "the building crosses, the part in the second",
+                (e / 2, 3 * e / 2),
+                (e, 5 * e / 4),
+            ),
+        ];
+        let first = Node {
+            z: Z,
+            x: 1000,
+            y: 1000,
+        };
+        for (name, across_b, across_c) in cases {
+            let feats = [
+                (across_b, b, building, Role::Yields),
+                (across_c, c, part, Role::Grounded),
+            ];
+            for (side, sides, second) in [
+                (Side::East, [2, 1], Node { x: 1001, ..first }),
+                (Side::South, [8, 4], Node { y: 1001, ..first }),
+            ] {
+                for seen in [[true, false], [false, true], [true, true]] {
+                    let edges = [0, 1].map(|t: usize| {
+                        let from = t as i32 * e;
+                        let mut s = UnitScratch::default();
+                        for &((u0, u1), (v0, v1), h, role) in &feats {
+                            let holder = match (u0 == e, u1 == e) {
+                                (_, true) => Some(0),
+                                (true, _) => Some(1),
+                                _ => None,
+                            };
+                            if let Some(holder) = holder.filter(|_| seen[t]) {
+                                s.borders.push(Border {
+                                    side: sides[t],
+                                    lo: v0 as u16,
+                                    hi: v1 as u16,
+                                    inward: holder == t,
+                                    key: seam_key(h),
+                                    role,
+                                });
+                            }
+                            let (u0, u1) = (u0.max(from) - from, u1.min(from + e) - from);
+                            if u0 >= u1 {
+                                continue;
+                            }
+                            let f = s.out.features.len() as u32;
+                            let at = |u: i32, v: i32| match side {
+                                Side::East => GridXY { x: u, y: v },
+                                _ => GridXY { x: v, y: u },
+                            };
+                            let x0 = s.out.xy.len() as u32;
+                            let mut ring = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+                            if side != Side::East {
+                                ring.reverse();
+                            }
+                            s.out.xy.extend(ring);
+                            s.out.rings.push(x0..x0 + 4);
+                            s.out.polygons.push(f..f + 1);
+                            s.out.features.push(f..f + 1);
+                            s.rows.push(VolumeRow {
+                                f,
+                                h,
+                                yields: role == Role::Yields,
+                            });
+                            if holder == Some(t) {
+                                s.walls.push((f, sides[t], v0 as u16, v1 as u16));
+                            }
+                        }
+                        border_records(0, &s.borders, &mut s.on_edge);
+                        let volumes = raise(0, true, &mut s, &mut Counts::default());
+                        let tile = Tile {
+                            layers: vec![tessera::Layer::Volumes(volumes.expect(name))],
+                        };
+                        Arc::new(seams::edges(&manifest, &tile, &s.on_edge))
+                    });
+                    let [a, b] = edges;
+                    let check = Seams::new(&manifest, None, None).add(
+                        vec![(Block::of(first, Z), a), (Block::of(second, Z), b)],
+                        &mut Counts::default(),
+                    );
+                    assert!(check.is_ok(), "{name}, {side:?}, seen {seen:?}: {check:?}");
                 }
             }
         }
