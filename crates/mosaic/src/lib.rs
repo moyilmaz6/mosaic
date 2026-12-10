@@ -86,6 +86,8 @@ pub enum Report {
     Camera(String),
     #[error("markers: {0}")]
     Markers(MarkerError),
+    #[error("map: {0}")]
+    Map(String),
 }
 
 impl Report {
@@ -98,6 +100,7 @@ impl Report {
             Report::Pins(_) => ReportKind::Pins,
             Report::Camera(_) => ReportKind::Camera,
             Report::Markers(_) => ReportKind::Markers,
+            Report::Map(_) => ReportKind::Map,
         }
     }
 }

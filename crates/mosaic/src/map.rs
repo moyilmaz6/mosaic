@@ -32,7 +32,8 @@ const CAP_OVERLAP: f64 = 0.25;
 const GLOBE: u32 = 0;
 const NORTH_CAP: u32 = 1;
 const SOUTH_CAP: u32 = 2;
-const RAISED_BUDGET: u64 = 2_000_000;
+const RAISED_TRIANGLE_LIMIT: u64 = 2_000_000;
+const SHADOW_GROWTH: f64 = 0.5;
 const COARSE: u8 = 2;
 // A landmark's file is asked while the tile at this zoom holding its anchor overlaps one in view.
 const LANDMARK_ASK_ZOOM: u8 = 14;
@@ -104,6 +105,8 @@ pub struct Map {
     drawn_keys: HashSet<u64>,
     stand_ins: Vec<TileKey>,
     raised: Raised,
+    placed_shadows_from: Option<f64>,
+    raised_triangle_limit: u64,
 }
 
 enum ModelSlot {
@@ -206,6 +209,8 @@ impl Map {
             drawn_keys: HashSet::new(),
             stand_ins: Vec::new(),
             raised: Raised::default(),
+            placed_shadows_from: None,
+            raised_triangle_limit: RAISED_TRIANGLE_LIMIT,
         }
     }
 
@@ -452,6 +457,23 @@ impl Map {
         self.pins.set_from(zoom);
     }
 
+    // The zoom at placed models from which they cast, over the look's; `None` takes the look's. Refused outside 0 to 24.
+    pub fn set_placed_shadows_from(&mut self, zoom: Option<f64>) {
+        if let Some(z) = zoom
+            && !(0.0..=24.0).contains(&z)
+        {
+            return self.reports.push(Report::Map(format!(
+                "placed shadows from {z}: not a zoom from 0 to 24, so the one before is kept"
+            )));
+        }
+        self.placed_shadows_from = zoom;
+    }
+
+    // The most triangles a frame draws of the tiles' raised layers, nearest first.
+    pub fn set_raised_triangle_limit(&mut self, limit: u32) {
+        self.raised_triangle_limit = u64::from(limit);
+    }
+
     // One own picture, held or quietly dropped; one refused for its size is reported.
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
         if let Err(e) = self
@@ -685,7 +707,8 @@ impl Map {
             }
         });
         let mut found = raised_tiles(look, &chosen, &self.cache);
-        let (kept, raised) = budget(&view, look, &found, &self.models, &drawn_keys, first);
+        let limit = self.raised_triangle_limit;
+        let (kept, raised) = budget(&view, look, &found, &self.models, &drawn_keys, first, limit);
         found.retain(|(i, pick, _)| kept.contains(&(*i, pick.key)));
         self.raised = raised;
         let mut wanted: Vec<&str> = found
@@ -851,6 +874,9 @@ impl Map {
         }
         self.markers.circles(&mut calls);
         for (i, layer) in look.layers.iter().enumerate() {
+            let from = self
+                .placed_shadows_from
+                .or(look.shadows_from(layer).map(f64::from));
             for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
                 for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
                     let volume = |geometry| DrawCall {
@@ -870,6 +896,7 @@ impl Map {
                             calls.push(volume(Geometry::Walls(v, &drawn_keys)));
                         }
                         (Pipe::Model, Drawn::Models(rows)) => {
+                            let reach = reach(&view, from, pick.key);
                             for run in &rows.runs {
                                 if let Some((mesh, paint)) =
                                     ready(look, layer, run.model, &self.models)
@@ -879,7 +906,10 @@ impl Map {
                                         geometry,
                                         mesh.top,
                                         paint,
-                                        uniform(pick),
+                                        DrawUniform {
+                                            reach,
+                                            ..uniform(pick)
+                                        },
                                     ));
                                 }
                             }
@@ -1372,6 +1402,7 @@ fn budget(
     models: &HashMap<String, ModelSlot>,
     drawn: &HashSet<u64>,
     first: Raised,
+    limit: u64,
 ) -> (HashSet<(usize, TileKey)>, Raised) {
     let mut costs: HashMap<(usize, TileKey), (f64, u64, u64)> = HashMap::new();
     for &(i, pick, d) in found {
@@ -1405,7 +1436,7 @@ fn budget(
     let mut tiles = HashSet::new();
     let mut raised = first;
     for ((i, key), (_, triangles, rows)) in order {
-        if raised.triangles + triangles > RAISED_BUDGET {
+        if raised.triangles + triangles > limit {
             break;
         }
         raised.triangles += triangles;
@@ -1485,7 +1516,20 @@ fn uniform(pick: Pick) -> DrawUniform {
         clip: pick.clip(),
         tint: [0.0; 4],
         flood: [0.0; 4],
+        reach: [0.0; 4],
     }
+}
+
+fn reach(view: &View, from: Option<f64>, key: TileKey) -> [f32; 4] {
+    let Some(from) = from else {
+        return [0.0; 4];
+    };
+    [
+        view.depth_at(from + SHADOW_GROWTH) as f32,
+        view.depth_at(from) as f32,
+        view.least_depth(key) as f32,
+        0.0,
+    ]
 }
 
 fn held_view(

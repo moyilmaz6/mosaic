@@ -17,6 +17,7 @@ struct Draw {
     clip: vec4<f32>,
     tint: vec4<f32>,
     flood: vec4<f32>,
+    reach: vec4<f32>,
 }
 
 struct Palette {
@@ -578,7 +579,15 @@ fn wall_surface(v: WallVertex) -> Surface {
     return Surface(g + n * height(h), normalize(cross(n, pb - pa)), colour, metres, above, at);
 }
 
-fn model_surface(v: ModelVertex) -> Surface {
+fn reach_share(p0: vec3<f32>) -> f32 {
+    let r = draw.reach;
+    if r.y <= 0.0 {
+        return 1.0;
+    }
+    return clamp((r.y - clip(p0).w) / (r.y - r.x), 0.0, 1.0);
+}
+
+fn model_surface(v: ModelVertex, in_maps: bool) -> Surface {
     let p0 = ground(v.at);
     let turn = f32(v.bits.x) * TURN_STEP;
     let s = sin(turn);
@@ -598,7 +607,10 @@ fn model_surface(v: ModelVertex) -> Surface {
     }
     let ax = east * c - north * s;
     let az = -east * s - north * c;
-    let size = f32(v.bits.y) / SIZE_ONE * draw.cap.x;
+    var size = f32(v.bits.y) / SIZE_ONE * draw.cap.x;
+    if in_maps {
+        size *= reach_share(p0);
+    }
     let k = size * globals.tilt.w;
     let q = v.position;
     let p = p0 + (ax * q.x + az * q.z + up * q.y) * k;
@@ -715,12 +727,12 @@ fn wall(v: WallVertex) -> Raised {
 
 @vertex
 fn model(v: ModelVertex) -> Raised {
-    return lit(model_surface(v));
+    return lit(model_surface(v, false));
 }
 
 @vertex
 fn model_lit(v: ModelVertex) -> Floodlit {
-    let s = model_surface(v);
+    let s = model_surface(v, false);
     let r = lit(s);
     let own = vec4<f32>(v.colour.rgb * (FLOOD_SIDE - FLOOD_UP * s.normal.z), v.position.y / draw.flood.w);
     return Floodlit(r.position, r.colour, r.light, r.cover, r.facing, r.at, own);
@@ -738,7 +750,7 @@ fn wall_cast(v: WallVertex) -> @builtin(position) vec4<f32> {
 
 @vertex
 fn model_cast(v: ModelVertex) -> @builtin(position) vec4<f32> {
-    return caster(model_surface(v));
+    return caster(model_surface(v, true));
 }
 
 @vertex
@@ -748,7 +760,7 @@ fn roof_cover(c: VolumeCorner) -> Covered {
 
 @vertex
 fn model_cover(v: ModelVertex) -> Covered {
-    return covering(model_surface(v));
+    return covering(model_surface(v, true));
 }
 
 @fragment

@@ -724,6 +724,7 @@ end = "butt"
 
 [[layer]]
 name = "trees"
+shadows_from = 16.5
 
 [layer.model.broadleaf]
 file = "tree_broadleaf.glb"

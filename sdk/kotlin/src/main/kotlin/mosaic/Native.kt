@@ -106,6 +106,10 @@ internal object Native {
 
     @JvmStatic external fun setPinsFromZoom(view: Long, zoom: Double)
 
+    @JvmStatic external fun setPlacedShadowsFrom(view: Long, set: Boolean, zoom: Double)
+
+    @JvmStatic external fun setRaisedTriangleLimit(view: Long, limit: Int)
+
     @JvmStatic external fun setPicture(view: Long, name: ByteArray, width: Int, height: Int, pixels: ByteArray)
 
     @JvmStatic external fun setLanguages(view: Long, tags: ByteArray, tagEnds: IntArray)

@@ -938,6 +938,38 @@ extern "system" fn Java_mosaic_Native_setPinsFromZoom(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setPlacedShadowsFrom(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    set: jboolean,
+    zoom: jdouble,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_placed_shadows_from((set != 0).then_some(zoom));
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setRaisedTriangleLimit(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    limit: jint,
+) {
+    let Some(view) = view(handle) else { return };
+    match u32::try_from(limit) {
+        Ok(limit) => view.map.set_raised_triangle_limit(limit),
+        Err(_) => view.map.report(
+            ReportKind::Map,
+            format!(
+                "map: the raised triangle limit {limit} is negative, so the one before is kept"
+            ),
+        ),
+    }
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setPicture(
     env: *mut JNIEnv,
     _class: jclass,
