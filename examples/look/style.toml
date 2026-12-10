@@ -2030,3 +2030,323 @@ turn = 171
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "sagrada_familia.glb"
+at = [2.17434, 41.40352]
+turn = 134
+from = 12
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "casa_batllo.glb"
+at = [2.16475, 41.39153]
+turn = 225
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "casa_mila.glb"
+at = [2.16188, 41.39537]
+turn = 227
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "barcelona_cathedral.glb"
+at = [2.17640, 41.38385]
+turn = 313
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "arc_de_triomf.glb"
+at = [2.18065, 41.39104]
+turn = 315
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "columbus_monument.glb"
+at = [2.17777, 41.37580]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "torre_glories.glb"
+at = [2.18952, 41.40352]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "palau_nacional.glb"
+at = [2.15368, 41.36827]
+turn = 333
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "camp_nou.glb"
+at = [2.12281, 41.38089]
+turn = 158
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "palacio_real.glb"
+at = [-3.71430, 40.41783]
+turn = 180
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "almudena.glb"
+at = [-3.71454, 40.41569]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "plaza_mayor.glb"
+at = [-3.70742, 40.41588]
+turn = 180
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "puerta_de_alcala.glb"
+at = [-3.68873, 40.41999]
+turn = 81
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "palacio_cibeles.glb"
+at = [-3.69195, 40.41884]
+turn = 269
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "metropolis.glb"
+at = [-3.69749, 40.41883]
+turn = 247
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "templo_de_debod.glb"
+at = [-3.71778, 40.42402]
+turn = 77
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "bernabeu.glb"
+at = [-3.68820, 40.45305]
+turn = 4
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "puerta_de_europa.glb"
+at = [-3.68912, 40.46686]
+turn = 12
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "seville_cathedral.glb"
+at = [-5.99315, 37.38592]
+turn = 265
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "giralda.glb"
+at = [-5.99256, 37.38619]
+turn = 265
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "plaza_de_espana_seville.glb"
+at = [-5.98636, 37.37729]
+turn = 244
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "torre_del_oro.glb"
+at = [-5.99632, 37.38240]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "metropol_parasol.glb"
+at = [-5.99173, 37.39312]
+turn = 173
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "maestranza.glb"
+at = [-5.99844, 37.38592]
+turn = 270
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "triana_bridge.glb"
+at = [-6.00241, 37.38632]
+turn = 34
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "alamillo_bridge.glb"
+at = [-5.99020, 37.41350]
+turn = 90
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "hemisferic.glb"
+at = [-0.35388, 39.45668]
+turn = 135
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "palau_de_les_arts.glb"
+at = [-0.35592, 39.45804]
+turn = 108
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "museu_ciencies.glb"
+at = [-0.35183, 39.45563]
+turn = 131
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "agora_valencia.glb"
+at = [-0.34974, 39.45392]
+turn = 82
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "oceanografic.glb"
+at = [-0.34720, 39.45310]
+turn = 134
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "valencia_cathedral.glb"
+at = [-0.37509, 39.47559]
+turn = 209
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lonja_de_la_seda.glb"
+at = [-0.37843, 39.47441]
+turn = 229
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "mercado_central.glb"
+at = [-0.37905, 39.47349]
+turn = 51
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "torres_de_serranos.glb"
+at = [-0.37600, 39.47926]
+turn = 21
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "alcazaba_granada.glb"
+at = [-3.59179, 37.17710]
+turn = 265
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "palacio_carlos_v.glb"
+at = [-3.58994, 37.17676]
+turn = 281
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "nasrid_palaces.glb"
+at = [-3.58950, 37.17735]
+turn = 1
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "generalife.glb"
+at = [-3.58558, 37.17800]
+turn = 156
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "granada_cathedral.glb"
+at = [-3.59914, 37.17653]
+turn = 227
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
