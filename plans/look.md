@@ -328,6 +328,12 @@ WebGL2), the iOS simulator and the Android emulators.
   map's flat water over its road lines, their decks lowered to meet the roads. MOY on 10 December 2026, shown
   each beside its photograph and on the map by day and at night, and told where they fall short (the Triana's
   arches and rings show only close up; the Alamillo's white pylon reads grey by day): "Yes, sign off".
+- Valencia has nine: five of the City of Arts and Sciences (L'Hemisfèric, the Palau de les Arts, the Museu de
+  les Ciències, L'Àgora and, for L'Oceanogràfic, its lily-shaped restaurant), the Cathedral with the Micalet, La
+  Lonja de la Seda, the Mercado Central and the Torres de Serranos. MOY on 10 December 2026, shown each beside
+  its photograph and on the map by day and at night, and told where they fall short (the Palau's shells meet at
+  a blunter point than the real one; the Àgora's upper half is plain grey glazing; the Torres' moat shows as two
+  stone aprons at the towers' feet; the Lonja's orange roof is its strongest colour): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
