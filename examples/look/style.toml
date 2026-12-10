@@ -2257,8 +2257,8 @@ floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "palau_de_les_arts.glb"
-at = [-0.35592, 39.45804]
-turn = 108
+at = [-0.355915, 39.458044]
+turn = 130.1
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
@@ -2290,7 +2290,7 @@ floodlight = "floodlight_cool"
 [[landmark]]
 file = "valencia_cathedral.glb"
 at = [-0.37509, 39.47559]
-turn = 209
+turn = 220.5
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
