@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::f64::consts::TAU;
 use std::hash::{Hash, Hasher};
@@ -5,7 +6,7 @@ use std::ops::Range;
 
 use tessera::{GRID, SIZE_ONE, VolumeCorner, VolumeLayer};
 
-use crate::globe::{EARTH_RADIUS_M, TileKey, world_x, world_y};
+use crate::globe::{EARTH_RADIUS_M, TileKey};
 use crate::model::Plan;
 use crate::style::LandmarkLook;
 
@@ -24,23 +25,29 @@ pub(crate) struct Footprint {
     plan: Plan,
 }
 
-// The pieces of a volume tile one landmark hides: its roof indices, its corners, its triangles as the budget counts them.
+// The pieces of a volume tile the same landmarks cover, hidden while any of `keys` is drawn: its roof indices, its
+// corners, its triangles as the budget counts them.
 #[derive(Clone, Debug)]
 pub(crate) struct Covered {
-    pub key: u64,
+    pub keys: Vec<u64>,
     pub roof: Range<u32>,
     pub walls: Range<u32>,
     pub triangles: u64,
 }
 
+impl Covered {
+    pub(crate) fn hidden(&self, drawn: &HashSet<u64>) -> bool {
+        self.keys.iter().any(|k| drawn.contains(k))
+    }
+}
+
 impl Footprint {
     pub(crate) fn new(entry: usize, look: &LandmarkLook, plan: &Plan) -> Footprint {
-        let [lon, lat] = look.at;
         let at = [
-            f64::from(world_x(lon)) / X_STEPS,
-            f64::from(world_y(lat)) / Y_STEPS,
+            f64::from(look.world[0]) / X_STEPS,
+            f64::from(look.world[1]) / Y_STEPS,
         ];
-        let metres = TAU * EARTH_RADIUS_M * lat.to_radians().cos();
+        let metres = TAU * EARTH_RADIUS_M * look.at[1].to_radians().cos();
         let (s, c) = (f64::from(look.turn) * TAU / 65_536.0).sin_cos();
         let size = f64::from(look.size) / f64::from(SIZE_ONE);
         let mut bounds = [at[0], at[1], at[0], at[1]];
@@ -134,6 +141,8 @@ pub(crate) struct Scratch {
     piece_of_run: Vec<u32>,
     areas: Vec<f64>,
     covered: Vec<f64>,
+    sets: Vec<u64>,
+    ranked: Vec<u32>,
     owner: Vec<u32>,
     shift: Vec<i64>,
     order: Vec<u32>,
@@ -141,8 +150,9 @@ pub(crate) struct Scratch {
     indices: Vec<u32>,
 }
 
-// Moves the pieces each landmark covers behind the kept ones, as `[kept][first landmark]...` in list order.
-// Returns those groups and the keys of every footprint that meets the tile; a tile none meets is left as it is.
+// Moves the covered pieces behind the kept ones, one group per set of footprints covering them, as `[kept][group]...`.
+// Returns those groups and the keys of every footprint that meets the tile; a tile none meets, or one whose pieces
+// mix volumes, is left as it is.
 pub(crate) fn split(
     layer: &mut VolumeLayer,
     key: TileKey,
@@ -168,6 +178,8 @@ pub(crate) fn split(
         piece_of_run,
         areas,
         covered,
+        sets,
+        ranked,
         owner,
         shift,
         order,
@@ -219,6 +231,14 @@ pub(crate) fn split(
         }
         piece_of_run.push(pieces.len() as u32 - 1);
     }
+    let volume = |c: &VolumeCorner| (c.base, c.top, c.class);
+    let misread = pieces.iter().any(|r| {
+        let first = volume(&corners[r.start]);
+        corners[r.clone()].iter().any(|c| volume(c) != first)
+    });
+    if misread {
+        return (Vec::new(), seen);
+    }
 
     let m = met.len();
     areas.clear();
@@ -239,30 +259,45 @@ pub(crate) fn split(
             }
         }
     }
-    owner.clear();
-    owner.extend((0..pieces.len()).map(|p| {
-        let total = areas[p];
-        let by = (0..m).find(|&j| total > 0.0 && 2.0 * covered[p * m + j] >= total);
-        by.map_or(0, |j| j as u32 + 1)
-    }));
-    if owner.iter().all(|&o| o == 0) {
+    let words = m.div_ceil(64);
+    sets.clear();
+    sets.resize(pieces.len() * words, 0);
+    for (p, &total) in areas.iter().enumerate() {
+        for j in (0..m).filter(|&j| total > 0.0 && 2.0 * covered[p * m + j] >= total) {
+            sets[p * words + j / 64] |= 1 << (j % 64);
+        }
+    }
+    let set = |p: u32| &sets[p as usize * words..(p as usize + 1) * words];
+    ranked.clear();
+    ranked.extend((0..pieces.len() as u32).filter(|&p| set(p).iter().any(|&w| w != 0)));
+    if ranked.is_empty() {
         return (Vec::new(), seen);
     }
+    ranked.sort_unstable_by(|&a, &b| set(a).cmp(set(b)).then(a.cmp(&b)));
+    owner.clear();
+    owner.resize(pieces.len(), 0);
+    let mut group = 0;
+    for (k, &p) in ranked.iter().enumerate() {
+        if k == 0 || set(p) != set(ranked[k - 1]) {
+            group += 1;
+        }
+        owner[p as usize] = group;
+    }
+    let groups = group as usize + 1;
 
-    let groups = m + 1;
     let mut spans = vec![0u32..0; groups];
     new_corners.clear();
     shift.clear();
     shift.resize(pieces.len(), 0);
-    for (g, span) in spans.iter_mut().enumerate() {
-        let start = new_corners.len() as u32;
-        for (p, range) in pieces.iter().enumerate() {
-            if owner[p] as usize == g {
-                shift[p] = new_corners.len() as i64 - range.start as i64;
-                new_corners.extend_from_slice(&corners[range.clone()]);
-            }
-        }
-        *span = start..new_corners.len() as u32;
+    let kept = (0..pieces.len() as u32).filter(|&p| owner[p as usize] == 0);
+    for p in kept.chain(ranked.iter().copied()).map(|p| p as usize) {
+        let range = pieces[p].clone();
+        shift[p] = new_corners.len() as i64 - range.start as i64;
+        new_corners.extend_from_slice(&corners[range]);
+        spans[owner[p] as usize].end = new_corners.len() as u32;
+    }
+    for g in 1..groups {
+        spans[g].start = spans[g - 1].end;
     }
     let group_of = |t: &[u32; 3]| owner[piece_of_run[run_of[t[0] as usize] as usize] as usize];
     let mut firsts = vec![0u32; groups + 1];
@@ -289,19 +324,23 @@ pub(crate) fn split(
     std::mem::swap(&mut layer.corners, new_corners);
     std::mem::swap(&mut layer.indices, new_indices);
 
-    let out = (1..groups)
-        .filter(|&g| !spans[g].is_empty())
-        .map(|g| {
+    let out = ranked
+        .chunk_by(|&a, &b| owner[a as usize] == owner[b as usize])
+        .map(|run| {
+            let g = owner[run[0] as usize] as usize;
             let walls = spans[g].clone();
-            let roof = firsts[g] * 3..firsts[g + 1] * 3;
             let raised = layer.corners[walls.start as usize..walls.end as usize]
                 .iter()
                 .filter(|c| c.wall == 1)
                 .count() as u64;
+            let bits = set(run[0]);
             Covered {
-                key: met[g - 1].0.key,
+                keys: (0..m)
+                    .filter(|&j| bits[j / 64] >> (j % 64) & 1 == 1)
+                    .map(|j| met[j].0.key)
+                    .collect(),
                 triangles: u64::from(firsts[g + 1] - firsts[g]) + 2 * raised,
-                roof,
+                roof: firsts[g] * 3..firsts[g + 1] * 3,
                 walls,
             }
         })

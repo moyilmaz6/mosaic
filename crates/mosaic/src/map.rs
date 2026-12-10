@@ -7,7 +7,7 @@ use tessera::{Decoder, GRID, Layer, Manifest, SIZE_ONE, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
-use crate::globe::{ALL, MAX_LAT, Pick, TileKey, anchor_origin, holds, point, tile_point};
+use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_of, tile_point};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
     Rows, SkyPass, Sprite, Volumes, grid,
@@ -16,7 +16,7 @@ use crate::labels::{self, Labels, Landmark, Scene, Stats, TileLabels};
 use crate::landmarks::{self, Footprint};
 use crate::look::{LayerLook, Look, ModelPaint};
 use crate::markers::{Marker, Markers};
-use crate::model::{self, Outline, Plan as ModelPlan};
+use crate::model::{self, Outline};
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
 use crate::relief;
 use crate::source::{Got, Lookup, Range, Source, Wanted};
@@ -34,6 +34,8 @@ const NORTH_CAP: u32 = 1;
 const SOUTH_CAP: u32 = 2;
 const RAISED_BUDGET: u64 = 2_000_000;
 const COARSE: u8 = 2;
+// A landmark's file is asked while the tile at this zoom holding its anchor overlaps one in view.
+const LANDMARK_ASK_ZOOM: u8 = 14;
 
 // What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,12 +99,16 @@ pub struct Map {
     // The ground plans of the landmarks whose models are read, in list order.
     footprints: Vec<Footprint>,
     split: landmarks::Scratch,
+    // This frame's drawn footprints, their keys, and the stale tiles chosen outside the fetch list.
+    shown: Vec<usize>,
+    drawn_keys: HashSet<u64>,
+    stand_ins: Vec<TileKey>,
     raised: Raised,
 }
 
 enum ModelSlot {
     Asked,
-    Ready(ModelMesh, Outline, ModelPlan),
+    Ready(ModelMesh, Outline),
     Refused,
 }
 
@@ -195,6 +201,9 @@ impl Map {
             models: HashMap::new(),
             footprints: Vec::new(),
             split: landmarks::Scratch::default(),
+            shown: Vec::new(),
+            drawn_keys: HashSet::new(),
+            stand_ins: Vec::new(),
             raised: Raised::default(),
         }
     }
@@ -217,6 +226,7 @@ impl Map {
         self.asked.clear();
         self.models.clear();
         self.footprints.clear();
+        self.cache.stale.clear();
         self.labels.forget_icons();
         self.pins.forget_icons();
         self.look = Some(look);
@@ -235,6 +245,7 @@ impl Map {
         self.asked.clear();
         self.models.clear();
         self.footprints.clear();
+        self.cache.stale.clear();
         self.labels.forget_icons();
         self.pins.forget_icons();
         self.look = None;
@@ -286,27 +297,28 @@ impl Map {
             return;
         }
         let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
-            Some(Ok(data)) => ModelSlot::Ready(
-                self.gpu.model(&data),
-                model::outline(&data),
-                model::plan(&data),
-            ),
+            Some(Ok(data)) => {
+                if let Some(look) = &self.look
+                    && look.landmarks().iter().any(|l| l.file == name)
+                {
+                    let plan = model::plan(&data);
+                    for (entry, l) in look.landmarks().iter().enumerate() {
+                        if l.file == name {
+                            let footprint = Footprint::new(entry, l, &plan);
+                            self.cache.mark_stale(&footprint);
+                            let at = self.footprints.partition_point(|f| f.entry < entry);
+                            self.footprints.insert(at, footprint);
+                        }
+                    }
+                }
+                ModelSlot::Ready(self.gpu.model(&data), model::outline(&data))
+            }
             Some(Err(why)) => {
                 self.reports.push(Report::Model(format!("{name}: {why}")));
                 ModelSlot::Refused
             }
             None => ModelSlot::Refused,
         };
-        if let (ModelSlot::Ready(_, _, plan), Some(look)) = (&slot, &self.look) {
-            for (entry, l) in look.landmarks().iter().enumerate() {
-                if l.file == name {
-                    let footprint = Footprint::new(entry, l, plan);
-                    self.cache.mark_stale(&footprint);
-                    let at = self.footprints.partition_point(|f| f.entry < entry);
-                    self.footprints.insert(at, footprint);
-                }
-            }
-        }
         self.models.insert(name.to_owned(), slot);
     }
 
@@ -542,7 +554,7 @@ impl Map {
         self.replan();
         let (mut leaves, mut tiles) = (Vec::new(), Vec::new());
         let mut listed = HashSet::new();
-        for &key in &self.plan.fetch {
+        for &key in self.plan.fetch.iter().chain(&self.stand_ins) {
             if let Some(held) = self.cache.tiles.get_mut(&key) {
                 held.used = self.frame;
                 if !self.cache.stale.contains(&key) {
@@ -631,7 +643,17 @@ impl Map {
         self.replan();
         let chosen = self.choose(&drawn);
         let label_tiles = self.choose(&labelled);
-        let shown = self.shown_landmarks(&chosen);
+        let mut shown = std::mem::take(&mut self.shown);
+        self.shown_landmarks(&chosen, &mut shown);
+        self.stand_ins.clear();
+        for pick in chosen.iter().flatten() {
+            if self.cache.stale.contains(&pick.key)
+                && !self.plan.fetch.contains(&pick.key)
+                && !self.stand_ins.contains(&pick.key)
+            {
+                self.stand_ins.push(pick.key);
+            }
+        }
         let (glyphs, mut icons) = self.place(&view, &label_tiles, &shown, now);
         self.text
             .prepare(self.gpu.device(), self.gpu.queue(), &glyphs);
@@ -644,7 +666,9 @@ impl Map {
         let light = look.light(self.camera.zoom, self.light);
         let look = self.look.as_ref().expect("checked above");
         globals.haze = look.haze(&self.gpu, view.camera(), self.light);
-        let drawn_keys: HashSet<u64> = shown.iter().map(|&i| self.footprints[i].key).collect();
+        let mut drawn_keys = std::mem::take(&mut self.drawn_keys);
+        drawn_keys.clear();
+        drawn_keys.extend(shown.iter().map(|&i| self.footprints[i].key));
         let first = shown.iter().fold(Raised::default(), |r, &i| {
             let file = &look.landmarks()[self.footprints[i].entry].file;
             match self.models.get(file) {
@@ -679,8 +703,13 @@ impl Map {
             .landmarks()
             .iter()
             .filter(|l| {
-                zoom >= f64::from(l.from) - 1.0
-                    && self.plan.bare.iter().any(|&k| holds(k, l.at[0], l.at[1]))
+                !self.models.contains_key(&l.file)
+                    && zoom >= f64::from(l.from) - 1.0
+                    && self
+                        .plan
+                        .bare
+                        .iter()
+                        .any(|k| k.overlaps(tile_of(l.world, LANDMARK_ASK_ZOOM)))
             })
             .map(|l| {
                 let at = point(l.at[0].to_radians(), l.at[1].to_radians());
@@ -865,7 +894,7 @@ impl Map {
                 {
                     let geometry = Geometry::Model(mesh, rows, rows.runs[entry]);
                     let at = DrawUniform {
-                        origin: anchor_origin(l.at[0], l.at[1]),
+                        origin: [l.world[0], l.world[1], 0, 0],
                         ..DrawUniform::default()
                     };
                     calls.push(model_call(geometry, mesh.top, paint, at));
@@ -885,6 +914,8 @@ impl Map {
             target, self.size, space, &globals, &lighting, &calls, overlay,
         );
         self.cache.evict(self.frame);
+        self.shown = shown;
+        self.drawn_keys = drawn_keys;
     }
 
     fn place(
@@ -929,37 +960,32 @@ impl Map {
 
     // The footprints of the landmarks drawn this frame: at or past their zoom, their models read, in view, and
     // every chosen volume tile they meet read with them.
-    fn shown_landmarks(&self, chosen: &[Vec<Pick>]) -> Vec<usize> {
+    fn shown_landmarks(&self, chosen: &[Vec<Pick>], shown: &mut Vec<usize>) {
+        shown.clear();
         let Some(look) = &self.look else {
-            return Vec::new();
+            return;
         };
-        let volumes: Vec<(TileKey, &[u64])> = look
-            .layers
-            .iter()
-            .zip(chosen)
-            .filter(|(layer, _)| layer.raised)
-            .flat_map(|(layer, picks)| {
-                picks
-                    .iter()
-                    .filter_map(move |p| match self.cache.layer(p.key, layer.layer) {
-                        Some(Drawn::Volumes(_, seen)) => Some((p.key, seen.as_slice())),
-                        _ => None,
-                    })
-            })
-            .collect();
         let zoom = self.camera.zoom;
-        (0..self.footprints.len())
-            .filter(|&i| {
-                let f = &self.footprints[i];
-                let l = &look.landmarks()[f.entry];
-                zoom >= f64::from(l.from)
-                    && matches!(self.models.get(&l.file), Some(ModelSlot::Ready(..)))
-                    && self.plan.bare.iter().any(|&k| f.meets(k))
-                    && volumes
-                        .iter()
-                        .all(|(k, seen)| !f.meets(*k) || seen.contains(&f.key))
-            })
-            .collect()
+        shown.extend((0..self.footprints.len()).filter(|&i| {
+            let f = &self.footprints[i];
+            let l = &look.landmarks()[f.entry];
+            zoom >= f64::from(l.from)
+                && matches!(self.models.get(&l.file), Some(ModelSlot::Ready(..)))
+                && self.plan.bare.iter().any(|&k| f.meets(k))
+        }));
+        for (layer, picks) in look.layers.iter().zip(chosen) {
+            if !layer.raised {
+                continue;
+            }
+            for p in picks {
+                if let Some(Drawn::Volumes(_, seen)) = self.cache.layer(p.key, layer.layer) {
+                    shown.retain(|&i| {
+                        let f = &self.footprints[i];
+                        !f.meets(p.key) || seen.contains(&f.key)
+                    });
+                }
+            }
+        }
     }
 
     fn gather(&mut self) {
@@ -997,6 +1023,8 @@ impl Map {
             && let Err(e) = look.bind(&self.gpu, &manifest, self.view.as_deref())
         {
             self.look = None;
+            self.footprints.clear();
+            self.cache.stale.clear();
             self.reports.push(Report::Style(e));
         }
         self.manifest = Some(manifest);
@@ -1392,7 +1420,7 @@ fn landmarks<'a>(
         .iter()
         .filter_map(|&i| {
             let l = &look.landmarks()[footprints[i].entry];
-            let Some(ModelSlot::Ready(_, outline, _)) = models.get(&l.file) else {
+            let Some(ModelSlot::Ready(_, outline)) = models.get(&l.file) else {
                 return None;
             };
             Some(Landmark {

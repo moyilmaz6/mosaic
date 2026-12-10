@@ -5,7 +5,7 @@ use serde::Deserialize;
 use tessera::{Kind, Manifest};
 use unicode_script::Script;
 
-use crate::globe::MAX_LAT;
+use crate::globe::{MAX_LAT, world_x, world_y};
 use crate::text::{FaceSpec, Spacing};
 
 #[derive(Debug, thiserror::Error)]
@@ -188,6 +188,8 @@ pub(crate) struct ModelLook {
 pub(crate) struct LandmarkLook {
     pub file: String,
     pub at: [f64; 2],
+    // `at` in the world steps of `TileKey::origin`.
+    pub world: [u32; 2],
     pub turn: u16,
     pub size: u16,
     pub from: f32,
@@ -947,6 +949,7 @@ impl LandmarkLook {
             size: (size * 64.0).round() as u16,
             from: file.from,
             at: file.at,
+            world: [world_x(lon), world_y(lat)],
             tint: names.stops(&at, file.tint)?,
             floodlight: file.floodlight.map(|n| names.stops(&at, n)).transpose()?,
             file: model_file(&at, file.file.clone())?,
