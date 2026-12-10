@@ -341,6 +341,10 @@ WebGL2), the iOS simulator and the Android emulators.
   27 m above the courts, not the 45 m seen from the valley, and the Generalife's tower stands only a little
   above its hall; the Palace of Charles V's roof is its largest surface from the map's tilt; the cathedral's
   front is plainer than the real one): "Yes, sign off".
+- Turkey's landmark cities are Istanbul, Ankara, Izmir and Antalya. MOY on 10 December 2026, asked to approve
+  Istanbul, Ankara, Izmir, Antalya and Bursa: "We don't need Bursa". Istanbul gets more than the others: MOY
+  the same day, "let's pay extra attention to Istanbul because I know it's full of landmarks and historical
+  places".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
