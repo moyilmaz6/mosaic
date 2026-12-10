@@ -70,7 +70,7 @@ pub(crate) type Rgb = [f32; 3];
 
 // A value by zoom: ascending stops, linear between them, held beyond the ends.
 #[derive(Clone, Debug)]
-pub(crate) struct Stops<T>(Vec<(f32, T)>);
+pub(crate) struct Stops<T>(pub(crate) Vec<(f32, T)>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum End {

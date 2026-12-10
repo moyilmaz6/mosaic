@@ -115,6 +115,8 @@ enum ModelSlot {
 struct Held {
     slot: Slot,
     used: u64,
+    // The keys of every landmark footprint that met the tile when it was read, if it holds volumes.
+    seen: Option<Vec<u64>>,
 }
 
 enum Slot {
@@ -135,8 +137,7 @@ enum Drawn {
     Shapes(Mesh),
     Lines(Lines),
     Labels(TileLabels),
-    // With the keys of every landmark footprint that met the tile when it was read.
-    Volumes(Volumes, Vec<u64>),
+    Volumes(Volumes),
     Models(Rows),
     Relief(gpu::Relief),
 }
@@ -574,7 +575,10 @@ impl Map {
                         tiles.push(range);
                     }
                 }
-                Lookup::Missing => self.cache.insert(key, Slot::Ready(Vec::new()), self.frame),
+                Lookup::Missing => {
+                    self.cache
+                        .insert(key, Slot::Ready(Vec::new()), None, self.frame)
+                }
             }
         }
         self.source.settle(&listed);
@@ -859,10 +863,10 @@ impl Map {
                         },
                     };
                     match (pipe, drawn) {
-                        (Pipe::Roof, Drawn::Volumes(v, _)) => {
+                        (Pipe::Roof, Drawn::Volumes(v)) => {
                             calls.push(volume(Geometry::Roofs(v, &drawn_keys)));
                         }
-                        (Pipe::Wall, Drawn::Volumes(v, _)) => {
+                        (Pipe::Wall, Drawn::Volumes(v)) => {
                             calls.push(volume(Geometry::Walls(v, &drawn_keys)));
                         }
                         (Pipe::Model, Drawn::Models(rows)) => {
@@ -978,7 +982,7 @@ impl Map {
                 continue;
             }
             for p in picks {
-                if let Some(Drawn::Volumes(_, seen)) = self.cache.layer(p.key, layer.layer) {
+                if let Some(seen) = self.cache.tiles.get(&p.key).and_then(|h| h.seen.as_ref()) {
                     shown.retain(|&i| {
                         let f = &self.footprints[i];
                         !f.meets(p.key) || seen.contains(&f.key)
@@ -1038,6 +1042,7 @@ impl Map {
             return;
         };
         let cells = |layer: u16| manifest.layers[usize::from(layer)].cells;
+        let mut seen = None;
         let slot = match self.decoder.decode(bytes, manifest, &mut self.scratch) {
             Ok(()) => Slot::Ready(
                 self.scratch
@@ -1056,10 +1061,11 @@ impl Map {
                             Drawn::Labels(TileLabels::new(key, std::mem::take(l))),
                         )),
                         Layer::Volumes(l) if !l.corners.is_empty() => {
-                            let (groups, seen) =
+                            let (groups, met) =
                                 landmarks::split(l, key, &self.footprints, &mut self.split);
+                            seen = Some(met);
                             let volumes = self.gpu.volumes(&l.corners, &l.indices, groups);
-                            Some((l.layer, Drawn::Volumes(volumes, seen)))
+                            Some((l.layer, Drawn::Volumes(volumes)))
                         }
                         Layer::Models(l) if !l.rows.is_empty() => {
                             Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
@@ -1078,7 +1084,7 @@ impl Map {
                 Slot::Bad
             }
         };
-        self.cache.insert(key, slot, self.frame);
+        self.cache.insert(key, slot, seen, self.frame);
     }
 }
 
@@ -1108,9 +1114,13 @@ impl Cache {
         }
     }
 
-    fn insert(&mut self, key: TileKey, slot: Slot, frame: u64) {
+    fn insert(&mut self, key: TileKey, slot: Slot, seen: Option<Vec<u64>>, frame: u64) {
         self.remove(key);
-        let held = Held { slot, used: frame };
+        let held = Held {
+            slot,
+            used: frame,
+            seen,
+        };
         self.relief_bytes += held.relief_bytes();
         if matches!(held.slot, Slot::Ready(_)) {
             let mut up = key.parent();
@@ -1145,12 +1155,10 @@ impl Cache {
     // Marks each held volume tile the footprint meets and was not read with.
     fn mark_stale(&mut self, footprint: &Footprint) {
         for (&key, held) in &self.tiles {
-            let Slot::Ready(drawn) = &held.slot else {
-                continue;
-            };
-            let unread = drawn.iter().any(
-                |(_, d)| matches!(d, Drawn::Volumes(_, seen) if !seen.contains(&footprint.key)),
-            );
+            let unread = held
+                .seen
+                .as_ref()
+                .is_some_and(|seen| !seen.contains(&footprint.key));
             if unread && footprint.meets(key) {
                 self.stale.insert(key);
             }
@@ -1374,7 +1382,7 @@ fn budget(
         }
         let mut cost = (near, 0, 0);
         match d {
-            Drawn::Volumes(v, _) => cost.1 = v.shown_triangles(drawn),
+            Drawn::Volumes(v) => cost.1 = v.shown_triangles(drawn),
             Drawn::Models(rows) => {
                 for run in &rows.runs {
                     if let Some((mesh, _)) = ready(look, &look.layers[i], run.model, models) {
@@ -1520,4 +1528,32 @@ fn matched(order: &[String], tags: &[String]) -> Vec<usize> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::landmarks::tests::{TILE, footprint};
+
+    // Guards against a landmark that never shows, and against a tile read again forever.
+    #[test]
+    fn a_tile_read_before_a_model_is_read_again_once() {
+        let landmark = footprint(0, [4096, 4096], 100.0);
+        let ready = || Slot::Ready(Vec::new());
+        let mut cache = Cache::default();
+
+        cache.insert(TILE, ready(), Some(Vec::new()), 0);
+        cache.mark_stale(&landmark);
+        assert!(cache.stale.contains(&TILE));
+
+        cache.insert(TILE, ready(), Some(vec![landmark.key]), 1);
+        assert!(!cache.stale.contains(&TILE));
+        cache.mark_stale(&landmark);
+        assert!(!cache.stale.contains(&TILE));
+
+        cache.remove(TILE);
+        cache.insert(TILE, ready(), Some(vec![landmark.key]), 2);
+        cache.mark_stale(&landmark);
+        assert!(cache.stale.is_empty());
+    }
 }
