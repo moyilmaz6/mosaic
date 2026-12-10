@@ -433,4 +433,50 @@ mod tests {
             "tile data is not deduped: {len} bytes"
         );
     }
+
+    fn archive(name: &str, order: [usize; 4]) -> Vec<u8> {
+        let out = std::env::temp_dir().join(format!(
+            "kiln-pmtiles-{}-{name}.pmtiles",
+            std::process::id()
+        ));
+        let writer = ArchiveWriter::create(&out).unwrap();
+        let first = Node::from_hilbert(8, 0).tile_id();
+        for task in order {
+            let mut t = TaskOut::default();
+            for i in task as u64 * 50..(task as u64 + 1) * 50 {
+                let start = t.bytes.len();
+                t.bytes
+                    .extend(vec![(i * 31 % 251) as u8; 2000 + i as usize % 13]);
+                t.push(first + i, 1, start, false);
+            }
+            writer.append(task, t).unwrap();
+        }
+        let meta = ArchiveMeta {
+            name: "t".into(),
+            min_zoom: 8,
+            max_zoom: 8,
+            bounds: Bbox {
+                min_lon: -1.0,
+                min_lat: -1.0,
+                max_lon: 1.0,
+                max_lat: 1.0,
+            },
+            center_zoom: 8,
+            extra: serde_json::Map::new(),
+            engine_build: [0; 32],
+            store_root: 0,
+        };
+        writer
+            .finish(&meta, &mut Run::new("test", [0; 32]))
+            .unwrap();
+        let bytes = fs::read(&out).unwrap();
+        let _ = fs::remove_file(&out);
+        bytes
+    }
+
+    // The bake is deterministic and delivery from a CDN leans on it, so the order tasks finish in must not reach the bytes.
+    #[test]
+    fn the_order_tiles_are_appended_in_does_not_change_the_archive() {
+        assert_eq!(archive("a", [0, 1, 2, 3]), archive("b", [3, 1, 0, 2]));
+    }
 }

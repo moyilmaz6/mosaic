@@ -359,3 +359,176 @@ fn ring_area(ring: &[VolumeCorner]) -> i64 {
         })
         .sum()
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::model::{ModelData, ModelVertex, plan};
+    use crate::style::Stops;
+
+    pub(crate) const TILE: TileKey = TileKey {
+        z: 14,
+        x: 8192,
+        y: 8192,
+    };
+
+    pub(crate) fn footprint(entry: usize, at: [u32; 2], half: f32) -> Footprint {
+        let [x, y, ..] = TILE.origin();
+        let corner = |x: f32, z: f32| ModelVertex {
+            position: [x, 0.0, z],
+            normal: [0, 127, 0, 0],
+            colour: [255; 4],
+        };
+        let model = ModelData {
+            vertices: vec![
+                corner(-half, -half),
+                corner(half, -half),
+                corner(half, half),
+                corner(-half, half),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        let look = LandmarkLook {
+            file: format!("{entry}.glb"),
+            at: [0.0, 0.0],
+            world: [x + at[0] * 32, y + at[1] * 16],
+            turn: 0,
+            size: SIZE_ONE,
+            from: 0.0,
+            tint: Stops(vec![(0.0, 0)]),
+            floodlight: None,
+        };
+        Footprint::new(entry, &look, &plan(&model))
+    }
+
+    fn corner(at: [u16; 2], wall: u16) -> VolumeCorner {
+        VolumeCorner {
+            at,
+            base: 0,
+            top: 100,
+            class: 1,
+            wall,
+        }
+    }
+
+    fn ring(points: &[[u16; 2]]) -> Vec<VolumeCorner> {
+        let walls = points.iter().map(|&p| corner(p, 1));
+        walls.chain([corner(points[0], 0)]).collect()
+    }
+
+    fn square(x: u16, y: u16, side: u16) -> Vec<VolumeCorner> {
+        ring(&[[x, y], [x + side, y], [x + side, y + side], [x, y + side]])
+    }
+
+    fn building(parts: &[(Vec<VolumeCorner>, &[u32])]) -> VolumeLayer {
+        let mut layer = VolumeLayer::default();
+        for (corners, triangles) in parts {
+            let first = layer.corners.len() as u32;
+            layer.corners.extend(corners);
+            layer.indices.extend(triangles.iter().map(|i| first + i));
+        }
+        layer
+    }
+
+    fn roofs(layer: &VolumeLayer) -> Vec<[VolumeCorner; 3]> {
+        let mut roofs: Vec<_> = (layer.indices.as_chunks::<3>().0.iter())
+            .map(|t| t.map(|i| layer.corners[i as usize]))
+            .collect();
+        roofs.sort_by_key(|r| r.map(|c| (c.at, c.wall)));
+        roofs
+    }
+
+    fn sorted(corners: &[VolumeCorner]) -> Vec<VolumeCorner> {
+        let mut corners = corners.to_vec();
+        corners.sort_by_key(|c| (c.at, c.wall));
+        corners
+    }
+
+    // Nothing else checks which buildings a landmark hides, or that hiding them leaves every building intact.
+    #[test]
+    fn split_hides_the_buildings_a_landmark_covers_and_no_others() {
+        let near = footprint(0, [4096, 4096], 100.0);
+        let far = footprint(1, [3820, 4240], 30.0);
+        let (near_key, far_key) = (near.key, far.key);
+        let footprints = [near, far];
+
+        let whole = square(3900, 3900, 100);
+        let strip = ring(&[
+            [4330, 3900],
+            [4430, 3900],
+            [4530, 3900],
+            [4630, 3900],
+            [4630, 4000],
+            [4530, 4000],
+            [4430, 4000],
+            [4330, 4000],
+        ]);
+        let mut holed = square(4150, 4150, 200);
+        holed.extend(ring(&[
+            [4200, 4200],
+            [4200, 4300],
+            [4300, 4300],
+            [4300, 4200],
+        ]));
+        let twice = square(3780, 4200, 80);
+        let mut layer = building(&[
+            (whole, &[0, 1, 2, 0, 2, 3]),
+            (
+                strip,
+                &[0, 1, 6, 0, 6, 7, 1, 2, 5, 1, 5, 6, 2, 3, 4, 2, 4, 5],
+            ),
+            (
+                holed,
+                &[
+                    0, 1, 8, 0, 8, 5, 1, 2, 7, 1, 7, 8, 2, 3, 6, 2, 6, 7, 3, 0, 5, 3, 5, 6,
+                ],
+            ),
+            (twice, &[0, 1, 2, 0, 2, 3]),
+        ]);
+        let before = (sorted(&layer.corners), roofs(&layer));
+
+        let (groups, seen) = split(&mut layer, TILE, &footprints, &mut Scratch::default());
+
+        assert_eq!(seen, [near_key, far_key]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].keys, [near_key]);
+        assert_eq!(groups[1].keys, [near_key, far_key]);
+        assert_eq!(
+            (sorted(&layer.corners), roofs(&layer)),
+            before,
+            "the buildings are the same"
+        );
+        assert_eq!(groups[0].walls, 9..24);
+        assert_eq!(groups[1].walls, 24..29);
+        assert_eq!(groups[0].roof, 18..48);
+        assert_eq!(groups[1].roof, 48..54);
+        assert_eq!((groups[0].triangles, groups[1].triangles), (34, 10));
+        for g in &groups {
+            let triangles = &layer.indices[g.roof.start as usize..g.roof.end as usize];
+            assert!(triangles.iter().all(|i| g.walls.contains(i)));
+        }
+        assert!(layer.indices[..18].iter().all(|&i| i < 9));
+
+        assert!(!groups[0].hidden(&HashSet::from([far_key])));
+        assert!(groups[1].hidden(&HashSet::from([far_key])));
+        assert!(groups[1].hidden(&HashSet::from([near_key])));
+        assert!(!groups[1].hidden(&HashSet::new()));
+    }
+
+    // A piece whose corners disagree on base, top or class is not read as a volume, so it must never be reordered.
+    #[test]
+    fn split_leaves_a_tile_alone_when_a_piece_mixes_volumes() {
+        let footprints = [footprint(0, [4096, 4096], 100.0)];
+        let mixes: [fn(&mut VolumeCorner); 3] = [|c| c.base += 1, |c| c.top += 1, |c| c.class += 1];
+        for mix in mixes {
+            let mut layer = building(&[(square(3900, 3900, 100), &[0, 1, 2, 0, 2, 3])]);
+            mix(&mut layer.corners[1]);
+            let before = layer.clone();
+
+            let (groups, _) = split(&mut layer, TILE, &footprints, &mut Scratch::default());
+
+            assert!(groups.is_empty());
+            assert_eq!(layer, before);
+        }
+    }
+}
