@@ -57,6 +57,8 @@ pub(crate) struct Rule<'s> {
     pub zoom: u8,
     pub kind: GeomKind,
     pub raised: Option<Raised>,
+    // Volume layers: the column of `yields`.
+    pub yields: Option<usize>,
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,

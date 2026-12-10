@@ -166,6 +166,11 @@ fn bind_with<'s>(
             notes.push(LayerNote {
                 kind: layer.kind,
                 raised: layer.raised,
+                yields: layer
+                    .attributes
+                    .iter()
+                    .find(|(name, _)| name == Layer::YIELDS)
+                    .map(|(_, a)| a.expr.clone()),
                 labels: layer
                     .labels
                     .as_ref()
@@ -640,6 +645,10 @@ impl<'a, 's> Shape<'a, 's> {
             zoom: z,
             kind: layer.kind,
             raised: layer.raised,
+            yields: layer
+                .attributes
+                .iter()
+                .position(|(name, _)| name == Layer::YIELDS),
             buffer,
             margin,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,

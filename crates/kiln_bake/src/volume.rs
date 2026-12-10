@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use kiln_core::GridXY;
-use kiln_geom::{RingGroups, Rings, Status, TriScratch, UnionScratch, triangulate, union};
+use kiln_geom::{
+    RingGroups, Rings, Status, TriScratch, UnionScratch, intersect, triangulate, union,
+};
 use tessera::{VolumeCorner, VolumeLayer};
 
 use crate::rule::EXTENT;
@@ -20,6 +22,22 @@ pub(crate) struct Heights {
 }
 
 pub(crate) type Kept = (u8, u16, u16);
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VolumeRow {
+    pub f: u32,
+    pub h: Heights,
+    pub yields: bool,
+}
+
+// One thread's buffers for cutting a footprint that yields; `rest` holds the last cut.
+#[derive(Default)]
+pub(crate) struct YieldScratch {
+    whole: Rings,
+    cover: Rings,
+    pub rest: Rings,
+    union: UnionScratch,
+}
 
 // One thread's buffers for writing volumes; nothing in them outlives a feature but capacity.
 #[derive(Default)]
@@ -135,6 +153,63 @@ pub(crate) fn volume(
     stats.corners += (out.corners.len() - first) as u64;
     stats.triangles += (triangles.len() / 3) as u64;
     true
+}
+
+// Feature `f` less the features `over` of the same rings, as feature 0 of `s.rest`.
+pub(crate) fn remainder(
+    rings: &Rings,
+    f: usize,
+    over: &[u32],
+    check: bool,
+    s: &mut YieldScratch,
+) -> Status {
+    s.whole.clear();
+    copy(rings, f, &mut s.whole);
+    let cover = &mut s.cover;
+    cover.clear();
+    cover
+        .xy
+        .extend([(0, 0), (E, 0), (E, E), (0, E)].map(|(x, y)| GridXY { x, y }));
+    cover.rings.push(0..4);
+    cover.polygons.push(0..1);
+    cover.features.push(0..1);
+    let r0 = cover.rings.len();
+    for &c in over {
+        copy(rings, c as usize, cover);
+    }
+    for r in &cover.rings[r0..] {
+        cover.xy[span(r)].reverse();
+    }
+    intersect(
+        &s.whole,
+        &s.cover,
+        check,
+        Some(TILE_GRID),
+        &mut s.union,
+        &mut s.rest,
+    )
+}
+
+// The stretches of feature `f`'s ring edges that lie on a tile border.
+pub(crate) fn border_spans(rings: &Rings, f: usize, out: &mut Vec<Kept>) {
+    out.clear();
+    for p in rings.features[f].clone() {
+        for r in rings.polygons[p as usize].clone() {
+            let ring = &rings.xy[span(&rings.rings[r as usize])];
+            for (i, &a) in ring.iter().enumerate() {
+                let b = ring[(i + 1) % ring.len()];
+                let line = border(a) & border(b);
+                if line == 0 {
+                    continue;
+                }
+                let bit = line.isolate_lowest_one();
+                let (u, v) = if bit & 3 != 0 { (a.y, b.y) } else { (a.x, b.x) };
+                if u != v {
+                    out.push((bit, u.min(v) as u16, u.max(v) as u16));
+                }
+            }
+        }
+    }
 }
 
 fn key(p: GridXY) -> u32 {
@@ -257,4 +332,52 @@ fn copy(src: &Rings, f: usize, dst: &mut Rings) {
         dst.polygons.push(r0..dst.rings.len() as u32);
     }
     dst.features.push(p0..dst.polygons.len() as u32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_footprint_keeps_what_its_cutters_leave_and_their_courtyards() {
+        // The yield cut must take each grounded volume's ground out of a footprint once, keep their courtyards, and hold at the tile border.
+        let mut rings = Rings::default();
+        let square = |x0: i32, y0: i32, x1: i32, y1: i32| {
+            [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| GridXY { x, y })
+        };
+        let mut feature = |polygon: &[[GridXY; 4]]| {
+            let (p, r0) = (rings.polygons.len() as u32, rings.rings.len() as u32);
+            for (k, ring) in polygon.iter().enumerate() {
+                let x0 = rings.xy.len() as u32;
+                rings.xy.extend(ring);
+                if k > 0 {
+                    rings.xy[x0 as usize..].reverse();
+                }
+                rings.rings.push(x0..x0 + 4);
+            }
+            rings.polygons.push(r0..rings.rings.len() as u32);
+            rings.features.push(p..p + 1);
+        };
+        feature(&[square(1000, 1000, 7000, 7000)]);
+        feature(&[
+            square(2000, 2000, 5000, 5000),
+            square(3000, 3000, 4000, 4000),
+        ]);
+        feature(&[square(4000, 1500, 6000, 2500)]);
+        feature(&[square(6000, 3000, E, 4000)]);
+        let mut s = YieldScratch::default();
+        let status = remainder(&rings, 0, &[1, 2, 3], true, &mut s);
+        assert!(matches!(status, Status::Done | Status::Moved), "{status:?}");
+        let rest = &s.rest;
+        assert_eq!(rest.features.len(), 1);
+        let twice: i64 = rest.features[0]
+            .clone()
+            .flat_map(|p| rest.polygons[p as usize].clone())
+            .map(|r| area2(&rest.xy[span(&rest.rings[r as usize])]))
+            .sum();
+        let (whole, courtyard) = (36_000_000, 1_000_000);
+        let (first, second, overlap, border) =
+            (9_000_000 - courtyard, 2_000_000, 500_000, 1_000_000);
+        assert_eq!(twice, 2 * (whole - (first + second - overlap + border)));
+    }
 }

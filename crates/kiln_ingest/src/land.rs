@@ -319,7 +319,7 @@ impl Land {
         }
         feature.polygons.push(0..feature.rings.len() as u32);
         feature.features.push(0..1);
-        let status = intersect(feature, &ls.land, true, &mut ls.union, &mut ls.out);
+        let status = intersect(feature, &ls.land, true, None, &mut ls.union, &mut ls.out);
         if matches!(status, Status::Done | Status::Moved) {
             let (out, kept) = (&ls.out, &mut ls.kept);
             for polygon in &out.polygons {

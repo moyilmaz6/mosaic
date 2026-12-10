@@ -95,6 +95,9 @@ A volume is a footprint raised to a height. A volume layer carries:
 
 - Edges made by a tile cut are left out, so no wall appears where a building crosses two tiles.
 - Every roof is flat. A building that deserves its real shape is a model.
+- A footprint that yields keeps only the ground the layer's grounded volumes leave it, cut tile by tile; the edges
+  the cut makes are walls. The example profile makes a building with parts yield to the layer's grounded volumes,
+  its parts among them. MOY on 9 December 2026, shown this against drawing the whole building under its parts: "B".
 - Light, shadow and the roof and wall materials come from the style.
 
 ## Models

@@ -105,6 +105,9 @@ pub(crate) struct RaisedStats {
     pub triangles: u64,
     pub dropped: u64,
     pub clamped: u64,
+    // Footprints that yield whose box meets a grounded volume's; `covered` of them kept no ground.
+    pub yielded: u64,
+    pub covered: u64,
     pub rows: u64,
     pub bytes: u64,
 }
@@ -117,12 +120,14 @@ impl RaisedStats {
         self.triangles += o.triangles;
         self.dropped += o.dropped;
         self.clamped += o.clamped;
+        self.yielded += o.yielded;
+        self.covered += o.covered;
         self.rows += o.rows;
         self.bytes += o.bytes;
     }
 
     pub fn is_empty(&self) -> bool {
-        self.volumes + self.dropped + self.clamped + self.rows == 0
+        self.volumes + self.dropped + self.clamped + self.covered + self.rows == 0
     }
 }
 
