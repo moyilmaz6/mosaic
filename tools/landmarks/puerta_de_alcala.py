@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE = "steel", "piperno"
+STONE, SHADE = "granite", "piperno"
 WHITE = "marble"
 ROOF = "lead"
 

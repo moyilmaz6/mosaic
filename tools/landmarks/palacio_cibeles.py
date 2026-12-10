@@ -4,8 +4,8 @@ import kit
 
 STONE, SHADE, GLASS, ROOF, GLAZE = "marble", "marble_shade", "glass", "lead", "glass_light"
 
-# The front faces bearing 308.4, the plaza; the look's turn 269 is the block's axis along the party wall.
-FRONT_FRAME = dict(x=9.78, y=7.91, turn=39.4)
+# The front faces the look's turn, 308.4, onto the plaza; the frame's origin is under the central tower.
+FRONT_FRAME = dict(x=2.537, y=12.32)
 PASAJE_TURN = 50.6
 
 STRING, CORNICE, RAIL = (9.6, 10.2), 26.5, 27.7
@@ -25,6 +25,7 @@ PAVILION_SPIRES = [(32.4, 16.9), (30.4, 23.9), (37.0, 27.7), (42.7, 22.9), (39.8
 BAY_X, BAY_TOP = 10.0, 32.5
 TOWER_Y, TOWER_HALF, CHAMFER = 0.3, 6.0, 1.6
 BASE_TOP, SHAFT_TOP = 38.5, 62.0
+TURRET, TURRET_R, TURRET_TOP, CROWN_TIP, FLANK_TIP = 4.6, 1.35, 65.8, 70.0, 68.4
 BLOCK = (-8.5, -8.2, 8.5, 8.8)
 
 PRADO = ((-72.1, 3.9), (-43.0, 21.8))
@@ -310,6 +311,20 @@ def hex_tower():
         kit.pinnacle(px, py, 37.6, 39.4, 43.5, 0.9, STONE)
 
 
+def crown_spire(x, y, z0, tip, r):
+    h = tip - z0
+    rings = [(1.0, 0.0), (1.0, 0.3), (1.3, 0.32), (1.3, 0.36), (0.75, 0.38), (0.75, 0.55), (1.05, 0.58), (0.6, 0.62), (0.4, 0.64)]
+    kit.lathe([(r * a, z0 + h * b) for a, b in rings] + [(0.0, tip)], STONE, x, y, segments=8, smooth=False)
+
+
+def turret(x, y):
+    kit.cylinder(TURRET_R, SHAFT_TOP + 1.0, TURRET_TOP, STONE, x, y, segments=8, smooth=False)
+    kit.cylinder(TURRET_R + 0.25, TURRET_TOP, TURRET_TOP + 0.4, STONE, x, y, segments=8, smooth=False)
+    crown_spire(x, y, TURRET_TOP + 0.4, CROWN_TIP, 0.5)
+    for dx, dy in ((1.15, 0.0), (-1.15, 0.0), (0.0, 1.15), (0.0, -1.15)):
+        crown_spire(x + dx, y + dy, TURRET_TOP - 0.8, FLANK_TIP, 0.32)
+
+
 def tower():
     y = TOWER_Y
     kit.prism(kit.offset(SHAFT, 0.3), BASE_TOP + 2.6, BASE_TOP + 3.1, STONE)
@@ -323,12 +338,12 @@ def tower():
             kit.prism(dial, -0.05, 0.12, STONE, axis="y")
             kit.box(n / 2 - 0.1, 0.1, 57.0, n / 2 + 0.1, 0.2, 58.2, GLASS)
             kit.box(n / 2 - 0.1, 0.1, 56.9, n / 2 + 0.8, 0.2, 57.1, GLASS)
-            kit.pinnacle(n / 2, -0.6, SHAFT_TOP + 1.0, SHAFT_TOP + 3.0, 67.5, 1.2, STONE)
-            for d in (-2.6, 2.6):
-                kit.pinnacle(n / 2 + d, -0.35, SHAFT_TOP + 2.2, SHAFT_TOP + 2.9, 65.6, 0.6, STONE, spikes=False)
+            kit.box(n / 2 - 1.3, -0.6, SHAFT_TOP + 2.2, n / 2 + 1.3, 0.1, TURRET_TOP + 0.2, STONE)
+            kit.prism([(n / 2 - 1.3, TURRET_TOP + 0.2), (n / 2 + 1.3, TURRET_TOP + 0.2), (n / 2, TURRET_TOP + 1.2)], -0.6, 0.1, STONE, axis="y")
+            crown_spire(n / 2, -0.25, TURRET_TOP + 1.0, 67.6, 0.3)
     for sx in (-1, 1):
         for sy in (-1, 1):
-            kit.pinnacle(sx * 5.0, y + sy * 5.0, SHAFT_TOP + 1.0, SHAFT_TOP + 4.0, 70.0, 1.6, STONE)
+            turret(sx * TURRET, y + sy * TURRET)
             kit.pinnacle(sx * 5.6, y + sy * 5.6, BASE_TOP, BASE_TOP + 1.6, BASE_TOP + 4.6, 0.9, STONE, spikes=False)
 
 

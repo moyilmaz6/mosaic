@@ -2106,7 +2106,7 @@ floodlight = "floodlight_cool"
 [[landmark]]
 file = "palacio_real.glb"
 at = [-3.71430, 40.41783]
-turn = 180
+turn = 184.6
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2114,7 +2114,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "almudena.glb"
 at = [-3.71454, 40.41569]
-turn = 0
+turn = 4.9
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2122,7 +2122,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "plaza_mayor.glb"
 at = [-3.70742, 40.41588]
-turn = 180
+turn = 176.5
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2138,7 +2138,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "palacio_cibeles.glb"
 at = [-3.69195, 40.41884]
-turn = 269
+turn = 308.4
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2146,7 +2146,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "metropolis.glb"
 at = [-3.69749, 40.41883]
-turn = 247
+turn = 80
 from = 13
 tint = "landmark"
 floodlight = "floodlight"

@@ -5,15 +5,13 @@ from mathutils import Vector
 
 import kit
 
-# The look turns the model 247 degrees; the rotunda truly points along 80, at the junction with Gran Vía.
-TURN = 80.0
-
 STONE, SHADE, VOID = "marble", "marble_shade", "void"
-SLATE, GILT, BRONZE = "anthracite", "gilt", "bronze"
+SLATE, GILT, BRONZE = "anthracite", "gilt", "anthracite"
 
-# The plan in the rotunda's frame (+y along TURN, x to its right), metres from `at`: the left front (on the
-# Caballero de Gracia side) from the party wall to the rotunda, the chord behind the rotunda, the Alcalá front
-# back to the party wall, then the party walls shared with the ministry.
+# The plan in the rotunda's frame (+y along the look's turn, 80, toward the junction with Gran Vía; x to its
+# right), metres from `at`: the left front (on the Caballero de Gracia side) from the party wall to the rotunda,
+# the chord behind the rotunda, the Alcalá front back to the party wall, then the party walls shared with the
+# ministry.
 PLAN = [
     (-10.67, -15.6), (-3.4, 13.69), (12.04, 13.78), (19.42, -17.45),
     (14.87, -18.44), (0.65, -21.53), (-0.7, -13.91), (-6.84, -14.95),
@@ -307,13 +305,12 @@ def victory():
             kit.prism(WING, -0.18, 0.18, BRONZE, axis="y")
 
 
-with kit.frame(turn=TURN - kit.placement("metropolis")["turn"]):
-    kit.carve(body, cuts)
-    for front in FRONTS:
-        front_dress(*front)
-    rotunda()
-    group()
-    dome()
-    victory()
+kit.carve(body, cuts)
+for front in FRONTS:
+    front_dress(*front)
+rotunda()
+group()
+dome()
+victory()
 
 kit.finish("metropolis")
