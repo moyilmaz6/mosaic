@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, DARK, ROOF, PAVE = "marble", "marble_shade", "anthracite", "lead_pale", "piperno"
+STONE, SHADE, DARK, ROOF, PAVE = "marble", "marble_shade", "anthracite", "lead_pale", "marble_shade"
 
 END = 24.0
 EDGE = 11.2
