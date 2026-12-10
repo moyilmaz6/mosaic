@@ -12,14 +12,14 @@ final class Measure {
     private var current = ""
     private var task: Task<Void, Never>?
 
-    init(map: MapView, resources: URL, only: String) {
+    init(map: MapView, resources: URL, look: URL, only: String) {
         self.map = map
         self.resources = resources
         self.only = Set(only.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         file = URL.documentsDirectory.appendingPathComponent("measure.txt")
         map.interactive = false
         map.languages = Locale.preferredLanguages
-        map.look = resources.appendingPathComponent("look", isDirectory: true)
+        map.look = look
         map.onReport = { [weak self] kind, message in
             guard let self else { return }
             reports += 1
@@ -41,7 +41,8 @@ final class Measure {
         write(
             "device \(machine()) ios=\(UIDevice.current.systemVersion) px=\(Int(map.bounds.width * scale))x"
                 + "\(Int(map.bounds.height * scale)) hz=\(Int(hz)) thermal=\(thermal()) mem_mb=\(footprint()) "
-                + "low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled) unwrapped=\(missing.joined(separator: ","))")
+                + "low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled) look=\(map.look?.lastPathComponent ?? "") "
+                + "unwrapped=\(missing.joined(separator: ","))")
         for run in runs where selected(run) {
             current = "view=\(run.view.key) archive=\(run.archive) light=\(run.light == 1 ? "day" : "night")"
             let url = resources.appendingPathComponent(run.archive)
