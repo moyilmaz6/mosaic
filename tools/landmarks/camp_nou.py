@@ -2,7 +2,7 @@ import math
 
 import kit
 
-CONCRETE, WHITE, DARK, BLUE, GARNET, GLASS = "concrete", "marble", "anthracite", "seat_blue", "girder_red", "glass"
+CONCRETE, WHITE, DARK, BLUE, GARNET, GLASS = "concrete", "marble", "anthracite", "seat_blue_deep", "garnet", "glass"
 
 FACE = kit.Superellipse(110.0, 125.0, 2.6)
 CORE = -6.0
