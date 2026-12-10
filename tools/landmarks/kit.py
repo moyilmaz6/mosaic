@@ -43,6 +43,7 @@ PALETTE = {
     "concrete": "#cbc6be",
     "brick_red": "#b58a74",
     "brick_red_shade": "#96705d",
+    "brick_orange": "#c8865a",
     "tile": "#c98f6e",
     "copper": "#9cb8a4",
     "glass_light": "#b4c6d6",

@@ -191,7 +191,7 @@ def screens():
     for front in FRONTS:
         with kit.side(front.a, front.b):
             kit.prism(crest(front), -SCREEN, 0.0, "marble", axis="y")
-    kit.box(-21.5, UPPER_BACK, BASE, 21.3, UPPER - SCREEN, FILL, "brick_red", top="lead")
+    kit.box(-21.5, UPPER_BACK, BASE, 21.3, UPPER - SCREEN, FILL, "brick_orange", top="lead")
 
 
 def screen_cuts():
@@ -239,7 +239,7 @@ def ornaments():
                 needles(above(curve[half:], front.valley)[1:], 1.1, -0.4)
                 kit.box(bay.u - 0.5, -SCREEN + 0.2, bay.apex - 0.6, bay.u + 0.5, -0.2, bay.apex + 0.3, "marble")
                 kit.statue(bay.u, -SCREEN / 2, bay.apex + 0.3, bay.statue, "marble", segments=8)
-                kit.vault(bay.u - bay.reach + 0.25, bay.u + bay.reach - 0.25, -SCREEN - bay.roof, -SCREEN, bay.spring, bay.reach - 0.25, "lead", end="brick_red")
+                kit.vault(bay.u - bay.reach + 0.25, bay.u + bay.reach - 0.25, -SCREEN - bay.roof, -SCREEN, bay.spring, bay.reach - 0.25, "lead", end="brick_orange")
                 if bay.back == "void":
                     kit.box(bay.u - 1.4, -0.05, bay.crown + 0.9, bay.u + 1.4, 0.2, bay.crown + 2.3, "gilt")
             for u, width in front.tabernacles:
@@ -254,24 +254,24 @@ def pyramid(x, y, h, z, rise, colour):
 
 
 def masses():
-    kit.box(7.3, ARM_Y[1], BASE, NORTH_FACE - SCREEN, UPPER_BACK, FILL, "brick_red", top="lead")
-    kit.box(SOUTH_FACE + SCREEN, 22.9, BASE, ARM_X[0], UPPER_BACK, FILL, "brick_red", top="lead")
-    kit.box(SOUTH_END + SCREEN, ARM_Y[1], BASE, ARM_X[0], 22.9, 16.0, "brick_red")
+    kit.box(7.3, ARM_Y[1], BASE, NORTH_FACE - SCREEN, UPPER_BACK, FILL, "brick_orange", top="lead")
+    kit.box(SOUTH_FACE + SCREEN, 22.9, BASE, ARM_X[0], UPPER_BACK, FILL, "brick_orange", top="lead")
+    kit.box(SOUTH_END + SCREEN, ARM_Y[1], BASE, ARM_X[0], 22.9, 16.0, "brick_orange")
     kit.hip(SOUTH_END + SCREEN, ARM_X[0], ARM_Y[1], 22.9, 16.0, 2.5, "lead")
-    kit.box(ARM_X[0], -28.5, BASE, ARM_X[1], UPPER_BACK, EAVES, "brick_red")
-    kit.vault(ARM_X[0], ARM_X[1], -28.5, UPPER_BACK, EAVES, VAULT_RISE, "lead", end="brick_red")
-    kit.box(SOUTH_END + SCREEN, ARM_Y[0], BASE, NORTH_END - SCREEN, ARM_Y[1], EAVES, "brick_red")
-    kit.vault(SOUTH_END + SCREEN, NORTH_END - SCREEN, ARM_Y[0], ARM_Y[1], EAVES, VAULT_RISE, "lead", along="x", end="brick_red")
+    kit.box(ARM_X[0], -28.5, BASE, ARM_X[1], UPPER_BACK, EAVES, "brick_orange")
+    kit.vault(ARM_X[0], ARM_X[1], -28.5, UPPER_BACK, EAVES, VAULT_RISE, "lead", end="brick_orange")
+    kit.box(SOUTH_END + SCREEN, ARM_Y[0], BASE, NORTH_END - SCREEN, ARM_Y[1], EAVES, "brick_orange")
+    kit.vault(SOUTH_END + SCREEN, NORTH_END - SCREEN, ARM_Y[0], ARM_Y[1], EAVES, VAULT_RISE, "lead", along="x", end="brick_orange")
     for x, y, h in BASES:
-        kit.box(x - h, y - h, BASE, x + h, y + h, DOME_EAVES, "brick_red")
+        kit.box(x - h, y - h, BASE, x + h, y + h, DOME_EAVES, "brick_orange")
         pyramid(x, y, h, DOME_EAVES, DOME_ROOF, "lead")
 
 
 def dome(x, y, r, drum, height):
     k = 1.08 * r / 6.9
     rd = r + 0.15
-    kit.cylinder(rd, DOME_EAVES, drum - 2.4, "brick_red", x, y, segments=48)
-    kit.openings(kit.Arc(rd, x=x, y=y), 16, drum - 2.4, drum, 0.9, drum - 2.1, drum - 0.4, "brick_red", "void", depth=0.4, back=0.9, arch=True)
+    kit.cylinder(rd, DOME_EAVES, drum - 2.4, "brick_orange", x, y, segments=48)
+    kit.openings(kit.Arc(rd, x=x, y=y), 16, drum - 2.4, drum, 0.9, drum - 2.1, drum - 0.4, "brick_orange", "void", depth=0.4, back=0.9, arch=True)
     kit.ring(rd - 1.6, r + 0.5, drum, drum + 0.45, "lead", x, y, segments=48)
     z = drum + 0.45
     shell = [(r * f, z + height * g) for f, g in SHELL]

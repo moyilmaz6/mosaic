@@ -2,8 +2,8 @@ from contextlib import contextmanager
 
 import kit
 
-BRICK, BRICK_SHADE, STONE, SHADE, COPPER, GILT, VOID = (
-    "brick_red", "brick_red_shade", "marble", "marble_shade", "copper", "gilt", "void",
+BRICK, ROSE, STONE, SHADE, COPPER, GILT, VOID = (
+    "brick_orange", "rose", "marble", "marble_shade", "copper", "gilt", "void",
 )
 
 CENTRE = (-0.33, 0.51)
@@ -97,7 +97,7 @@ def tower_cuts():
         with face(k):
             foot = LOG_TOP if k == 3 else PLINTH - 0.5
             for u in FLUTES:
-                kit.hole(rect(u - FLUTE_W / 2, u + FLUTE_W / 2, foot, SHAFT_TOP + 0.05), FLUTE_D, BRICK_SHADE, BRICK)
+                kit.hole(rect(u - FLUTE_W / 2, u + FLUTE_W / 2, foot, SHAFT_TOP + 0.05), FLUTE_D, BRICK, BRICK)
                 kit.hole(kit.opening(FLUTE_W, SHAFT_TOP - 0.05, FLUTE_SPRING, FLUTE_CROWN, u=u), FLUTE_D, STONE, SHADE)
             for z in WINDOWS:
                 kit.hole(window(WINDOW_U, z), FLUTE_D + 0.5, STONE, VOID)
@@ -199,7 +199,7 @@ def front():
 
 
 def loggetta_body():
-    kit.box(LOG_FRONT, -LOG_HALF, PLINTH, LOG_BACK + 0.1, LOG_HALF, LOG_TOP, STONE)
+    kit.box(LOG_FRONT, -LOG_HALF, PLINTH, LOG_BACK + 0.1, LOG_HALF, LOG_TOP, ROSE)
 
 
 def loggetta_cuts():

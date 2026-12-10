@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, PINK, VOID, ROOF, BRICK = "marble", "marble_shade", "rose", "void", "lead_pale", "brick_red"
+STONE, SHADE, PINK, VOID, ROOF, BRICK = "marble", "marble_shade", "rose", "void", "lead_pale", "brick_orange"
 
 SKEW = -1.7
 
