@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use bytemuck::Pod;
-use tessera::{LayerInfo, Manifest};
+use tessera::{LayerInfo, Manifest, ModelRow};
 
 use crate::camera::{Camera, MAX_TILT};
-use crate::gpu::{CLASSES, Gpu, Shading, Sky, Table, TableKind, linear};
+use crate::gpu::{CLASSES, Gpu, Rows, Shading, Sky, Table, TableKind, linear};
 use crate::light::Light;
 use crate::relief::{DEPTH_HALF_M, SEABED_SHADE, exaggeration};
-use crate::style::{End, LabelStyle, Paint, Style, StyleError, Title};
+use crate::style::{End, LabelStyle, LandmarkLook, Paint, Rgb, Stops, Style, StyleError, Title};
 use crate::text::FaceSpec;
 
 const GLOW_PEAK: f32 = 0.8;
@@ -18,6 +18,9 @@ pub(crate) struct Look {
     sky: Table,
     pub layers: Vec<LayerLook>,
     pub labels: Vec<LabelLook>,
+    // One row per landmark at [0, 0], each its own run; `None` for an empty list.
+    landmark_rows: Option<Rows>,
+    landmark_paints: Vec<ModelPaint>,
 }
 
 pub(crate) struct LayerLook {
@@ -28,8 +31,6 @@ pub(crate) struct LayerLook {
     pub edges: bool,
     // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
-    // A model layer with an entry flagged as a landmark.
-    pub landmarks: bool,
     pub hidden: bool,
     // `None` in a model layer, whose draws each carry their tint.
     pub table: Option<Table>,
@@ -42,6 +43,25 @@ pub(crate) struct LayerLook {
 pub(crate) struct ModelPaint {
     pub tint: [f32; 4],
     pub flood: Option<[f32; 3]>,
+}
+
+impl ModelPaint {
+    fn new(
+        gpu: &Gpu,
+        tint: &Stops<usize>,
+        floodlight: Option<&Stops<usize>>,
+        z: f32,
+        colours: &[Rgb],
+    ) -> ModelPaint {
+        ModelPaint {
+            tint: gpu.colour(tint.colour(z, colours)),
+            flood: floodlight.and_then(|f| {
+                let rgb = f.colour(z, colours);
+                let [r, g, b, _] = gpu.colour(rgb);
+                rgb.iter().any(|&c| c > 0.0).then_some([r, g, b])
+            }),
+        }
+    }
 }
 
 impl LayerLook {
@@ -70,13 +90,39 @@ impl LabelLook {
 
 impl Look {
     pub(crate) fn new(gpu: &Gpu, style: Style) -> Look {
+        let rows: Vec<ModelRow> = style
+            .landmarks
+            .iter()
+            .enumerate()
+            .map(|(i, l)| ModelRow {
+                at: [0, 0],
+                turn: l.turn,
+                size: l.size,
+                model: i as u32,
+            })
+            .collect();
         Look {
             style,
             base: gpu.table(TableKind::Palette),
             sky: gpu.table(TableKind::Sky),
             layers: Vec::new(),
             labels: Vec::new(),
+            landmark_rows: (!rows.is_empty()).then(|| gpu.rows(&rows)),
+            landmark_paints: Vec::new(),
         }
+    }
+
+    pub(crate) fn landmarks(&self) -> &[LandmarkLook] {
+        &self.style.landmarks
+    }
+
+    pub(crate) fn landmark_rows(&self) -> Option<&Rows> {
+        self.landmark_rows.as_ref()
+    }
+
+    // A landmark's paint as last painted.
+    pub(crate) fn landmark_paint(&self, entry: usize) -> Option<ModelPaint> {
+        self.landmark_paints.get(entry).copied()
     }
 
     pub(crate) fn base(&self) -> &wgpu::BindGroup {
@@ -138,16 +184,6 @@ impl Look {
         Some((&models[entry].file, paint))
     }
 
-    // The model file a model layer's class draws when it is shown and flagged as a landmark.
-    pub(crate) fn landmark(&self, layer: &LayerLook, class: u32) -> Option<&str> {
-        let Paint::Model(models) = &self.style.layers[layer.style].paint else {
-            return None;
-        };
-        let entry = (*layer.shows.get(class as usize)?)?;
-        let model = models.get(entry).filter(|m| m.landmark)?;
-        Some(&model.file)
-    }
-
     pub(crate) fn bind(
         &mut self,
         gpu: &Gpu,
@@ -180,7 +216,6 @@ impl Look {
                         plain: b.classes,
                         edges: false,
                         raised: matches!(paint, Paint::Volume(_) | Paint::Model(_)),
-                        landmarks: matches!(paint, Paint::Model(m) if m.iter().any(|m| m.landmark)),
                         hidden: false,
                         table: kind.map(|k| gpu.table(k)),
                         models: Vec::new(),
@@ -251,13 +286,8 @@ impl Look {
                 }
                 Paint::Model(models) => {
                     l.models.clear();
-                    l.models.extend(models.iter().map(|m| ModelPaint {
-                        tint: gpu.colour(m.tint.colour(z, &colours)),
-                        flood: m.floodlight.as_ref().and_then(|f| {
-                            let rgb = f.colour(z, &colours);
-                            let [r, g, b, _] = gpu.colour(rgb);
-                            rgb.iter().any(|&c| c > 0.0).then_some([r, g, b])
-                        }),
+                    l.models.extend(models.iter().map(|m| {
+                        ModelPaint::new(gpu, &m.tint, m.floodlight.as_ref(), z, &colours)
                     }));
                 }
                 Paint::Volume(volumes) => {
@@ -333,6 +363,12 @@ impl Look {
                 Paint::Label(_) => {}
             }
         }
+        self.landmark_paints.clear();
+        self.landmark_paints.extend(
+            s.landmarks
+                .iter()
+                .map(|l| ModelPaint::new(gpu, &l.tint, l.floodlight.as_ref(), z, &colours)),
+        );
         let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
         let glow = gpu.colour(s.atmosphere.colour.colour(z, &colours));
         let star = s
