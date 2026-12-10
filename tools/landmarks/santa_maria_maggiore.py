@@ -148,13 +148,8 @@ def statue(x, y, z):
 
 
 def segmental(x0, x1, y0, y1, z, rise, thickness=0.9):
-    half = (x1 - x0) / 2
-    radius = (half * half + rise * rise) / (2 * rise)
-    spread = math.asin(half / radius)
-    xm, zc = (x0 + x1) / 2, z + rise - radius
-    angles = [-spread + 2 * spread * i / 8 for i in range(1, 8)]
-    curve = [(xm + radius * math.sin(a), zc + radius * math.cos(a)) for a in angles]
-    kit.prism([(x0, z)] + curve + [(x1, z)], y0, y1, "travertine", axis="y")
+    xm = (x0 + x1) / 2
+    kit.prism(kit.segmental(x0, x1, z, rise, 8), y0, y1, "travertine", axis="y")
     kit.prism([(x0 + thickness, z), (x1 - thickness, z), (xm, z + rise - thickness)], y1 - 0.4, y1 - 0.1,
               "travertine_shade", axis="y")
 

@@ -36,12 +36,6 @@ def rect(x0, z0, x1, z1):
     return [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
 
 
-def arch_outline(x, w, z0, top, segments=16):
-    spring = top - w / 2
-    head = [(x + w / 2 * math.cos(math.pi * i / segments), spring + w / 2 * math.sin(math.pi * i / segments)) for i in range(segments + 1)]
-    return [(x - w / 2, z0), (x + w / 2, z0)] + head
-
-
 def block(x0, y0, z0, x1, y1, z1, colour=STONE, top=None):
     kit.box(min(x0, x1), min(y0, y1), z0, max(x0, x1), max(y0, y1), z1, colour, top=top)
 
@@ -96,7 +90,7 @@ def body():
 
 def cuts():
     for x, w, h in ((0.0, CENTRE_W, CENTRE_H), (-SIDE_X, SIDE_W, SIDE_H), (SIDE_X, SIDE_W, SIDE_H)):
-        kit.prism(arch_outline(x, w, -1.0, h), -HALF_D - 3.0, HALF_D + 3.0, SHADE, axis="y")
+        kit.prism(kit.opening(w, -1.0, h - w / 2, h, u=x, steps=8), -HALF_D - 3.0, HALF_D + 3.0, SHADE, axis="y")
     x0, x1, y1 = FORWARD
     for s in (1, -1):
         sunk(rect(s * (SIDE_X - 1.8), 10.8, s * (SIDE_X + 1.8), 13.6), HALF_D, 0.35)

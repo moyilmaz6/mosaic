@@ -25,14 +25,6 @@ SKIN = 0.7
 GROUND_FLOOR = DECK + 4.4
 
 
-def intrados(y0, y1, spring, rise, steps=16):
-    half = (y1 - y0) / 2
-    r = (half * half + rise * rise) / (2 * rise)
-    yc, zc = (y0 + y1) / 2, spring + rise - r
-    t = math.asin(half / r)
-    return [(yc + r * math.sin(t - 2 * t * i / steps), zc + r * math.cos(t - 2 * t * i / steps)) for i in range(steps + 1)]
-
-
 def soffit(y):
     for y0, y1, spring, rise in SPANS:
         if y0 <= y <= y1:
@@ -48,7 +40,7 @@ def bridge():
 
 def arches():
     for y0, y1, spring, rise in SPANS:
-        kit.prism([(y0, -1.0), (y1, -1.0)] + intrados(y0, y1, spring, rise), -FACE - 1.0, FACE + 1.0, STONE, axis="x")
+        kit.prism([(y0, -1.0), (y1, -1.0)] + kit.segmental(y0, y1, spring, rise, 16)[::-1], -FACE - 1.0, FACE + 1.0, STONE, axis="x")
 
 
 def cutwater(y0, y1):
