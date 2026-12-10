@@ -3,10 +3,9 @@ import math
 import kit
 
 STONE, SHADE, GRANITE, REVEAL, SLATE, GLASS, VOID = (
-    "marble", "marble_shade", "concrete", "piperno", "lead", "glass", "void",
+    "marble", "marble_shade", "granite", "piperno", "lead", "glass", "void",
 )
 
-TURN = 4.6
 BAY = 5.6
 BASE, ORDER, ENT, CORNICE, RAIL = 10.5, 26.6, 28.4, 29.2, 31.2
 RING_RISE, PAVILION_RISE = 5.0, 6.0
@@ -324,12 +323,11 @@ def railing():
         kit.statue(u, y, 4.6, 2.2, STONE, segments=6)
 
 
-with kit.frame(turn=TURN):
-    kit.carve(body, cuts)
-    fronts()
-    roofs()
-    clock()
-    chapel()
-    railing()
+kit.carve(body, cuts)
+fronts()
+roofs()
+clock()
+chapel()
+railing()
 
 kit.finish("palacio_real")

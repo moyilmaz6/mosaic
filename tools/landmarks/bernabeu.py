@@ -2,7 +2,7 @@ import math
 
 import kit
 
-SKIN, GAP, RIB, SEATS, STAND, WHITE, SCREEN = "steel", "anthracite", "lead", "seat_blue", "concrete", "marble", "glass"
+SKIN, GAP, RIB, SEATS, STAND, WHITE, SCREEN = "steel", "anthracite", "lead", "seat_blue_deep", "concrete", "marble", "glass"
 
 # The skin's outline in the look's frame (OpenStreetMap way 1507411898), and the pitch's centre.
 OUTLINE = [
