@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WHITE, WHITE_SHADE, BRICK, ROOF, CONE, TILE, VOID = "marble", "marble_shade", "brick_red", "lead_pale", "copper", "tile", "void"
+WHITE, WHITE_SHADE, BRICK, ROOF, CONE, TILE, VOID = "marble", "marble_shade", "brick_orange", "lead_pale", "copper", "tile", "void"
 
 AXIS = -2.7
 
