@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, WHITE, GOLD, RED = "ochre", "ochre_shade", "void", "marble", "gilt", "girder_red"
+STONE, SHADE, VOID, WHITE, GOLD, RED, NAVE = "ochre", "ochre_shade", "void", "marble", "gilt", "girder_red", "travertine"
 
 CROSSING = (-6.0, -4.8)
 
@@ -13,6 +13,8 @@ BAY = 7.0
 
 NATIVITY_X, NATIVITY_R, NATIVITY = -34.1, 4.4, [(15.8, 98.0), (8.4, 107.0), (-7.0, 107.0), (-14.5, 98.0)]
 PASSION_X, PASSION_R, PASSION = 36.2, 4.6, [(13.8, 107.0), (6.6, 112.0), (-7.5, 112.0), (-14.7, 107.0)]
+PORTICO_Y, PORTICO_HALF = -0.45, 18.55
+PORTICO_FEET = [(45.1, -22.66, 1.15), (47.95, -17.05, 1.44), (49.97, -9.44, 1.6), (50.2, 8.46, 1.6), (48.27, 16.09, 1.44), (45.47, 21.79, 1.15)]
 EVANGELISTS = [(-10.9, -10.8), (-10.7, 10.9), (11.1, 10.4), (10.6, -11.3)]
 EVANGELIST_TOP, MARY_TOP, JESUS_BODY, JESUS_TOP = 135.0, 138.0, 155.5, 172.5
 APSE_Y, APSE_R, APSE_IN = -19.5, 24.3, 13.5
@@ -91,35 +93,37 @@ def cross(x, y, z0, height, span, thick, colour):
 def finial_nativity(x, y, z, f, rn):
     kit.lathe(
         [
-            (rn, z, GOLD),
-            (1.5 * rn, z + 0.10 * f, GOLD),
-            (1.75 * rn, z + 0.30 * f, RED),
-            (1.5 * rn, z + 0.42 * f, GOLD),
-            (0.8 * rn, z + 0.56 * f, WHITE),
-            (1.2 * rn, z + 0.64 * f, WHITE),
-            (0.6 * rn, z + 0.74 * f, WHITE),
-            (0.0, z + 0.78 * f),
+            (rn, z, WHITE),
+            (rn, z + 0.12 * f, RED),
+            (rn, z + 0.18 * f, GOLD),
+            (0.95 * rn, z + 0.32 * f, GOLD),
+            (0.55 * rn, z + 0.42 * f, WHITE),
+            (0.9 * rn, z + 0.52 * f, WHITE),
+            (0.5 * rn, z + 0.64 * f, WHITE),
+            (0.0, z + 0.68 * f),
         ],
-        GOLD, x, y, segments=10,
+        WHITE, x, y, segments=10,
     )
-    cross(x, y, z + 0.72 * f, 0.28 * f, 2.2 * rn, 0.55 * rn, WHITE)
+    cross(x, y, z + 0.62 * f, 0.36 * f, 2.0 * rn, 0.5 * rn, WHITE)
 
 
 def finial_passion(x, y, z, f, rn):
+    rd = 0.9 * rn
+    zd = z + 0.96 * f - rd
+    h = zd - rd + 0.3 * rn - z
     kit.lathe(
         [
             (rn, z, WHITE),
-            (1.35 * rn, z + 0.12 * f, WHITE),
-            (1.55 * rn, z + 0.3 * f, RED),
-            (1.2 * rn, z + 0.46 * f, RED),
-            (0.7 * rn, z + 0.58 * f, RED),
-            (0.0, z + 0.7 * f),
+            (rn, z + 0.12 * f, RED),
+            (rn, z + 0.18 * f, WHITE),
+            (0.9 * rn, z + 0.55 * h, GOLD),
+            (0.55 * rn, z + 0.8 * h, GOLD),
+            (0.0, z + h),
         ],
-        RED, x, y, segments=10,
+        WHITE, x, y, segments=10,
     )
-    zd, rd = z + 0.83 * f, 0.13 * f
     disc = [(y + rd * math.cos(2 * math.pi * k / 12), zd + rd * math.sin(2 * math.pi * k / 12)) for k in range(12)]
-    kit.prism(disc, x - 0.3 * rn, x + 0.3 * rn, RED, axis="x", cap=RED, base=RED, edges=[WHITE] * 12)
+    kit.prism(disc, x - 0.25 * rn, x + 0.25 * rn, WHITE, axis="x", cap=WHITE, base=WHITE, edges=[GOLD] * 12)
 
 
 # An apostle's spire on (x, y): a round body r0 to `free`, the pierced parabolic shaft to its neck, then the mosaic finial to `top`.
@@ -184,13 +188,13 @@ def gables(a, b, count, z, top):
         p1 = (ax + (bx - ax) * u1, ay + (by - ay) * u1)
         pm = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
         with kit.side(p0, p1) as length:
-            kit.prism([(0.0, z), (length, z), (length / 2, top)], -1.6, 0.0, STONE, axis="y")
+            kit.prism([(0.0, z), (length, z), (length / 2, top)], -1.6, 0.0, NAVE, axis="y")
         kit.lathe([(0.7, top - 0.6, GOLD), (1.0, top + 0.6, GOLD), (0.6, top + 1.8, RED), (0.0, top + 2.6)], GOLD, pm[0], pm[1], segments=8)
 
 
 def masses():
-    kit.box(-NAVE_HALF, TRANSEPT_HALF - 1.0, 0.0, NAVE_HALF, GLORY, AISLE_TOP, STONE)
-    kit.box(-NAVE_IN, TRANSEPT_IN, AISLE_TOP - 1.0, NAVE_IN, GLORY, CLEAR_TOP, STONE)
+    kit.box(-NAVE_HALF, TRANSEPT_HALF - 1.0, 0.0, NAVE_HALF, GLORY, AISLE_TOP, NAVE)
+    kit.box(-NAVE_IN, TRANSEPT_IN, AISLE_TOP - 1.0, NAVE_IN, GLORY, CLEAR_TOP, NAVE)
     kit.box(-ARM, -TRANSEPT_HALF, 0.0, ARM, TRANSEPT_HALF, AISLE_TOP, STONE)
     kit.box(-ARM, -TRANSEPT_IN, AISLE_TOP - 1.0, ARM, TRANSEPT_IN, CLEAR_TOP, STONE)
     kit.prism(diamond(20.6, 2.4), 0.0, 62.0, STONE)
@@ -235,7 +239,7 @@ def cuts():
 
 
 def roofs():
-    kit.prism([(-NAVE_IN, CLEAR_TOP), (NAVE_IN, CLEAR_TOP), (0.0, RIDGE)], TRANSEPT_IN, GLORY, STONE, axis="y")
+    kit.prism([(-NAVE_IN, CLEAR_TOP), (NAVE_IN, CLEAR_TOP), (0.0, RIDGE)], TRANSEPT_IN, GLORY, NAVE, axis="y")
     kit.prism([(-TRANSEPT_IN, CLEAR_TOP), (TRANSEPT_IN, CLEAR_TOP), (0.0, RIDGE)], -ARM, ARM, STONE, axis="x")
     gables((NAVE_HALF, GLORY), (NAVE_HALF, TRANSEPT_HALF), 5, AISLE_TOP, GABLE_TOP)
     gables((-NAVE_HALF, TRANSEPT_HALF), (-NAVE_HALF, GLORY), 5, AISLE_TOP, GABLE_TOP)
@@ -252,11 +256,33 @@ def nativity():
         apostle(NATIVITY_X, y, NATIVITY_R, top, 28.0, False)
 
 
+# A chevron in (y, z) across the Passion front, extruded x0 to x1: from z_end at both ends to z_mid on the axis, `thick` deep.
+def chevron(x0, x1, z_end, z_mid, thick, colour):
+    for s in (-1, 1):
+        y = PORTICO_Y + s * PORTICO_HALF
+        kit.prism([(y, z_end), (PORTICO_Y, z_mid), (PORTICO_Y, z_mid + thick), (y, z_end + thick)], x0, x1, colour, axis="x")
+
+
+def chevron_z(y, z_end, z_mid):
+    return z_mid - (z_mid - z_end) * abs(y - PORTICO_Y) / PORTICO_HALF
+
+
+def portico():
+    for x, y, r in PORTICO_FEET:
+        ty = PORTICO_Y + 0.75 * (y - PORTICO_Y)
+        top = chevron_z(ty, 22.5, 26.5) + 0.5
+        path = [(x, y, 0.0), (x, y, 1.5), ((x + 45.5) / 2, (y + ty) / 2, top / 2), (45.5, ty, top)]
+        kit.tube(path, [r + 0.2, r + 0.1, 0.85 * r, 1.05 * r], STONE, segments=10, cap=True)
+    chevron(39.5, 47.5, 22.5, 26.5, 1.5, STONE)
+    chevron(44.5, 46.5, 26.0, 44.0, 1.8, WHITE)
+    for k in range(18):
+        y = PORTICO_Y + PORTICO_HALF * (2 * (k + 0.5) / 18 - 1)
+        kit.bar((45.5, y, chevron_z(y, 24.0, 28.0) - 0.2), (45.3, y, chevron_z(y, 26.0, 44.0) + 0.2), 0.5, WHITE, sides=6)
+
+
 def passion():
-    kit.box(38.0, -16.0, 24.0, 44.0, 15.0, 27.0, STONE)
     kit.prism([(-15.0, 27.0), (15.0, 27.0), (0.0, 46.0)], 38.5, 40.0, STONE, axis="x")
-    for y in (-13.0, -8.0, -3.0, 2.0, 7.0, 12.0):
-        kit.bar((41.0, 0.75 * y, 0.8), (43.0, 1.1 * y, 24.5), 1.0, STONE, sides=6)
+    portico()
     cross(41.0, 0.0, 45.0, 6.0, 4.0, 0.8, STONE)
     for y, top in PASSION:
         apostle(PASSION_X, y, PASSION_R, top, 30.0, True)

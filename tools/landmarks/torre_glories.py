@@ -14,7 +14,9 @@ DOME_Z = 70.0
 SEGMENTS = 72
 ROW = 2.0
 PATCH = 7.0
-WINDOWS = 0.24
+WINDOWS = 0.08
+WARM_TO = 0.7
+PALE = 0.8
 
 CANOPY_FROM, CANOPY_TO = 285.0, 382.0
 CANOPY_Z, CANOPY_OUT, CANOPY_T = 5.5, 4.5, 0.5
@@ -82,19 +84,16 @@ def colour(j, k, z, theta, s):
     t = z / TOP
     if canopy_height(theta) > z + 0.5:
         return DARK
-    period = max(4, round(math.pi * (A + B) / PATCH))
-    u = j / SEGMENTS * period
     if k % 2 and s > 0.35 and t < 0.97 and _hash(j, k, 3) < WINDOWS * (1.0 - 0.5 * _ramp(t, 0.6, 0.95)):
         return DARK
-    roll = _hash(j, k, 4)
-    warm = _ramp(t, 0.0, 0.04) * (1.0 - _ramp(t, 0.3, 0.52)) * (1.5 * _noise(u, z / PATCH, period, 1) - 0.15)
-    if roll < 0.6 * warm:
-        pick = _hash(j, k, 6)
-        return RED if pick < 0.3 else PINK if pick < 0.55 else WARM
-    cool = _ramp(t, 0.22, 0.5) * (1.0 - _ramp(t, 0.86, 0.98)) * (1.4 * _noise(u, z / PATCH, period, 2) - 0.1)
-    if roll > 1.0 - 0.5 * cool:
-        return BLUE
-    return LOUVRE if _hash(j, k, 5) < (0.45 if k % 2 == 0 else 0.15) + 0.5 * _ramp(t, 0.85, 1.0) else FIELD
+    period = max(4, round(2 * math.pi * (A + B) / PATCH))
+    u, v = j / SEGMENTS * period, 2 * z / PATCH
+    if t > PALE + 0.08 * (_noise(u, v, period, 7) - 0.5):
+        return LOUVRE if _noise(u, v, period, 5) < 0.5 else FIELD
+    if _noise(u, v, period, 1) < 0.7 * (1.0 - _ramp(t, 0.45, WARM_TO)):
+        pick = _noise(u, v, period, 6) + 0.3 * _ramp(t, 0.2, WARM_TO)
+        return RED if pick < 0.55 else WARM if pick < 0.68 else PINK
+    return BLUE if _noise(u, v, period, 2) < 0.7 else DARK
 
 
 def skin():

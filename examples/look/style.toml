@@ -2042,7 +2042,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "casa_batllo.glb"
 at = [2.16475, 41.39153]
-turn = 225
+turn = 45
 from = 13
 tint = "landmark"
 floodlight = "floodlight"

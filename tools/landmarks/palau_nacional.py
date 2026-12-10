@@ -257,12 +257,12 @@ def tower(cx, cy, z0):
             kit.pinnacle(cx + sx * 5.9, cy + sy * 5.9, z, z + 1.2, 41.6, 1.1, STONE, spikes=False)
             kit.pinnacle(cx + sx * 4.6, cy + sy * 4.6, 44.7, 45.5, 47.2, 0.8, STONE, spikes=False)
     kit.box(cx - 5.2, cy - 5.2, 44.0, cx + 5.2, cy + 5.2, 44.7, STONE)
-    kit.prism(kit.trace(kit.Polygon(3.8, 8, start=22.5, x=cx, y=cy)), 44.7, 47.8, STONE)
-    kit.prism(kit.trace(kit.Polygon(4.1, 8, start=22.5, x=cx, y=cy)), 47.8, 48.3, STONE)
-    kit.openings(kit.Polygon(2.6, 8, start=22.5, x=cx, y=cy), 8, 48.3, 51.6, 0.9, 48.9, 51.0, STONE, GLASS, depth=0.35, back=0.45, arch=True)
-    kit.prism(kit.trace(kit.Polygon(3.0, 8, start=22.5, x=cx, y=cy)), 51.6, 52.0, STONE)
-    kit.dome(2.5, 52.0, 1.8, STONE, cx, cy, segments=16, steps=4)
-    kit.needle(cx, cy, 53.6, 57.6, 0.45, STONE)
+    for r, z0, z1 in ((3.5, 44.7, 47.2), (2.5, 47.7, 49.9)):
+        kit.prism(kit.trace(kit.Polygon(r, 8, start=22.5, x=cx, y=cy)), z0, z1, STONE)
+        kit.prism(kit.trace(kit.Polygon(r + 0.35, 8, start=22.5, x=cx, y=cy)), z1, z1 + 0.5, STONE)
+    kit.openings(kit.Polygon(1.5, 8, start=22.5, x=cx, y=cy), 8, 50.4, 52.6, 0.6, 50.8, 52.1, STONE, GLASS, depth=0.25, back=0.35, arch=True)
+    kit.prism(kit.trace(kit.Polygon(1.8, 8, start=22.5, x=cx, y=cy)), 52.6, 53.0, STONE)
+    kit.needle(cx, cy, 53.0, 57.6, 1.3, STONE)
 
 
 def great_dome():

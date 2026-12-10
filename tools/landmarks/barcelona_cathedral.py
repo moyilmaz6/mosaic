@@ -29,6 +29,7 @@ WALK = 4.0
 CLOISTER_X, CLOISTER_S = -43.0, -16.4
 LUCIA_EDGE = -0.3
 GALLERY_TOP = 10.5
+CORNER_Y, CORNER_TOP = 30.2, 21.0
 
 
 def octagon(r, x, y):
@@ -117,8 +118,8 @@ def cloister():
     kit.box(CLOISTER_X, -1.0, 0.0, GARDEN_X0 - WALK, FRONT, 10.0, STONE)
     kit.box(-29.9, CLOISTER_S, 0.0, -0.8, GARDEN_Y0 - WALK, 20.0, STONE)
     kit.box(GARDEN_X1 + WALK, GARDEN_Y0 - WALK, 0.0, AX - OUTER, GARDEN_Y1 + WALK, 15.0, STONE)
-    kit.box(GARDEN_X0 - WALK, GARDEN_Y1 + WALK, 0.0, AX - OUTER, 30.2, 15.0, STONE, top=ROOF)
-    kit.box(GARDEN_X0 - WALK, 30.2, 0.0, AX - OUTER, FRONT, 23.0, STONE, top=ROOF)
+    kit.box(GARDEN_X0 - WALK, GARDEN_Y1 + WALK, 0.0, AX - OUTER, CORNER_Y, 15.0, STONE, top=ROOF)
+    kit.box(GARDEN_X0 - WALK, CORNER_Y, 0.0, AX - OUTER, FRONT, CORNER_TOP, STONE)
 
 
 def masses():
@@ -180,6 +181,10 @@ def cloister_cuts():
         hole(x, FRONT, 0.0, 1.6, 3.5, 6.5, 7.6, depth=0.6)
     for x in (-29.0, -22.0, -15.0, -8.0, -2.5):
         hole(x, FRONT, 0.0, 1.8, 12.0, 17.0, 18.8, depth=0.6)
+    for y in (34.0, 38.5, 43.0):
+        hole(GARDEN_X0 - WALK, y, 270.0, 1.8, 12.0, 17.0, 18.8, depth=0.6)
+    for x in (-29.0, -22.0, -15.0, -8.0):
+        hole(x, CORNER_Y, 180.0, 1.6, 16.0, 18.4, 19.4, depth=0.6)
 
 
 def cuts():
@@ -201,6 +206,7 @@ def roofs():
     kit.hip(CLOISTER_X, GARDEN_X0 - WALK, -1.0, FRONT, 10.0, 2.4, TILE)
     kit.hip(-29.9, -0.8, CLOISTER_S, GARDEN_Y0 - WALK, 20.0, 2.4, TILE)
     kit.hip(GARDEN_X1 + WALK, AX - OUTER, GARDEN_Y0 - WALK, GARDEN_Y1 + WALK, 15.0, 2.0, TILE)
+    kit.hip(GARDEN_X0 - WALK, AX - OUTER, CORNER_Y, FRONT, CORNER_TOP, 2.4, TILE)
 
 
 def pinnacle(x, y, z0, z1, tip, width, spikes=True):
