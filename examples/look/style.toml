@@ -2346,7 +2346,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "generalife.glb"
 at = [-3.58558, 37.17800]
-turn = 156
+turn = 322.2
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
