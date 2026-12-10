@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, GLASS, TILE, GLAZE = "ochre", "ochre_shade", "void", "glass", "tile", "verde"
+STONE, SHADE, VOID, GLASS, TILE, GLAZE = "ochre", "ochre_shade", "void", "glass", "brick_red", "bronze"
 
 NAVE_S, NAVE_N = -11.4, 5.8
 AISLE_S, AISLE_N = -33.1, 27.2
