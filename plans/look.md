@@ -278,6 +278,12 @@ WebGL2), the iOS simulator and the Android emulators.
 - Venice has six: St Mark's Basilica, St Mark's Campanile with the Loggetta, the Doge's Palace, the Rialto
   Bridge, Santa Maria della Salute and San Giorgio Maggiore with its bell tower. MOY on 9 December 2026, shown
   each beside its photograph and on the map by day and at night: "Yes, sign off".
+- Naples has six: Castel Nuovo, Castel dell'Ovo, Castel Sant'Elmo, San Francesco di Paola with its colonnade,
+  the Galleria Umberto I and Stadio Diego Armando Maradona (lit cool). The Galleria is its glass cross, dome and
+  entrance fronts; the four corner blocks are the map's own buildings. Its vaults sit on the map's block at
+  15 m, not at their true 25 m, so the dome is 10 m lower than the real one: MOY on 9 December 2026, shown both,
+  "B". MOY on 9 December 2026, shown each of the six beside its photograph and on the map by day and at night:
+  "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
