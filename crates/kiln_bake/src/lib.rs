@@ -268,7 +268,7 @@ pub fn bake(
          2^{MAX_SHIFT}) picked by a hash of the tile id, scaled by that rate (units.timed counts \
          them). find: window cells, block and piece box tests and interior records in units \
          (finding in all = window + find); polygons: class rules, common-path ring, clip, snap, \
-         validity; union: clustering and every union, in repair and merge; merge: merge groups \
+         validity; union: clustering and every union, in repair, merge and the yield cut of volumes; merge: merge groups \
          without the union; lines: line class rules, strokes, chains, spans, clip, snap; points: \
          point class rules, point tests, label grid; attributes: attribute columns and feature \
          ids; order; shapes: cells and triangles. The phases partition the units' time; the rest \
@@ -470,8 +470,15 @@ fn raised_notes(manifest: &Manifest, raised: &BTreeMap<(u16, u8), RaisedStats>) 
             let l = &manifest.layers[usize::from(layer)];
             let what = match l.kind {
                 Kind::Volumes => format!(
-                    "{} volumes, {} corners, {} walls, {} triangles, {} dropped flat, {} heights clamped",
-                    s.volumes, s.corners, s.walls, s.triangles, s.dropped, s.clamped
+                    "{} volumes, {} corners, {} walls, {} triangles, {} dropped flat, {} heights clamped, {} yielded, {} covered",
+                    s.volumes,
+                    s.corners,
+                    s.walls,
+                    s.triangles,
+                    s.dropped,
+                    s.clamped,
+                    s.yielded,
+                    s.covered
                 ),
                 _ => format!("{} rows, {} sizes clamped", s.rows, s.clamped),
             };

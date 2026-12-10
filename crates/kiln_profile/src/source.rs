@@ -142,6 +142,9 @@ pub struct LayerSource {
     pub top: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    // Volume layers: a Bool; where true the footprint keeps only the ground the layer's grounded volumes leave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yields: Option<String>,
     // Model `class` names at points, turned `turn` degrees clockwise from north, scaled by `size`, both Floats.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub models: bool,

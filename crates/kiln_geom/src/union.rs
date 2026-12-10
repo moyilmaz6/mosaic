@@ -62,17 +62,18 @@ pub fn union(
     }
 }
 
-// The part of the one feature of `a` inside `b`; either may overlap itself, and `b` may hold signed rings.
+// The part of the one feature of `a` inside `b`; either may overlap itself, `b` may hold signed rings; snap rounding bends no edge onto `keep`'s border.
 pub fn intersect(
     a: &Rings,
     b: &Rings,
     check: bool,
+    keep: Option<GridRect>,
     s: &mut UnionScratch,
     out: &mut Rings,
 ) -> Status {
     out.clear();
     let work = &mut s.0;
-    work.keep = None;
+    work.keep = keep;
     work.both = true;
     work.begin();
     let small = work.gather(a, 0..a.features.len() as u32, OVER)

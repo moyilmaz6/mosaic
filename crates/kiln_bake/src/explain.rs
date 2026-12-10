@@ -27,6 +27,8 @@ const CLASSES_SHOWN: usize = 16;
 pub(crate) struct LayerNote {
     pub kind: GeomKind,
     pub raised: Option<Raised>,
+    // A volume layer's `yields` expression.
+    pub yields: Option<String>,
     // For a label layer, where its candidates stand.
     pub labels: Option<String>,
     // The layer's datasets, and whether the store holds each.
@@ -171,6 +173,12 @@ impl Display for Explain<'_, '_> {
                     tessera::SIZE_ONE
                 )?,
                 None => {}
+            }
+            if let Some(expr) = &note.yields {
+                writeln!(
+                    f,
+                    "  yields: {expr}; where true, the footprint keeps only the ground left once the layer's volumes that stand on the ground (base 0) and do not yield are cut out of it, tile by tile"
+                )?;
             }
             if note.zooms.is_empty() {
                 writeln!(f, "  no data in the store")?;

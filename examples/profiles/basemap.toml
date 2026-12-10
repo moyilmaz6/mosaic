@@ -414,7 +414,7 @@ feature_min_zoom = "subtype == 'region' ? 4 : 0"
 class = "class == 'maritime' ? (subtype == 'country' ? 'maritime' : 'region_maritime') : subtype"
 classes = ["region_maritime", "maritime", "region", "country"]
 
-# Buildings and parts, raised; a building with parts is drawn as its parts; height Overture's, else 3 m a floor, else 9 m.
+# Buildings and parts, raised; a building with parts yields to the layer's grounded volumes, its parts among them, and keeps the ground they leave; height Overture's, else 3 m a floor, else 9 m.
 [[layer]]
 name = "buildings"
 from = ["building.polygon", "building_part.polygon"]
@@ -423,12 +423,13 @@ max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 volumes = true
-where = "!(is_underground ?? false) && !(has_parts ?? false)"
+where = "!(is_underground ?? false)"
 feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
 class = "subtype == 'religious' ? 'religious' : 'building'"
 classes = ["building", "religious"]
 top = "height ?? num_floors * 3.0 ?? 9.0"
 base = "min_height ?? min_floor * 3.0 ?? 0.0"
+yields = "has_parts ?? false"
 
 # Köppen–Geiger climate (Beck et al. 2023, 1991–2020) to the region whose tree mix it plants.
 [tables.tree_region]
