@@ -42,6 +42,8 @@ final class Measure {
             "device \(machine()) ios=\(UIDevice.current.systemVersion) px=\(Int(map.bounds.width * scale))x"
                 + "\(Int(map.bounds.height * scale)) hz=\(Int(hz)) thermal=\(thermal()) mem_mb=\(footprint()) "
                 + "low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled) look=\(map.look?.lastPathComponent ?? "") "
+                + "placed_shadows_from=\(map.placedShadowsFrom.map { f($0, 1) } ?? "look") "
+                + "raised_triangle_limit=\(map.raisedTriangleLimit) "
                 + "unwrapped=\(missing.joined(separator: ","))")
         for run in runs where selected(run) {
             current = "view=\(run.view.key) archive=\(run.archive) light=\(run.light == 1 ? "day" : "night")"
@@ -168,6 +170,7 @@ private let globe = View(key: "globe", camera: Camera(lon: 12, lat: 48, zoom: 2.
 private let milanDuomo = View(key: "milan_duomo", camera: Camera(lon: 9.191, lat: 45.4648, zoom: 17.0, bearing: 20, tilt: 58))
 private let milanTowers = View(key: "milan_towers", camera: Camera(lon: 9.1902, lat: 45.4851, zoom: 16.5, bearing: 200, tilt: 58))
 private let milanCity = View(key: "milan_city", camera: Camera(lon: 9.185, lat: 45.47, zoom: 15, bearing: 320, tilt: 60))
+private let milanPark = View(key: "milan_park", camera: Camera(lon: 9.1745, lat: 45.4745, zoom: 17.8, bearing: 220, tilt: 60))
 private let sanSiro = View(key: "san_siro", camera: Camera(lon: 9.1239, lat: 45.4781, zoom: 16.5, bearing: 30, tilt: 58))
 private let florenceDuomo = View(key: "florence_duomo", camera: Camera(lon: 11.2558, lat: 43.773, zoom: 17.2, bearing: 15, tilt: 58))
 private let florenceCity = View(key: "florence_city", camera: Camera(lon: 11.2555, lat: 43.7705, zoom: 15, bearing: 320, tilt: 60))
@@ -178,7 +181,7 @@ private let naplesCity = View(key: "naples_city", camera: Camera(lon: 14.247, la
 
 private let runs: [Run] = [
     ("rome.pmtiles", [street, colosseum, city, trees]),
-    ("milan.pmtiles", [milanDuomo, milanTowers, milanCity, sanSiro]),
+    ("milan.pmtiles", [milanDuomo, milanTowers, milanCity, sanSiro, milanPark]),
     ("florence.pmtiles", [florenceDuomo, florenceCity]),
     ("venice.pmtiles", [veniceMarco, veniceCity]),
     ("naples.pmtiles", [naplesPlebiscito, naplesCity]),

@@ -56,6 +56,8 @@ final class DemoController: UIViewController {
         let look =
             argument("-look").flatMap { URL(string: $0, relativeTo: resources)?.absoluteURL }
             ?? resources.appendingPathComponent("look", isDirectory: true)
+        map.placedShadowsFrom = argument("-placed-shadows-from").flatMap { Double($0) }
+        if let limit = argument("-raised-triangle-limit").flatMap({ Int($0) }) { map.raisedTriangleLimit = limit }
         if let only = argument("-measure") {
             map.subviews.forEach { $0.isHidden = true }
             measure = Measure(map: map, resources: resources, look: look, only: only)

@@ -672,6 +672,21 @@ pub unsafe extern "C" fn mosaic_set_pins_from_zoom(view: *mut MosaicView, zoom: 
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_placed_shadows_from(view: *mut MosaicView, zoom: *const f64) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map
+            .set_placed_shadows_from(unsafe { zoom.as_ref() }.copied());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_raised_triangle_limit(view: *mut MosaicView, limit: u32) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_raised_triangle_limit(limit);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_picture(
     view: *mut MosaicView,
     name: MosaicText,

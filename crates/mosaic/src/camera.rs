@@ -710,6 +710,17 @@ impl View {
         self.orbit
     }
 
+    // The view depth in Earth radii at which the ground is seen at `zoom`.
+    pub(crate) fn depth_at(&self, zoom: f64) -> f64 {
+        self.orbit * (self.camera.zoom - zoom).exp2()
+    }
+
+    // A lower bound on the view depth of any point of the tile, in Earth radii.
+    pub(crate) fn least_depth(&self, key: TileKey) -> f64 {
+        let (mid, radius) = bounds(key);
+        (mid - self.eye()).dot(self.forward()) - chord(radius)
+    }
+
     // Corners clockwise from top left in the centre's east, north, up frame; a far corner is held at `reach`.
     pub(crate) fn footprint(&self, reach: f64) -> [[f64; 3]; 4] {
         let (w, h) = (self.width, self.height);

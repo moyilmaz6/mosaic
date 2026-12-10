@@ -118,6 +118,9 @@ void mosaic_set_markers(MosaicView *view, size_t count, const uint8_t *ids, cons
 void mosaic_set_marker_models(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                               const uint8_t *bytes, const uint32_t *byte_ends);
 void mosaic_set_pins_from_zoom(MosaicView *view, double zoom);
+// `zoom` NULL: the look's.
+void mosaic_set_placed_shadows_from(MosaicView *view, const double *zoom);
+void mosaic_set_raised_triangle_limit(MosaicView *view, uint32_t limit);
 // `pixels` has width * height * 4 readable bytes.
 void mosaic_set_picture(MosaicView *view, MosaicText name, uint32_t width, uint32_t height,
                         const uint8_t *pixels);

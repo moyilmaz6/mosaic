@@ -184,6 +184,11 @@ impl Look {
         Some((&models[entry].file, paint))
     }
 
+    // The zoom at a model layer's trees from which they cast; `None` casts at every distance.
+    pub(crate) fn shadows_from(&self, layer: &LayerLook) -> Option<f32> {
+        self.style.layers[layer.style].shadows_from
+    }
+
     pub(crate) fn bind(
         &mut self,
         gpu: &Gpu,
