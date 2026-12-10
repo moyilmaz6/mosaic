@@ -275,6 +275,9 @@ WebGL2), the iOS simulator and the Android emulators.
   Vecchio, Santa Croce, Santa Maria Novella, Palazzo Pitti and Stadio Artemio Franchi (lit cool). A bridge is a
   model standing on the flat water, its arches open. MOY on 9 December 2026, shown each beside its photograph
   and on the map by day and at night: "Yes, sign off".
+- Venice has six: St Mark's Basilica, St Mark's Campanile with the Loggetta, the Doge's Palace, the Rialto
+  Bridge, Santa Maria della Salute and San Giorgio Maggiore with its bell tower. MOY on 9 December 2026, shown
+  each beside its photograph and on the map by day and at night: "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
