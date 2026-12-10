@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, ROOF, WHITE, SHADE, WATER, VOID = "brick_ochre", "tile", "marble", "marble_shade", "seat_blue", "void"
+WALL, ROOF, WHITE, SHADE, WATER, VOID = "brick_ochre", "brick_red", "marble", "marble_shade", "seat_blue", "void"
 FLOOR, OVER = 0.12, 0.5
 
 MYRTLES = (-26.6, -5.6, -30.8, 3.9)

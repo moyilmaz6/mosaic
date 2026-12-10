@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, MARBLE, VEIN, TILE, DARK, SLATE = "ochre", "ochre_shade", "marble", "marble_shade", "tile", "void", "lead"
+STONE, SHADE, MARBLE, VEIN, TILE, DARK, SLATE = "ochre", "ochre_shade", "marble", "marble_shade", "brick_red", "void", "lead"
 
 H = 31.2
 CHAPEL_W = 14.0
