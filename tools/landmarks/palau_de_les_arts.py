@@ -3,7 +3,7 @@ import math
 
 import kit
 
-WHITE, INSIDE, GLASS = "marble", "marble_shade", "glass"
+WHITE, INSIDE, GLASS = "trencadis", "marble_shade", "glass"
 
 # The shells' plan (OpenStreetMap way 23433773, a pointed oval): half-width at y metres from the centre along the axis.
 PLAN = [
@@ -27,7 +27,7 @@ EYE = [
     (-0.5, 33.0, 22.0), (-0.4, 32.0, 21.0), (-0.3, 29.25, 16.75), (-0.22, 25.5, 10.5), (-0.15, 19.1, 0.0),
 ]
 EYE_END = -0.15
-GAP, SKIN, BULGE = 2.5, 1.2, 2.5
+GAP, SKIN, BULGE, POINT = 2.5, 1.2, 2.5, 4.0
 COLUMNS, FOOT_ROWS, RIM_ROWS = 110, 6, 16
 
 # The body between the shells: (z0, z1, colour, set back from the shells, longest reach along y).
@@ -99,7 +99,7 @@ def width(y):
 def section_x(y, z, crest):
     w = max(width(y), GAP + 0.3)
     u = min(1.0, max(0.0, z / crest))
-    return GAP + (w - GAP) * math.sqrt(max(0.0, 1.0 - u**BULGE))
+    return GAP + (w - GAP) * max(0.0, 1.0 - u**BULGE) ** (0.5 + 0.5 * u**POINT)
 
 
 def bands(s):
