@@ -52,6 +52,8 @@ PALETTE = {
     "verde": "#7f9a8a",
     "rose": "#e2c4b8",
     "piperno": "#9a958f",
+    "verde_dark": "#566f62",
+    "seat_violet": "#8f76c0",
     "marble": "#f1eee6",
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",
