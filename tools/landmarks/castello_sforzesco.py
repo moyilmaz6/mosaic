@@ -3,7 +3,7 @@ import math
 import kit
 
 BRICK, RECESS, ROOF, STONE, PLASTER, VOID, CUPOLA = (
-    "brick_red", "brick_red_shade", "terracotta", "concrete", "ochre", "void", "anthracite",
+    "brick_red", "brick_red_shade", "tile", "concrete", "ochre", "void", "anthracite",
 )
 
 SCARP = 4.5

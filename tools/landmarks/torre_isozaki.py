@@ -2,7 +2,7 @@ import math
 
 import kit
 
-GLASS, BAND, DARK, CORE, ROOF, STRUT = "glass_pale", "steel", "glass", "steel", "concrete", "gilt"
+GLASS, BAND, DARK, CORE, ROOF, STRUT = "glass_light", "steel", "glass", "steel", "lead", "gilt"
 
 HALF_W = 12.0
 HALF_L = 30.5
@@ -86,12 +86,27 @@ def body():
     kit.box(-6.0, -9.0, TOP, 6.0, 9.0, TOP + 4.5, ROOF)
 
 
+# A leaning round strut from a level foot on the ground to a level head; both ends capped.
+def strut(foot, head, r0, r1, segments=8):
+    rings = [
+        [(c[0] + r * math.cos(2 * math.pi * j / segments), c[1] + r * math.sin(2 * math.pi * j / segments), c[2]) for j in range(segments)]
+        for c, r in ((foot, r0), (head, r1))
+    ]
+    with kit.welded():
+        for j in range(segments):
+            k = (j + 1) % segments
+            a = 2 * math.pi * (j + 0.5) / segments
+            kit.face([rings[0][j], rings[0][k], rings[1][k], rings[1][j]], (math.cos(a), math.sin(a), 0.0), STRUT, smooth=True)
+        kit.face(rings[0], (0, 0, -1), STRUT)
+        kit.face(rings[1], (0, 0, 1), STRUT)
+
+
 def struts():
     for sx in (1, -1):
         for sy in (1, -1):
-            foot = (sx * (HALF_W + 2.0), sy * FOOT_Y, -0.5)
+            foot = (sx * (HALF_W + 2.0), sy * FOOT_Y, 0.0)
             head = (sx * (HALF_W + 0.2), sy * STRUT_TOP_Y, STRUT_TOP_Z)
-            kit.tube([foot, head], [STRUT_R, STRUT_R * 0.8], STRUT, segments=8, cap=True)
+            strut(foot, head, STRUT_R, STRUT_R * 0.8)
 
 
 def mast():

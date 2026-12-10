@@ -3,7 +3,7 @@ import math
 
 import kit
 
-WALL, CORE_WALL, BAND, LOBBY, ROOF = "lead_pale", "glass_pale", "steel", "glass", "concrete"
+WALL, CORE_WALL, BAND, LOBBY, ROOF = "glass_light", "glass_light", "steel", "glass", "lead"
 SPIRE, CAGE = "steel", "glass"
 
 PARK = ((53.12, -0.68), 70.37)
