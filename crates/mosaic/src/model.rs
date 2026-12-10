@@ -180,6 +180,92 @@ pub fn outline(data: &ModelData) -> Outline {
     Outline { slabs }
 }
 
+pub const PLAN_CELLS: usize = 256;
+const UPRIGHT: f32 = 1e-3;
+
+// What a model covers on the ground: a square grid over its x and z, `PLAN_CELLS` cells on its longer side.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub cell: f32,
+    bits: Vec<u64>,
+}
+
+impl Plan {
+    pub fn covers(&self, col: f64, row: f64) -> bool {
+        let side = PLAN_CELLS as f64;
+        if !(0.0..side).contains(&col) || !(0.0..side).contains(&row) {
+            return false;
+        }
+        let i = row as usize * PLAN_CELLS + col as usize;
+        self.bits[i / 64] >> (i % 64) & 1 == 1
+    }
+
+    pub fn bits(&self) -> &[u64] {
+        &self.bits
+    }
+}
+
+// A cell is set when its centre lies inside the x-z projection of a triangle; upright faces cover nothing.
+pub fn plan(data: &ModelData) -> Plan {
+    let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for v in &data.vertices {
+        let [x, _, z] = v.position;
+        min = [min[0].min(x), min[1].min(z)];
+        max = [max[0].max(x), max[1].max(z)];
+    }
+    let cell = ((max[0] - min[0]).max(max[1] - min[1]) / PLAN_CELLS as f32).max(f32::EPSILON);
+    let mut bits = vec![0u64; PLAN_CELLS * PLAN_CELLS / 64];
+    let to_cells = |p: [f32; 3]| {
+        [
+            f64::from((p[0] - min[0]) / cell),
+            f64::from((p[2] - min[1]) / cell),
+        ]
+    };
+    let side = PLAN_CELLS as f64;
+    for triangle in data.indices.as_chunks::<3>().0 {
+        let [p, q, r] = triangle.map(|i| data.vertices[usize::from(i)].position);
+        let (u, v) = (sub(q, p), sub(r, p));
+        let normal = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let length = normal.iter().map(|c| c * c).sum::<f32>().sqrt();
+        if normal[1].abs() <= length * UPRIGHT {
+            continue;
+        }
+        let [a, b, c] = [p, q, r].map(to_cells);
+        let turn = ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).signum();
+        let inside = |p: [f64; 2], q: [f64; 2], x: f64, y: f64| {
+            ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) * turn >= 0.0
+        };
+        let first = |k: usize| (a[k].min(b[k]).min(c[k]) - 0.5).ceil().clamp(0.0, side) as usize;
+        let end = |k: usize| (a[k].max(b[k]).max(c[k]) + 0.5).floor().clamp(0.0, side) as usize;
+        for row in first(1)..end(1) {
+            let y = row as f64 + 0.5;
+            for col in first(0)..end(0) {
+                let x = col as f64 + 0.5;
+                if inside(a, b, x, y) && inside(b, c, x, y) && inside(c, a, x, y) {
+                    let i = row * PLAN_CELLS + col;
+                    bits[i / 64] |= 1 << (i % 64);
+                }
+            }
+        }
+    }
+    Plan {
+        min,
+        max,
+        cell,
+        bits,
+    }
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
 fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     let word = |at: usize| -> Option<u32> {
         bytes
