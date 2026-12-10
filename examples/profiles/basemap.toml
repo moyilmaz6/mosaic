@@ -476,6 +476,7 @@ desert = "date_palm 40, acacia 25, fan_palm 10, olive 10, young 15"
 steppe = "broadleaf 20, poplar 18, acacia 12, olive 12, stone_pine 12, plane 10, eucalyptus 6, young 10"
 
 # Overture's trees, one model each; the climate where it stands picks its region's mix, the tree's id its kind in the mix, its size and its facing.
+# Humid subtropical (Cfa) beyond 35 degrees of latitude (mercator_scale 1.22: Milan, Istanbul, New York, Tokyo) plants the oceanic mix.
 [[layer]]
 name = "trees"
 from = "land.point"
@@ -485,7 +486,7 @@ tolerance_px = 0.1
 min_size_px = 1.0
 models = true
 where = "class == 'tree'"
-class = "choose(tree_mix[tree_region[climate]], hash(id))"
+class = "choose(tree_mix[climate == 'Cfa' && mercator_scale > 1.22 ? 'oceanic' : tree_region[climate]], hash(id))"
 classes = [
   "broadleaf", "young", "stone_pine", "cypress", "oak", "linden", "plane", "poplar", "birch", "spruce", "scots_pine",
   "olive", "date_palm", "fan_palm", "coconut_palm", "acacia", "rain_tree", "eucalyptus",
