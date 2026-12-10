@@ -35,6 +35,9 @@ pub(crate) struct VolumeRow {
 pub(crate) struct YieldScratch {
     whole: Rings,
     cover: Rings,
+    points: Vec<GridXY>,
+    old: Vec<GridXY>,
+    stops: Vec<(i64, GridXY)>,
     pub rest: Rings,
     union: UnionScratch,
 }
@@ -155,12 +158,13 @@ pub(crate) fn volume(
     true
 }
 
-// Feature `f` less the features `over` of the same rings, as feature 0 of `s.rest`.
+// Feature `f` less the features `over` of the same rings, as feature 0 of `s.rest`; outlines within `tol` off the tile border weld first, never adding ground.
 pub(crate) fn remainder(
     rings: &Rings,
     f: usize,
     over: &[u32],
     check: bool,
+    tol: i64,
     s: &mut YieldScratch,
 ) -> Status {
     s.whole.clear();
@@ -173,12 +177,30 @@ pub(crate) fn remainder(
     cover.rings.push(0..4);
     cover.polygons.push(0..1);
     cover.features.push(0..1);
-    let r0 = cover.rings.len();
+    let (r0, x0) = (cover.rings.len(), cover.xy.len());
     for &c in over {
         copy(rings, c as usize, cover);
     }
     for r in &cover.rings[r0..] {
         cover.xy[span(r)].reverse();
+    }
+    if tol > 0 {
+        let points = &mut s.points;
+        points.clear();
+        points.extend(s.whole.xy.iter().copied().filter(|&c| border(c) == 0));
+        let own = points.len();
+        points.extend(cover.xy[x0..].iter().copied().filter(|&c| border(c) == 0));
+        points[own..].sort_unstable_by_key(|c| c.x);
+        weld(
+            &mut s.whole,
+            0,
+            &points[own..],
+            tol,
+            &mut s.old,
+            &mut s.stops,
+        );
+        points.sort_unstable_by_key(|c| c.x);
+        weld(cover, r0, points, tol, &mut s.old, &mut s.stops);
     }
     intersect(
         &s.whole,
@@ -188,6 +210,52 @@ pub(crate) fn remainder(
         &mut s.union,
         &mut s.rest,
     )
+}
+
+fn weld(
+    r: &mut Rings,
+    from: usize,
+    points: &[GridXY],
+    tol: i64,
+    old: &mut Vec<GridXY>,
+    stops: &mut Vec<(i64, GridXY)>,
+) {
+    let Some(base) = r.rings.get(from).map(|x| x.start) else {
+        return;
+    };
+    old.clear();
+    old.extend(r.xy.drain(base as usize..));
+    for k in from..r.rings.len() {
+        let ring = &old[(r.rings[k].start - base) as usize..(r.rings[k].end - base) as usize];
+        let start = r.xy.len() as u32;
+        for (i, &p) in ring.iter().enumerate() {
+            let q = ring[(i + 1) % ring.len()];
+            r.xy.push(p);
+            let (dx, dy) = (i64::from(q.x - p.x), i64::from(q.y - p.y));
+            let l2 = dx * dx + dy * dy;
+            if l2 == 0 || border(p) & border(q) != 0 {
+                continue;
+            }
+            stops.clear();
+            let (lo, hi) = (i64::from(p.x.min(q.x)) - tol, i64::from(p.x.max(q.x)) + tol);
+            let first = points.partition_point(|c| i64::from(c.x) < lo);
+            for &c in points[first..].iter().take_while(|c| i64::from(c.x) <= hi) {
+                if c == p || c == q {
+                    continue;
+                }
+                let (cx, cy) = (i64::from(c.x - p.x), i64::from(c.y - p.y));
+                let dot = cx * dx + cy * dy;
+                let off = dx * cy - dy * cx;
+                if 0 <= off && 0 < dot && dot < l2 && off * off <= tol * tol * l2 {
+                    stops.push((dot, c));
+                }
+            }
+            stops.sort_unstable_by_key(|&(dot, c)| (dot, c.x, c.y));
+            stops.dedup_by_key(|s| s.1);
+            r.xy.extend(stops.iter().map(|s| s.1));
+        }
+        r.rings[k] = start..r.xy.len() as u32;
+    }
 }
 
 // The stretches of feature `f`'s ring edges that lie on a tile border.
@@ -366,7 +434,7 @@ mod tests {
         feature(&[square(4000, 1500, 6000, 2500)]);
         feature(&[square(6000, 3000, E, 4000)]);
         let mut s = YieldScratch::default();
-        let status = remainder(&rings, 0, &[1, 2, 3], true, &mut s);
+        let status = remainder(&rings, 0, &[1, 2, 3], true, 0, &mut s);
         assert!(matches!(status, Status::Done | Status::Moved), "{status:?}");
         let rest = &s.rest;
         assert_eq!(rest.features.len(), 1);
