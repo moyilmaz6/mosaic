@@ -2,8 +2,8 @@ import math
 
 import kit
 
-WALL, CUT, VOID, TERRACE, ROOF, PLASTER, TILE = (
-    "ochre", "ochre_shade", "void", "travertine", "travertine_shade", "marble", "tile",
+WALL, CUT, VOID, TERRACE, ROOF, PLASTER, TILE, GROUND = (
+    "ochre", "ochre_shade", "void", "travertine", "travertine", "marble", "tile", "brick",
 )
 
 PLAN = [
@@ -74,7 +74,7 @@ def body():
             (TOP, ring(BATTER + COPING)),
         ]
     )
-    kit.loft(rows, WALL, cap=TERRACE)
+    kit.loft(rows, WALL, cap=GROUND)
 
 
 def floor(y):
@@ -137,7 +137,7 @@ def trench_bridge():
     hole = kit.opening(12.0, FLOOR, TOP - 3.2, TOP - 1.0, u=13.4)
     section = [(6.0, FLOOR), (7.4, FLOOR)] + hole[2:][::-1] + [(19.4, FLOOR), (20.8, FLOOR), (20.8, TOP), (6.0, TOP)]
     edges = [WALL] * len(section)
-    edges[-2] = TERRACE
+    edges[-2] = GROUND
     kit.prism(section, 56.1, 59.6, WALL, axis="y", edges=edges)
     for y0, y1 in ((56.1, 56.6), (59.1, 59.6)):
         kit.box(7.0, y0, TOP, 19.8, y1, TOP + 1.0, WALL, top=TERRACE)

@@ -155,13 +155,6 @@ def slab(points, bottoms, tops, top="travertine"):
         kit.face(quad, (by - ay, ax - bx, 0.0), "ochre")
 
 
-def ring_merlons(x, y, r, z, count, width=1.6, height=1.3, depth=0.7):
-    for k in range(count):
-        a = 360.0 * (k + 0.5) / count
-        with kit.frame(x + r * math.sin(math.radians(a)), y + r * math.cos(math.radians(a)), turn=a):
-            kit.box(-width / 2, -depth, z, width / 2, 0.0, z + height, "ochre")
-
-
 castle = polygon(OUTLINE)
 top = inset(castle, BATTER)
 corner = top if area(OUTLINE) > 0 else top[::-1]
@@ -276,6 +269,5 @@ kit.lathe(
     segments=48,
 )
 kit.openings(kit.Arc(R + LEDGE, x=TOWER[0], y=TOWER[1]), 14, 41.0, 46.4, 1.3, 41.6, 44.2, "ochre", "void", depth=0.7, back=0.3, arch=True, segments=4)
-ring_merlons(*TOWER, R, CROWN + 1.4, 18)
 
 kit.finish("castel_dell_ovo")
