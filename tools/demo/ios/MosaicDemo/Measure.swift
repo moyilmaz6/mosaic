@@ -40,7 +40,7 @@ final class Measure {
         let scale = map.contentScaleFactor
         write(
             "device \(machine()) ios=\(UIDevice.current.systemVersion) px=\(Int(map.bounds.width * scale))x"
-                + "\(Int(map.bounds.height * scale)) hz=\(Int(hz)) thermal=\(thermal()) "
+                + "\(Int(map.bounds.height * scale)) hz=\(Int(hz)) thermal=\(thermal()) mem_mb=\(footprint()) "
                 + "low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled) unwrapped=\(missing.joined(separator: ","))")
         for run in runs where selected(run) {
             current = "view=\(run.view.key) archive=\(run.archive) light=\(run.light == 1 ? "day" : "night")"
@@ -100,7 +100,7 @@ final class Measure {
             "call_ms=p50:\(ms(calls, 0.5)),p95:\(ms(calls, 0.95)),max:\(ms(calls, 1))",
             "drawable_wait_ms=p50:\(ms(waits, 0.5)),p95:\(ms(waits, 0.95))",
             "gpu_ms=p50:\(ms(gpu, 0.5)),p95:\(ms(gpu, 0.95)),max:\(ms(gpu, 1))", "gpu_busy=\(f(busy * 100, 0))%",
-            "loaded_s=\(f(loaded.seconds, 1))\(loaded.quiet ? "" : "(still drawing)")", "thermal=\(thermal())",
+            "mem_mb=\(footprint())", "loaded_s=\(f(loaded.seconds, 1))\(loaded.quiet ? "" : "(still drawing)")", "thermal=\(thermal())",
             "reports=\(reports)",
         ].joined(separator: " ")
     }
@@ -121,6 +121,17 @@ final class Measure {
         case .critical: "critical"
         @unknown default: "unknown"
         }
+    }
+
+    private func footprint() -> String {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return status == KERN_SUCCESS ? f(Double(info.phys_footprint) / 1_048_576, 0) : "n/a"
     }
 
     private func machine() -> String {
@@ -153,9 +164,23 @@ private let city = View(key: "city", camera: Camera(lon: 12.4790, lat: 41.8930, 
 private let trees = View(key: "trees", camera: Camera(lon: 12.4912, lat: 41.8806, zoom: 16.5, bearing: 20, tilt: 55))
 private let globe = View(key: "globe", camera: Camera(lon: 12, lat: 48, zoom: 2.5, bearing: 0, tilt: 0))
 
+private let milanDuomo = View(key: "milan_duomo", camera: Camera(lon: 9.191, lat: 45.4648, zoom: 17.0, bearing: 20, tilt: 58))
+private let milanTowers = View(key: "milan_towers", camera: Camera(lon: 9.1902, lat: 45.4851, zoom: 16.5, bearing: 200, tilt: 58))
+private let milanCity = View(key: "milan_city", camera: Camera(lon: 9.185, lat: 45.47, zoom: 15, bearing: 320, tilt: 60))
+private let sanSiro = View(key: "san_siro", camera: Camera(lon: 9.1239, lat: 45.4781, zoom: 16.5, bearing: 30, tilt: 58))
+private let florenceDuomo = View(key: "florence_duomo", camera: Camera(lon: 11.2558, lat: 43.773, zoom: 17.2, bearing: 15, tilt: 58))
+private let florenceCity = View(key: "florence_city", camera: Camera(lon: 11.2555, lat: 43.7705, zoom: 15, bearing: 320, tilt: 60))
+private let veniceMarco = View(key: "venice_marco", camera: Camera(lon: 12.3397, lat: 45.4343, zoom: 17.2, bearing: 15, tilt: 58))
+private let veniceCity = View(key: "venice_city", camera: Camera(lon: 12.339, lat: 45.434, zoom: 15, bearing: 320, tilt: 60))
+private let naplesPlebiscito = View(key: "naples_plebiscito", camera: Camera(lon: 14.25, lat: 40.837, zoom: 16.5, bearing: 20, tilt: 58))
+private let naplesCity = View(key: "naples_city", camera: Camera(lon: 14.247, lat: 40.836, zoom: 15, bearing: 320, tilt: 60))
+
 private let runs: [Run] = [
     ("rome.pmtiles", [street, colosseum, city, trees]),
-    ("rome_boreal.pmtiles", [city, trees]),
+    ("milan.pmtiles", [milanDuomo, milanTowers, milanCity, sanSiro]),
+    ("florence.pmtiles", [florenceDuomo, florenceCity]),
+    ("venice.pmtiles", [veniceMarco, veniceCity]),
+    ("naples.pmtiles", [naplesPlebiscito, naplesCity]),
     ("world.pmtiles", [globe]),
 ].flatMap { archive, views in
     views.flatMap { view in [1.0, 0.0].map { Run(view: view, archive: archive, light: $0) } }

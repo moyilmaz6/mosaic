@@ -3,13 +3,17 @@ import UIKit
 
 final class DemoController: UIViewController {
     private let map = MapView(frame: .zero)
-    private let place = UISegmentedControl(items: ["World", "Rome"])
+    private let place = UISegmentedControl(items: ["World", "Rome", "Milan", "Florence", "Venice", "Naples"])
     private let daylight = UISegmentedControl(items: ["Day", "Night"])
     private let line = UILabel()
     private let resources = Bundle.main.bundleURL
     private let places = [
         Place(archive: "world.pmtiles", camera: Camera(lon: 12.5, lat: 42, zoom: 1.5, bearing: 0)),
         Place(archive: "rome.pmtiles", camera: Camera(lon: 12.4964, lat: 41.9028, zoom: 13, bearing: 0)),
+        Place(archive: "milan.pmtiles", camera: Camera(lon: 9.1900, lat: 45.4642, zoom: 13, bearing: 0)),
+        Place(archive: "florence.pmtiles", camera: Camera(lon: 11.2558, lat: 43.7696, zoom: 13, bearing: 0)),
+        Place(archive: "venice.pmtiles", camera: Camera(lon: 12.3155, lat: 45.4408, zoom: 13, bearing: 0)),
+        Place(archive: "naples.pmtiles", camera: Camera(lon: 14.2681, lat: 40.8518, zoom: 13, bearing: 0)),
     ]
     private var pictureScale = 1
     private var venuesLoaded = false
@@ -27,8 +31,8 @@ final class DemoController: UIViewController {
         line.backgroundColor = UIColor(white: 0, alpha: 0.6)
         line.lineBreakMode = .byTruncatingTail
         let switches = UIStackView(arrangedSubviews: [place, daylight])
+        switches.axis = .vertical
         switches.spacing = 8
-        switches.distribution = .fillEqually
         for control in [place, daylight] {
             control.backgroundColor = UIColor(white: 1, alpha: 0.85)
         }
