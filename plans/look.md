@@ -248,6 +248,11 @@ Android emulators.
   credited in the tiles) where each tree stands, maps it to one of eight regions (mediterranean, oceanic,
   continental, boreal, subtropical, tropical, desert, steppe), and picks the kind from that region's weighted mix
   by the tree's own id.
+  Humid subtropical climate (Cfa) beyond 35 degrees of latitude plants the oceanic mix. MOY on 10 December 2026,
+  told that Milan fell under "subtropical" and so got fan palms, eucalyptus and rain trees, and asked whether
+  northern Italy should get the temperate mix (planes, lindens, oaks): "Yes, fix the mix". The 35 degrees is the
+  main session's line: it keeps Sydney, Buenos Aires and Shanghai subtropical and moves Milan, Venice, Istanbul,
+  New York and Tokyo.
 - A tree model has no fixed triangle limit. MOY on 9 December 2026, when the fan palm could not match its concept
   inside a limit of 226 triangles the main session had set: "Yes we can have more triangles! I've never set the
   magic 200 number", "let's not do something subpar just because of magic numbers!". A tree takes the triangles its
