@@ -2358,3 +2358,91 @@ turn = 227
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
+
+[[landmark]]
+file = "anitkabir.glb"
+at = [32.83801, 39.92564]
+turn = 142
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kocatepe_mosque.glb"
+at = [32.86069, 39.91673]
+turn = 160
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "atakule.glb"
+at = [32.85613, 39.88613]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "tbmm.glb"
+at = [32.85103, 39.91174]
+turn = 103
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ankara_station.glb"
+at = [32.84371, 39.93605]
+turn = 37
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "victory_monument.glb"
+at = [32.85486, 39.94169]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "hadrians_gate.glb"
+at = [30.70855, 36.88527]
+turn = 48
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "yivli_minare.glb"
+at = [30.70447, 36.88661]
+turn = 150
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "antalya_clock_tower.glb"
+at = [30.70585, 36.88684]
+turn = 66
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "hidirlik_tower.glb"
+at = [30.70365, 36.88125]
+turn = 42
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kesik_minare.glb"
+at = [30.70606, 36.88257]
+turn = 131
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
