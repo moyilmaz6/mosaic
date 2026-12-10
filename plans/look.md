@@ -322,6 +322,12 @@ WebGL2), the iOS simulator and the Android emulators.
   Mayor. MOY on 10 December 2026, told that the square read from the south but not from the north with the
   Panadería alone: "Yes, add it"; shown it beside its photograph, on the map by day and at night, and the square
   with both houses from the north and the south: "Yes, sign off".
+- Seville has eight: the Cathedral and the Giralda (two models; the tower stands in a square the cathedral
+  leaves empty), Plaza de España with its four bridges on the map's canal, the Torre del Oro, the Metropol
+  Parasol, the Maestranza bullring, the Triana Bridge and the Alamillo Bridge. The two bridges stand on the
+  map's flat water over its road lines, their decks lowered to meet the roads. MOY on 10 December 2026, shown
+  each beside its photograph and on the map by day and at night, and told where they fall short (the Triana's
+  arches and rings show only close up; the Alamillo's white pylon reads grey by day): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
