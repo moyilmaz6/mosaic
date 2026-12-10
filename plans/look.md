@@ -311,6 +311,13 @@ WebGL2), the iOS simulator and the Android emulators.
   its roof, which is not installed). MOY on 10 December 2026, shown each beside its photograph and on the map by
   day and at night, and told where they fall short (Casa Batlló's front faces away from the sun and reads dark by
   day; Torre Glòries' skin is coarse patches): "Yeah, I think the Barcelona looks good."
+- Madrid has nine: the Royal Palace, Almudena Cathedral, Plaza Mayor (the Casa de la Panadería alone; the
+  square's ranges are the map's own buildings), the Puerta de Alcalá, the Palacio de Cibeles, the Metropolis
+  Building, the Temple of Debod with its two gateways, the Santiago Bernabéu (lit cool) and the Puerta de Europa
+  towers (lit cool). MOY on 10 December 2026, shown each beside its photograph and on the map by day and at
+  night, and told where they fall short (the Royal Palace's white stone reads grey by day from the courtyard
+  side and Plaza Mayor's salmon front reads dark brown by day, both facing away from the sun; the Temple of Debod
+  is tiny, true to size): "I think the Madrid is also good."
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
