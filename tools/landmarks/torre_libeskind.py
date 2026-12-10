@@ -2,7 +2,7 @@ import math
 
 import kit
 
-GLASS, BAND, DARK, RIB = "glass_pale", "steel", "glass", "steel"
+GLASS, BAND, DARK, RIB = "glass_light", "steel", "glass", "steel"
 
 TOP = 175.0
 LOBBY = 9.0
@@ -17,6 +17,7 @@ END_N = [(-3.1, 25.0)]
 BACK = [(-9.9, 26.7), (-12.8, 13.8), (-14.3, 0.9), (-12.4, -12.7), (-7.4, -26.4)]
 BACK_X, FRONT_X = -14.3, 15.1
 LEAN_BACK, LEAN_FRONT, BOW = 17.0, 7.0, 1.2
+HOOD, HOOD_H = 6.0, 25.0
 
 FALL = (0.60, -0.80)
 RIB_PITCH, RIB_W = 4.0, 1.0
@@ -45,7 +46,8 @@ def plan():
 
 def lean(z):
     t = z / TOP
-    return BACK_X + LEAN_BACK * t * t, FRONT_X + LEAN_FRONT * t ** 3 - BOW * math.sin(math.pi * min(t, 1.0))
+    hood = HOOD * max(0.0, (z - TOP + HOOD_H) / HOOD_H) ** 2
+    return BACK_X + LEAN_BACK * t * t + hood, FRONT_X + LEAN_FRONT * t ** 3 - BOW * math.sin(math.pi * min(t, 1.0)) + hood
 
 
 def ring(z, base):
