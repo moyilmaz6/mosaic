@@ -153,7 +153,7 @@ impl Volumes {
         let hidden: u64 = self
             .groups
             .iter()
-            .filter(|g| drawn.contains(&g.key))
+            .filter(|g| g.hidden(drawn))
             .map(|g| g.triangles)
             .sum();
         self.triangles - hidden
@@ -168,7 +168,7 @@ impl Volumes {
         mut each: impl FnMut(Range<u32>),
     ) {
         let mut open = 0..self.groups.first().map_or(total, |g| part(g).start);
-        for g in self.groups.iter().filter(|g| !drawn.contains(&g.key)) {
+        for g in self.groups.iter().filter(|g| !g.hidden(drawn)) {
             let r = part(g);
             if r.start == open.end {
                 open.end = r.end;
