@@ -59,6 +59,8 @@ pub(crate) struct Rule<'s> {
     pub raised: Option<Raised>,
     // Volume layers: the column of `yields`.
     pub yields: Option<usize>,
+    // Volume layers: how near, in tile grid steps, a yielding footprint and its cutters weld before the cut.
+    pub weld: i64,
     pub buffer: i64,
     // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,

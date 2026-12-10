@@ -13,8 +13,8 @@ use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::relief::ReliefRule;
 use crate::row::{CLASS_LEVEL, CLIMATE_SLOT, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
 use crate::rule::{
-    Anchors, ClassProgram, Cut, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE, OutType,
-    Outputs, Rule, ShardRule, Smooth, Source, margin,
+    Anchors, ClassProgram, Cut, EXTENT, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE,
+    OutType, Outputs, Rule, ShardRule, Smooth, Source, margin,
 };
 
 type ClassKey<'s> = [Option<&'s [u8]>; 2];
@@ -617,19 +617,25 @@ impl<'a, 's> Shape<'a, 's> {
         let spacing = layer
             .labels
             .and_then(|l| l.spacing_px.map(|px| (px, l.path)));
+        let vertex_tol = programs
+            .iter()
+            .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
+            .max()
+            .unwrap_or(0);
         let (buffer, margin) = if line {
-            let tolerance = programs
-                .iter()
-                .map(|p| margin(limits.finest_tolerance_px, p.cut.vertex_t))
-                .max()
-                .unwrap_or(0);
             let buffer = match spacing {
                 Some((px, _)) => (world_per_px(z) * f64::from(px)).ceil() as i64,
                 None => ((1i64 << 19) >> z).max(1),
             };
-            (buffer, tolerance)
+            (buffer, vertex_tol)
         } else {
             (0, 0)
+        };
+        let weld = if layer.raised.is_some() {
+            let steps = vertex_tol as f64 * 2f64.powi(i32::from(z) - 19);
+            (steps.ceil() as i64 + 1).min(i64::from(EXTENT))
+        } else {
+            0
         };
         let label = b.label.map(|l| LabelRule {
             anchors: spacing.map(|(px, path)| Anchors {
@@ -649,6 +655,7 @@ impl<'a, 's> Shape<'a, 's> {
                 .attributes
                 .iter()
                 .position(|(name, _)| name == Layer::YIELDS),
+            weld,
             buffer,
             margin,
             merge: layer.merge.union() && layer.kind == GeomKind::Polygon,

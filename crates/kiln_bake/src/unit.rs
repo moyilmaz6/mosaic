@@ -619,11 +619,17 @@ fn volumes(
             yields: yields(cols, f, rule.yields),
         });
     }
-    raise(rule.layer, rule.check_union, s, counts).ok_or_else(|| at.union_failed())
+    raise(rule.layer, rule.check_union, rule.weld, s, counts).ok_or_else(|| at.union_failed())
 }
 
 // The volumes of `rows` in order, each that yields less the grounded volumes it meets; None when a union fails.
-fn raise(layer: u16, check: bool, s: &mut UnitScratch, counts: &mut Counts) -> Option<VolumeLayer> {
+fn raise(
+    layer: u16,
+    check: bool,
+    weld: i64,
+    s: &mut UnitScratch,
+    counts: &mut Counts,
+) -> Option<VolumeLayer> {
     let UnitScratch {
         out,
         walls,
@@ -693,7 +699,7 @@ fn raise(layer: u16, check: bool, s: &mut UnitScratch, counts: &mut Counts) -> O
             if !over.is_empty() {
                 raised.yielded += 1;
                 clock.to(Phase::Union);
-                let cut = remainder(out, g, over, check, yielding);
+                let cut = remainder(out, g, over, check, weld, yielding);
                 clock.to(Phase::Shapes);
                 match cut {
                     Status::Failed => return None,
@@ -2453,7 +2459,7 @@ mod tests {
                             }
                         }
                         border_records(0, &s.borders, &mut s.on_edge);
-                        let volumes = raise(0, true, &mut s, &mut Counts::default());
+                        let volumes = raise(0, true, 0, &mut s, &mut Counts::default());
                         let tile = Tile {
                             layers: vec![tessera::Layer::Volumes(volumes.expect(name))],
                         };
