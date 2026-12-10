@@ -30,6 +30,7 @@ star = "#e8ecf4"
 atmosphere = "#dcebfa"
 haze = "#dde7f2"
 floodlight = "#000000"
+floodlight_cool = "#000000"
 cloud = "#fbfcfe"
 abyss = "#4597e9"
 ground = "#e9ece6"
@@ -126,6 +127,7 @@ star = "#d6dbe6"
 atmosphere = "#4a6aa8"
 haze = "#2b3650"
 floodlight = "#ffdcae"
+floodlight_cool = "#a9c6ee"
 cloud = "#4a5672"
 abyss = "#07122f"
 ground = "#3c4a61"
@@ -948,7 +950,7 @@ at = [9.190538, 45.485705]
 turn = 81.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "bosco_verticale_short.glb"
@@ -956,7 +958,7 @@ at = [9.189985, 45.486000]
 turn = 171.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "unicredit_tower.glb"
@@ -964,7 +966,7 @@ at = [9.189889, 45.483861]
 turn = 135.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "torre_velasca.glb"
@@ -988,7 +990,7 @@ at = [9.157330, 45.477620]
 turn = 47.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "torre_hadid.glb"
@@ -996,7 +998,7 @@ at = [9.155190, 45.477860]
 turn = 18.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "torre_libeskind.glb"
@@ -1004,7 +1006,7 @@ at = [9.156670, 45.478840]
 turn = 112.0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[layer]]
 name = "places"

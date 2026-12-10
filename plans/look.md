@@ -264,6 +264,9 @@ WebGL2), the iOS simulator and the Android emulators.
   Torre Velasca, Santa Maria delle Grazie and CityLife's three towers. MOY approved the list on 9 December 2026
   ("Yes, approve") and, shown each beside its photograph and on the map by day and at night: "generally, I think
   these are all good. At night, some of their colors kind of change, but I think it's good enough to sign off."
+- Glass and planted towers are floodlit cool at night, stone landmarks warm. The warm light turned glass beige
+  and trees yellow. MOY on 9 December 2026, shown Bosco Verticale, the UniCredit tower and CityLife at night with
+  the warm light, with none and with a cool one (`floodlight_cool`, `#a9c6ee` at night): "Yes, use B".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
