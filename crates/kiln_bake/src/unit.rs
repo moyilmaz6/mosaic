@@ -212,28 +212,33 @@ enum Role {
     Yields,
 }
 
-// Each stretch's own record, then one facing the other way wherever a grounded volume on the same side covers a yielding stretch, which keeps no roof there.
+// Each stretch's own record; a yielding volume's are left to `raise`, which knows what its cut keeps.
 fn border_records(layer: u16, borders: &[Border], on_edge: &mut Vec<OnEdge>) {
-    let record = |b: &Border, lo: u16, hi: u16, inward: bool| OnEdge {
-        side: b.side,
-        layer,
-        key: b.key,
-        lo,
-        hi,
-        inward,
-    };
-    on_edge.extend(borders.iter().map(|b| record(b, b.lo, b.hi, b.inward)));
-    let grounded = borders.iter().filter(|g| g.role == Role::Grounded);
-    for y in borders.iter().filter(|y| y.role == Role::Yields) {
-        for g in grounded
-            .clone()
-            .filter(|g| (g.side, g.inward) == (y.side, y.inward))
-        {
-            let (lo, hi) = (y.lo.max(g.lo), y.hi.min(g.hi));
-            if lo < hi {
-                on_edge.push(record(y, lo, hi, !y.inward));
-            }
+    on_edge.extend(
+        borders
+            .iter()
+            .filter(|b| b.role != Role::Yields)
+            .map(|b| OnEdge {
+                side: b.side,
+                layer,
+                key: b.key,
+                lo: b.lo,
+                hi: b.hi,
+                inward: b.inward,
+            }),
+    );
+}
+
+fn unkept(kept: &[Kept], side: u8, lo: u16, hi: u16, mut each: impl FnMut(u16, u16)) {
+    let mut from = lo;
+    for &(_, l, r) in kept.iter().filter(|k| k.0 == side && k.2 > lo && k.1 < hi) {
+        if l > from {
+            each(from, l);
         }
+        from = from.max(r);
+    }
+    if from < hi {
+        each(from, hi);
     }
 }
 
@@ -653,27 +658,28 @@ fn raise(layer: u16, check: bool, s: &mut UnitScratch, counts: &mut Counts) -> O
         kept.extend(walls[from..to].iter().map(|w| (w.1, w.2, w.3)));
         let (mut rings, mut g) = (&*out, f as usize);
         if yields {
-            if grounded.clone().next().is_some() {
-                border_spans(out, g, spans);
-                let key = seam_key(h);
-                for c in grounded.clone() {
-                    for &(_, a, b) in spans.iter().filter(|e| e.0 == c.side) {
-                        let (lo, hi) = (c.lo.max(a), c.hi.min(b));
-                        if lo >= hi {
-                            continue;
-                        }
-                        on_edge.push(OnEdge {
-                            side: c.side,
-                            layer,
-                            key,
-                            lo,
-                            hi,
-                            inward: !c.inward,
-                        });
-                        if !c.inward {
-                            kept.push((c.side, lo, hi));
-                        }
+            let record = |side, lo, hi, inward| OnEdge {
+                side,
+                layer,
+                key: seam_key(h),
+                lo,
+                hi,
+                inward,
+            };
+            let own = kept.len();
+            border_spans(out, g, spans);
+            for c in grounded.clone() {
+                for &(_, a, b) in spans.iter().filter(|e| e.0 == c.side) {
+                    let (lo, hi) = (c.lo.max(a), c.hi.min(b));
+                    if lo >= hi {
+                        continue;
                     }
+                    if !c.inward {
+                        kept.push((c.side, lo, hi));
+                    }
+                    unkept(&kept[..own], c.side, lo, hi, |lo, hi| {
+                        on_edge.push(record(c.side, lo, hi, !c.inward));
+                    });
                 }
             }
             let b = bounds(out, g);
@@ -695,7 +701,18 @@ fn raise(layer: u16, check: bool, s: &mut UnitScratch, counts: &mut Counts) -> O
                         raised.covered += 1;
                         continue;
                     }
-                    Status::Done | Status::Moved => (rings, g) = (&yielding.rest, 0),
+                    Status::Done | Status::Moved => {
+                        (rings, g) = (&yielding.rest, 0);
+                        border_spans(rings, g, spans);
+                    }
+                }
+            }
+            for &(side, l, r) in &kept[..own] {
+                for &(_, a, b) in spans.iter().filter(|e| e.0 == side) {
+                    let (lo, hi) = (l.max(a), r.min(b));
+                    if lo < hi {
+                        on_edge.push(record(side, lo, hi, true));
+                    }
                 }
             }
         }
