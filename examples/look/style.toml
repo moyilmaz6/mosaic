@@ -2194,7 +2194,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "giralda.glb"
 at = [-5.99256, 37.38619]
-turn = 265
+turn = 264
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2202,7 +2202,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "plaza_de_espana_seville.glb"
 at = [-5.98636, 37.37729]
-turn = 244
+turn = 244.37
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2210,7 +2210,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "torre_del_oro.glb"
 at = [-5.99632, 37.38240]
-turn = 0
+turn = 10.3
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2226,23 +2226,23 @@ floodlight = "floodlight"
 [[landmark]]
 file = "maestranza.glb"
 at = [-5.99844, 37.38592]
-turn = 270
+turn = 237
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
 file = "triana_bridge.glb"
-at = [-6.00241, 37.38632]
-turn = 34
+at = [-6.002416, 37.386302]
+turn = 35.6
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
 file = "alamillo_bridge.glb"
-at = [-5.99020, 37.41350]
-turn = 90
+at = [-5.99027, 37.413356]
+turn = 90.9
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
@@ -2250,7 +2250,7 @@ floodlight = "floodlight_cool"
 [[landmark]]
 file = "hemisferic.glb"
 at = [-0.35388, 39.45668]
-turn = 135
+turn = 132.4
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
@@ -2273,8 +2273,8 @@ floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "agora_valencia.glb"
-at = [-0.34974, 39.45392]
-turn = 82
+at = [-0.349733, 39.453922]
+turn = 36
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
