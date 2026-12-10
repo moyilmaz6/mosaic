@@ -2,7 +2,7 @@ import math
 
 import kit
 
-MARBLE, SHADE, GREEN, WALL, ROOF, VOID, STAR = "marble", "marble_shade", "verde", "ochre", "tile", "void", "seat_blue"
+MARBLE, SHADE, GREEN, WALL, ROOF, VOID, STAR = "marble", "marble_shade", "verde_dark", "brick", "tile", "void", "seat_blue"
 
 AXIS = -4.3
 

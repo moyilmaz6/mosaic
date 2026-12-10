@@ -3,7 +3,7 @@ import math
 import kit
 
 STONE, STONE_SHADE, VOID, ROOF, PLASTER, LEAD, GILT = (
-    "ochre", "ochre_shade", "void", "tile", "travertine", "lead", "gilt",
+    "brick", "brick_shade", "void", "tile", "travertine", "lead", "gilt",
 )
 
 SKIN = 0.15

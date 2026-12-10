@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-MARBLE, SHADE, VERDE, ROSE, TILE, VOID = "marble", "marble_shade", "verde", "rose", "tile", "void"
+MARBLE, SHADE, VERDE, ROSE, TILE, VOID = "marble", "marble_shade", "verde_dark", "rose", "tile", "void"
 
 T = math.tan(math.radians(22.5))
 FACE = 6.6

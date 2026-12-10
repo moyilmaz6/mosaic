@@ -2,7 +2,7 @@ import math
 
 import kit
 
-MARBLE, SHADE, VERDE, BRONZE, GILT, VOID = "marble", "marble_shade", "verde", "bronze", "gilt", "void"
+MARBLE, SHADE, VERDE, BRONZE, GILT, VOID = "marble", "marble_shade", "verde_dark", "bronze", "gilt", "void"
 
 CX, CY = 0.5, 2.0
 APOTHEM = 16.75

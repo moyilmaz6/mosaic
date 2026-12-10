@@ -5,7 +5,7 @@ from mathutils import Vector
 
 import kit
 
-CONCRETE, CREAM, SEATS, UNDER, ROOF, DARK = "concrete", "travertine", "seat_blue", "ochre", "brick_red", "anthracite"
+CONCRETE, CREAM, SEATS, UNDER, ROOF, DARK = "concrete", "travertine", "seat_violet", "ochre", "concrete", "anthracite"
 AISLE = UNDER
 
 NORTH, EAST, WEST = 135.5, 72.5, -70.0
