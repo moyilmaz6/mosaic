@@ -345,6 +345,17 @@ WebGL2), the iOS simulator and the Android emulators.
   Istanbul, Ankara, Izmir, Antalya and Bursa: "We don't need Bursa". Istanbul gets more than the others: MOY
   the same day, "let's pay extra attention to Istanbul because I know it's full of landmarks and historical
   places".
+- Turkey has forty-nine models in four cities. MOY on 10 December 2026, shown the list per city with the rest
+  held: "Approved but pay the highest effort for Anitkabir because Turkish people take it personal otherwise".
+  Istanbul thirty-two: Hagia Sophia, the Blue Mosque, Topkapı Palace (three models), Hagia Irene, the
+  Hippodrome's obelisks, Süleymaniye, the New Mosque, the Spice Bazaar, the Grand Bazaar, Rüstem Pasha Mosque,
+  Beyazıt Tower, Little Hagia Sophia, Galata Tower, Galata Bridge, the Republic Monument, Dolmabahçe Palace with
+  its clock tower and its mosque (three models), Çırağan Palace, Ortaköy Mosque, Rumeli Fortress, the Bosphorus
+  Bridge, the Fatih Sultan Mehmet Bridge, the Maiden's Tower, Beylerbeyi Palace, Çamlıca Mosque, Haydarpaşa
+  Station, and the stadiums of Beşiktaş, Fenerbahçe and Galatasaray. Ankara six: Anıtkabir, Kocatepe Mosque,
+  Atakule, the Grand National Assembly, the 1937 railway station, the Victory Monument. Izmir six: the Clock
+  Tower, Konak Mosque, the Asansör, Konak Pier, Alsancak Station, Folkart Towers. Antalya five: Hadrian's Gate,
+  Yivli Minare, the Clock Tower, Hıdırlık Tower, Kesik Minare.
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
