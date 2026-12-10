@@ -1845,3 +1845,19 @@ priority = 55
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_primary" }
+
+[[landmark]]
+file = "stadio_olimpico.glb"
+at = [12.45477, 41.93394]
+turn = 163
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "san_siro.glb"
+at = [9.12387, 45.47811]
+turn = 22
+from = 13
+tint = "landmark"
+floodlight = "floodlight"

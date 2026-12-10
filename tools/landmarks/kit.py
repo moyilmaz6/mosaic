@@ -46,6 +46,8 @@ PALETTE = {
     "copper": "#9cb8a4",
     "glass_light": "#b4c6d6",
     "porphyry": "#d2b8a6",
+    "girder_red": "#c4574c",
+    "seat_blue": "#7d9ccf",
     "marble": "#f1eee6",
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",
