@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-PANE, IRON = "glass_pale", "anthracite"
+PANE, IRON = "glass_light", "anthracite"
 STONE, STONE_SHADE = "travertine", "travertine_shade"
 
 CENTRE = (-1.4, -2.3)
@@ -17,7 +17,8 @@ APOTHEM = 18.9
 BAY = 3.7
 CLERESTORY, EAVES, LIFT, SLAB = 1.2, 1.6, 1.1, 0.3
 
-ARMS = [(0.0, 85.3, 5.6), (90.0, 52.2, 0.0), (180.0, 83.7, 0.0), (270.0, 52.5, 0.0)]
+ARMS = [(0.0, 85.3, 5.6, False), (90.0, 52.2, 0.0, True), (180.0, 83.7, 0.0, False), (270.0, 52.5, 0.0, True)]
+END_WALL, END_PROUD = 1.0, 0.6
 
 LOWER = [(18.9, 0.0), (18.6, 2.2), (18.1, 4.4), (17.35, 6.5), (16.4, 8.4)]
 LEDGE = [(16.4, 8.4), (17.2, 8.4), (17.2, 9.0)]
@@ -80,7 +81,7 @@ def hood(y, depth, steps=6):
         band(points, outs, sides, RIB, PROUD, IRON)
 
 
-def arm(length, depth):
+def arm(length, depth, walled):
     n = max(1, round((length - APOTHEM) / BAY))
     ys = [APOTHEM + (length - APOTHEM) * i / n for i in range(n + 1)]
     edges = [APOTHEM - 0.5] + ys[1:]
@@ -88,7 +89,10 @@ def arm(length, depth):
         kit.prism(arc(HALF, RISE), y0, y1, PANE, axis="y", smooth=True)
     for y in ys[1:-1]:
         rib(y)
-    rib(ys[-1] if depth else ys[-1] - RIB / 2)
+    if walled:
+        kit.prism(arc(HALF + END_PROUD, RISE + END_PROUD), length - END_WALL, length + 0.05, STONE, axis="y")
+    else:
+        rib(ys[-1] if depth else ys[-1] - RIB / 2)
     rib(APOTHEM + 0.6, width=1.2, proud=0.6, colour=STONE)
     crown = SPRING + RISE
     kit.box(-CLERESTORY, APOTHEM, crown - 0.6, CLERESTORY, length, crown + LIFT, PANE, top=IRON)
@@ -133,9 +137,9 @@ def dome():
 
 with kit.frame(*CENTRE):
     kit.carve(drum, lunettes)
-    for turn, length, depth in ARMS:
+    for turn, length, depth, walled in ARMS:
         with kit.frame(turn=turn):
-            arm(length, depth)
+            arm(length, depth, walled)
     dome()
 
 kit.finish("galleria_vittorio_emanuele")

@@ -5,7 +5,7 @@ from mathutils import Vector
 
 import kit
 
-WALL, SHADE, GLASS, ROOF, CORE, MAST = "brick", "brick_shade", "glass", "eucalyptus", "brick_red", "steel"
+WALL, SHADE, GLASS, ROOF, CORE, MAST = "porphyry", "brick_shade", "glass", "copper", "brick_red", "steel"
 
 UX, UY = 13.9, 22.9
 OVERHANG = 3.4

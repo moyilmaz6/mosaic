@@ -2,7 +2,7 @@ import math
 
 import kit
 
-GLASS, BAND, DARK, LIP, CROWN, ROOF = "glass_pale", "steel", "glass", "steel", "steel", "concrete"
+GLASS, BAND, DARK, LIP, CROWN, ROOF = "glass_light", "steel", "glass", "steel", "steel", "lead"
 
 TOP = 177.0
 FLOORS = 44

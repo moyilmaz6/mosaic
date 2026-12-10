@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-STONE, SHADE, DARK, GLAZING, SKYLIGHT, COPPER = "marble", "marble_shade", "void", "glass", "lead_pale", "eucalyptus"
+STONE, SHADE, DARK, GLAZING, SKYLIGHT, COPPER = "marble", "marble_shade", "void", "glass", "lead_pale", "copper"
 
 AXIS = -24.0
 BACK = dict(x=-23.3, y=-0.2, turn=-0.72)
@@ -210,6 +210,17 @@ def side_block():
     kit.box(92.5, 58.4, 16.2, 108.6, 59.6, 17.3, STONE)
 
 
+# A hipped roof cut flat `rise` above its eaves at z, its top drawn in by `inset` on every side.
+def tray(x0, x1, y0, y1, z, rise, inset, colour):
+    lo = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+    hi = [(x0 + inset, y0 + inset, z + rise), (x1 - inset, y0 + inset, z + rise), (x1 - inset, y1 - inset, z + rise), (x0 + inset, y1 - inset, z + rise)]
+    for i, out in enumerate([(0, -1), (1, 0), (0, 1), (-1, 0)]):
+        j = (i + 1) % 4
+        kit.face([lo[i], lo[j], hi[j], hi[i]], (*out, inset / rise), colour)
+    kit.face(hi, (0, 0, 1), colour)
+    kit.face(lo, (0, 0, -1), colour)
+
+
 def ticket_hall():
     ys = centres(17.3, 59.0, 3)
     flank = [(25.5, 37.0, lambda u: arched(u, 7.0, 25.5, 36.2, 1.2, GLAZING), ys)]
@@ -219,7 +230,10 @@ def ticket_hall():
         s=[(27.5, 36.5, lambda u: arched(u, 5.0, 27.5, 35.8, 1.0, GLAZING), [-16.0, 0.0, 16.0])],
     )
     kit.box(-32.7, 16.8, 36.7, 32.7, 59.3, 37.9, STONE)
-    kit.hip(-31.8, 31.8, 17.6, 58.8, 37.9, 4.0, COPPER)
+    tray(-31.8, 31.8, 17.6, 58.8, 37.9, 1.6, 3.0, COPPER)
+    ym = (17.6 + 58.8) / 2
+    for xa in (-27.7, -13.6, 0.6, 14.7):
+        kit.hip(xa, xa + 13.0, ym - 15.0, ym + 15.0, 39.45, 2.2, SKYLIGHT)
     block(-32.2, 32.2, 11.5, 17.6, 0.0, 18.0)
 
 

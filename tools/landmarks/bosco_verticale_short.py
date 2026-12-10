@@ -19,7 +19,7 @@ SOUTH_WEST = (0, 1)
 
 SLAB, PROUD = 0.6, 0.15
 PLANTER, BED = 0.9, 0.9
-LIP = 0.3
+LIP = 1.0
 SPAN, GAP = (3.5, 8.0), (2.5, 5.5)
 SHIFT, SNAP, SKIP = 1.2, 1.5, 0.15
 WINDOW, HEAD, REVEAL = 1.6, 2.6, 0.3
@@ -180,7 +180,7 @@ def balconies(face):
             face.box(u0, u1, 0.0, JUT, z - SLAB, z, WHITE, top=BED_GREEN)
             face.box(u0, u1, JUT - LIP, JUT, z, z + LIP, WHITE)
             hedge(face, u0, u1, JUT - 0.6, z, rnd, leaf(face, rnd))
-            count = max(1, round((u1 - u0) / rnd.uniform(4.0, 5.0)))
+            count = max(1, round((u1 - u0) / rnd.uniform(6.0, 7.5)))
             for i in range(count):
                 u = u0 + (u1 - u0) * (i + rnd.uniform(0.3, 0.7)) / count
                 x, y, _ = face.at(u, JUT - rnd.uniform(1.0, 1.4))
@@ -188,7 +188,7 @@ def balconies(face):
                     tree(x, y, z, PITCH - SLAB - 0.3, rnd.uniform(1.1, 1.35), lean, rnd, leaf(face, rnd))
                 else:
                     height = rnd.uniform(5.2, 2 * PITCH - SLAB - 0.4)
-                    tree(x, y, z, height, min(rnd.uniform(2.0, 2.5), height / 2.6), lean, rnd, leaf(face, rnd))
+                    tree(x, y, z, height, min(rnd.uniform(1.5, 1.9), height / 2.6), lean, rnd, leaf(face, rnd))
             u = u0 + rnd.uniform(0.5, 2.5)
             while u < u1 - 0.5:
                 spill(face, u, z + 0.3, rnd, leaf(face, rnd))

@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, RECESS, STONE, ROOF, GLASS, LEAD, DARK = "brick_red", "brick_red_shade", "travertine", "terracotta", "glass", "lead", "lead_shade"
+WALL, RECESS, STONE, ROOF, GLASS, LEAD, DARK = "brick_red", "brick_red_shade", "travertine", "tile", "glass", "lead", "lead_shade"
 
 AXIS = -0.5
 
