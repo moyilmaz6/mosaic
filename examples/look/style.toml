@@ -1861,3 +1861,171 @@ turn = 22
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "duomo_florence.glb"
+at = [11.25658, 43.77312]
+turn = 271
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "giotto_campanile.glb"
+at = [11.25570, 43.77285]
+turn = 271
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "baptistery_florence.glb"
+at = [11.25503, 43.77315]
+turn = 90
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "palazzo_vecchio.glb"
+at = [11.25662, 43.76928]
+turn = 295
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ponte_vecchio.glb"
+at = [11.25313, 43.76801]
+turn = 25
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "santa_croce.glb"
+at = [11.26290, 43.76841]
+turn = 300
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "santa_maria_novella.glb"
+at = [11.24942, 43.77468]
+turn = 182
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "palazzo_pitti.glb"
+at = [11.25006, 43.76510]
+turn = 58
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "stadio_franchi.glb"
+at = [11.28272, 43.78079]
+turn = 37
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "st_marks_basilica.glb"
+at = [12.33988, 45.43457]
+turn = 253
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "campanile_san_marco.glb"
+at = [12.33904, 45.43404]
+turn = 161
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "doges_palace.glb"
+at = [12.34024, 45.43421]
+turn = 166
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "rialto_bridge.glb"
+at = [12.33593, 45.43805]
+turn = 130
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "santa_maria_della_salute.glb"
+at = [12.33473, 45.43057]
+turn = 357
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "san_giorgio_maggiore.glb"
+at = [12.34332, 45.42941]
+turn = 289
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "castel_nuovo.glb"
+at = [14.25325, 40.83830]
+turn = 288
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "castel_dell_ovo.glb"
+at = [14.24803, 40.82772]
+turn = 149
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "castel_sant_elmo.glb"
+at = [14.23921, 40.84370]
+turn = 139
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "san_francesco_di_paola.glb"
+at = [14.24753, 40.83535]
+turn = 62
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "galleria_umberto.glb"
+at = [14.24935, 40.83846]
+turn = 54
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "stadio_maradona.glb"
+at = [14.19289, 40.82797]
+turn = 171
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
