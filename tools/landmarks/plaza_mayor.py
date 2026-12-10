@@ -2,10 +2,7 @@ import math
 
 import kit
 
-STONE, PAINT, FIGURE, SLATE, DARK, GLASS, GILT = "concrete", "ochre", "tile", "lead", "void", "glass", "gilt"
-
-# The look's turn is 180; the front truly faces bearing 176.5, so the geometry turns -3.5 inside.
-TRUE_TURN = -3.5
+STONE, PAINT, FIGURE, SLATE, DARK, GLASS, GILT = "concrete", "salmon", "tile", "anthracite", "void", "glass", "gilt"
 
 # The Casa de la Panadería's outline in the true frame (+y south into the square, +x west), from OpenStreetMap way 254145873.
 OUTLINE = [
@@ -280,18 +277,17 @@ def tower_tops():
         kit.box(xt, yt - 0.04, tip + 1.15, xt + 0.9, yt + 0.04, tip + 1.5, GLASS)
 
 
-with kit.frame(turn=TRUE_TURN):
-    body()
-    kit.carve(arcade, arches)
-    arcade_trim()
-    kit.carve(facade, windows)
-    window_trim()
-    balconies()
-    paintwork()
-    arms()
-    roofs()
-    crown()
-    kit.carve(tower_walls, tower_windows)
-    tower_tops()
+body()
+kit.carve(arcade, arches)
+arcade_trim()
+kit.carve(facade, windows)
+window_trim()
+balconies()
+paintwork()
+arms()
+roofs()
+crown()
+kit.carve(tower_walls, tower_windows)
+tower_tops()
 
 kit.finish("plaza_mayor")

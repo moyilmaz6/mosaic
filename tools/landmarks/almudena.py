@@ -2,9 +2,7 @@ import math
 
 import kit
 
-GREY, WHITE, STONE, SLATE, VOID, GOLD, TILE = "steel", "marble", "travertine", "anthracite", "void", "gilt", "tile"
-
-TURN = 4.9
+GREY, WHITE, STONE, SLATE, VOID, GOLD = "granite", "marble", "marble", "anthracite", "void", "gilt"
 
 TW_IN, TW_OUT, TW_BACK, TW_FRONT = 12.2, 19.55, 43.4, 50.65
 TW_X, TW_Y, TW_HALF = (TW_IN + TW_OUT) / 2, (TW_BACK + TW_FRONT) / 2, 3.3
@@ -128,10 +126,10 @@ def wing_masses():
     for s, inner, pav, end, back, front, pav_back, pav_front in WINGS:
         block(inner, back, 0.0, pav, front, WING_TOP, GREY, top=SLATE)
         block(pav, pav_back, 0.0, end, pav_front, WING_TOP, GREY, top=SLATE)
-    block(ANNEX_X0, ANNEX_Y0, 0.0, ANNEX_X1, COURT_Y0, WING_TOP, GREY, top=TILE)
-    block(ANNEX_X0, COURT_Y1, 0.0, ANNEX_X1, ANNEX_Y1, WING_TOP, GREY, top=TILE)
-    block(ANNEX_X0, COURT_Y0, 0.0, COURT_X0, COURT_Y1, WING_TOP, GREY, top=TILE)
-    block(COURT_X1, COURT_Y0, 0.0, ANNEX_X1, COURT_Y1, WING_TOP, GREY, top=TILE)
+    block(ANNEX_X0, ANNEX_Y0, 0.0, ANNEX_X1, COURT_Y0, WING_TOP, GREY, top=SLATE)
+    block(ANNEX_X0, COURT_Y1, 0.0, ANNEX_X1, ANNEX_Y1, WING_TOP, GREY, top=SLATE)
+    block(ANNEX_X0, COURT_Y0, 0.0, COURT_X0, COURT_Y1, WING_TOP, GREY, top=SLATE)
+    block(COURT_X1, COURT_Y0, 0.0, ANNEX_X1, COURT_Y1, WING_TOP, GREY, top=SLATE)
 
 
 def church_masses():
@@ -324,7 +322,7 @@ def wings():
             kit.box(-0.8, 0.6, 0.0, 0.8, 2.2, 1.1, WHITE)
             kit.statue(0.0, 1.4, 1.1, 3.0, SLATE)
     ring = kit.Loop([(37.55, 6.9), (63.25, 6.9), (63.25, 32.7), (37.55, 32.7)])
-    kit.sweep(ring, [(3.45, WING_TOP), (0.0, 15.7), (-3.9, WING_TOP)], TILE, closed=True, smooth=False)
+    kit.sweep(ring, [(3.45, WING_TOP), (0.0, 15.7), (-3.9, WING_TOP)], SLATE, closed=True, smooth=False)
 
 
 def church_roofs():
@@ -421,13 +419,12 @@ def dome():
     cross(0.0, DOME_Y, z + 7.5, 2.9)
 
 
-with kit.frame(turn=TURN):
-    kit.carve(masses, cuts)
-    portico()
-    towers()
-    wings()
-    church_roofs()
-    church_details()
-    dome()
+kit.carve(masses, cuts)
+portico()
+towers()
+wings()
+church_roofs()
+church_details()
+dome()
 
 kit.finish("almudena")
