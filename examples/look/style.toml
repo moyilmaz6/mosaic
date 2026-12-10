@@ -1860,4 +1860,4 @@ at = [9.12387, 45.47811]
 turn = 22
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"

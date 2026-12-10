@@ -29,17 +29,25 @@ BAND, PITCH_TURN, TURN_STEPS = 1.4, 2.5, 24
 CORNER_TOWERS = [(-62.1, 104.2), (89.2, 104.4), (90.5, -103.1), (-60.1, -103.5)]
 SIDE_TOWERS = [(-87.9, 53.1), (-87.6, -1.7), (-87.2, -56.8), (-17.2, 119.1), (40.9, 119.3), (-15.4, -119.1), (43.4, -118.6)]
 CORNER_TOP, SIDE_TOP, RAMP_TOP = 68.0, 30.5, 28.0
+TOWER_NW, TOWER_NE, TOWER_SE, TOWER_SW = CORNER_TOWERS
+
+
+# Points on a corner tower's circle from angle a0 down to a1 (degrees anticlockwise from east), at most 15 degrees apart.
+def notch(centre, a0, a1):
+    n = math.ceil((a0 - a1) / 15.0)
+    angles = [math.radians(a0 + (a1 - a0) * i / n) for i in range(n + 1)]
+    return [(centre[0] + R_TOWER * math.cos(t), centre[1] + R_TOWER * math.sin(t)) for t in angles]
+
 
 ROOF_LOW, ROOF_TOP = 52.0, 55.0
 NORTH, SOUTH = 129.5, -125.3
 WEST_ROOF = [
-    (-98.5, -101.0), (-70.6, -101.0), (-70.8, -93.3), (-49.6, -92.8), (-49.0, -113.9), (-57.7, -114.1),
-    (-57.6, -119.2), (-31.0, SOUTH), (X0, SOUTH), (X0, Y0), (X0, Y1), (X0, NORTH), (-59.7, NORTH), (-59.6, 114.9),
-    (-51.6, 114.8), (-51.3, 93.8), (-72.3, 93.2), (-72.4, 101.6), (-98.5, 101.5),
+    (-98.5, -101.0), *notch(TOWER_SW, 166.0, -76.2), (-57.6, -119.2), (-31.0, SOUTH), (X0, SOUTH), (X0, Y0), (X0, Y1),
+    (X0, NORTH), (-59.7, NORTH), *notch(TOWER_NW, 76.0, -165.4), (-98.5, 101.5),
 ]
 EAST_ROOF = [
-    (X1, SOUTH), (88.4, -119.5), (88.4, -114.1), (79.5, -114.1), (79.4, -92.0), (99.0, -91.5), (98.3, 93.8),
-    (78.6, 93.7), (78.7, 114.6), (85.7, 114.7), (86.0, NORTH), (X1, NORTH), (X1, Y1), (X1, Y0),
+    (X1, SOUTH), (88.4, -119.5), *notch(TOWER_SE, -101.8, -325.4), *notch(TOWER_NE, -27.6, -250.1), (86.0, NORTH),
+    (X1, NORTH), (X1, Y1), (X1, Y0),
 ]
 
 RIB, RIB_STEP = 0.6, 7.5
@@ -309,29 +317,39 @@ def bearing(a, b):
     return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1]))
 
 
-# A Warren truss from a to b: chords `chord` deep, diagonals in `planes` (x ranges across its width).
-def truss(a, b, z0, z1, width, chord, planes, bar, panel):
+# A Warren truss from a to b: chords `chord` deep, the bottom climbing rise0 and the top rise1 over its length, diagonals in `planes` (x ranges across its width).
+def truss(a, b, z0, z1, width, chord, planes, bar, panel, rise0=0.0, rise1=0.0):
     length = (Vector(b) - Vector(a)).length
     w = width / 2
+
+    def low(y):
+        return z0 + rise0 * y / length
+
+    def high(y):
+        return z1 + rise1 * y / length
+
     with kit.frame(a[0], a[1], turn=bearing(a, b)):
-        kit.box(-w, 0.0, z0, w, length, z0 + chord, RED)
-        kit.box(-w, 0.0, z1 - chord, w, length, z1, RED)
+        kit.prism([(0.0, z0), (length, low(length)), (length, low(length) + chord), (0.0, z0 + chord)], -w, w, RED, axis="x")
+        kit.prism([(0.0, z1 - chord), (length, high(length) - chord), (length, high(length)), (0.0, z1)], -w, w, RED, axis="x")
         n = max(1, round(length / panel))
         step = length / n
-        zb, zt = z0 + chord / 2, z1 - chord / 2
         for i in range(n):
             y0, y1 = i * step, (i + 1) * step
             if i % 2:
                 y0, y1 = y1, y0
+            zb, zt = low(y0) + chord / 2, high(y1) - chord / 2
             for xa, xb in planes:
                 kit.prism([(y0 - bar / 2, zb), (y0 + bar / 2, zb), (y1 + bar / 2, zt), (y1 - bar / 2, zt)], xa, xb, RED, axis="x")
 
 
-def horn(a, b, length, width=5.0):
-    w = width / 2
+def horn(a, toward, length, chord=2.0):
     rise = 9.0 * length / HORN
-    with kit.frame(a[0], a[1], turn=bearing(a, b)):
-        kit.prism([(0.0, FRAME_LOW), (length, FRAME_LOW + rise * 1.2), (length + 3.0, FRAME_TOP + rise), (0.0, FRAME_TOP)], -w, w, RED, axis="x")
+    run, lift = length + 3.0, rise * 1.2 * (length + 3.0) / length
+    tip = Vector(a) + (Vector(toward) - Vector(a)).normalized() * run
+    truss(a, tip, FRAME_LOW, FRAME_TOP, 5.0, chord, [(-2.5, -1.7), (1.7, 2.5)], 1.0, 9.0, lift, rise)
+    post = [(y, FRAME_LOW + lift * y / run) for y in (run, run - chord)] + [(y, FRAME_TOP + rise * y / run) for y in (run - chord, run)]
+    with kit.frame(a[0], a[1], turn=bearing(a, toward)):
+        kit.prism(post, -2.5, 2.5, RED, axis="x")
 
 
 def frame():
