@@ -64,7 +64,7 @@ pub(crate) fn compile(
     let per_class = zoom_unit(tables, shared, translit, layer, true);
     Program::compile(&per_class, &ClassSchema, registry).map_err(blame)?;
 
-    let unit = layer_unit(tables, shared, translit, layer, &[]);
+    let unit = layer_unit(tables, shared, translit, layer);
     let mut datasets = layer.from.clone();
     datasets.dedup();
     let members = datasets

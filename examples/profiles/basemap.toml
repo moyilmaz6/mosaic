@@ -269,139 +269,6 @@ min_zoom = 0
 max_zoom = 10
 cells = 256
 
-# Models placed by coordinate in [[model]] (model, at = [lon, lat], turn in degrees clockwise from north, size, min_zoom); each replaces the building at its spot, with its parts.
-[models]
-name = "models"
-min_zoom = 13
-max_zoom = 15
-
-[[model]]
-model = "pantheon"
-at = [12.476834, 41.898555]
-turn = 356.5
-
-[[model]]
-model = "colosseum"
-at = [12.492324, 41.890206]
-turn = 19.6
-min_zoom = 12
-
-[[model]]
-model = "st_peters"
-at = [12.453373, 41.902156]
-turn = 359.5
-min_zoom = 12
-
-[[model]]
-model = "castel_sant_angelo"
-at = [12.466362, 41.903036]
-turn = 357.0
-
-[[model]]
-model = "vittoriano"
-at = [12.483031, 41.894653]
-turn = 343.0
-
-[[model]]
-model = "trevi_fountain"
-at = [12.483351, 41.901212]
-turn = 340.0
-
-[[model]]
-model = "spanish_steps"
-at = [12.483731, 41.906257]
-turn = 256.0
-
-[[model]]
-model = "arch_of_constantine"
-at = [12.490667, 41.889762]
-turn = 13.0
-
-[[model]]
-model = "sant_agnese"
-at = [12.472574, 41.898736]
-turn = 87.0
-
-[[model]]
-model = "santa_maria_maggiore"
-at = [12.498438, 41.897613]
-turn = 131.0
-
-[[model]]
-model = "pyramid_of_cestius"
-at = [12.480853, 41.876448]
-turn = 24.0
-
-[[model]]
-model = "civilta_italiana"
-at = [12.465322, 41.836706]
-turn = 111.0
-
-[[model]]
-model = "duomo_milan"
-at = [9.191612, 45.464186]
-turn = 270.0
-
-[[model]]
-model = "galleria_vittorio_emanuele"
-at = [9.190025, 45.465630]
-turn = 0.0
-
-[[model]]
-model = "castello_sforzesco"
-at = [9.179625, 45.470327]
-turn = 137.0
-
-[[model]]
-model = "arco_della_pace"
-at = [9.172425, 45.475692]
-turn = 135.0
-
-[[model]]
-model = "milano_centrale"
-at = [9.204162, 45.486118]
-turn = 216.0
-
-[[model]]
-model = "bosco_verticale_tall"
-at = [9.190538, 45.485705]
-turn = 81.0
-
-[[model]]
-model = "bosco_verticale_short"
-at = [9.189985, 45.486000]
-turn = 171.0
-
-[[model]]
-model = "unicredit_tower"
-at = [9.189889, 45.483861]
-turn = 135.0
-
-[[model]]
-model = "torre_velasca"
-at = [9.190697, 45.459880]
-turn = 44.0
-
-[[model]]
-model = "santa_maria_delle_grazie"
-at = [9.171201, 45.465951]
-turn = 284.0
-
-[[model]]
-model = "torre_isozaki"
-at = [9.157330, 45.477620]
-turn = 47.0
-
-[[model]]
-model = "torre_hadid"
-at = [9.155190, 45.477860]
-turn = 18.0
-
-[[model]]
-model = "torre_libeskind"
-at = [9.156670, 45.478840]
-turn = 112.0
-
 # Overture country areas unioned into land; to zoom 15 so every tile holds its own land.
 [[layer]]
 name = "earth"
@@ -547,7 +414,7 @@ feature_min_zoom = "subtype == 'region' ? 4 : 0"
 class = "class == 'maritime' ? (subtype == 'country' ? 'maritime' : 'region_maritime') : subtype"
 classes = ["region_maritime", "maritime", "region", "country"]
 
-# Buildings and parts, raised; a building with parts is drawn as its parts; height Overture's, else 3 m a floor, else 9 m; a building a model stands on is left out with its parts.
+# Buildings and parts, raised; a building with parts is drawn as its parts; height Overture's, else 3 m a floor, else 9 m.
 [[layer]]
 name = "buildings"
 from = ["building.polygon", "building_part.polygon"]
@@ -556,7 +423,7 @@ max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 volumes = true
-where = "!(is_underground ?? false) && !(has_parts ?? false) && !has(replaced[building_id ?? id])"
+where = "!(is_underground ?? false) && !(has_parts ?? false)"
 feature_min_zoom = "area_m2 >= 400.0 ? 14 : 15"
 class = "subtype == 'religious' ? 'religious' : 'building'"
 classes = ["building", "religious"]

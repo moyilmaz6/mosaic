@@ -41,7 +41,7 @@ pub(crate) fn plan(
     for zoom in zooms.min..=zooms.max {
         let zr = rules.at(zoom);
         let relief = rules.relief_at(zoom).is_some();
-        if !zr.is_empty() || relief || rules.placed_at(zoom).is_some() {
+        if !zr.is_empty() || relief {
             let index = PieceIndex::new(zr, zoom);
             split(&index, bound, Node::root(), zoom, relief, &mut tasks);
         }
@@ -216,7 +216,7 @@ fn gathered(rule: &Rule<'_>, shard: &ShardRule<'_>, cell: &CellView<'_>) -> u64 
     n as u64
 }
 
-// The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at, models and relief included.
+// The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at, relief included.
 pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRange {
     opts.zooms.unwrap_or_else(|| {
         let rules_max = (0..rules.zooms.len())
@@ -225,9 +225,7 @@ pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRa
             .unwrap_or(0) as u8;
         ZoomRange {
             min: 0,
-            max: rules_max
-                .max(rules.relief.map_or(0, |r| r.max_zoom))
-                .max(rules.placed.as_ref().map_or(0, |p| p.max_zoom)),
+            max: rules_max.max(rules.relief.map_or(0, |r| r.max_zoom)),
         }
     })
 }

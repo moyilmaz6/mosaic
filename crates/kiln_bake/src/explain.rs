@@ -3,7 +3,7 @@ use std::fmt::{self, Display, Formatter};
 
 use kiln_core::{DatasetId, GeomKind};
 use kiln_expr::{Expr, Level, Program, Type};
-use kiln_profile::{Models, Raised};
+use kiln_profile::Raised;
 
 use crate::bind::BoundProfile;
 use crate::rule::{NONE, Outputs};
@@ -126,12 +126,12 @@ fn classes_text(classes: &BTreeMap<[Option<&[u8]>; 2], u32>) -> String {
 
 impl<'s> BoundProfile<'s> {
     // Per layer: datasets, zooms, the settings and class set at each zoom, and the output columns.
-    pub(crate) fn explain<'a>(&'a self, models: Option<&'a Models>) -> impl Display + 'a {
-        Explain(self, models)
+    pub(crate) fn explain<'a>(&'a self) -> impl Display + 'a {
+        Explain(self)
     }
 }
 
-struct Explain<'a, 's>(&'a BoundProfile<'s>, Option<&'a Models>);
+struct Explain<'a, 's>(&'a BoundProfile<'s>);
 
 impl Display for Explain<'_, '_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -213,43 +213,6 @@ impl Display for Explain<'_, '_> {
                     c.ty.to_string(),
                     c.level.0,
                     level_name(note.kind, c.level)
-                )?;
-            }
-        }
-        if let (Some(p), Some(m)) = (&self.0.placed, self.1) {
-            writeln!(f)?;
-            writeln!(
-                f,
-                "{} (models), zooms {}..={}",
-                m.name, p.min_zoom, p.max_zoom
-            )?;
-            writeln!(
-                f,
-                "  placed: {} models of {} names, at the coordinates of [[model]]",
-                p.rows.len(),
-                m.classes.len()
-            )?;
-            let shown: Vec<String> = (p.min_zoom..=p.max_zoom)
-                .map(|z| {
-                    let n = p.rows.iter().filter(|r| r.min_zoom <= z).count();
-                    format!("{z}: {n}")
-                })
-                .collect();
-            writeln!(f, "  rows per zoom: {}", shown.join(", "))?;
-            writeln!(
-                f,
-                "  replaced: {} buildings, each left out with its parts where a layer's where reads replaced",
-                p.replaced.len()
-            )?;
-            for r in &p.replaces {
-                let ids: Vec<String> = r.buildings.iter().map(ToString::to_string).collect();
-                writeln!(
-                    f,
-                    "    {} at {}, {}: {}",
-                    r.model,
-                    r.at[0],
-                    r.at[1],
-                    ids.join(", ")
                 )?;
             }
         }

@@ -8,7 +8,6 @@ mod labels;
 mod line;
 mod order;
 mod paths;
-mod placed;
 mod plan;
 mod points;
 mod relief;
@@ -251,15 +250,6 @@ pub fn bake(
         run.add_note(note);
     }
     run.add_labels(label_reports(&rules, labels));
-    if let Some(p) = &rules.placed {
-        run.add_note(format!(
-            "layer {}: {} models placed, standing on {} buildings (the table {})",
-            manifest.layers[usize::from(p.layer)].name,
-            p.rows.len(),
-            p.replaced.len(),
-            Profile::REPLACED
-        ));
-    }
     for note in raised_notes(&manifest, &raised) {
         run.add_note(note);
     }
@@ -326,18 +316,6 @@ fn manifest(
         })
         .collect();
     let mut manifest = Manifest::new(stamp, layers);
-    if let (Some(p), Some(source)) = (&rules.placed, &profile.models) {
-        manifest.layers.push(LayerInfo {
-            name: source.name.clone(),
-            kind: Kind::Models,
-            min_zoom: p.min_zoom,
-            max_zoom: p.max_zoom,
-            classes: source.classes.clone(),
-            disputed: Default::default(),
-            spacing_px: None,
-            cells: None,
-        });
-    }
     if let (Some(r), Some(source)) = (rules.relief, &profile.relief) {
         manifest.layers.push(LayerInfo {
             name: source.name.clone(),

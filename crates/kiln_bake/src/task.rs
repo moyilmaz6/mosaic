@@ -366,9 +366,7 @@ impl Walk<'_, '_> {
             }
         };
         let quiet = || !self.window.busy(CellBox::of(reach_of(node, self.reach)));
-        let placed = (self.rules.placed_at(self.zoom))
-            .is_some_and(|p| p.rows_in(node).iter().any(|r| r.min_zoom <= self.zoom));
-        if node.z == self.zoom || (whole && self.relief.is_none() && !placed && quiet()) {
+        if node.z == self.zoom || (whole && self.relief.is_none() && quiet()) {
             let up = 2 * u32::from(self.zoom - node.z);
             let first = Node::from_hilbert(self.zoom, node.hilbert() << up);
             self.tile(first, 1 << up, s, out, res)?;
@@ -476,25 +474,6 @@ impl Walk<'_, '_> {
             if rule.raised.is_some() {
                 res.raised[usize::from(rule.layer)].merge(raised);
             }
-        }
-        if let Some(p) = self.rules.placed_at(self.zoom)
-            && let Some(models) = p.unit(tile)
-        {
-            let n = models.rows.len() as u64;
-            let layer = Layer::Models(models);
-            let len = packed_len(&layer) as u64;
-            let i = usize::from(p.layer);
-            res.sizes[i].add(len);
-            res.raised[i].rows += n;
-            res.raised[i].bytes += len;
-            let c = &mut res.counts;
-            c[Counter::PointsOut] += n;
-            c[Counter::FeaturesOut] += n;
-            c[Counter::VerticesOut] += n;
-            c[Counter::UnitsComputed] += 1;
-            shapes.layers.push(layer);
-            any = true;
-            fill = false;
         }
         if let Some(rule) = self.relief {
             let layer = relief::unit(self.elevation, rule, tile, heights, &mut res.relief.decodes)?;
