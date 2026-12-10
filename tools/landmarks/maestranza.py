@@ -4,19 +4,16 @@ from mathutils import Vector
 
 import kit
 
-NAME = "maestranza"
-TURN = kit.placement(NAME)["turn"]
+WHITE, STONE, ALBERO, TIER, TILE, RED, DARK = "marble", "marble_shade", "albero", "ochre_shade", "tile", "brick_vermilion_shade", "void"
 
-WHITE, STONE, ALBERO, TIER, TILE, RED, DARK = "marble", "marble_shade", "gilt", "ochre_shade", "tile", "brick_vermilion_shade", "void"
-
-CENTRE, ROT, A, B = Vector((2.52, 4.81)), -9.9, 29.39, 32.07
+CENTRE, ROT, A, B = Vector((2.66, -4.73)), 113.1, 29.39, 32.07
 
 OUTLINE = [
-    (-24.5, 45.8), (-30.1, 53.1), (-41.0, 44.1), (-48.1, 35.7), (-55.9, 15.8), (-56.0, -5.9), (-51.9, -20.9),
-    (-43.8, -33.5), (-38.5, -40.2), (-29.9, -46.7), (-19.1, -53.2), (-6.7, -56.9), (4.4, -58.2), (18.7, -56.9),
-    (29.5, -54.6), (44.4, -42.2), (51.2, -30.9), (54.4, -20.1), (48.7, -18.6), (50.2, -12.0), (55.6, -13.3),
-    (58.1, -4.6), (59.9, 13.8), (52.1, 13.2), (49.4, 24.6), (47.4, 29.8), (39.9, 38.5), (27.9, 48.2), (13.4, 54.1),
-    (-2.5, 54.2), (-17.9, 49.6),
+    (51.75, -4.40), (60.93, -3.68), (59.32, 10.37), (56.14, 20.90), (43.70, 38.28), (25.55, 50.18), (10.74, 54.91),
+    (-4.24, 54.98), (-12.75, 54.18), (-22.88, 50.51), (-34.21, 44.99), (-44.07, 36.61), (-51.21, 28.01),
+    (-57.91, 15.31), (-61.86, 5.00), (-59.57, -14.25), (-53.80, -26.11), (-46.49, -34.68), (-42.12, -30.71),
+    (-37.40, -35.57), (-41.44, -39.39), (-35.50, -46.22), (-21.05, -57.75), (-17.31, -50.88), (-6.27, -54.83),
+    (-0.82, -55.98), (10.56, -54.43), (25.23, -49.65), (38.07, -40.70), (46.82, -27.42), (51.35, -12.00),
 ]
 GATE, FRONT = 6, range(7, 14)
 GATE_X = 7.1
@@ -218,14 +215,13 @@ def palcos():
         kit.pediment(-2.6, 2.6, -1.5, 1.1, 15.6, 1.4, WHITE, TILE, ALBERO, depth=0.3, frame=0.3)
 
 
-with kit.frame(turn=-TURN):
-    with kit.frame(CENTRE.x, CENTRE.y, turn=ROT):
-        arena()
-        stands()
-        arcade()
-        gallery()
-    outer()
-    facade()
-    gate()
-    palcos()
-kit.finish(NAME)
+with kit.frame(CENTRE.x, CENTRE.y, turn=ROT):
+    arena()
+    stands()
+    arcade()
+    gallery()
+outer()
+facade()
+gate()
+palcos()
+kit.finish("maestranza")
