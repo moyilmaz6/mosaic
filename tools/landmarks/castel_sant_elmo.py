@@ -66,7 +66,7 @@ def body():
         for a in range(-60, 91, 30)
     ]
     rows = (
-        [(0.0, [centre(PLAN)] * len(PLAN)), (0.0, ring(0.0)), (CORDON, ring(BATTER))]
+        [(0.0, ring(0.0)), (CORDON, ring(BATTER))]
         + roll
         + [
             (TOP + PARAPET, ring(BATTER), TERRACE),
@@ -74,7 +74,7 @@ def body():
             (TOP, ring(BATTER + COPING)),
         ]
     )
-    kit.loft(rows, WALL, cap=GROUND)
+    kit.loft(rows, WALL, cap=GROUND, base=WALL)
 
 
 def floor(y):

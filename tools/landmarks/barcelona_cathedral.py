@@ -57,15 +57,6 @@ def hole(x, y, turn, w, sill, spring, crown, depth=1.0, back=GLASS, reveal=SHADE
         kit.hole(kit.opening(w, sill, spring, crown, steps=3), depth, reveal, back)
 
 
-def lean(x0, x1, y0, y1, z, rise, toward):
-    if toward in ("+x", "-x"):
-        hi, lo = (x0, x1) if toward == "+x" else (x1, x0)
-        kit.prism([(hi, z), (lo, z), (hi, z + rise)], y0, y1, STONE, axis="y", edges=[STONE, TILE, STONE])
-    else:
-        hi, lo = (y0, y1) if toward == "+y" else (y1, y0)
-        kit.prism([(hi, z), (lo, z), (hi, z + rise)], x0, x1, STONE, axis="x", edges=[STONE, TILE, STONE])
-
-
 def ring_band(r, x, y, z, height, inside, outside, colour=STONE):
     kit.sweep(kit.Polygon(r, 8, start=22.5, x=x, y=y), [(-inside, z), (outside, z), (outside, z + height), (-inside, z + height)], colour, closed=True, smooth=False)
 
@@ -198,10 +189,10 @@ def roofs():
     apex = (AX, APSE_Y, RIDGE)
     for a, b in zip(eave, eave[1:]):
         kit.face([a, b, apex], ((a[0] + b[0]) / 2 - AX, (a[1] + b[1]) / 2 - APSE_Y, 3.0), ROOF)
-    lean(GARDEN_X0 - WALK, GARDEN_X0, LUCIA_EDGE, GARDEN_Y1, GALLERY_TOP, 1.8, "+x")
-    lean(GARDEN_X1, GARDEN_X1 + WALK, GARDEN_Y0, GARDEN_Y1, GALLERY_TOP, 1.8, "-x")
-    lean(-29.7, GARDEN_X1 + WALK, GARDEN_Y0 - WALK, GARDEN_Y0, GALLERY_TOP, 1.8, "+y")
-    lean(GARDEN_X0 - WALK, GARDEN_X1 + WALK, GARDEN_Y1, GARDEN_Y1 + WALK, GALLERY_TOP, 1.8, "-y")
+    kit.lean_to(GARDEN_X0 - WALK, GARDEN_X0, LUCIA_EDGE, GARDEN_Y1, GALLERY_TOP, 1.8, STONE, TILE, "+x")
+    kit.lean_to(GARDEN_X1, GARDEN_X1 + WALK, GARDEN_Y0, GARDEN_Y1, GALLERY_TOP, 1.8, STONE, TILE, "-x")
+    kit.lean_to(-29.7, GARDEN_X1 + WALK, GARDEN_Y0 - WALK, GARDEN_Y0, GALLERY_TOP, 1.8, STONE, TILE, "+y")
+    kit.lean_to(GARDEN_X0 - WALK, GARDEN_X1 + WALK, GARDEN_Y1, GARDEN_Y1 + WALK, GALLERY_TOP, 1.8, STONE, TILE, "-y")
     kit.hip(-16.0, GARDEN_X1, GARDEN_Y0, 2.0, GALLERY_TOP, 1.8, TILE)
     kit.hip(CLOISTER_X, GARDEN_X0 - WALK, -1.0, FRONT, 10.0, 2.4, TILE)
     kit.hip(-29.9, -0.8, CLOISTER_S, GARDEN_Y0 - WALK, 20.0, 2.4, TILE)
