@@ -53,9 +53,12 @@ final class DemoController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let look =
+            argument("-look").flatMap { URL(string: $0, relativeTo: resources)?.absoluteURL }
+            ?? resources.appendingPathComponent("look", isDirectory: true)
         if let only = argument("-measure") {
             map.subviews.forEach { $0.isHidden = true }
-            measure = Measure(map: map, resources: resources, only: only)
+            measure = Measure(map: map, resources: resources, look: look, only: only)
             return
         }
         map.pinsFromZoom = 4
@@ -77,9 +80,7 @@ final class DemoController: UIViewController {
         let chosen = tiles.map { url in places.firstIndex { $0.archive == url.lastPathComponent } ?? 0 } ?? 0
         place.selectedSegmentIndex = chosen
         map.languages = argument("-languages").map(languages(from:)) ?? Locale.preferredLanguages
-        map.look =
-            argument("-look").flatMap { URL(string: $0, relativeTo: resources)?.absoluteURL }
-            ?? resources.appendingPathComponent("look", isDirectory: true)
+        map.look = look
         map.tiles = tiles?.absoluteURL ?? resources.appendingPathComponent(places[chosen].archive)
         map.camera = argument("-camera").flatMap(camera(from:)) ?? places[chosen].camera
     }
