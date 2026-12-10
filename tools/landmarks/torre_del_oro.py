@@ -4,8 +4,7 @@ import kit
 
 STONE, SHADE, VOID, GOLD, TILE = "ochre", "ochre_shade", "void", "gilt", "verde"
 
-CENTRE = (0.39, 0.28)
-CORNER = 10.3
+CENTRE = (0.33, 0.35)
 DOOR = 2
 
 R1 = 7.9
@@ -160,7 +159,7 @@ def lantern():
     )
 
 
-with kit.frame(*CENTRE, turn=CORNER):
+with kit.frame(*CENTRE):
     first_body()
     second_body()
     lantern()

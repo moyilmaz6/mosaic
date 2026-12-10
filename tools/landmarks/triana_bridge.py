@@ -7,15 +7,13 @@ IRON, IRON_SHADE, STONE, STONE_SHADE, ROAD, DARK, LAMP = (
 )
 WALK, RAIL = IRON, DARK
 
-SHIFT, SLIDE, TWIST = 0.7, -2.0, 1.6
-
 SPAN, PIER = 39.2, 5.5
 BANK = 1.5 * SPAN + PIER
 ENDS = (-78.8, 86.2)
 SPANS = [(-BANK, -BANK + SPAN), (-SPAN / 2, SPAN / 2), (BANK - SPAN, BANK)]
 PIERS = [(-SPAN / 2 - PIER, -SPAN / 2), (SPAN / 2, SPAN / 2 + PIER)]
 
-SPRING, RIB, SLAB = 0.5, 0.8, 0.7
+SPRING, RIB, SLAB = 0.0, 0.6, 0.5
 DECK_BANK, CAMBER, END_Z = 4.6, 1.4, 0.3
 
 EDGE = 8.1
@@ -190,15 +188,14 @@ def lamps():
             lamp(sign * (EDGE - 0.6), y, deck(y) + 0.2)
 
 
-with kit.frame(x=SHIFT, y=SLIDE, turn=TWIST):
-    arches()
-    for p0, p1 in PIERS:
-        pier(p0, p1)
-    for sign in (-1, 1):
-        abutment(sign)
-        railing(sign)
-    slab()
-    surface()
-    lamps()
+arches()
+for p0, p1 in PIERS:
+    pier(p0, p1)
+for sign in (-1, 1):
+    abutment(sign)
+    railing(sign)
+slab()
+surface()
+lamps()
 
 kit.finish("triana_bridge")

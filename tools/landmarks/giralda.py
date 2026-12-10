@@ -2,10 +2,9 @@ from contextlib import contextmanager
 
 import kit
 
-BRICK, BACK, STONE, SHADE, VOID, GILT = "ochre", "terracotta", "travertine", "travertine_shade", "void", "gilt"
+BRICK, BACK, STONE, SHADE, VOID, GILT = "brick_ochre", "terracotta", "travertine", "travertine_shade", "void", "gilt"
 
-AXIS = (-0.18, -0.58)
-SKEW = -1.0
+AXIS = (-0.19, -0.58)
 
 HALF = 6.8
 PLINTH, PLINTH_HALF = 0.9, 6.95
@@ -271,7 +270,7 @@ def giraldillo():
     kit.box(0.55, -0.06, 93.6, 1.35, 0.06, 94.3, VOID)
 
 
-with kit.frame(*AXIS, turn=SKEW):
+with kit.frame(*AXIS):
     kit.carve(body, cuts)
     shaft()
     bells()

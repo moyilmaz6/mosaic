@@ -61,6 +61,8 @@ PALETTE = {
     "seat_blue_deep": "#4f6fa8",
     "salmon": "#e0a886",
     "granite": "#bfc3c5",
+    "brick_ochre": "#dcb088",
+    "albero": "#d8a64e",
     "marble": "#f1eee6",
     "marble_shade": "#c8c3b7",
     "lead": "#a0a6ab",
