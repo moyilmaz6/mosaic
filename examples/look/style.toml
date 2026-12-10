@@ -2128,6 +2128,14 @@ tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
+file = "casa_carniceria.glb"
+at = [-3.70734, 40.41484]
+turn = 356.5
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
 file = "puerta_de_alcala.glb"
 at = [-3.68873, 40.41999]
 turn = 81
