@@ -1,18 +1,12 @@
 import math
-from contextlib import contextmanager
-
-from mathutils import Matrix
 
 import kit
 
 MOSAIC, STONE, GLASS, SCALE, SCALE_TOP, TILE, BEAD = (
-    "lead_pale", "travertine", "glass", "seat_blue", "seat_violet", "tile", "copper",
+    "steel", "travertine", "glass", "seat_blue", "seat_violet", "tile", "copper",
 )
 
-# The true frame: +y along bearing 45, toward Passeig de Gràcia; the look's turn is 225.
-TRUE_TURN = 180.0
-
-# The plot in the true frame, from OpenStreetMap's outline (relation 9427554) and its parts.
+# The plot in the model's frame (turn 45: +y toward Passeig de Gràcia), from OpenStreetMap's outline (relation 9427554) and its parts.
 FRONT_A, FRONT_B = (-7.36, 26.40), (7.29, 25.90)
 REAR_A, REAR_B = (7.36, -8.75), (-7.39, -8.54)
 EAST = [(7.31, 14.63), (7.31, 13.91), (5.05, 14.00), (5.16, 7.24), (7.34, 7.08), (7.35, 2.80), (7.36, 1.11),
@@ -64,27 +58,27 @@ SIDE_OVALS = [(1.95, 2.1), (12.9, 1.8)]
 REAR_FLOORS = [(5.6, 8.6), (9.9, 12.5), (13.6, 16.2), (17.3, 19.9), (21.0, 23.5)]
 
 
-def length(a, b):
-    return math.dist(a, b)
+# The front's frame, square to the party walls and halfway between the outline's front corners (0.5 m apart in y):
+# x runs along the front from its north-west corner, y out of it, z up.
+FRONT = (FRONT_A[0], (FRONT_A[1] + FRONT_B[1]) / 2)
+L = FRONT_B[0] - FRONT_A[0]
 
 
-L = length(FRONT_A, FRONT_B)
-T = ((FRONT_B[0] - FRONT_A[0]) / L, (FRONT_B[1] - FRONT_A[1]) / L)
+def on_front(u, v):
+    return (FRONT[0] + u, FRONT[1] + v)
 
 
-def shear(u, v):
-    return (FRONT_A[0] + u * T[0], FRONT_A[1] + u * T[1] + v)
+def area(points):
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
 
 
-# Inside, x runs along the front from its north-west corner, y out of it along the party walls (not square to the front), z up.
-@contextmanager
-def front():
-    m = Matrix(((T[0], 0.0, 0.0, FRONT_A[0]), (T[1], 1.0, 0.0, FRONT_A[1]), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
-    kit._stack.append(kit._stack[-1] @ m)
-    try:
-        yield
-    finally:
-        kit._stack.pop()
+def normal(points):
+    n = [0.0, 0.0, 0.0]
+    for a, b in zip(points, points[1:] + points[:1]):
+        n[0] += a[1] * b[2] - a[2] * b[1]
+        n[1] += a[2] * b[0] - a[0] * b[2]
+        n[2] += a[0] * b[1] - a[1] * b[0]
+    return n
 
 
 def spline(points):
@@ -115,7 +109,7 @@ def keyhole(outer, hole):
 
 
 def ccw(points):
-    return points if kit._area(points) > 0 else points[::-1]
+    return points if area(points) > 0 else points[::-1]
 
 
 def face_strip(rows, colour, toward, smooth=False):
@@ -129,8 +123,8 @@ def face_strip(rows, colour, toward, smooth=False):
 
 # The plain body behind the front: the main block to the terrace, the courtyard wing, the patios' floors, the skylights.
 def body():
-    a = shear(0.0, -STRIP)
-    b = shear(L, -STRIP)
+    a = on_front(0.0, -STRIP)
+    b = on_front(L, -STRIP)
     inward = (REAR_B[1] - REAR_A[1], REAR_A[0] - REAR_B[0])
     n = math.hypot(*inward)
     ra = (REAR_A[0] + inward[0] / n * SLAB, REAR_A[1] + inward[1] / n * SLAB)
@@ -314,7 +308,7 @@ def dragon():
             colour = scale_colour(centre[0], s)
             nv, nz = front_normal(centre[0], s)
             for p, q in zip(corners, corners[1:] + corners[:1]):
-                if kit._normal([p, q, centre]).length < 1e-5:
+                if math.hypot(*normal([p, q, centre])) < 1e-5:
                     continue
                 kit.face([p, q, centre], (0.0, nv, nz), colour)
 
@@ -372,15 +366,14 @@ def chimneys():
         kit.blob(0.5, 0.45, STONE, u, -STRIP - 1.1, TERRACE + h + 0.2, segments=10, steps=4)
 
 
-with kit.frame(turn=TRUE_TURN):
-    body()
-    rear_facade()
-    with front():
-        kit.box(0.0, -STRIP, 0.0, L, -SLAB, FILL, STONE)
-        kit.carve(facade_body, facade_cuts)
-        facade_trim()
-        dragon()
-        tower()
-        chimneys()
+body()
+rear_facade()
+with kit.frame(*FRONT):
+    kit.box(0.0, -STRIP, 0.0, L, -SLAB, FILL, STONE)
+    kit.carve(facade_body, facade_cuts)
+    facade_trim()
+    dragon()
+    tower()
+    chimneys()
 
 kit.finish("casa_batllo")

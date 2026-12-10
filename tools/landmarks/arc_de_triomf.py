@@ -2,7 +2,7 @@ import math
 
 import kit
 
-BRICK, BRICK_SHADE = "brick_red", "brick_red_shade"
+BRICK, BRICK_SHADE = "brick_vermilion", "brick_vermilion_shade"
 STONE, STONE_SHADE = "travertine", "travertine_shade"
 GLAZE = "lead_shade"
 

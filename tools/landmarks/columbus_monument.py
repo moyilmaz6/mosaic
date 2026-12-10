@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, BRONZE, VOID = "travertine", "travertine_shade", "bronze", "void"
+STONE, SHADE, BRONZE, IRON, VOID = "travertine", "travertine_shade", "bronze", "void", "void"
 
 AXIS = 121.5
 FACING = 15.0
@@ -144,45 +144,45 @@ def column():
         (shaft(37.2), 37.2), (shaft(37.3) + 0.15, 37.3), (shaft(39.0) + 0.15, 39.0), (shaft(39.1), 39.1),
         (r1, hi), (r1 + 0.15, hi + 0.1), (r1 + 0.15, hi + 0.35), (1.45, 41.2), (1.65, 42.4), (2.05, 43.6), (0.0, 43.6),
     ]
-    kit.lathe(profile, BRONZE, segments=32)
+    kit.lathe(profile, IRON, segments=32)
     for k in range(8):
         with kit.frame(turn=45.0 * k + 22.5):
-            kit.prism([(1.3, 41.1), (1.95, 41.6), (2.05, 42.6), (1.55, 42.3)], -0.35, 0.35, BRONZE, axis="x")
+            kit.prism([(1.3, 41.1), (1.95, 41.6), (2.05, 42.6), (1.55, 42.3)], -0.35, 0.35, IRON, axis="x")
     abacus = [(2.75, 1.9), (1.9, 2.75), (-1.9, 2.75), (-2.75, 1.9), (-2.75, -1.9), (-1.9, -2.75), (1.9, -2.75), (2.75, -1.9)]
-    kit.prism(abacus, 43.6, CAPITAL, BRONZE)
+    kit.prism(abacus, 43.6, CAPITAL, IRON)
     for k in range(4):
         with kit.frame(turn=90.0 * k + 45.0):
-            kit.prism(disc(0.55, z=43.0), 2.7, 3.35, BRONZE, axis="y")
+            kit.prism(disc(0.55, z=43.0), 2.7, 3.35, IRON, axis="y")
 
 
 def crown():
     z0, z1, z2 = CROWN
-    kit.cylinder(1.4, z0, z1, BRONZE, segments=24)
-    kit.ring(1.4, 2.1, z0, z0 + 0.4, BRONZE, segments=32)
-    kit.openings(kit.Arc(1.95), 8, z0 + 0.4, z1 - 0.4, 0.7, 45.2, 46.7, BRONZE, VOID, depth=0.3, back=0.25, arch=True)
-    kit.ring(1.4, 2.15, z1 - 0.4, z1, BRONZE, segments=32)
+    kit.cylinder(1.4, z0, z1, IRON, segments=24)
+    kit.ring(1.4, 2.1, z0, z0 + 0.4, IRON, segments=32)
+    kit.openings(kit.Arc(1.95), 8, z0 + 0.4, z1 - 0.4, 0.7, 45.2, 46.7, IRON, VOID, depth=0.3, back=0.25, arch=True)
+    kit.ring(1.4, 2.15, z1 - 0.4, z1, IRON, segments=32)
     for k in range(16):
         b = math.radians(22.5 * k)
         tip = z2 if k % 2 == 0 else z2 - 0.7
-        kit.needle(2.1 * math.sin(b), 2.1 * math.cos(b), z1, tip, 0.34, BRONZE, sides=4)
-    kit.blob(GLOBE_R, GLOBE_R, BRONZE, 0.0, 0.0, GLOBE_Z, segments=32, steps=12)
-    kit.ring(GLOBE_R - 0.05, GLOBE_R + 0.12, GLOBE_Z - 0.2, GLOBE_Z + 0.2, BRONZE, segments=32)
-    kit.cylinder(0.85, GLOBE_Z + GLOBE_R - 0.4, SOCLE, BRONZE, segments=16)
+        kit.needle(2.1 * math.sin(b), 2.1 * math.cos(b), z1, tip, 0.34, IRON, sides=4)
+    kit.blob(GLOBE_R, GLOBE_R, IRON, 0.0, 0.0, GLOBE_Z, segments=32, steps=12)
+    kit.ring(GLOBE_R - 0.05, GLOBE_R + 0.12, GLOBE_Z - 0.2, GLOBE_Z + 0.2, IRON, segments=32)
+    kit.cylinder(0.85, GLOBE_Z + GLOBE_R - 0.4, SOCLE, IRON, segments=16)
 
 
 # Columbus on the socle facing +y: the right arm raised forward and pointing `POINTING` degrees to his right.
 def columbus():
     s = STATUE / kit.FIGURE[-1][1]
-    kit.statue(0.0, 0.0, SOCLE, STATUE, BRONZE, squash=0.72, width=1.0, segments=12)
-    kit.blob(0.85, 2.0, BRONZE, 0.0, -0.45, SOCLE + 2.6, segments=10)
+    kit.statue(0.0, 0.0, SOCLE, STATUE, IRON, squash=0.72, width=1.0, segments=12)
+    kit.blob(0.85, 2.0, IRON, 0.0, -0.45, SOCLE + 2.6, segments=10)
     shoulder = (0.5 * s, 0.1, SOCLE + 2.55 * s)
     p = math.radians(POINTING)
     reach, rise = 3.0, math.radians(35.0)
     tip = (shoulder[0] + reach * math.cos(rise) * math.sin(p), shoulder[1] + reach * math.cos(rise) * math.cos(p), shoulder[2] + reach * math.sin(rise))
     elbow = tuple((a + b) / 2 for a, b in zip(shoulder, tip))
-    kit.tube([shoulder, elbow, tip], [0.4, 0.33, 0.24], BRONZE, segments=8, cap=True)
-    kit.tube([(-0.5 * s, 0.0, SOCLE + 2.55 * s), (-0.75 * s, 0.1, SOCLE + 1.7 * s), (-0.7 * s, 0.35, SOCLE + 1.25 * s)], [0.38, 0.32, 0.25], BRONZE, segments=8, cap=True)
-    kit.bar((-0.7 * s, 0.45, SOCLE + 0.85 * s), (-0.7 * s, 0.45, SOCLE + 1.75 * s), 0.22, BRONZE, sides=8)
+    kit.tube([shoulder, elbow, tip], [0.4, 0.33, 0.24], IRON, segments=8, cap=True)
+    kit.tube([(-0.5 * s, 0.0, SOCLE + 2.55 * s), (-0.75 * s, 0.1, SOCLE + 1.7 * s), (-0.7 * s, 0.35, SOCLE + 1.25 * s)], [0.38, 0.32, 0.25], IRON, segments=8, cap=True)
+    kit.bar((-0.7 * s, 0.45, SOCLE + 0.85 * s), (-0.7 * s, 0.45, SOCLE + 1.75 * s), 0.22, IRON, sides=8)
 
 
 with kit.frame(turn=AXIS):
