@@ -318,6 +318,10 @@ WebGL2), the iOS simulator and the Android emulators.
   night, and told where they fall short (the Royal Palace's white stone reads grey by day from the courtyard
   side and Plaza Mayor's salmon front reads dark brown by day, both facing away from the sun; the Temple of Debod
   is tiny, true to size): "I think the Madrid is also good."
+- Madrid has a tenth, so Spain has forty-one: the Casa de la Carnicería, facing the Panadería across Plaza
+  Mayor. MOY on 10 December 2026, told that the square read from the south but not from the north with the
+  Panadería alone: "Yes, add it"; shown it beside its photograph, on the map by day and at night, and the square
+  with both houses from the north and the south: "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
