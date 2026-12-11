@@ -2506,8 +2506,8 @@ floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "hagia_sophia.glb"
-at = [28.97995, 41.00848]
-turn = 124
+at = [28.98005, 41.00853]
+turn = 123.2
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
