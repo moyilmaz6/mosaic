@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import kit
 
-STONE, REVEAL, GLASS, ROOF, DOOR = "travertine", "travertine_shade", "glass", "copper", "gilt"
+STONE, REVEAL, GLASS, ROOF, DOOR = "travertine", "travertine_shade", "glass", "copper_dark", "gilt"
 
 LAYER = 0.6
 EAVES_OUT = 1.0
