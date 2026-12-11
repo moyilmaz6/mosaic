@@ -2850,7 +2850,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "vedius_gymnasium.glb"
-at = [27.34552, 37.94749]
+at = [27.34552, 37.94750]
 turn = 101
 from = 13
 tint = "landmark"
