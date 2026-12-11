@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, RED, ROOF, GLASS, GOLD, BLUE, YELLOW = "marble", "garnet", "granite", "glass", "gold", "seat_blue_deep", "seat_yellow"
+WALL, RED, ROOF, GLASS, GOLD, BLUE, YELLOW = "marble", "crimson", "granite", "glass", "gold", "seat_blue_deep", "seat_yellow"
 
 # Frame: turn 233, so +x is the boulevard front (bearing 323) and -y the sea side (bearing 53).
 BACK, FRONT, PAV, LOGGIA = -3.7, 33.7, 40.0, 29.4

@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, SHADE, TRIM, TRIM_SHADE, GLASS, ROOF, STONE = "honey", "honey_shade", "marble", "marble_shade", "glass", "lead", "concrete"
+WALL, SHADE, TRIM, TRIM_SHADE, GLASS, ROOF, STONE = "stucco_pale", "stucco_pale_shade", "marble", "marble_shade", "glass", "lead", "concrete"
 
 PLINTH, STRING, CORNICE, TOP = 0.8, 5.6, 10.3, 11.3
 GROUND, UPPER = (1.5, 1.4, 4.4), (1.4, 6.8, 9.4)
