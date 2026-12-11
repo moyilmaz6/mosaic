@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-WALL, SHADE, TRIM, ROOF, DARK, GOLD, BLUE = "azure", "azure_shade", "marble", "sky", "glass", "gold", "seat_blue_deep"
+WALL, SHADE, TRIM, ROOF, DARK, GOLD, BLUE = "azure_pale", "azure", "marble", "sky", "glass", "gold", "seat_blue_deep"
 
 SKEW = 4.9 / 48.1
 FY, RP, RX0, RX1 = 19.6, 0.9, -6.7, 11.9
@@ -89,7 +89,8 @@ def tface(k, half):
 
 
 def block_body():
-    kit.prism(OUTER, 0.0, EAVE, WALL)
+    kit.prism(OUTER, 0.0, STRING[0], SHADE)
+    kit.prism(OUTER, STRING[0], EAVE, WALL)
 
 
 def block_cuts():
