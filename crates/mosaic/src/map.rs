@@ -755,7 +755,7 @@ impl Map {
             }));
         }
         let raising = !found.is_empty() || !shown.is_empty() || self.markers.raised();
-        let casts = raising && light.shadow > 0.0;
+        let casts = raising && light.strongest() > 0.0;
         globals.sun = light.sun(casts);
         if casts {
             [globals.shadow_x, globals.shadow_y, globals.shadow_z] = light.rows(&view);
@@ -931,7 +931,9 @@ impl Map {
                         origin: [l.world[0], l.world[1], 0, 0],
                         ..DrawUniform::default()
                     };
-                    calls.push(model_call(geometry, mesh.top, paint, at));
+                    let mut call = model_call(geometry, mesh.top, paint, at);
+                    call.uniform.cap[2] = 1.0;
+                    calls.push(call);
                 }
             }
         }

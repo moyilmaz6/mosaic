@@ -202,6 +202,7 @@ pub(crate) struct LightLook {
     pub azimuth: Stops<f32>,
     pub elevation: Stops<f32>,
     pub shadow: Stops<f32>,
+    pub landmark_shadow: Stops<f32>,
     pub occlusion: Stops<f32>,
     pub sun: Stops<usize>,
     pub sky: Stops<usize>,
@@ -278,6 +279,7 @@ struct LightFile {
     azimuth: Num,
     elevation: Num,
     shadow: Num,
+    landmark_shadow: Num,
     occlusion: Num,
     sun: Named,
     sky: Named,
@@ -1007,6 +1009,12 @@ impl LightLook {
                 &|v| (0.0..=1.0).contains(&v),
                 "a shadow is from 0 to 1",
             )?,
+            landmark_shadow: range(
+                "landmark_shadow",
+                file.landmark_shadow,
+                &|v| (0.0..=1.0).contains(&v),
+                "a landmark shadow is from 0 to 1",
+            )?,
             occlusion: range(
                 "occlusion",
                 file.occlusion,
@@ -1315,6 +1323,7 @@ south_cap = "land"
 azimuth = 315.0
 elevation = 50.0
 shadow = 0.35
+landmark_shadow = 0.25
 occlusion = 0.6
 sun = "sunlight"
 sky = "skylight"
