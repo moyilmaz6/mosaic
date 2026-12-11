@@ -539,6 +539,13 @@ WebGL2), the iOS simulator and the Android emulators.
   - The Annunciation Cathedral, the Dormition Cathedral, the Pokrovsky Monastery, the railway station (the
     Pokrovsky cathedral sky-blue as painted since 2019, the Annunciation's stripes three times bolder than
     the real courses, the Dormition white in a pale city, the station's colonnade thin): "Yes, sign off".
+- Chernivtsi's six are signed off. MOY on 11 December 2026, shown two sheets and told where each fell short:
+  - The University, the theatre, the Town Hall (the university's tile patterns bolder and more regular than
+    the real ones, the theatre's sculpture plain and Kobylianska's statue left out, the Town Hall's roof a
+    brighter blue and its tower 46 m by measure where 50 m is published): "Yes, sign off".
+  - The Holy Spirit Cathedral, St Nicholas Cathedral, the Armenian Church (the Holy Spirit built cream as
+    repainted, pink before; St Nicholas's twisted drums showing their twist only zoomed in; the Armenian
+    Church's brick a touch orange and its heights read from photographs): "Yes, sign off".
 - The Potemkin Stairs are not a model, and the Duke's statue with them: Ukraine has fifty-two. The real stair
   climbs 27 m and the map's ground is flat; laid flat it read as a ladder. MOY on 11 December 2026, shown it
   flat with light landings and rising to 6, 9 and 13 m, first chose "Rising to 9 m", then asked "what if we
