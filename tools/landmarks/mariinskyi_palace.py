@@ -2,7 +2,7 @@ import math
 
 import kit
 
-AQUA, SHADE, CREAM, WHITE, ROOF, VOID, DARK = "aqua", "aqua_shade", "honey", "marble", "granite", "void", "bronze_dark"
+AQUA, SHADE, CREAM, WHITE, ROOF, VOID, DARK = "aqua_deep", "aqua_deep_shade", "honey", "marble", "granite", "void", "bronze_dark"
 
 YC = -3.2
 SKIN = 0.15

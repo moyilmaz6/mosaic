@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-WALL, WHITE, GILT, VOID, FRIEZE, LEDGE = "albero", "marble", "gold", "void", "turquoise", "emerald"
+WALL, WHITE, GILT, VOID, FRIEZE, LEDGE = "stucco_yellow", "marble", "gold", "void", "turquoise", "emerald"
 
 TAN = math.tan(math.pi / 8)
 

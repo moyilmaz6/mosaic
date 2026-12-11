@@ -318,7 +318,7 @@ def fourth():
 
 def dome():
     hx, hy, c = T4[:3]
-    kit.loft([(z, [(f * x, f * y) for x, y in plan(hx, hy, c)]) for f, z in DOME], GOLD, cap=GOLD)
+    kit.lathe([(f * (hx + hy) / 2, z) for f, z in DOME] + [(0.0, DOME[-1][1])], GOLD, segments=48)
     kit.lathe(CUP, GOLD, segments=24)
     r, z0, z1 = LANTERN
     lantern = kit.Polygon(r / math.cos(math.radians(22.5)), 8, start=22.5)
