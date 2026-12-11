@@ -2571,7 +2571,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "spice_bazaar.glb"
 at = [28.97138, 41.01648]
-turn = 123
+turn = 124.4
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
