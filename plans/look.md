@@ -384,6 +384,17 @@ WebGL2), the iOS simulator and the Android emulators.
   Clock Tower's carved tiers and the mosque's blue tiles read only up close; the Asansör's bridge ends in the
   air, the cliff it reaches not being on the flat map; Folkart's wave and crowns are simpler than the real
   ones): "Yes, sign off".
+- The two Bosphorus bridges rise in an arc. MOY on 10 December 2026, shown the Fatih Sultan Mehmet Bridge
+  level at its true 64 m, said of it: "the bridge itself is nice", but "there's a giant jump" and it "looks
+  like it was just put there, but doesn't look like it belongs there"; shown it lowered onto the road and
+  with the deck rising from the map's road at each shore to 40 m at mid-span, and asked whether the arc goes
+  on both: "Yes, we should use Arc and also get rid of the road that's there, or like maybe raise it up. I
+  don't know what we should do about the road. But yeah, that yellow thing under looks really bad."
+- The map's road is not drawn under a bridge model. MOY on 10 December 2026, shown hiding it against raising
+  it onto the deck as a table over the four trade-offs, and told what hiding changes (the deck is the road,
+  the same for the bridges already signed off, road shields keep off a bridge, streets and rivers passing
+  under stay): "Yes, build the hide version". A line class or a label class says so in the look with
+  `under_landmark = "hidden"`; the bridge classes and the road shields carry it.
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
