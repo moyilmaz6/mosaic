@@ -2514,7 +2514,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "topkapi_second_court.glb"
-at = [28.98330, 41.01090]
+at = [28.98378, 41.01191]
 turn = 27
 from = 13
 tint = "landmark"
@@ -2522,7 +2522,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "topkapi_third_court.glb"
-at = [28.98440, 41.01250]
+at = [28.98475, 41.01325]
 turn = 27
 from = 13
 tint = "landmark"
@@ -2546,7 +2546,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "hippodrome_obelisks.glb"
-at = [28.97513, 41.00570]
+at = [28.97511, 41.005665]
 turn = 39
 from = 13
 tint = "landmark"
@@ -2771,7 +2771,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "temple_of_hadrian.glb"
 at = [27.34194, 37.93851]
-turn = 230
+turn = 225
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
