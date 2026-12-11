@@ -2751,3 +2751,139 @@ turn = 35
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "library_of_celsus.glb"
+at = [27.34083, 37.93922]
+turn = 104
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ephesus_theatre.glb"
+at = [27.34258, 37.94101]
+turn = 286
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "temple_of_hadrian.glb"
+at = [27.34194, 37.93851]
+turn = 230
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "curetes_street.glb"
+at = [27.34290, 37.93770]
+turn = 140
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ephesus_odeon.glb"
+at = [27.34493, 37.93693]
+turn = 15
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "terrace_houses.glb"
+at = [27.34160, 37.93815]
+turn = 16
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "temple_of_artemis.glb"
+at = [27.36363, 37.94980]
+turn = 106
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "basilica_of_st_john.glb"
+at = [27.36762, 37.95256]
+turn = 84
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ayasuluk_castle.glb"
+at = [27.36816, 37.95539]
+turn = 33
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "isa_bey_mosque.glb"
+at = [27.36588, 37.95212]
+turn = 192
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ephesus_stadium.glb"
+at = [27.34593, 37.94620]
+turn = 105
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "vedius_gymnasium.glb"
+at = [27.34552, 37.94749]
+turn = 101
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "theatre_gymnasium.glb"
+at = [27.34179, 37.94229]
+turn = 16
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "commercial_agora.glb"
+at = [27.34065, 37.94001]
+turn = 104
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "state_agora.glb"
+at = [27.34420, 37.93637]
+turn = 105
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "east_gymnasium.glb"
+at = [27.35029, 37.93540]
+turn = 11
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "church_of_mary.glb"
+at = [27.33943, 37.94505]
+turn = 106
+from = 13
+tint = "landmark"
+floodlight = "floodlight"

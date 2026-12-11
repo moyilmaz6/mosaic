@@ -363,6 +363,17 @@ WebGL2), the iOS simulator and the Android emulators.
   Atakule, the Grand National Assembly, the 1937 railway station, the Victory Monument. Izmir six: the Clock
   Tower, Konak Mosque, the Asansör, Konak Pier, Alsancak Station, Folkart Towers. Antalya five: Hadrian's Gate,
   Yivli Minare, the Clock Tower, Hıdırlık Tower, Kesik Minare.
+- Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
+  done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
+  much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
+  ruins as plain grey blocks) and offered the standing monuments only, or those plus low ruin models in place of
+  the grey blocks: "B, with ruins". The standing ten: the Library of Celsus with the Gate of Mazeus and
+  Mithridates, the Great Theatre, the Temple of Hadrian with the Baths of Varius behind it, Curetes Street's
+  monuments, the Odeon with the Prytaneion, the Terrace Houses under their roof, and at Selçuk the Temple of
+  Artemis, the Basilica of St John, Ayasuluk Castle and İsa Bey Mosque. The seven low ruins: the Stadium, the
+  Gymnasium of Vedius, the Theatre Gymnasium, the Commercial Agora, the State Agora with its baths, the East
+  Gymnasium with the Magnesian Gate, and the Church of Mary. A ruin is built as it stands today, not
+  reconstructed.
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
