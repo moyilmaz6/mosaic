@@ -2377,8 +2377,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "atakule.glb"
-at = [32.85613, 39.88613]
-turn = 0
+at = [32.856137, 39.886135]
+turn = 351
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
@@ -2386,7 +2386,7 @@ floodlight = "floodlight_cool"
 [[landmark]]
 file = "tbmm.glb"
 at = [32.85103, 39.91174]
-turn = 103
+turn = 13
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2401,8 +2401,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "victory_monument.glb"
-at = [32.85486, 39.94169]
-turn = 0
+at = [32.8547784, 39.9417664]
+turn = 276
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
