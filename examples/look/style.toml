@@ -2585,6 +2585,14 @@ tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
+file = "suleymaniye_complex.glb"
+at = [28.96382, 41.01624]
+turn = 138
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
 file = "new_mosque.glb"
 at = [28.97206, 41.01698]
 turn = 139

@@ -377,6 +377,14 @@ WebGL2), the iOS simulator and the Android emulators.
   horse's head hangs nearly vertical; Kocatepe's small half-domes are left out; the Assembly's inner gardens
   are placed from a description; the station's track side and roof are guessed): "Yes, sign off". Anıtkabir is
   shown on its own.
+- Anıtkabir is two models that join at the plaza's edge, in the yellow travertine (`honey`) with pale paving:
+  the Hall of Honour with the Ceremonial Plaza, its porticoes and towers, the flag and İnönü's sarcophagus;
+  and the Road of Lions with its two towers, the men's and the women's statue groups and the twenty-four
+  lions at true size. MOY had asked for "the highest effort for Anitkabir because Turkish people take it
+  personal otherwise"; it had its own strict review. MOY on 10 December 2026, shown both beside photographs,
+  on the map by day and at night, and beside Apple Maps' plain blocks, and told where they fall short (the
+  lions read as lions only from about zoom 20.6; the statue groups have no faces or carved clothing; the
+  entrance stair is paved flat): "Yes, sign off". Ankara's six are signed off.
 - Izmir has six: the Clock Tower and Alsancak Station in one honey stone (`honey`), Konak Mosque's door and
   Konak Pier's glass roof in one `turquoise`, the city's red tile (`brick_vermilion`) on the pier, the station
   and the Asansör's brick, and Folkart Towers with their wave and slanted crowns. MOY on 10 December 2026,
