@@ -1,7 +1,7 @@
 import kit
 
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK, VOID = "brick_ochre", "void"
+BRICK, VOID = "brick_red", "void"
 
 SLAB = 0.2
 

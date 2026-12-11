@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK, VOID = "brick_ochre", "void"
+BRICK, VOID = "brick_red", "void"
 
 SLAB = 0.2
 COLUMN_R = 0.5
@@ -268,6 +268,8 @@ GATE_FRONT = [
 TOWERS = [((110.7, 118.3), (10.3, 19.9), 13.8), ((110.8, 118.4), (30.4, 39.6), 13.0)]
 END_TOWERS = [((110.5, 118.2), (-16.3, -7.4), 7.5), ((108.3, 118.6), (67.5, 76.5), 8.0)]
 CURTAINS = [((110.7, 114.2), (-7.4, 10.3), 6.0), ((110.8, 113.9), (39.6, 67.5), 6.5)]
+OUTER_WALL_PLAN = [(118.6, 69.7), (130.0, 69.7), (130.0, 76.5), (118.6, 76.5)]
+OUTER_WALL = ((119.3, 130.0), (69.7, 76.3), 5.0)
 GATE_WALL = ((110.7, 114.1), (19.9, 30.4), 11.5)
 GATE_ARCH = (25.15, 4.2, 4.0)
 COURT_ROOMS = (97.0, 110.8, 47.4, 66.6, 7.2)
@@ -276,7 +278,8 @@ INNER_GATE = [((82.6, 86.0), (27.5, 31.0)), ((81.9, 85.3), (20.3, 23.8))]
 
 def gate():
     slab(GATE_FRONT)
-    for (x0, x1), (y0, y1), top in END_TOWERS + CURTAINS:
+    slab(OUTER_WALL_PLAN)
+    for (x0, x1), (y0, y1), top in END_TOWERS + CURTAINS + [OUTER_WALL]:
         ruin(x0, x1, y0, y1, top, (0.4, 1.6, 0.0, 0.9))
     for (x0, x1), (y0, y1), top in TOWERS:
         tower(x0, x1, y0, y1, top)

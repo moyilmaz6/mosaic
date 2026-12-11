@@ -29,9 +29,11 @@ VAULT = (-35.6, -21.6, WEST, -119.0)
 VAULT_WALL, VAULT_RISE = 7.0, 3.2
 VAULT_ARCH = (6.0, 2.9, 5.9)
 
-ARCH = (21.5, 34.0, WEST, -127.0)
-ARCH_TOP = [(34.0, 8.6), (33.2, 10.3), (31.2, 11.4), (28.4, 11.8), (25.6, 11.0), (23.6, 9.4), (21.5, 7.2)]
-ARCH_OPENING = (28.6, 4.4, 5.2, 7.4)
+ARCH_AT = (52.85, -130.8, 12.9)
+ARCH = (-6.25, 6.25, -2.0, 2.0)
+ARCH_TOP = [(6.25, 8.6), (5.45, 10.3), (3.45, 11.4), (0.65, 11.8), (-2.15, 11.0), (-4.15, 9.4), (-6.25, 7.2)]
+ARCH_OPENING = (0.85, 4.4, 5.2, 7.4)
+ARCH_FLOOR = [(45.4, -131.4), (46.3, -127.2), (52.4, -122.7), (63.2, -124.6), (61.9, -132.5), (59.4, -134.5)]
 
 ROWS = (-130.0, -124.5, -119.0)
 COLUMNS = (-18.5, -13.5, -8.5, -3.5, 3.5, 8.5, 13.5, 18.5)
@@ -174,7 +176,9 @@ def entrance():
 kit.prism(outline(), 0.0, FLOOR, FLOOR_COLOUR)
 banks()
 vault()
-arch()
+with kit.frame(*ARCH_AT[:2], turn=ARCH_AT[2]):
+    arch()
+kit.prism(ARCH_FLOOR, 0.0, FLOOR, FLOOR_COLOUR)
 entrance()
 
 kit.finish("ephesus_stadium")

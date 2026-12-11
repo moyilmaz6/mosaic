@@ -2,7 +2,7 @@ import math
 
 import kit
 
-MEMBRANE, PANELS, RUBBLE, FLOOR, BRICK, VOID, MARBLE = "trencadis", "concrete", "travertine", "travertine_shade", "brick_ochre", "void", "marble"
+MEMBRANE, PANELS, RUBBLE, FLOOR, BRICK, VOID, MARBLE = "trencadis", "concrete", "travertine", "travertine_shade", "brick_red", "void", "marble"
 
 # Outlines in the look's frame (+y bearing 16, toward Curetes Street; the hill rises toward -y), from OpenStreetMap
 # ways 183304708 (Terrace House 2), 183304726 (Terrace House 1) and 760906290 (Alytarch's Stoa).

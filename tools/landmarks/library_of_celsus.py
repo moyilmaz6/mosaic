@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK = "brick_ochre"
+BRICK = "brick_red"
 VOID = "void"
 
 XC = 0.45
