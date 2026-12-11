@@ -481,8 +481,6 @@ struct Fit<'f> {
     // The ground's depth here over its depth at the centre: the clear space around the label grows with it.
     far: f64,
     spacing: Spacing,
-    // A point label of a layer whose labels are laid along lines; it keeps off landmarks as those labels do.
-    along_line: bool,
     side: Option<Side>,
     order: u32,
     priorities: &'f [f32],
@@ -862,7 +860,6 @@ impl Labels {
                 pad,
                 far,
                 spacing: o.look.spacing(zoom),
-                along_line: scene.sources[o.source].look.spacing_px.is_some(),
                 side,
                 order: k as u32,
                 priorities: &priorities,
@@ -1083,7 +1080,7 @@ impl Labels {
                 let beside =
                     |b: u32| fit.kinds[(b & !MOVED) as usize] == kind && (moved || b & MOVED != 0);
                 let free = drawn.iter().flatten().all(|r| view.on_globe(*r))
-                    && !(fit.along_line
+                    && !(o.look.under_landmark
                         && (drawn.iter().flatten())
                             .any(|&r| on_landmark(landmarks, grow(r, fit.pad))))
                     && !boxes.iter().flatten().any(|r| grid.hits(*r, NO_OWNER))

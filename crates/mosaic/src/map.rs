@@ -116,7 +116,7 @@ enum ModelSlot {
 struct Held {
     slot: Slot,
     used: u64,
-    // The keys of every landmark footprint that met the tile when it was read, if it holds volumes.
+    // The keys of every landmark footprint that met the tile when it was read, if it holds volumes or lines.
     seen: Option<Vec<u64>>,
 }
 
@@ -733,10 +733,10 @@ impl Map {
         let mut near: Vec<(f64, &str)> = look
             .landmarks()
             .iter()
+            .filter(|l| !self.models.contains_key(&l.file) && zoom >= f64::from(l.from) - 1.0)
             .filter(|l| {
-                !self.models.contains_key(&l.file)
-                    && zoom >= f64::from(l.from) - 1.0
-                    && (self.plan.bare.iter()).any(|&k| landmarks::meets(landmarks::asked(l), k))
+                let asked = landmarks::asked(l);
+                self.plan.bare.iter().any(|&k| landmarks::meets(asked, k))
             })
             .map(|l| {
                 let at = point(l.at[0].to_radians(), l.at[1].to_radians());
@@ -1000,7 +1000,7 @@ impl Map {
     }
 
     // The footprints of the landmarks drawn this frame: at or past their zoom, their models read, in view, and
-    // every chosen volume tile they meet read with them.
+    // every chosen volume or line tile they meet read with them.
     fn shown_landmarks(&self, chosen: &[Vec<Pick>], shown: &mut Vec<usize>) {
         shown.clear();
         let Some(look) = &self.look else {
@@ -1192,7 +1192,7 @@ impl Cache {
         }
     }
 
-    // Marks each held volume tile the footprint meets and was not read with.
+    // Marks each held volume or line tile the footprint meets and was not read with.
     fn mark_stale(&mut self, footprint: &Footprint) {
         for (&key, held) in &self.tiles {
             let unread = held

@@ -124,6 +124,7 @@ pub(crate) struct LabelStyle {
     pub repeat: Stops<f32>,
     pub icon: Option<IconLook>,
     pub upper: bool,
+    pub under_landmark: bool,
     tracking: Stops<f32>,
     wrap: Option<Stops<f32>>,
 }
@@ -372,6 +373,7 @@ struct LabelFile {
     case: Option<String>,
     tracking: Option<Num>,
     wrap: Option<Num>,
+    under_landmark: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -857,6 +859,20 @@ fn face_index(
         .ok_or_else(|| StyleError::NoFace { at: at(), name })
 }
 
+fn hidden_under_landmark(
+    at: &dyn Fn() -> String,
+    value: Option<String>,
+) -> Result<bool, StyleError> {
+    match value.as_deref() {
+        None => Ok(false),
+        Some("hidden") => Ok(true),
+        Some(_) => Err(StyleError::Value {
+            at: at(),
+            rule: "under_landmark is only \"hidden\"",
+        }),
+    }
+}
+
 fn never_below_zero(
     at: &dyn Fn() -> String,
     value: Num,
@@ -930,6 +946,7 @@ impl LabelStyle {
             repeat: never_below_zero(at, file.repeat, "repeat is never below 0")?,
             icon,
             upper,
+            under_landmark: hidden_under_landmark(at, file.under_landmark)?,
             tracking,
             wrap,
         })
@@ -1106,18 +1123,13 @@ impl Line {
             }
             None => None,
         };
-        let under_landmark = match file.under_landmark.as_deref() {
-            None => false,
-            Some("hidden") => true,
-            Some(_) => return Err(bad("under_landmark is only \"hidden\"")),
-        };
         Ok(Line {
             width,
             colour: names.stops(at, file.colour)?,
             edge,
             dash,
             end: file.end,
-            under_landmark,
+            under_landmark: hidden_under_landmark(at, file.under_landmark)?,
         })
     }
 }

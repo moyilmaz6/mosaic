@@ -429,6 +429,9 @@ pub(crate) fn clip(
         .map(|f| (f, f.cells(key), f.grid_box(key)))
         .collect();
     let seen: Vec<u64> = met.iter().map(|(f, ..)| f.key).collect();
+    if met.is_empty() {
+        return (Vec::new(), seen);
+    }
     let points = &layer.points;
     let n = points.len();
     let span = |k: usize| {
@@ -584,26 +587,32 @@ pub(crate) mod tests {
     };
 
     pub(crate) fn footprint(entry: usize, at: [u32; 2], half: f32) -> Footprint {
+        shaped(entry, at, 0, &[[-half, -half, half, half]])
+    }
+
+    fn shaped(entry: usize, at: [u32; 2], turn: u16, rects: &[[f32; 4]]) -> Footprint {
         let [x, y, ..] = TILE.origin();
         let corner = |x: f32, z: f32| ModelVertex {
             position: [x, 0.0, z],
             normal: [0, 127, 0, 0],
             colour: [255; 4],
         };
-        let model = ModelData {
-            vertices: vec![
-                corner(-half, -half),
-                corner(half, -half),
-                corner(half, half),
-                corner(-half, half),
-            ],
-            indices: vec![0, 1, 2, 0, 2, 3],
-        };
+        let mut model = ModelData::default();
+        for &[x0, z0, x1, z1] in rects {
+            let first = model.vertices.len() as u16;
+            model.vertices.extend([
+                corner(x0, z0),
+                corner(x1, z0),
+                corner(x1, z1),
+                corner(x0, z1),
+            ]);
+            model.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        }
         let look = LandmarkLook {
             file: format!("{entry}.glb"),
             at: [0.0, 0.0],
             world: [x + at[0] * 32, y + at[1] * 16],
-            turn: 0,
+            turn,
             size: SIZE_ONE,
             from: 0.0,
             tint: Stops(vec![(0.0, 0)]),
@@ -741,5 +750,221 @@ pub(crate) mod tests {
             assert!(groups.is_empty());
             assert_eq!(layer, before);
         }
+    }
+
+    fn line_layer(lines: &[(Vec<[u16; 2]>, u8)]) -> LineLayer {
+        let mut layer = LineLayer::default();
+        for (points, class) in lines {
+            let mut along = 1_000;
+            for (k, &at) in points.iter().enumerate() {
+                if k > 0 {
+                    let [a, b] = [points[k - 1], at].map(|p| p.map(f64::from));
+                    along += ((a[0] - b[0]).hypot(a[1] - b[1]) * 16.0).round() as u32;
+                }
+                let first = if k == 0 { END_FIRST } else { 0 };
+                let last = if k + 1 == points.len() { END_LAST } else { 0 };
+                layer.points.push(LinePoint {
+                    at,
+                    along,
+                    class: *class,
+                    end: first | last,
+                    level: 0,
+                });
+            }
+        }
+        layer
+    }
+
+    fn covering(footprints: &[Footprint], at: [f64; 2]) -> Vec<u64> {
+        footprints
+            .iter()
+            .filter(|f| {
+                let (col, row) = f.cells(TILE).at(at);
+                f.meets(TILE) && f.plan.covers(col, row)
+            })
+            .map(|f| f.key)
+            .collect()
+    }
+
+    // The only check on which road the map hides under a landmark, and that hiding it leaves every road whole.
+    #[test]
+    fn clip_hides_exactly_the_covered_stretches_and_keeps_every_line() {
+        const ROUNDING_SLACK: f64 = 3.0;
+        let footprints = [
+            shaped(0, [4096, 4096], 0, &[[-100.0, -10.0, 100.0, 10.0]]),
+            shaped(
+                1,
+                [4600, 4096],
+                0,
+                &[
+                    [-50.0, -50.0, 50.0, -30.0],
+                    [-50.0, 30.0, 50.0, 50.0],
+                    [-50.0, -50.0, -30.0, 50.0],
+                ],
+            ),
+            shaped(2, [3600, 3600], 12_000, &[[-150.0, -8.0, 150.0, 8.0]]),
+        ];
+        let keys: Vec<u64> = footprints.iter().map(|f| f.key).collect();
+        let cases = [
+            (
+                "across",
+                vec![(vec![[4200, 3900], [4200, 4300]], 1)],
+                Some(1),
+            ),
+            (
+                "along the deck, from inside to inside",
+                vec![(vec![[4000, 4096], [4100, 4096], [4200, 4096]], 2)],
+                Some(1),
+            ),
+            (
+                "twice through one plan",
+                vec![(vec![[4600, 3800], [4600, 4400]], 3)],
+                Some(2),
+            ),
+            (
+                "through two plans",
+                vec![(vec![[3500, 4096], [4800, 4096]], 4)],
+                None,
+            ),
+            (
+                "across a turned plan",
+                vec![
+                    (vec![[3300, 3300], [3900, 3900]], 5),
+                    (vec![[3300, 3900], [3900, 3300]], 5),
+                ],
+                Some(2),
+            ),
+            (
+                "a vertex inside",
+                vec![(vec![[4096, 3900], [4096, 4096], [4300, 4300]], 6)],
+                Some(1),
+            ),
+            ("outside", vec![(vec![[100, 100], [200, 200]], 7)], Some(0)),
+            (
+                "short segments",
+                vec![((0..400).map(|i| [3900 + i, 4090 + i % 3]).collect(), 8)],
+                Some(1),
+            ),
+            (
+                "unit steps across both edges, each way",
+                vec![
+                    ((3700..=4420).map(|x| [x, 4100]).collect(), 9),
+                    ((3700..=4420).rev().map(|x| [x, 4100]).collect(), 9),
+                ],
+                Some(2),
+            ),
+        ];
+        for (name, lines, count) in cases {
+            let mut layer = line_layer(&lines);
+            let before = layer.clone();
+            let (stretches, seen) = clip(&mut layer, TILE, &footprints, &mut Scratch::default());
+            let points = &layer.points;
+
+            assert_eq!(seen, keys, "{name}");
+            if let Some(count) = count {
+                assert_eq!(stretches.len(), count, "{name}");
+            } else {
+                assert!(!stretches.is_empty(), "{name}");
+            }
+            if stretches.is_empty() {
+                assert_eq!(
+                    layer, before,
+                    "{name}: a road no plan covers comes back unchanged"
+                );
+            }
+
+            let mut kept = points.iter();
+            for p in &before.points {
+                assert!(
+                    kept.any(|q| (q.at, q.along, q.class) == (p.at, p.along, p.class)),
+                    "{name}: {p:?} is kept, in order"
+                );
+            }
+
+            let mut open = false;
+            for (k, p) in points.iter().enumerate() {
+                assert_eq!(
+                    p.end & END_FIRST != 0,
+                    !open,
+                    "{name}: {k} starts a line or follows one"
+                );
+                open = p.end & END_LAST == 0;
+                if p.end & END_CUT != 0 {
+                    let pair = match p.end & !END_CUT {
+                        END_LAST => points[k + 1],
+                        END_FIRST => points[k - 1],
+                        end => panic!("{name}: {k} is a cut at neither end ({end})"),
+                    };
+                    assert_eq!(pair.end & END_CUT, END_CUT, "{name}: {k}'s cut has a pair");
+                    assert_eq!(
+                        (pair.at, pair.along),
+                        (p.at, p.along),
+                        "{name}: {k}'s cut pair"
+                    );
+                }
+                if open {
+                    let q = points[k + 1];
+                    assert_ne!(q.at, p.at, "{name}: {k} is not its neighbour");
+                    assert!(q.along >= p.along, "{name}: along never falls at {k}");
+                    assert_eq!(q.class, p.class, "{name}: {k} keeps its line's class");
+                }
+            }
+            assert!(!open, "{name}: the last line ends");
+
+            let mut hidden: Vec<Option<&[u64]>> = vec![None; points.len()];
+            for s in &stretches {
+                let (first, last) = (s.segments.start as usize, s.segments.end as usize);
+                assert!(first < last, "{name}: {:?} is not empty", s.segments);
+                assert_ne!(
+                    points[first].end & END_FIRST,
+                    0,
+                    "{name}: {:?} starts a line",
+                    s.segments
+                );
+                assert_ne!(
+                    points[last].end & END_LAST,
+                    0,
+                    "{name}: {:?} ends a line",
+                    s.segments
+                );
+                assert_eq!(
+                    s.class, points[first].class,
+                    "{name}: {:?}'s class",
+                    s.segments
+                );
+                for slot in &mut hidden[first..last] {
+                    assert!(
+                        slot.replace(&s.keys).is_none(),
+                        "{name}: {:?} overlaps no other stretch",
+                        s.segments
+                    );
+                }
+            }
+            for k in 0..points.len() - 1 {
+                if points[k].end & END_LAST != 0 {
+                    continue;
+                }
+                let [a, b] = [points[k].at, points[k + 1].at].map(|p| p.map(f64::from));
+                if (a[0] - b[0]).hypot(a[1] - b[1]) <= ROUNDING_SLACK {
+                    continue;
+                }
+                let covered = covering(&footprints, [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+                assert_eq!(
+                    hidden[k].unwrap_or_default(),
+                    covered.as_slice(),
+                    "{name}: segment {k} from {a:?} to {b:?} is hidden by the plans covering it"
+                );
+            }
+        }
+
+        let mut far = line_layer(&[(vec![[3600, 4096], [4600, 4096]], 1)]);
+        let before = far.clone();
+        let next = TileKey {
+            x: TILE.x + 1,
+            ..TILE
+        };
+        let (stretches, seen) = clip(&mut far, next, &footprints, &mut Scratch::default());
+        assert!(stretches.is_empty() && seen.is_empty());
+        assert_eq!(far, before, "a tile no plan meets comes back unchanged");
     }
 }

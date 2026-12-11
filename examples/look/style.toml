@@ -1840,6 +1840,7 @@ priority = 58
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_motorway" }
+under_landmark = "hidden"
 
 [layer.label.trunk_shield]
 font = "bold"
@@ -1850,6 +1851,7 @@ priority = 57
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_trunk" }
+under_landmark = "hidden"
 
 [layer.label.primary_shield]
 font = "bold"
@@ -1860,6 +1862,7 @@ priority = 55
 padding = 2.0
 repeat = 400.0
 icon = { name = "shield_primary" }
+under_landmark = "hidden"
 
 [[landmark]]
 file = "stadio_olimpico.glb"
