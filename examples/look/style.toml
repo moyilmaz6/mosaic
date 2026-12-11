@@ -2793,6 +2793,38 @@ tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
+file = "ephesus_upper_ruins.glb"
+at = [27.344, 37.9367]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ephesus_harbour_ruins.glb"
+at = [27.3385, 37.9416]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ephesus_north_ruins.glb"
+at = [27.343, 37.944]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ayasuluk_ruins.glb"
+at = [27.3674, 37.951]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
 file = "ephesus_odeon.glb"
 at = [27.344904, 37.936846]
 turn = 195
