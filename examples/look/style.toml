@@ -2370,7 +2370,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "kocatepe_mosque.glb"
-at = [32.86069, 39.91673]
+at = [32.860694, 39.916731]
 turn = 160
 from = 13
 tint = "landmark"
@@ -2450,8 +2450,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "izmir_clock_tower.glb"
-at = [27.12872, 38.41888]
-turn = 0
+at = [27.128718, 38.418884]
+turn = 15
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2466,8 +2466,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "asansor.glb"
-at = [27.11748, 38.40879]
-turn = 172
+at = [27.117476, 38.408786]
+turn = 352.1
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2475,7 +2475,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "konak_pier.glb"
 at = [27.12926, 38.42311]
-turn = 128
+turn = 308
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2483,7 +2483,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "alsancak_station.glb"
 at = [27.14806, 38.43859]
-turn = 161
+turn = 251
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2859,7 +2859,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "commercial_agora.glb"
 at = [27.34065, 37.94001]
-turn = 104
+turn = 14
 from = 13
 tint = "landmark"
 floodlight = "floodlight"

@@ -6,6 +6,7 @@ STONE, SLOT, BAND, DOME, METAL = "marble", "glass", "glass_pale", "glass_light",
 
 SHAFT_BASE, SHAFT_TOP, NOTCH = 4.8, 3.7, 0.8
 SHAFT_Z, COLLAR_Z = 89.0, 94.4
+PLINTH_R, PLINTH_Z = 11.8, 9.2
 
 # (z, apothem of the long sides, colour of the band above): the lower cone, its tray, the dark glazing, the middle tray, the pale glazing.
 TIERS = [
@@ -114,6 +115,7 @@ def proud(p):
     return (x + x / d * LATTICE, y + y / d * LATTICE, z + (z - DECK_Z) / d * LATTICE)
 
 
+kit.cylinder(PLINTH_R, 0.0, PLINTH_Z, STONE, segments=48)
 shaft()
 head()
 dome()

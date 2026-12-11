@@ -1,9 +1,7 @@
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT = "marble", "marble_shade", "void", "lead", "gilt"
+STONE, SHADE, VOID, LEAD, CONE, GILT = "marble", "marble_shade", "void", "lead_shade", "anthracite", "gilt"
 FLAT = STONE
-
-AXIS = (-0.4, 0.0)
 
 HALL_X, HALL_Y0, HALL_Y1 = 26.5, -4.5, 44.0
 HALL_TOP, ROOF, RAIL = 18.0, 18.7, 19.8
@@ -172,16 +170,15 @@ def court_domes():
     kit.dome(3.3, 3.6, 2.2, LEAD, y=(OPEN_Y0 + OPEN_Y1) / 2, segments=24, steps=6)
 
 
-with kit.frame(*AXIS):
-    kit.carve(hall, hall_cuts)
-    hall_top()
-    central_dome()
-    kit.carve(galleries, gallery_cuts)
-    gallery_tops()
-    kit.carve(court, court_cuts)
-    court_domes()
-    for x in (-MINARET_X, MINARET_X):
-        for y in MINARET_YS:
-            kit.minaret(x, y, STONE, LEAD, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), BALCONIES, (CONE_BASE, CONE_TIP), finial=MINARET_TOP - CONE_TIP + 0.3)
+kit.carve(hall, hall_cuts)
+hall_top()
+central_dome()
+kit.carve(galleries, gallery_cuts)
+gallery_tops()
+kit.carve(court, court_cuts)
+court_domes()
+for x in (-MINARET_X, MINARET_X):
+    for y in MINARET_YS:
+        kit.minaret(x, y, STONE, CONE, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), BALCONIES, (CONE_BASE, CONE_TIP), finial=MINARET_TOP - CONE_TIP + 0.3)
 
 kit.finish("kocatepe_mosque")
