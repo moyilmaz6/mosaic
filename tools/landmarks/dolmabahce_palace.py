@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE = "marble", "marble_shade"
+STONE, SHADE = "travertine", "travertine_shade"
 HALL_STONE, HALL_SHADE = "travertine", "travertine_shade"
 ROOF, CRYSTAL, GLASS = "granite", "lead_pale", "glass"
 

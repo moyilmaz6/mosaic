@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-ROOF, STRUCTURE, GLASS, STONE, DARK, OLD = "steel", "concrete", "glass", "marble", "anthracite", "travertine"
+ROOF, STRUCTURE, GLASS, STONE, DARK, OLD = "travertine", "concrete", "glass", "marble", "anthracite", "travertine"
 BLACK, WHITE = DARK, STONE
 SEATS = "seats"
 

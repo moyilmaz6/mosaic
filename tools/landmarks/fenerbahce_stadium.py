@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-ROOF, STRUCT, GLASS, SEATS, AISLE, DARK = "steel", "concrete", "glass", "seat_blue_deep", "albero", "anthracite"
+ROOF, STRUCT, GLASS, SEATS, AISLE, DARK, TRUSS = "travertine", "concrete", "glass", "seat_navy", "seat_yellow", "anthracite", "steel"
 
 # The stand fronts and the roof's edge (OpenStreetMap relation 1735806) as rounded rectangles: centre, half-sizes, corner radius.
 INNER = (1.0, 0.5, 41.3, 61.0, 9.0)
@@ -201,7 +201,7 @@ def corners():
             kit.box(-half, -back, 0.0, half, out, top, DARK)
         c = p - n * COLUMN_BACK
         kit.cylinder(COLUMN_R, 0.0, TRUSS_Z, STRUCT, c.x, c.y, segments=16)
-        kit.cylinder(COLUMN_R * 0.6, TRUSS_Z, TRUSS_Z + TRUSS_H, ROOF, c.x, c.y, segments=12)
+        kit.cylinder(COLUMN_R * 0.6, TRUSS_Z, TRUSS_Z + TRUSS_H, TRUSS, c.x, c.y, segments=12)
         columns.append(c)
     return columns
 
@@ -211,7 +211,7 @@ def trusses(columns):
     half = TRUSS_W / 2
     for a, b in ((tr, br), (bl, tl), (tl, tr), (br, bl)):
         d = (b - a).normalized() * TRUSS_RUN
-        kit.truss(tuple(a - d), tuple(b + d), TRUSS_Z, TRUSS_Z + TRUSS_H, TRUSS_W, 1.2, ROOF, panel=9.0, brace=1.0, webs=[(-half, -half + 0.7), (half - 0.7, half)])
+        kit.truss(tuple(a - d), tuple(b + d), TRUSS_Z, TRUSS_Z + TRUSS_H, TRUSS_W, 1.2, TRUSS, panel=9.0, brace=1.0, webs=[(-half, -half + 0.7), (half - 0.7, half)])
 
 
 base()
