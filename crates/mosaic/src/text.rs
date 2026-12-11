@@ -161,20 +161,40 @@ impl Text {
         if let Some(shaped) = self.cache.get(text, language, face, spacing, upper) {
             return Shape::Ready(shaped);
         }
-        let cased = match upper {
+        let mut cased = match upper {
             true => Cow::Owned(upper_case(text, language)),
             false => Cow::Borrowed(text),
         };
-        let bidi = ParagraphBidiInfo::new(&cased, None);
-        let items = match shape::itemize(&mut self.fonts, &cased, &bidi.levels, language, face) {
-            Itemized::Ready(items) => items,
-            Itemized::Waiting => return Shape::Waiting,
-            Itemized::Missing(script) => {
-                self.fonts.report(format!(
-                    "script {}: no font draws it",
-                    fonts::script_name(script)
-                ));
-                return Shape::Missing;
+        let (bidi, items) = loop {
+            let bidi = ParagraphBidiInfo::new(&cased, None);
+            match shape::itemize(&mut self.fonts, &cased, &bidi.levels, language, face) {
+                Itemized::Ready(items) => break (bidi, items),
+                Itemized::Waiting => return Shape::Waiting,
+                Itemized::Missing(script) => {
+                    self.fonts.report(format!(
+                        "script {}: no font draws it",
+                        fonts::script_name(script)
+                    ));
+                    return Shape::Missing;
+                }
+                Itemized::Undrawn { at, symbols } => {
+                    for c in symbols {
+                        self.fonts.report(format!(
+                            "character {c:?} (U+{:04X}): no font draws it; labels show without it",
+                            u32::from(c)
+                        ));
+                    }
+                    let kept: String = cased
+                        .char_indices()
+                        .filter(|(i, _)| !at.contains(i))
+                        .map(|(_, c)| c)
+                        .collect();
+                    let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if kept.is_empty() {
+                        return Shape::Missing;
+                    }
+                    cased = Cow::Owned(kept);
+                }
             }
         };
         if self.budget <= 0.0 {
