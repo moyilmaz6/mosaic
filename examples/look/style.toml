@@ -2386,7 +2386,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "anitkabir_lions_road.glb"
-at = [32.835611, 39.926328]
+at = [32.8355652, 39.9263741]
 turn = 52.2
 from = 13
 tint = "landmark"
