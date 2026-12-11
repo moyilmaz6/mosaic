@@ -369,6 +369,14 @@ WebGL2), the iOS simulator and the Android emulators.
   told where they fall short (the Clock Tower and Hıdırlık Tower are small and read from zoom 17; Kesik Minare's
   roof is inferred, no photograph since the restoration showing it whole; the map's "Saat Kulesi" label sits 50
   to 80 m off the tower, from the place data): "Yes, sign off".
+- Five of Ankara's six are signed off: Kocatepe Mosque (white with dark lead domes and dark minaret cones),
+  Atakule on its plinth, the Grand National Assembly under dark copper roofs, the 1937 railway station and the
+  Victory Monument, whose figures are a dark bronze (`bronze_dark`: `bronze` read green, and every Atatürk
+  figure takes the dark one). MOY on 10 December 2026, shown each beside its photograph and on the map by day
+  and at night, and told where they fall short (the monument reads as a statue only from zoom 19 and its
+  horse's head hangs nearly vertical; Kocatepe's small half-domes are left out; the Assembly's inner gardens
+  are placed from a description; the station's track side and roof are guessed): "Yes, sign off". Anıtkabir is
+  shown on its own.
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
