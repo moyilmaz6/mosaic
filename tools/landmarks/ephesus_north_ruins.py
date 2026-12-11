@@ -5,7 +5,7 @@ import kit
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 FLOOR = "travertine_shade"
-BRICK = "brick_ochre"
+BRICK = "brick_red"
 SLAB = 0.2
 BRICK_FROM = 2.2
 
@@ -27,11 +27,6 @@ STREET_PLAN = [(-38.9, -218.8), (-35.9, -214.9), (-34.0, -216.3), (-37.0, -220.3
 STREET_AT = (-36.4, -217.6, 37.0)
 WALL_PLAN = [(-17.6, -130.2), (-13.5, -118.2), (-9.2, -119.8), (-13.4, -131.7)]
 WALL_AT = (-13.4, -125.0, 19.0)
-STADIUM_PLANS = (
-    [(125.1, 226.0), (120.5, 216.1), (113.2, 219.4), (117.8, 229.3)],
-    [(122.4, 233.1), (115.7, 220.4), (111.9, 222.4), (118.5, 235.1)],
-)
-STADIUM_AT = (118.3, 225.0, 26.0)
 
 
 def floor(plan, grow=0.0):
@@ -194,16 +189,6 @@ def wall():
         ragged((0.6, -1.0), (-1.9, -1.0), 1.2, [1.7])
 
 
-def stadium_mass():
-    for plan in STADIUM_PLANS:
-        floor(plan, 0.5)
-    with kit.frame(*STADIUM_AT[:2], turn=STADIUM_AT[2]):
-        kit.box(-1.6, -6.2, SLAB, 1.6, 6.2, 2.0, RUBBLE)
-        kit.box(-1.4, -5.0, 2.0, 1.4, 1.5, 3.6, RUBBLE)
-        kit.box(-1.4, 3.2, 2.0, 1.4, 5.6, 2.8, RUBBLE)
-        kit.box(1.6, -1.5, SLAB, 3.4, 2.5, 1.6, RUBBLE)
-
-
 fountain()
 palace()
 market()
@@ -211,6 +196,5 @@ square()
 rim()
 street()
 wall()
-stadium_mass()
 
 kit.finish("ephesus_north_ruins", cell=1.0)

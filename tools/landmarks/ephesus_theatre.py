@@ -6,7 +6,7 @@ from mathutils import Vector
 
 import kit
 
-SEAT, RISER, STONE, STONE_SHADE, DARK = "marble", "marble_shade", "travertine", "travertine_shade", "void"
+SEAT, RISER, STONE, STONE_SHADE, DARK = "travertine", "marble_shade", "travertine", "travertine_shade", "void"
 
 OUTLINE = [
     (-70.7, 46.3), (-71.9, 42.0), (-73.0, 37.5), (-73.7, 32.9), (-74.1, 29.4), (-74.3, 24.9), (-74.2, 19.7),
@@ -190,9 +190,9 @@ def skene():
         kit.box(x - w / 2, y0, 3.4, x + w / 2, y0 + 1.4, 4.6, STONE)
     back = [(-2.0, 2.2)]
     for a, b in kit.spans(x0, x1, [(x - w / 2, x + w / 2) for x, w in back]):
-        kit.box(a, y1 - 1.4, SLAB, b, y1, 6.0, STONE)
+        kit.box(a, y1 - 1.4, SLAB, b, y1, 4.5, STONE)
     for x, w in back:
-        kit.box(x - w / 2, y1 - 1.4, 3.6, x + w / 2, y1, 6.0, STONE)
+        kit.box(x - w / 2, y1 - 1.4, 3.6, x + w / 2, y1, 4.5, STONE)
     for x in (x0, x1 - 1.4):
         kit.box(x, y0 + 1.4, SLAB, x + 1.4, y1 - 1.4, 4.6, STONE)
     kit.box(x0 + 1.4, 41.0, SLAB, x1 - 1.4, 42.0, 3.4, STONE)

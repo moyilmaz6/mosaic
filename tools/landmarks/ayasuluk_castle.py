@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-STONE, SHADE, VOID, BRICK, DOME, FLAG = "travertine", "travertine_shade", "void", "brick_ochre", "lead", "brick_vermilion"
+STONE, SHADE, VOID, BRICK, DOME, FLAG = "travertine", "travertine_shade", "void", "brick_red", "lead", "brick_vermilion"
 
 OUTER = [
     (-31.2, -83.1), (-3.2, -80.2), (6.9, -77.2), (21.5, -73.5), (30.1, -68.4), (38.8, -61.1), (48.0, -53.8),
