@@ -363,6 +363,12 @@ WebGL2), the iOS simulator and the Android emulators.
   Atakule, the Grand National Assembly, the 1937 railway station, the Victory Monument. Izmir six: the Clock
   Tower, Konak Mosque, the Asansör, Konak Pier, Alsancak Station, Folkart Towers. Antalya five: Hadrian's Gate,
   Yivli Minare, the Clock Tower, Hıdırlık Tower, Kesik Minare.
+- Antalya has five, in one stone (`limestone`) across the old town where the real ones share it: Hadrian's Gate
+  between its two towers, Yivli Minare with its mosque, the Clock Tower, Hıdırlık Tower and Kesik Minare as
+  restored. MOY on 10 December 2026, shown each beside its photograph and on the map by day and at night, and
+  told where they fall short (the Clock Tower and Hıdırlık Tower are small and read from zoom 17; Kesik Minare's
+  roof is inferred, no photograph since the restoration showing it whole; the map's "Saat Kulesi" label sits 50
+  to 80 m off the tower, from the place data): "Yes, sign off".
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
