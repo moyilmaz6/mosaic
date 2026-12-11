@@ -1,4 +1,4 @@
-use kiln_core::{CLIMATE, DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
+use kiln_core::{ALTITUDE, CLIMATE, DatasetId, GAP_M, GeomKind, MERCATOR_SCALE, Role, SPLIT_ZOOM};
 use kiln_expr::{Level, Schema, Slot, Type};
 
 use crate::check::{check_value, nearest, vocabulary};
@@ -13,7 +13,8 @@ const FACT: Slot = Slot(3);
 const SCALE: Slot = Slot(4);
 const ID: Slot = Slot(5);
 const CLIMATE_SLOT: Slot = Slot(6);
-const COLUMNS: u32 = 7;
+const ALTITUDE_SLOT: Slot = Slot(7);
+const COLUMNS: u32 = 8;
 
 const CLASS_LEVEL: Level = Level(1);
 const ROW_LEVEL: Level = Level(2);
@@ -126,7 +127,7 @@ impl LogicalSchema {
         out
     }
 
-    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale, the id and the climate.
+    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale, the id, the climate and the altitude.
     pub fn stored(&self, slot: Slot) -> Option<&'static str> {
         let i = slot.0.checked_sub(COLUMNS)? as usize;
         match self.spec.columns.get(i) {
@@ -160,12 +161,20 @@ impl LogicalSchema {
     }
 
     fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        ["zoom", "class", "subtype", MERCATOR_SCALE, "id", CLIMATE]
-            .into_iter()
-            .filter(|n| self.slot(n).is_some())
-            .chain(self.fact)
-            .chain(self.spec.columns.iter().map(|c| c.path))
-            .chain(self.derived().map(|(name, _)| name))
+        [
+            "zoom",
+            "class",
+            "subtype",
+            MERCATOR_SCALE,
+            "id",
+            CLIMATE,
+            ALTITUDE,
+        ]
+        .into_iter()
+        .filter(|n| self.slot(n).is_some())
+        .chain(self.fact)
+        .chain(self.spec.columns.iter().map(|c| c.path))
+        .chain(self.derived().map(|(name, _)| name))
     }
 }
 
@@ -219,6 +228,7 @@ impl Schema for LogicalSchema {
             MERCATOR_SCALE => Some((SCALE, Type::Float, ROW_LEVEL)),
             "id" => Some((ID, Type::Str, ROW_LEVEL)),
             CLIMATE => Some((CLIMATE_SLOT, Type::Str, ROW_LEVEL)),
+            ALTITUDE => Some((ALTITUDE_SLOT, Type::Int, ROW_LEVEL)),
             _ if let Some(r) = self.role(name) => vocabulary(self.spec, self.key[r])
                 .is_some()
                 .then_some((ROLE_SLOTS[r], Type::Str, CLASS_LEVEL)),
