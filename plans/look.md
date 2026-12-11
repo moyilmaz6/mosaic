@@ -525,7 +525,7 @@ WebGL2), the iOS simulator and the Android emulators.
   - The Opera, St George's Cathedral, Sts Olha and Elizabeth (St George's pale yellow throughout and its
     stair a smooth slab, Olha and Elizabeth's front far less carved, the opera's sculpture thin): "Yes,
     sign off".
-- Seven of Odesa's eight are signed off. MOY on 11 December 2026, shown two sheets:
+- Odesa's seven are signed off. MOY on 11 December 2026, shown two sheets:
   - The Opera, the City Hall, Vorontsov Palace (the opera's sculpture plain white masses, the palace mostly
     roof from the map's tilt with a dark skylight): "Yes, sign off". The Potemkin Stairs on the same sheet,
     laid flat: "stairs look broken, what can we do?".
@@ -539,10 +539,10 @@ WebGL2), the iOS simulator and the Android emulators.
   - The Annunciation Cathedral, the Dormition Cathedral, the Pokrovsky Monastery, the railway station (the
     Pokrovsky cathedral sky-blue as painted since 2019, the Annunciation's stripes three times bolder than
     the real courses, the Dormition white in a pale city, the station's colonnade thin): "Yes, sign off".
-- The Potemkin Stairs rise 9 m. The real stair climbs 27 m and the map's ground is flat; laid flat it read as
-  a ladder. MOY on 11 December 2026, shown it flat with light landings and rising to 6, 9 and 13 m, and
-  told that the rising stair stands the Duke on a back wall above the boulevard that does not exist:
-  "Rising to 9 m".
+- The Potemkin Stairs are not a model, and the Duke's statue with them: Ukraine has fifty-two. The real stair
+  climbs 27 m and the map's ground is flat; laid flat it read as a ladder. MOY on 11 December 2026, shown it
+  flat with light landings and rising to 6, 9 and 13 m, first chose "Rising to 9 m", then asked "what if we
+  dropped this one?"; offered the Duke alone, dropping both, or the 9 m stair: "Drop both".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
