@@ -2618,8 +2618,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "galata_bridge.glb"
-at = [28.97340, 41.02020]
-turn = 27
+at = [28.973151, 41.020006]
+turn = 28.4
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
