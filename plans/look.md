@@ -532,6 +532,13 @@ WebGL2), the iOS simulator and the Android emulators.
   - The Transfiguration Cathedral, the Passage, the railway station, the Philharmonic (the Passage plainer
     and without its rooftop lettering, the Philharmonic's brick one colour and its roofs a guess, the
     station's track side generic): "Yes, sign off".
+- Kharkiv's eight are signed off. MOY on 11 December 2026, shown two sheets and told where each fell short:
+  - Derzhprom, Karazin University, the Opera, the Mirror Stream (the opera mostly flat roof from the map's
+    tilt, the Mirror Stream a speck at the usual view and squatter than the real one with its water curtain
+    left out, Derzhprom whiter than its concrete, the university's clocks left out): "Yes, sign off".
+  - The Annunciation Cathedral, the Dormition Cathedral, the Pokrovsky Monastery, the railway station (the
+    Pokrovsky cathedral sky-blue as painted since 2019, the Annunciation's stripes three times bolder than
+    the real courses, the Dormition white in a pale city, the station's colonnade thin): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
