@@ -167,6 +167,10 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
 - For each character Mosaic takes the first font that has it: the script's chain, then the face's `Latn` chain,
   then the device's font for that script, language, weight and slant. With none, the label does not show and the
   script is reported once by name.
+- A symbol with no font is the exception: an emoji, an arrow, anything that is not a letter, a digit or a space.
+  The label shows without it, and the character is reported once. MOY on 11 December 2026, shown a Kharkiv
+  footpath named with a dog emoji whose whole name was hidden and whose report blamed Cyrillic, and offered to
+  keep that or draw the name without the symbol: "Yes, do B".
 - A font file is fetched when its script first appears, once.
 - Icons are `icons/<name>@<n>x.png`, with n from 1 to 3 for the screen's scale. A missing font file or icon is
   reported by name when first needed.

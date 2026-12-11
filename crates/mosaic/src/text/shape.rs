@@ -30,6 +30,8 @@ pub(crate) enum Itemized {
     Ready(Vec<Item>),
     Waiting,
     Missing([u8; 4]),
+    // Symbols no font draws, and the marks on them: the text shows without the characters at `at`.
+    Undrawn { at: Vec<usize>, symbols: Vec<char> },
 }
 
 struct Char {
@@ -37,6 +39,7 @@ struct Char {
     c: char,
     script: [u8; 4],
     inherited: bool,
+    symbol: bool,
 }
 
 fn real(script: Script) -> bool {
@@ -57,6 +60,9 @@ fn chars(text: &str) -> Vec<Char> {
                 c,
                 script: tag(script),
                 inherited: script == Script::Inherited,
+                symbol: matches!(script, Script::Common | Script::Unknown)
+                    && !c.is_alphanumeric()
+                    && !c.is_whitespace(),
             }
         })
         .collect();
@@ -86,8 +92,15 @@ pub(crate) fn itemize(
     let chars = chars(text);
     let mut items: Vec<Item> = Vec::new();
     let (mut waiting, mut missing) = (false, None);
+    let (mut at, mut symbols) = (Vec::new(), Vec::new());
+    let mut undrawn = false;
     let mut previous: Option<u16> = None;
     for (i, ch) in chars.iter().enumerate() {
+        if ch.inherited && undrawn {
+            at.push(ch.at);
+            continue;
+        }
+        undrawn = false;
         let picked = match (ch.inherited, previous) {
             (true, Some(font)) => Pick::Font(font),
             _ => {
@@ -106,6 +119,12 @@ pub(crate) fn itemize(
             Pick::Font(font) => font,
             Pick::Wait => {
                 waiting = true;
+                continue;
+            }
+            Pick::None if ch.symbol => {
+                at.push(ch.at);
+                symbols.push(ch.c);
+                undrawn = true;
                 continue;
             }
             Pick::None => {
@@ -136,6 +155,7 @@ pub(crate) fn itemize(
     match (missing, waiting) {
         (Some(script), _) => Itemized::Missing(script),
         (None, true) => Itemized::Waiting,
+        (None, false) if !at.is_empty() => Itemized::Undrawn { at, symbols },
         (None, false) => Itemized::Ready(items),
     }
 }
