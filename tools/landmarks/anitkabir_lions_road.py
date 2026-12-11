@@ -4,7 +4,8 @@ from mathutils import Vector
 
 import kit
 
-STONE, DARK, ROOF, BRONZE, LION, JUNIPER, LAWN = "travertine", "void", "lead", "bronze_dark", "marble", "cypress", "birch"
+STONE, DARK, ROOF, BRONZE, LION, JUNIPER, LAWN = "honey", "bronze_dark", "lead", "bronze_dark", "marble", "cypress", "birch"
+WHITE = "travertine"
 FIGURE, FIGURE_HEIGHT, ROSES = LION, 4.5, JUNIPER
 
 P = 0.10
@@ -87,17 +88,20 @@ def spear(x, y, z):
     kit.lathe([(0.22, z), (0.22, z + 0.5), (0.5, z + 0.75), (0.42, z + 1.3), (0.0, z + 2.3)], BRONZE, x, y, segments=8, smooth=False)
 
 
-def opening(a, b, u, width, sill, spring, band):
+def opening(a, b, u, width, sill, head, band):
     with kit.side(a, b):
-        outline = kit.opening(width, sill, spring, spring + width / 2, u=u)
+        outline = kit.opening(width, sill, head, head, u=u)
         kit.prism(outline, 0.0, 0.08, DARK, axis="y")
-        kit.surround(outline, band, 0.2, STONE)
+        kit.surround(outline, band, 0.2, WHITE)
+        top = head + band
+        kit.prism(kit.opening(width + 2 * band, top, top, top + width / 2 + band, u=u), 0.0, 0.2, WHITE, axis="y")
 
 
 def tower(x0, x1, y0, y1):
     kit.box(x0, y0, 0.0, x1, y1, CORNICE - 0.35, STONE)
     kit.box(x0 - 0.3, y0 - 0.3, CORNICE - 0.35, x1 + 0.3, y1 + 0.3, CORNICE, STONE)
-    rise = 2.4
+    kit.box(x0 - 0.1, y0 - 0.1, CORNICE - 1.0, x1 + 0.1, y1 + 0.1, CORNICE - 0.35, WHITE)
+    rise = 1.2
     kit.hip(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3, CORNICE, rise, ROOF)
     spear((x0 + x1) / 2, (y0 + y1) / 2, CORNICE + rise - 0.1)
 
@@ -146,15 +150,15 @@ def canopy(x0, x1, y0, y1, height, spacing, colour, step=1.0):
 
 
 def paving():
-    kit.box(STAIR_FOOT, -TOWER_OUT, 0.0, STAIR_TOP, TOWER_OUT, P, STONE)
-    kit.box(STAIR_TOP, -TOWER_IN, 0.0, COURT_END, TOWER_IN, P, STONE)
-    kit.box(COURT_END, -ROAD, 0.0, STEP_FOOT, ROAD, P, STONE)
+    kit.box(STAIR_FOOT, -TOWER_OUT, 0.0, STAIR_TOP, TOWER_OUT, P, WHITE)
+    kit.box(STAIR_TOP, -TOWER_IN, 0.0, COURT_END, TOWER_IN, P, WHITE)
+    kit.box(COURT_END, -ROAD, 0.0, STEP_FOOT, ROAD, P, WHITE)
     rise = (FL - P) / RISERS
     steps = [(STEP_FOOT, 0.0)]
     for k in range(RISERS):
         x, z = STEP_FOOT + k * TREAD, P + (k + 1) * rise
         steps += [(x, z), (x + TREAD, z)]
-    kit.prism(steps + [(JOIN, 0.0)], -ROAD, ROAD, STONE, axis="y")
+    kit.prism(steps + [(JOIN, 0.0)], -ROAD, ROAD, WHITE, axis="y")
 
 
 # The road's two sides: lawn strips with roses along the low wall and the lions' paved bays, the wall, the junipers beyond.
@@ -167,7 +171,7 @@ def verges():
             kit.box(a, y0, 0.0, b, y1, P, LAWN)
             kit.box(a + 0.4, r0, P, b - 0.4, r1, P + ROSE_TOP, ROSES)
         for c in PAIRS:
-            kit.box(c - PAIR_HALF, y0, 0.0, c + PAIR_HALF, y1, P, STONE)
+            kit.box(c - PAIR_HALF, y0, 0.0, c + PAIR_HALF, y1, P, WHITE)
         y0, y1 = sorted((s * BED, s * WALL))
         kit.box(COURT_END, y0, 0.0, STEP_FOOT, y1, WALL_TOP, STONE)
         canopy(COURT_END, BELT_END, s * WALL, s * BELT, CROWN, 3.0, JUNIPER)
@@ -204,9 +208,9 @@ def figure(kind, height, wreath=0):
 
     if dress != "dress":
         for sx in (1, -1):
-            limb([(sx * 0.09, 0.0, 0.95), (sx * 0.09, 0.0, 0.48), (sx * 0.09, 0.01, 0.06)], [0.11, 0.09, 0.075], cap=False)
+            limb([(sx * 0.1, 0.0, 0.95), (sx * 0.1, 0.0, 0.48), (sx * 0.1, 0.01, 0.06)], [0.125, 0.105, 0.09], cap=False)
             limb([(sx * 0.09, -0.05, 0.045), (sx * 0.09, 0.15, 0.045)], [0.07, 0.06])
-    kit.lathe([(s * r, s * z) for r, z in BODIES[dress]], FIGURE, segments=12, squash=0.74 if dress == "cloak" else 0.68)
+    kit.lathe([(s * r * 1.15, s * z) for r, z in BODIES[dress]], FIGURE, segments=12, squash=0.84 if dress == "cloak" else 0.78)
     kit.blob(s * 0.098, s * 0.118, FIGURE, *p(0.0, 0.04, 1.64), segments=10, steps=5)
     if kind == "soldier":
         kit.lathe([(s * 0.15, s * 1.66), (s * 0.145, s * 1.7), (s * 0.125, s * 1.78), (s * 0.07, s * 1.83), (0.0, s * 1.84)], FIGURE, 0.0, s * 0.03, segments=12)
@@ -257,10 +261,9 @@ def entrance():
         y0, y1 = sorted((s * TOWER_IN, s * TOWER_OUT))
         tower(x0, x1, y0, y1)
         inner = ((x1, TOWER_IN), (x0, TOWER_IN)) if s > 0 else ((x0, -TOWER_IN), (x1, -TOWER_IN))
-        opening(*inner, (x1 - x0) / 2, 2.2, P + 0.4, P + 3.8, 0.4)
+        opening(*inner, (x1 - x0) / 2, 2.2, FL, FL + 4.0, 0.35)
         front = ((x0, y0), (x0, y1))
-        for depth, sill in ((3.25, P + 0.35), (TOWER_OUT - TOWER_IN - 2.4, P + 1.1)):
-            opening(*front, depth if s > 0 else TOWER_OUT - TOWER_IN - depth, 1.4, sill, P + 3.4, 0.35)
+        opening(*front, (TOWER_OUT - TOWER_IN) / 2, 2.2, FL, FL + 4.0, 0.35)
         y0, y1 = sorted((s * GROUP_Y[0], s * GROUP_Y[1]))
         gx = (GROUP_X[0] + GROUP_X[1]) / 2
         kit.box(GROUP_X[0], y0, 0.0, GROUP_X[1], y1, P + GROUP_BASE, STONE)
