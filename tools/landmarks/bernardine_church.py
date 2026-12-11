@@ -289,6 +289,44 @@ def tower():
     cross(tx, ty, top + 6.2, 1.9, 0.2, GOLD)
 
 
+# The free-standing belfry of 1734 on its own outline (OpenStreetMap way 151650827).
+BELFRY = [(24.034542, 49.839112), (24.034597, 49.839194), (24.034478, 49.839227), (24.034423, 49.839144)]
+B_PLINTH, B_STRING, B_CORNICE, B_EAVES, B_RISE = 0.8, 7.6, 15.4, 16.6, 4.0
+
+
+def belfry():
+    c = [kit.local("bernardine_church", lon, lat) for lon, lat in BELFRY]
+    cx, cy = sum(p[0] for p in c) / 4, sum(p[1] for p in c) / 4
+    a = (math.dist(c[0], c[1]) + math.dist(c[2], c[3])) / 4
+    b = (math.dist(c[1], c[2]) + math.dist(c[3], c[0])) / 4
+    turn = math.degrees(math.atan2(c[1][0] - c[0][0], c[1][1] - c[0][1]))
+    with kit.frame(cx, cy, turn=turn):
+        faces = [((b, -a), (b, a)), ((b, a), (-b, a)), ((-b, a), (-b, -a)), ((-b, -a), (b, -a))]
+
+        def body():
+            kit.box(-b, -a, 0.0, b, a, B_EAVES, WALL)
+
+        def openings():
+            for p, q in faces:
+                with kit.side(p, q) as length:
+                    kit.hole(kit.opening(1.9, 9.9, 12.95, 13.9, u=length / 2), 0.6, SHADE, VOID)
+                    kit.hole(kit.opening(1.2, 3.2, 4.6, 5.2, u=length / 2), 0.4, SHADE, GLASS)
+
+        kit.carve(body, openings)
+        kit.box(-b - 0.25, -a - 0.25, 0.0, b + 0.25, a + 0.25, B_PLINTH, SHADE)
+        kit.box(-b - 0.2, -a - 0.2, B_STRING - 0.3, b + 0.2, a + 0.2, B_STRING + 0.3, WALL)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                x, y = sx * b, sy * a
+                kit.box(min(x, x - sx * 0.9), min(y, y - sy * 0.9), B_PLINTH, max(x, x + sx * 0.2), max(y, y + sy * 0.2), B_CORNICE, WALL)
+        kit.box(-b - 0.3, -a - 0.3, B_CORNICE, b + 0.3, a + 0.3, B_CORNICE + 0.6, WALL)
+        kit.box(-b - 0.6, -a - 0.6, B_CORNICE + 0.6, b + 0.6, a + 0.6, B_EAVES, WALL)
+        kit.hip(-b - 0.6, b + 0.6, -a - 0.6, a + 0.6, B_EAVES, B_RISE, ROOF)
+        top = B_EAVES + B_RISE - 0.25
+        kit.blob(0.3, 0.3, ROOF, 0.0, 0.0, top + 0.3, segments=12, steps=5)
+        cross(0.0, 0.0, top + 0.55, 1.6, 0.16)
+
+
 def turret(x=-7.5, y=YW + 2.3, r=1.35, top=29.6):
     kit.cylinder(r, AISLE, top, WALL, x, y, segments=20)
     kit.ring(0.0, r + 0.3, top, top + 0.45, WALL, x, y, segments=20)
@@ -301,5 +339,6 @@ facade()
 sides()
 roofs()
 tower()
+belfry()
 
 kit.finish("bernardine_church")

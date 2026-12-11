@@ -101,6 +101,8 @@ PALETTE = {
     "stucco_pale": "#ecdba0",
     "stucco_pale_shade": "#c9b981",
     "rose_deep": "#d8a294",
+    "brick_brown": "#8a4636",
+    "stone_dark": "#786f66",
     "khaki": "#8f9174",
     "bark": "#8c7b6c",
     "bark_pale": "#ddd8cb",

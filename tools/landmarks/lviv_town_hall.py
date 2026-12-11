@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-WALL, TRIM, STONE, ROOF, BRICK, BLUE, YELLOW = "honey", "marble", "travertine", "anthracite", "brick_red", "seat_blue_deep", "seat_yellow"
+WALL, TRIM, STONE, ROOF, BRICK, BLUE, YELLOW = "stucco_pale", "marble", "travertine", "anthracite", "brick_red", "seat_blue_deep", "seat_yellow"
 GLASS = ROOF
 
 XL, XR1, XR2, YT, YB, YM = -32.05, 28.3, 27.5, 38.7, -39.6, -0.65

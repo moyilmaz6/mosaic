@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, STONE, ROOF, COPPER, SLATE, GLASS, VOID = "brick_vermilion_shade", "marble", "emerald", "copper", "anthracite", "glass", "void"
+WALL, STONE, ROOF, COPPER, SLATE, GLASS, VOID = "brick_brown", "marble", "emerald", "copper_dark", "anthracite", "glass", "void"
 
 FRONT, FACE, BACK = -35.0, -31.5, -24.2
 TOWER_IN, TOWER_OUT = 5.2, 12.7
@@ -355,7 +355,7 @@ def towers():
         quoins(x0, FACE, x1, BACK, 0.0, SHAFT - 0.6, inner=((s * TOWER_IN, BACK),))
         crown(cx, TOWER_Y, TOWER_HALF, SHAFT, GALLERY, LANTERN, SPIRE, CROSS, 3.4, 0.55, COPPER)
     quoins(BIG_X0, BIG_Y0, BIG_X1, BIG_Y1, 20.0, B_SHAFT - 0.6)
-    crown(BIG_X, BIG_Y, (BIG_X1 - BIG_X0) / 2, B_SHAFT, B_GALLERY, B_LANTERN, B_SPIRE, B_CROSS, 4.7, 0.8, SLATE, band=5.0)
+    crown(BIG_X, BIG_Y, (BIG_X1 - BIG_X0) / 2, B_SHAFT, B_GALLERY, B_LANTERN, B_SPIRE, B_CROSS, 4.7, 0.8, COPPER, band=5.0)
     for x, y, turn in ((BIG_X0, BIG_Y, -90.0), (BIG_X, BIG_Y0, 180.0), (BIG_X, BIG_Y1, 0.0), (BIG_X1, BIG_Y, 90.0)):
         with kit.frame(x, y, turn=turn):
             kit.surround(kit.opening(4.6, 30.0, 36.0, 38.6, steps=3), 0.4, 0.2, STONE)

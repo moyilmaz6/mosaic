@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, DARK, WALL, WALL_SHADE, COPPER, ROOF, FIGURE = "anthracite", "bronze_dark", "limestone", "limestone_shade", "emerald", "lead", "piperno"
+STONE, DARK, WALL, WALL_SHADE, COPPER, ROOF, FIGURE = "anthracite", "bronze_dark", "limestone", "limestone_shade", "copper", "lead", "piperno"
 
 HX, FRONT, BACK = 4.25, -5.0, 5.35
 OUTLINE_FRONT = -5.37
