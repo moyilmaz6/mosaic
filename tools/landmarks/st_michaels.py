@@ -2,7 +2,7 @@ import math
 
 import kit
 
-BLUE, BLUE_SHADE, WHITE, GOLD, ROOF, DARK, GLASS = "azure", "azure_shade", "marble", "gold", "lead_shade", "anthracite", "glass"
+BLUE, BLUE_SHADE, WHITE, GOLD, ROOF, DARK, GLASS = "sky", "sky_shade", "marble", "gold", "lead_shade", "anthracite", "glass"
 
 AXIS = -0.12
 CORE, OUT = 10.35, 20.7

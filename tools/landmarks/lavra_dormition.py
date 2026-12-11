@@ -29,8 +29,8 @@ CUPOLAS = [
     (14.85, 10.5, 2.95, 18.3, 22.6, 0.55),
 ]
 
-PEAR = [(1.1, 0.0), (1.13, 0.1), (1.13, 0.25), (1.1, 0.45), (1.03, 0.68), (0.92, 0.92), (0.78, 1.15), (0.62, 1.36), (0.46, 1.55), (0.33, 1.72), (0.26, 1.86), (0.24, 2.0)]
-BULB = [(0.3, 0.0), (0.34, 0.08), (0.35, 0.2), (0.31, 0.34), (0.23, 0.48), (0.14, 0.62), (0.08, 0.76), (0.05, 0.88), (0.04, 1.1), (0.0, 1.14)]
+PEAR = [(1.02, 0.0), (1.12, 0.12), (1.2, 0.3), (1.23, 0.5), (1.2, 0.7), (1.1, 0.9), (0.92, 1.1), (0.7, 1.3), (0.5, 1.5), (0.36, 1.68), (0.28, 1.84), (0.24, 2.0)]
+BULB = [(0.3, 0.0), (0.4, 0.1), (0.43, 0.22), (0.38, 0.36), (0.26, 0.5), (0.15, 0.62), (0.09, 0.74), (0.07, 0.85), (0.05, 0.95), (0.05, 1.1), (0.0, 1.12)]
 
 WINDOW, SILL, HEAD = 1.6, 2.6, 5.6
 UPPER_SILL, UPPER_HEAD = 9.8, 13.2
@@ -228,6 +228,7 @@ def cupola(x, y, r, z0, z1, lantern):
     crown = foot + lantern * r
     bulb = crown + 0.08 * r
     kit.lathe([(p * r, base + h * r) for p, h in PEAR], GOLD, x, y, segments=48 if r > 4.0 else 40)
+    kit.ribs([(p * r, base + h * r) for p, h in PEAR[:-1]], 8, 0.09 * r, 0.06 * r, "gold_shade", x, y, start=22.5)
     kit.prism(kit.trace(octagon(0.36 * r, x, y)), neck - 0.1, foot, GOLD)
     kit.openings(octagon(0.31 * r, x, y), 8, foot, crown, 0.15 * r, foot + 0.1 * r, crown - 0.07 * r, GOLD, VOID, depth=0.15, back=0.15, arch=True)
     kit.prism(kit.trace(octagon(0.38 * r, x, y)), crown, bulb, GOLD)
@@ -272,7 +273,7 @@ def gables():
 
 section = [(-0.3, 0.0), (0.15, 0.0), (0.15, 0.7), (-0.3, 0.7)]
 loop = kit.Loop(PLAN)
-kit.sweep(loop, section, SHADE, closed=True)
+kit.sweep(loop, section, ROOF, closed=True)
 kit.sweep(loop, [(-0.3, GROUND), (0.3, GROUND), (0.3, BELT), (-0.3, BELT)], WALL, closed=True)
 kit.sweep(loop, [(-0.4, UPPER), (0.15, UPPER), (0.15, UPPER + 0.35), (0.45, UPPER + 0.6), (0.7, UPPER + 0.8), (0.7, EAVE), (-0.4, EAVE)], WALL, closed=True)
 for (a, b), ground, upper, gilded in FACADES:

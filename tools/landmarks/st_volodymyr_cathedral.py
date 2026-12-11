@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-WALL, TRIM, SHADE, ROOF, BLUE, GOLD, GLASS = "albero", "marble", "marble_shade", "steel", "seat_blue_deep", "gold", "glass"
+WALL, TRIM, SHADE, ROOF, BLUE, GOLD, GLASS = "stucco_yellow", "marble", "marble_shade", "steel", "seat_blue_deep", "gold", "glass"
 
 HX, YS, YN = 13.8, -21.3, 21.0
 NX = 6.5
