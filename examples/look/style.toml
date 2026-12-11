@@ -2394,7 +2394,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "ankara_station.glb"
 at = [32.84371, 39.93605]
-turn = 37
+turn = 35
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2417,8 +2417,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "yivli_minare.glb"
-at = [30.70447, 36.88661]
-turn = 150
+at = [30.704474, 36.886611]
+turn = 206.6
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
