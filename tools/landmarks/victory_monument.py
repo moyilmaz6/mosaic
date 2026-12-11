@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-STONE, MARBLE, SHADE, BRONZE = "travertine_shade", "travertine", "travertine_shade", "bronze"
+STONE, MARBLE, SHADE, BRONZE = "travertine_shade", "travertine", "travertine_shade", "bronze_dark"
 
 SKIRT, TERRACE = 0.3, 0.8
 TERRACE_X, TERRACE_Y = 5.0, (-6.8, 5.8)
@@ -110,7 +110,7 @@ def horse():
         BRONZE,
     )
     hull(
-        [(0.0, 2.06, 3.38), (0.0, 2.05, 3.28), (0.0, 2.0, 2.85), (0.0, 2.03, 2.4), (0.0, 2.06, 2.12), (0.0, 2.08, 2.02)],
+        [(0.0, 2.06, 3.38), (0.0, 2.05, 3.31), (0.0, 2.0, 2.99), (0.0, 2.03, 2.66), (0.0, 2.06, 2.45), (0.0, 2.08, 2.38)],
         [0.0, 0.15, 0.17, 0.14, 0.12, 0.0],
         [0.0, 0.17, 0.25, 0.2, 0.14, 0.0],
         BRONZE,
