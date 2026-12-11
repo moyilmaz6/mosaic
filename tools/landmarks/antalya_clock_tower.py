@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-STONE, SHADE, VOID, DIAL, DOME, GOLD = "ochre", "ochre_shade", "void", "marble", "anthracite", "gilt"
+STONE, SHADE, VOID, DIAL, DOME, GOLD = "limestone", "limestone_shade", "void", "marble", "anthracite", "gilt"
 SPOLIA = "travertine"
 
 # The bastion (+y toward 66, +x toward 156): OSM way 431455145 less its cut -x/+y corner, clockwise.
