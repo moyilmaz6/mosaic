@@ -2643,7 +2643,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "dolmabahce_clock_tower.glb"
 at = [28.99636, 41.03766]
-turn = 0
+turn = 148.5
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
