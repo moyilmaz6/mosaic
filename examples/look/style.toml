@@ -3370,8 +3370,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "armenian_church_chernivtsi.glb"
-at = [25.93903, 48.28880]
-turn = 63
+at = [25.938986, 48.288783]
+turn = 228
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
