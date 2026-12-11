@@ -395,6 +395,28 @@ WebGL2), the iOS simulator and the Android emulators.
   the same for the bridges already signed off, road shields keep off a bridge, streets and rivers passing
   under stay): "Yes, build the hide version". A line class or a label class says so in the look with
   `under_landmark = "hidden"`; the bridge classes and the road shields carry it.
+- Thirty-one of Istanbul's thirty-two are signed off; the Grand Bazaar's roof is sent back. Every Ottoman
+  mosque is in one white stone (`marble`) with `lead` domes and dark minaret cones (`anthracite`); the palaces
+  on the Bosphorus share one warm stone (`travertine`) and a pale roof (`granite`), Topkapı's roofs included;
+  the stadiums carry their clubs' seat colours; both Bosphorus bridges show from zoom 14, the map's road below
+  it. MOY on 10 December 2026, shown each beside its photograph and on the map by day and at night, one area
+  at a time, and told where each falls short:
+  - Sultanahmet (Hagia Sophia, the Blue Mosque, the Hippodrome's obelisks, Hagia Irene, Little Hagia Sophia;
+    Hagia Sophia paler and smoother than the real one, the obelisks small at true size, Hagia Irene's dome
+    shallow): "Yes, sign off".
+  - Topkapı's three (one grey-roofed mass by day, the gates' towers hard to pick out): "Yes, sign off".
+  - Eminönü and Beyazıt (the New Mosque, the Spice Bazaar, Rüstem Pasha Mosque, Süleymaniye, Beyazıt Tower,
+    the Grand Bazaar; told the bazaar read as a flat red-brown slab and asked whether to sign off the five and
+    send it back for a roof rework): "Yes, rework bazaar".
+  - Beyoğlu and Beşiktaş (Galata Tower, Galata Bridge, Taksim's Republic Monument, Dolmabahçe Palace, its
+    clock tower and its mosque; the palace smooth under a plain grey roof, the monument's figures small):
+    "signed off".
+  - The Bosphorus (Çırağan Palace, Ortaköy Mosque, the Bosphorus Bridge, Beylerbeyi Palace, Rumeli Fortress,
+    the Fatih Sultan Mehmet Bridge; the bridges thin lines at that zoom, Çırağan plain, the fortress's towers
+    plainer): "Yes, sign off".
+  - The Asian side and the stadiums (the Maiden's Tower, Haydarpaşa Station, Çamlıca Mosque, Beşiktaş's,
+    Fenerbahçe's and Galatasaray's stadiums; Galatasaray's roof dark and heavy, Çamlıca's minarets thin):
+    "Yes, sign off".
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
