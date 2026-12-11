@@ -450,6 +450,10 @@ WebGL2), the iOS simulator and the Android emulators.
     all of Ephesus's marble to match the Library: "Yes, warm all".
   - Selçuk (the Temple of Artemis one column on a large pale slab; the hamam's domes smooth and whole; the
     Basilica small): "Yes, sign off".
+- A place label stays where Overture puts it, also where that is the wrong ruin. MOY on 10 December 2026, told
+  of three at Ephesus ("Ephesus Ancient Greek Stadium" inside the Great Theatre, "Domitian Tapınağı" beside
+  the Temple of Hadrian, "Efes Deneyimi Müzesi" at the Temple of Artemis) and that correcting them means a
+  list of our own to maintain with every release: "Yes, leave them".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
