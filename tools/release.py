@@ -100,15 +100,13 @@ def write_version(version):
 
 def next_version(current, bump):
     major, minor, patch = (int(part) for part in current.split("."))
-    if bump == "major":
-        return f"{major + 1}.0.0"
     if bump == "minor":
         return f"{major}.{minor + 1}.0"
     return f"{major}.{minor}.{patch + 1}"
 
 
 def classify(version):
-    rank = {"major": 3, "minor": 2, "patch": 1}
+    rank = {"minor": 2, "patch": 1}
     bump = None
     subjects = []
     log = git("log", "--format=%H%x1f%s%x1f%b%x1e", f"v{version}..HEAD")
@@ -117,9 +115,7 @@ def classify(version):
         body = "".join(rest)
         match = SUBJECT.match(subject)
         found = None
-        if match and match["bang"] or BREAKING.search(body):
-            found = "major"
-        elif match and match["type"] == "feat":
+        if match and (match["bang"] or match["type"] == "feat") or BREAKING.search(body):
             found = "minor"
         elif match and match["type"] == "fix":
             found = "patch"

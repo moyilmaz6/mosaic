@@ -3,8 +3,9 @@
 How Kiln and Mosaic reach the people who use them. Decided with MOY on 7 December 2026.
 
 - The repository is `moyilmaz6/mosaic`, and it is public. Kiln, the baker, and Mosaic, the renderer, keep their names.
-- Commits follow Conventional Commits, and the version follows from them: `fix:` raises the patch, `feat:` the minor,
-  `!` the major.
+- Commits follow Conventional Commits, and the version follows from them: `fix:` raises the patch, `feat:` the minor.
+- A breaking change, marked `!`, raises the minor too; nothing raises the major. MOY on 11 December 2026, shown a
+  Release PR that proposed v1.0.0 after three `!` commits: "Don't make a major version."
 - Every push to `main` updates one Release PR that holds the next version. Merging it tags the version and releases
   it. The first release is `v0.1.0`. There is no changelog.
 - Our own GitHub Action, on the GitHub API, does all of it: the Release PR, the build, the GitHub Release and the
