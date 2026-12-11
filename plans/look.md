@@ -487,6 +487,11 @@ WebGL2), the iOS simulator and the Android emulators.
   Residence), the theatre, the Town Hall, the Holy Spirit Cathedral, St Nicholas Cathedral, the Armenian
   Church. Held, among others: the Verkhovna Rada, Kyiv's station, Lviv's High Castle (a hill on a flat map),
   the stadiums of Lviv, Odesa and Kharkiv, Kharkiv's regional administration.
+- A place damaged in the war is built whole, as it stood before the damage. MOY on 10 December 2026, told of
+  seven on Ukraine's list hit since 2022 (Derzhprom, Karazin University and the station in Kharkiv, the
+  Bernardine monastery in Lviv, Vorontsov Palace and the Philharmonic in Odesa, the Kyiv Opera) and offered
+  whole or as they stand today: "A, build whole". A deliberate change is built as it is now: the Motherland
+  Monument carries the trident, the Arch of Freedom is without its removed sculptures.
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
