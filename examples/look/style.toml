@@ -2995,7 +2995,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "lavra_trinity_gate.glb"
 at = [30.55513, 50.43472]
-turn = 152
+turn = 66
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
