@@ -501,6 +501,20 @@ WebGL2), the iOS simulator and the Android emulators.
   Bernardine monastery in Lviv, Vorontsov Palace and the Philharmonic in Odesa, the Kyiv Opera) and offered
   whole or as they stand today: "A, build whole". A deliberate change is built as it is now: the Motherland
   Monument carries the trident, the Arch of Freedom is without its removed sculptures.
+- Kyiv's twenty-one are signed off. MOY on 11 December 2026, shown four sheets (each model beside a photograph,
+  in the map by day and by night) and told where each fell short:
+  - Old Kyiv's churches: St Sophia, its bell tower, St Michael's, its bell tower, St Andrew's (the bell
+    tower's dome rounder and its mint paler than the real one, St Michael's bell tower a plain blue block at
+    its foot, St Andrew's on a flat brown podium, no painted detail on the walls): "Yes, sign off".
+  - The Lavra and the Motherland: the Dormition Cathedral, the Great Bell Tower, the Refectory, the Trinity
+    Gate, the Motherland Monument (the gate's front plain ochre without its painted saints, the Dormition
+    without its gilt ornament and built whole, the Motherland's face smooth): "signed off".
+  - The centre: the Golden Gate, the Opera, St Volodymyr's, the Red University, St Nicholas, the Independence
+    Monument (the gate's timber one brown block, the opera's griffins too small, the university's black
+    capitals too small, the monument's figure dark bronze with gold details): "Yes, sign off".
+  - Mariinskyi Palace, the House with Chimeras, the Arch of Freedom, the Olimpiyskiy stadium, the TV tower
+    (the chimeras read as lumps until close, the arch pale and smooth, the palace mostly grey roofs from the
+    map's tilt, the tower's lattice coarse): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
