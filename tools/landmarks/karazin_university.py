@@ -162,8 +162,8 @@ def spandrels():
             z = z0 + STOREY - tall
             while z + tall < z1 - 1.0:
                 y = -DEPTH + proud
-                kit.face([(u - half, y, z), (u + half, y, z), (u + half, y, z + tall), (u - half, y, z + tall)], (0, 1, 0), SHADE)
-                kit.face([(u - half, -DEPTH, z + tall), (u + half, -DEPTH, z + tall), (u + half, y, z + tall), (u - half, y, z + tall)], (0, 0, 1), SHADE)
+                kit.face([(u - half, y, z), (u + half, y, z), (u + half, y, z + tall), (u - half, y, z + tall)], (0, 1, 0), WALL)
+                kit.face([(u - half, -DEPTH, z + tall), (u + half, -DEPTH, z + tall), (u + half, y, z + tall), (u - half, y, z + tall)], (0, 0, 1), WALL)
                 z += STOREY
 
 

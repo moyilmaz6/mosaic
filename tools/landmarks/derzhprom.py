@@ -3,7 +3,7 @@ import math
 
 import kit
 
-WALL, GLASS, ROOF, RED, WHITE = "marble", "glass", "lead", "girder_red", "marble"
+WALL, GLASS, ROOF, RED, WHITE = "marble", "glass", "concrete", "crimson", "marble"
 
 STOREY = 5.0
 SILL, LINTEL, MIN_GLASS = 1.3, 1.2, 1.8

@@ -2,7 +2,7 @@ import math
 
 import kit
 
-BLUE, BLUE_SHADE, WHITE, GOLD, GREEN, YELLOW, DARK = "sky", "sky_shade", "marble", "gold", "verde_dark", "stucco_yellow", "anthracite"
+BLUE, BLUE_SHADE, WHITE, GOLD, GREEN, YELLOW, DARK = "sky", "sky_shade", "marble", "gold", "khaki", "stucco_pale", "anthracite"
 CREAM = WHITE
 
 AXIS = 5.8
@@ -139,7 +139,7 @@ def base_dress():
             for k in range(n):
                 u = length * (k + 0.5) / n
                 w = min(2.3, 0.62 * length / n)
-                kit.surround(kit.opening(w, 0.0, 6.6 - w / 2, 6.6, u=u), 0.22, 0.12, WHITE)
+                kit.surround(kit.opening(w, 0.22, 6.6 - w / 2, 6.6, u=u), 0.22, 0.12, WHITE)
     kit.loft([(EAVES, kit.offset(BASE, 0.6)), (PENT, kit.offset(BASE, -1.4))], DARK, cap=DARK, smooth=False)
 
 
@@ -262,7 +262,7 @@ def oz_dress():
         for u in (0.9, length - 0.9):
             kit.relief(u - 0.5, u + 0.5, 0.0, NAVE_TOP, 0.25, WHITE)
     with kit.side((PORCH_W, PORCH_Y), (-PORCH_W, PORCH_Y)) as length:
-        kit.surround(kit.opening(2.2, 0.0, 3.4, 4.5, u=length / 2), 0.4, 0.25, WHITE)
+        kit.surround(kit.opening(2.2, 0.4, 3.4, 4.5, u=length / 2), 0.4, 0.25, WHITE)
     for sx in (-1, 1):
         with kit.frame(mirror=sx < 0):
             with kit.side((AISLE, OZ_EAST), (AISLE, OZ_WEST)) as length:
