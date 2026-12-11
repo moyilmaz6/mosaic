@@ -2,7 +2,7 @@ import math
 
 import kit
 
-AQUA, SHADE, WHITE, GREEN, GOLD, VOID, PAVE = "aqua", "aqua_shade", "marble", "verde_dark", "gilt", "void", "terracotta"
+AQUA, SHADE, WHITE, GREEN, GOLD, VOID, PAVE = "aqua", "aqua_shade", "marble", "emerald", "gold", "void", "terracotta"
 
 T = 10.6
 PODIUM = [(0.7, 23.5), (18.6, 11.7), (17.0, -12.0), (16.1, -25.1), (-19.2, -23.9), (-17.9, 14.1)]
