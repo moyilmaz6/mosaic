@@ -201,11 +201,18 @@ Android emulators.
   - The file is asked for one zoom before `from`, when the landmark's surroundings are in view.
   - Street names keep off every landmark; its own name and icon stay on it.
   - In a view too heavy to draw whole, landmarks are kept first.
-- `[light]`, required, with all six entries: `azimuth`, the direction the light comes from in degrees clockwise
+- `[light]`, required, with all seven entries: `azimuth`, the direction the light comes from in degrees clockwise
   from north; `elevation`, 10 to 90 degrees above the horizon; `shadow`, 0 to 1, how much a roof or the ground
-  darkens out of the sun; `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
+  darkens out of the sun; `landmark_shadow`, 0 to 1, the same for the surface of a `[[landmark]]` model, in
+  place of `shadow` (the shadow a landmark casts on the ground and on buildings stays at `shadow`; the models
+  the tiles place keep `shadow`); `occlusion`, 0 to 1, how much of the sky's light is taken where heights stand close
   around; `sun` and `sky`, colour names, the tints of the sun's and the sky's light. The light is fixed to the
   map's north. The last three were added in step 6, signed off by MOY on 29 November 2026.
+  `landmark_shadow` is 0.25 against `shadow` 0.4: the light comes from the north-west, so a landmark's front
+  that faces south or east read dark by day (Casa Batlló, Madrid's Royal Palace, Plaza Mayor). MOY on 10 December
+  2026, shown three such fronts now and with a lighter shade, and an ordinary district both ways, and offered
+  leaving it, a lighter shade everywhere (the city reads flatter) or a lighter shade on landmark models only,
+  which was recommended: "Let's follow your recommendation."
 - A roof in the light keeps its brightness and takes the sun's tint: sunlit faces lean warm, shaded faces cool
   (MOY, 29 November 2026: "Yes, go for Apple's warmth"). A roof or the ground out of the sun darkens by `shadow`;
   a wall sees half the sky and darkens more; every face and the ground darken by `occlusion` where heights stand

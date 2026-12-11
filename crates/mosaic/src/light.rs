@@ -16,6 +16,7 @@ pub(crate) struct Light {
     sun: Vec3,
     elevation: f64,
     pub shadow: f32,
+    landmark_shadow: f32,
     pub occlusion: f32,
     sunlight: Rgb,
     skylight: Rgb,
@@ -33,16 +34,21 @@ impl Light {
             ),
             elevation,
             shadow: look.shadow.at(zoom),
+            landmark_shadow: look.landmark_shadow.at(zoom),
             occlusion: look.occlusion.at(zoom),
             sunlight: linear(look.sun.colour(zoom, colours)),
             skylight: linear(look.sky.colour(zoom, colours)),
         }
     }
 
-    // Toward the light, and the shadow strength when something casts, else 0.
+    pub(crate) fn strongest(&self) -> f32 {
+        self.shadow.max(self.landmark_shadow)
+    }
+
+    // Toward the light, and the strongest shadow strength when something casts, else 0.
     pub(crate) fn sun(&self, casts: bool) -> [f32; 4] {
         let s = self.sun;
-        let strength = if casts { self.shadow } else { 0.0 };
+        let strength = if casts { self.strongest() } else { 0.0 };
         [s.x as f32, s.y as f32, s.z as f32, strength]
     }
 
@@ -61,19 +67,10 @@ impl Light {
         ]
     }
 
-    // Tints scaled so a roof in full sun keeps its brightness, in the light's hue; cover rows seen from above.
+    // Tints at `shadow` and at `landmark_shadow`, each in the light's hue; cover rows seen from above.
     pub(crate) fn lighting(&self, view: &View, gamma: f32) -> Lighting {
-        let ambient = 1.0 - self.shadow;
-        let direct = self.shadow / self.elevation.sin() as f32;
-        let full = luminance(self.skylight) * ambient + luminance(self.sunlight) * self.shadow;
-        let scaled = |c: Rgb, k: f32| {
-            let k = k / full.max(f32::MIN_POSITIVE);
-            [c[0] * k, c[1] * k, c[2] * k, 0.0]
-        };
-        let (sun, sky) = (
-            scaled(self.sunlight, direct),
-            scaled(self.skylight, ambient),
-        );
+        let [sun, sky] = self.tints(self.shadow);
+        let [landmark_sun, landmark_sky] = self.tints(self.landmark_shadow);
         let ground = Ground::of(view);
         let (u, v) = across(UP);
         let side = f64::from(COVER_SIDE);
@@ -83,7 +80,24 @@ impl Light {
             cover_x: ground.row(u, ground.span(u), side),
             cover_y: ground.row(v, ground.span(v), side),
             shape: [self.occlusion, gamma, 0.0, 0.0],
+            landmark_sun,
+            landmark_sky,
         }
+    }
+
+    // The sun's and the sky's tints at a shadow strength, scaled so a roof in full sun keeps its brightness.
+    fn tints(&self, shadow: f32) -> [[f32; 4]; 2] {
+        let ambient = 1.0 - shadow;
+        let direct = shadow / self.elevation.sin() as f32;
+        let full = luminance(self.skylight) * ambient + luminance(self.sunlight) * shadow;
+        let scaled = |c: Rgb, k: f32| {
+            let k = k / full.max(f32::MIN_POSITIVE);
+            [c[0] * k, c[1] * k, c[2] * k, 0.0]
+        };
+        [
+            scaled(self.sunlight, direct),
+            scaled(self.skylight, ambient),
+        ]
     }
 }
 

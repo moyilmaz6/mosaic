@@ -50,6 +50,8 @@ struct Lighting {
     cover_x: vec4<f32>,
     cover_y: vec4<f32>,
     shape: vec4<f32>,
+    landmark_sun: vec4<f32>,
+    landmark_sky: vec4<f32>,
 }
 
 struct Sky {
@@ -674,8 +676,10 @@ fn occlusion(at: vec2<f32>, metres: f32, facing: vec2<f32>, above: f32) -> f32 {
     return o * clamp(edge / COVER_FADE, 0.0, 1.0);
 }
 
-fn light_of(normal_sun: f32, skyward: f32, v: f32, o: f32) -> vec3<f32> {
-    return lighting.sky.rgb * (skyward * (1.0 - lighting.shape.x * o)) + lighting.sun.rgb * (normal_sun * v);
+fn light_of(normal_sun: f32, skyward: f32, v: f32, o: f32, landmark: bool) -> vec3<f32> {
+    let sky = select(lighting.sky.rgb, lighting.landmark_sky.rgb, landmark);
+    let sun = select(lighting.sun.rgb, lighting.landmark_sun.rgb, landmark);
+    return sky * (skyward * (1.0 - lighting.shape.x * o)) + sun * (normal_sun * v);
 }
 
 fn lit(s: Surface) -> Raised {
@@ -771,7 +775,7 @@ fn cover_height(in: Covered) -> @location(0) vec4<f32> {
 fn surface(in: Raised) -> vec3<f32> {
     let v = visibility(in.light.xyz);
     let o = occlusion(in.cover.xy, in.cover.z, in.facing.xy, in.cover.w);
-    let l = light_of(in.light.w, in.facing.z, v, o);
+    let l = light_of(in.light.w, in.facing.z, v, o, draw.cap.z > 0.5);
     return in.colour.rgb * pow(l, vec3<f32>(lighting.shape.y));
 }
 
@@ -822,8 +826,8 @@ fn darken(in: Shaded) -> @location(0) vec4<f32> {
     }
     let v = visibility(in.shadow);
     let o = occlusion(in.cover, 0.0, vec2<f32>(0.0), 0.0);
-    let open = light_of(max(globals.sun.z, 0.0), 1.0, 1.0, 0.0);
-    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o) / max(open, vec3<f32>(1e-6));
+    let open = light_of(max(globals.sun.z, 0.0), 1.0, 1.0, 0.0, false);
+    let l = light_of(max(globals.sun.z, 0.0), 1.0, v, o, false) / max(open, vec3<f32>(1e-6));
     return vec4<f32>(pow(l, vec3<f32>(lighting.shape.y)), 1.0);
 }
 
