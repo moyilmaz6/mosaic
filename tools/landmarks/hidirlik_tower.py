@@ -2,10 +2,10 @@ import math
 
 import kit
 
-STONE, SHADE, RUBBLE, VOID = "ochre", "ochre_shade", "travertine", "void"
+STONE, SHADE, RUBBLE, VOID = "limestone", "limestone_shade", "travertine", "void"
 
-HALF, BASE, COPING, COPING_OUT = 7.0, 6.2, 6.6, 0.2
-R, CORNICE, TOP = 6.4, 11.45, 12.05
+HALF, BASE, COPING, COPING_OUT = 8.7, 6.2, 6.6, 0.2
+R, CORNICE, TOP = 7.4, 11.45, 12.05
 PARAPET, PARAPET_T = 14.0, 0.85
 
 HIGH, HIGH_SPAN, HIGH_TOP = 208.0, 44.0, 14.9

@@ -4,7 +4,7 @@ import kit
 
 STONE, STONE_SHADE = "travertine", "travertine_shade"
 COLUMN = "marble"
-TOWER, TOWER_SHADE, VOID = "ochre", "ochre_shade", "void"
+TOWER, TOWER_SHADE, VOID = "limestone", "limestone_shade", "void"
 
 GATE_X, GATE_Y = 0.3, -0.45
 HALF_W, HALF_D, BURY = 9.4, 2.3, 0.25
@@ -127,7 +127,7 @@ def tower(plan, walk, parapet, crest, windows, side_window, string=False):
 
 
 gate()
-tower(NORTH, 15.4, 16.0, 17.6, (0.33, 0.67), ((-9.1, 4.5), (-9.1, -9.9), 2.2))
-tower(SOUTH, 13.9, 14.4, 16.0, (), ((9.7, -10.1), (9.7, 4.3), 12.2), string=True)
+tower(NORTH, 19.3, 19.9, 21.5, (0.33, 0.67), ((-9.1, 4.5), (-9.1, -9.9), 2.2))
+tower(SOUTH, 17.9, 18.4, 20.0, (), ((9.7, -10.1), (9.7, 4.3), 12.2), string=True)
 
 kit.finish("hadrians_gate", cell=1.0)
