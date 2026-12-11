@@ -275,7 +275,14 @@ fn places_seen(
         let (prog, src, shard, row) = rows[i];
         let shard = &rule.sources[usize::from(src)].shards[usize::from(shard)];
         let f = shard.view.feature(row);
-        let store = StoreRow::new(&shard.columns, row, f.fact, f.tiebreak, Some(f.id().0));
+        let store = StoreRow::new(
+            &shard.columns,
+            row,
+            f.fact,
+            f.tiebreak,
+            Some(f.id().0),
+            rule.altitudes.as_deref(),
+        );
         (prog, NONE, store)
     });
     for (i, &(_, src, shard, row)) in (0u32..).zip(&rows) {

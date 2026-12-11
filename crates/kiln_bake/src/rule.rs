@@ -5,6 +5,7 @@ use kiln_core::{Counter, Counts, DatasetId, GRID_SHIFT, GeomKind, KeepZoom};
 use kiln_expr::{Eval, Frame, Program, Saved};
 use kiln_store::{Column, ShardView};
 
+use crate::altitude::Altitudes;
 use crate::row::StoreRow;
 use kiln_profile::{Check, Raised};
 
@@ -74,10 +75,12 @@ pub(crate) struct Rule<'s> {
     // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // Per-range outputs read length_m, mercator_scale, id or climate here: rows are (stroke, tuple), not tuples.
+    // Per-range outputs read length_m, mercator_scale, id, climate or altitude_m here: rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
     pub label: Option<LabelRule>,
+    // When the bake reads altitude_m: the bake's elevation files of ALTITUDE_ZOOM.
+    pub altitudes: Option<Arc<Altitudes>>,
 }
 
 // A label layer's columns, as indexes of `Outputs::columns`: the class is column 0, the rank after the attributes.
@@ -234,7 +237,14 @@ impl Rule<'_> {
         if cp.gate.row.is_empty() {
             return Some((p, NONE));
         }
-        let r = StoreRow::new(&shard.columns, row, f.fact, f.tiebreak, Some(f.id().0));
+        let r = StoreRow::new(
+            &shard.columns,
+            row,
+            f.fact,
+            f.tiebreak,
+            Some(f.id().0),
+            self.altitudes.as_deref(),
+        );
         let mut e = cp.program.row(&r, frame);
         if !self.passes(&cp.gate.row, &mut e, counts) {
             return None;

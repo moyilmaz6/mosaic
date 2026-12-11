@@ -9,9 +9,12 @@ use kiln_profile::{
 use kiln_settings::Limits;
 use kiln_store::{Column, DatasetView, Store};
 
+use crate::altitude::Altitudes;
 use crate::explain::{ColumnNote, LayerNote, ZoomNote, ZoomParts};
 use crate::relief::ReliefRule;
-use crate::row::{CLASS_LEVEL, CLIMATE_SLOT, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE};
+use crate::row::{
+    ALTITUDE_SLOT, CLASS_LEVEL, CLIMATE_SLOT, FACT, ID, KnownRow, LayerSchema, ROW_LEVEL, SCALE,
+};
 use crate::rule::{
     Anchors, ClassProgram, Cut, EXTENT, Gate, LabelCells, LabelRule, LayerOut, LayerViews, NONE,
     OutType, Outputs, Rule, ShardRule, Smooth, Source, margin,
@@ -48,6 +51,12 @@ impl<'s> BoundProfile<'s> {
     pub(crate) fn check_union(&mut self, on: bool) {
         for rule in self.zooms.iter_mut().flatten() {
             rule.check_union = on;
+        }
+    }
+
+    pub(crate) fn altitudes(&mut self, a: &Arc<Altitudes>) {
+        for rule in self.zooms.iter_mut().flatten() {
+            rule.altitudes = Some(Arc::clone(a));
         }
     }
 
@@ -667,6 +676,7 @@ impl<'a, 's> Shape<'a, 's> {
             stroke_rows,
             grid,
             label,
+            altitudes: None,
         };
         Ok((Some(rule), note))
     }
@@ -724,7 +734,7 @@ fn reads_stroke_per_range(programs: &[ClassProgram], outputs: &Outputs) -> bool 
     programs.iter().any(|cp| {
         let columns = outputs.columns.iter().map(|&(i, _)| i);
         cp.gate.range.outputs().chain(columns).any(|i| {
-            [FACT, SCALE, ID, CLIMATE_SLOT]
+            [FACT, SCALE, ID, CLIMATE_SLOT, ALTITUDE_SLOT]
                 .iter()
                 .any(|&s| cp.program.reads(i, s))
         })

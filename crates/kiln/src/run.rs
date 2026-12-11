@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use kiln_bake::BakeOptions;
 use kiln_core::Pool;
 use kiln_core::report::Run;
-use kiln_core::{DataType, DatasetId, GAP_M, Role, SPLIT_ZOOM, elevation_file};
+use kiln_core::{
+    ALTITUDE, ALTITUDE_ZOOM, DataType, DatasetId, GAP_M, Role, SPLIT_ZOOM, elevation_file,
+};
 use kiln_expr::Registry;
 use kiln_ingest::{IngestOptions, Release, Source};
 use kiln_profile::{Keys, Profile};
@@ -72,19 +74,28 @@ pub fn explain_with(job: &Job, registry: &Registry) -> Result<String> {
     }
     let store = Store::open(&job.store)?;
     out += &kiln_bake::explain(&profile, &store, registry)?;
+    let bake = bake_options(job)?;
+    let files = kiln_bake::elevation_tiles(&bake, &profile)?;
     if let Some(r) = &profile.relief {
-        let bake = bake_options(job)?;
-        let files = kiln_bake::elevation_tiles(&bake, &profile)?;
+        out += &format!(
+            "\n{} (relief), zooms {}..={}, {} cells\n",
+            r.name, r.min_zoom, r.max_zoom, r.cells
+        );
+    }
+    if !files.is_empty() {
+        let relief_reads = profile.relief.as_ref().is_some_and(|r| {
+            bake.zooms
+                .is_none_or(|z| r.min_zoom <= z.max && r.max_zoom >= z.min)
+        });
+        if !relief_reads {
+            out += &format!("\n{ALTITUDE}, zoom {ALTITUDE_ZOOM}\n");
+        }
         let held = files
             .iter()
             .filter(|&&t| elevation_file(&bake.elevation, t).is_file())
             .count();
         out += &format!(
-            "\n{} (relief), zooms {}..={}, {} cells\n  elevation: reads {} source files, {held} held in {}\n",
-            r.name,
-            r.min_zoom,
-            r.max_zoom,
-            r.cells,
+            "  elevation: reads {} source files, {held} held in {}\n",
             files.len(),
             bake.elevation.display()
         );
@@ -285,8 +296,8 @@ fn execute(job: &Job, registry: &Registry) -> Result<Outcome> {
         if let Some(why) = offline {
             run.add_note(format!("ingest skipped: {why}"));
         }
-        if profile.relief.is_some() {
-            let tiles = kiln_bake::elevation_tiles(&bake, &profile)?;
+        let tiles = kiln_bake::elevation_tiles(&bake, &profile)?;
+        if !tiles.is_empty() {
             kiln_ingest::fetch_elevation(elevation, &bake.elevation, &tiles, run)?;
         }
         Ok(kiln_bake::bake(&bake, &profile, registry, run)?)

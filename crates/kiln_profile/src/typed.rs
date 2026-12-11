@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use kiln_core::{CLIMATE, DatasetId, KOPPEN};
+use kiln_core::{ALTITUDE, CLIMATE, DatasetId, KOPPEN};
 use kiln_expr::{
     ExprError, KeyFrom, Level, LiteralSite, Program, Registry, Schema, Slot, Transliteration, Type,
     mix_entries,
@@ -21,6 +21,7 @@ pub(crate) struct Compiled {
     pub program: Program,
     pub reads: BTreeSet<&'static str>,
     pub climate: bool,
+    pub altitude: bool,
 }
 
 struct Recording<'a> {
@@ -28,6 +29,7 @@ struct Recording<'a> {
     own: LogicalSchema,
     read: RefCell<BTreeSet<&'static str>>,
     climate: Cell<bool>,
+    altitude: Cell<bool>,
 }
 
 impl Schema for Recording<'_> {
@@ -40,6 +42,9 @@ impl Schema for Recording<'_> {
         }
         if name == CLIMATE && found.is_some() {
             self.climate.set(true);
+        }
+        if name == ALTITUDE && found.is_some() {
+            self.altitude.set(true);
         }
         found
     }
@@ -88,6 +93,7 @@ pub(crate) fn compile(
                 own: schema,
                 read: RefCell::default(),
                 climate: Cell::default(),
+                altitude: Cell::default(),
             };
             let program = Program::compile(&unit, &recording, registry).map_err(blame)?;
             Ok(Compiled {
@@ -96,6 +102,7 @@ pub(crate) fn compile(
                 program,
                 reads: recording.read.into_inner(),
                 climate: recording.climate.get(),
+                altitude: recording.altitude.get(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

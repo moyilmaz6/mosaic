@@ -15,10 +15,10 @@ pub use budget::{Budget, Pool};
 pub use cleanup::{RemoveOnExit, remove_on_panic};
 pub use counts::{Counter, Counts};
 pub use dataset::{
-    CLIMATE, DataSource, DataType, DatasetId, GAP_M, GeomKind, GersId, KOPPEN, MERCATOR_SCALE,
-    ParseError, Role, SPLIT_ZOOM,
+    ALTITUDE, CLIMATE, DataSource, DataType, DatasetId, GAP_M, GeomKind, GersId, KOPPEN,
+    MERCATOR_SCALE, ParseError, Role, SPLIT_ZOOM,
 };
-pub use elevation::{TERRARIUM_MAX_ZOOM, elevation_file};
+pub use elevation::{ALTITUDE_ZOOM, TERRARIUM_MAX_ZOOM, elevation_file};
 pub use extent::{Bbox, ZoomRange};
 pub use keep::{KeepZoom, Simplify};
 pub use node::{BASE_LEVEL, Node};

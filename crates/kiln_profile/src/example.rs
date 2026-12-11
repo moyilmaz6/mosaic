@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use kiln_core::MERCATOR_SCALE;
+use kiln_core::{ALTITUDE, MERCATOR_SCALE};
 use kiln_expr::{Frame, Row, Schema, Slot, Type, Value};
 
 use crate::gate::Check;
@@ -162,6 +162,10 @@ impl MockRow {
         }
         if let Some((slot, ..)) = c.schema.slot(MERCATOR_SCALE) {
             row.held.entry(slot).or_insert(Held::Float(1.0));
+        }
+        // An example stands at the equator and at sea level unless it says otherwise.
+        if let Some((slot, ..)) = c.schema.slot(ALTITUDE) {
+            row.held.entry(slot).or_insert(Held::Int(0));
         }
         Ok(row)
     }

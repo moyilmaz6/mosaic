@@ -467,6 +467,8 @@ EF = "boreal"
 # Each region's tree kinds with relative weights; choose(mix, x) picks one by x in [0, 1).
 [tables.tree_mix]
 mediterranean = "stone_pine 22, plane 20, broadleaf 16, cypress 12, olive 12, date_palm 6, young 12"
+# The mediterranean mix without its palms, for trees at 300 m or higher.
+mediterranean_upland = "stone_pine 22, plane 20, broadleaf 16, cypress 12, olive 12, young 12"
 oceanic = "plane 20, linden 20, oak 18, broadleaf 16, birch 8, poplar 6, young 12"
 continental = "linden 20, broadleaf 18, birch 16, oak 12, poplar 10, spruce 8, scots_pine 6, young 10"
 boreal = "birch 30, spruce 30, scots_pine 20, broadleaf 10, young 10"
@@ -477,6 +479,7 @@ steppe = "broadleaf 20, poplar 18, acacia 12, olive 12, stone_pine 12, plane 10,
 
 # Overture's trees, one model each; the climate where it stands picks its region's mix, the tree's id its kind in the mix, its size and its facing.
 # Humid subtropical (Cfa) beyond 35 degrees of latitude (mercator_scale 1.22: Milan, Istanbul, New York, Tokyo) plants the oceanic mix.
+# A mediterranean tree at 300 m or higher (altitude_m, a regional height: Ankara, Granada) plants the mix without palms.
 [[layer]]
 name = "trees"
 from = "land.point"
@@ -486,13 +489,16 @@ tolerance_px = 0.1
 min_size_px = 1.0
 models = true
 where = "class == 'tree'"
-class = "choose(tree_mix[climate == 'Cfa' && mercator_scale > 1.22 ? 'oceanic' : tree_region[climate]], hash(id))"
+class = "choose(tree_mix[mix == 'mediterranean' && altitude_m >= 300 ? 'mediterranean_upland' : mix], hash(id))"
 classes = [
   "broadleaf", "young", "stone_pine", "cypress", "oak", "linden", "plane", "poplar", "birch", "spruce", "scots_pine",
   "olive", "date_palm", "fan_palm", "coconut_palm", "acacia", "rain_tree", "eucalyptus",
 ]
 turn = "360.0 * hash(id, 'turn')"
 size = "0.8 + 0.4 * hash(id, 'size')"
+
+  [layer.let]
+  mix = "climate == 'Cfa' && mercator_scale > 1.22 ? 'oceanic' : tree_region[climate]"
 
   [[layer.example]]
   zoom = 15
@@ -533,6 +539,21 @@ size = "0.8 + 0.4 * hash(id, 'size')"
   zoom = 15
   feature = { class = "tree", id = "7a4d9f28-e5c6-4c7c-a3b2-8f9e1c6d5a39", climate = "BSk" }
   expect = { class = "broadleaf" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "902ba3cd-a188-4801-994b-6e1b452790cc", climate = "Csa", altitude_m = 299 }
+  expect = { class = "date_palm" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "902ba3cd-a188-4801-994b-6e1b452790cc", climate = "Csa", altitude_m = 300 }
+  expect = { class = "olive" }
+
+  [[layer.example]]
+  zoom = 15
+  feature = { class = "tree", id = "6f7c3e17-d2b5-4b6b-8c9f-3e1a5d8b4c68", climate = "BWh", altitude_m = 600 }
+  expect = { class = "date_palm" }
 
 # Country, region, city and neighbourhood names; a city's class is its size tier by score, rank is band then score.
 [[layer]]

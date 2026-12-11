@@ -1,3 +1,4 @@
+mod altitude;
 mod attrs;
 mod bind;
 mod chain;
@@ -23,12 +24,12 @@ mod window;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_core::report::{DropReport, LabelReport, LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{
-    Bbox, Budget, Counter, Counts, DataSource, GeomKind, MAX_LAT, Node, Resources, ZoomRange,
-    project,
+    ALTITUDE_ZOOM, Bbox, Budget, Counter, Counts, DataSource, GeomKind, MAX_LAT, Node, Resources,
+    ZoomRange, project,
 };
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
@@ -38,6 +39,7 @@ use tessera::{Kind, LayerInfo, Manifest, SeamError, Side};
 
 pub use bind::{BindError, BoundProfile, bind, explain};
 
+use crate::altitude::Altitudes;
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
 use crate::plan::{bake_bound, bound_of, plan, run_order, store_extent, tiles_in, zoom_range};
 use crate::seams::Seams;
@@ -166,6 +168,19 @@ pub fn bake(
     drop(stage);
     let zooms = zoom_range(opts, &rules);
     rules.within(zooms);
+    let bound = bake_bound(opts, &store);
+    let altitude_bytes = if reads_altitude(profile, zooms) {
+        let _stage = run.stage("bake.altitudes");
+        let altitudes = Arc::new(Altitudes::load(&opts.elevation, bound)?);
+        rules.altitudes(&altitudes);
+        run.add_note(format!(
+            "altitude_m: {} elevation files of zoom {ALTITUDE_ZOOM}",
+            altitudes.files()
+        ));
+        altitudes.bytes()
+    } else {
+        0
+    };
     let views = {
         let _stage = run.stage("bake.views");
         views::find(&mut rules, &store)?
@@ -177,7 +192,6 @@ pub fn bake(
         let _stage = run.stage("bake.alongs");
         paths::find(&mut rules);
     }
-    let bound = bake_bound(opts, &store);
     let mut manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
     manifest.views = views;
     let tileset_meta = tileset_meta(&manifest)?;
@@ -197,6 +211,7 @@ pub fn bake(
     let writer = ArchiveWriter::create(&opts.out)?;
     let memory = (opts.resources.memory_mb() << 20)
         .saturating_sub(interiors.bytes())
+        .saturating_sub(altitude_bytes)
         .max(1);
     let budget = Budget::new(memory);
     let alone = tasks.iter().filter(|t| t.bytes >= memory).count();
@@ -334,7 +349,7 @@ fn manifest(
         .datasets
         .keys()
         .map(|id| id.ty.data_source())
-        .chain([DataSource::KoppenGeiger])
+        .chain([DataSource::KoppenGeiger, DataSource::TerrainTiles])
         .collect();
     let used: BTreeSet<DataSource> = profile
         .layers
@@ -353,23 +368,39 @@ fn manifest(
     manifest
 }
 
-// The elevation files the relief tiles of the bake's box and zooms read, sorted by z, x, y.
+// The elevation files the relief tiles of the bake's box and zooms and the altitude_m lookups read, sorted by z, x, y.
 pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node>> {
-    let Some(r) = &profile.relief else {
-        return Ok(Vec::new());
-    };
-    let (min, max) = match opts.zooms {
-        Some(z) => (r.min_zoom.max(z.min), r.max_zoom.min(z.max)),
-        None => (r.min_zoom, r.max_zoom),
-    };
     let bound = bound_of(opts.bbox, &kiln_store::Manifest::read(&opts.store)?.extent);
-    let mut out: Vec<Node> = (min..=max)
-        .flat_map(|z| tiles_in(z, bound))
-        .flat_map(|t| relief::sources(t, r.cells))
-        .collect();
+    let mut out: Vec<Node> = Vec::new();
+    if let Some(r) = &profile.relief {
+        let (min, max) = match opts.zooms {
+            Some(z) => (r.min_zoom.max(z.min), r.max_zoom.min(z.max)),
+            None => (r.min_zoom, r.max_zoom),
+        };
+        out.extend(
+            (min..=max)
+                .flat_map(|z| tiles_in(z, bound))
+                .flat_map(|t| relief::sources(t, r.cells)),
+        );
+    }
+    let zooms = opts.zooms.unwrap_or(ZoomRange {
+        min: 0,
+        max: profile.max_zoom,
+    });
+    if reads_altitude(profile, zooms) {
+        out.extend(tiles_in(ALTITUDE_ZOOM, bound));
+    }
     out.sort_unstable_by_key(|t| (t.z, t.x, t.y));
     out.dedup();
     Ok(out)
+}
+
+fn reads_altitude(profile: &Profile, zooms: ZoomRange) -> bool {
+    profile.layers.iter().any(|l| {
+        l.sources.contains(&DataSource::TerrainTiles)
+            && l.min_zoom <= zooms.max
+            && l.max_zoom >= zooms.min
+    })
 }
 
 #[derive(Default)]

@@ -9,7 +9,7 @@ use crate::BakeError;
 // Decoded source tiles a bake thread holds at once.
 pub(crate) const RELIEF_SOURCES: usize = 32;
 const SOURCE_SIDE: i64 = 256;
-const SOURCE_PIXELS: usize = 256 * 256;
+pub(crate) const SOURCE_PIXELS: usize = 256 * 256;
 // A terrarium pixel's value in 1/256 m is R·65536 + G·256 + B less this.
 const TERRARIUM_ZERO: i32 = 8_388_608;
 
@@ -97,24 +97,13 @@ impl ReliefScratch {
             self.held[i].used = self.clock;
             return Ok(i);
         }
-        let path = elevation_file(dir, tile);
-        let refused = |message: String| BakeError::Elevation {
-            path: path.clone(),
-            message,
-        };
-        let bytes = fs::read(&path).map_err(|e| refused(e.to_string()))?;
-        let (width, height, rgba) = kiln_png::decode(&bytes, 256).map_err(refused)?;
-        if (width, height) != (256, 256) {
-            return Err(refused(format!(
-                "{width} by {height} pixels, not 256 by 256"
-            )));
-        }
+        let pixels = terrarium(dir, tile)?;
         *decodes += 1;
         let slot = if self.held.len() < RELIEF_SOURCES {
             self.held.push(Held {
                 tile,
                 used: 0,
-                pixels: Vec::with_capacity(SOURCE_PIXELS),
+                pixels: Vec::new(),
             });
             self.held.len() - 1
         } else {
@@ -125,13 +114,33 @@ impl ReliefScratch {
         let held = &mut self.held[slot];
         held.tile = tile;
         held.used = self.clock;
-        held.pixels.clear();
-        held.pixels
-            .extend(rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, _]| {
-                (i32::from(r) << 16 | i32::from(g) << 8 | i32::from(b)) - TERRARIUM_ZERO
-            }));
+        held.pixels = pixels;
         Ok(slot)
     }
+}
+
+// The 256 by 256 heights of the elevation file of `tile`, row-major, in 1/256 m.
+pub(crate) fn terrarium(dir: &Path, tile: Node) -> Result<Vec<i32>, BakeError> {
+    let path = elevation_file(dir, tile);
+    let refused = |message: String| BakeError::Elevation {
+        path: path.clone(),
+        message,
+    };
+    let bytes = fs::read(&path).map_err(|e| refused(e.to_string()))?;
+    let (width, height, rgba) = kiln_png::decode(&bytes, 256).map_err(refused)?;
+    if (width, height) != (256, 256) {
+        return Err(refused(format!(
+            "{width} by {height} pixels, not 256 by 256"
+        )));
+    }
+    Ok(rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, _]| {
+            (i32::from(r) << 16 | i32::from(g) << 8 | i32::from(b)) - TERRARIUM_ZERO
+        })
+        .collect())
 }
 
 // Heights in whole metres, half away from zero, clamped to i16.
@@ -186,7 +195,7 @@ pub(crate) fn unit(
 }
 
 // `sum` over `whole`, rounded half away from zero and clamped to i16.
-fn metres(sum: i64, whole: i64) -> i16 {
+pub(crate) fn metres(sum: i64, whole: i64) -> i16 {
     let q = (2 * sum.abs() + whole) / (2 * whole) * sum.signum();
     q.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
 }

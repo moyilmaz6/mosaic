@@ -260,6 +260,15 @@ Android emulators.
   northern Italy should get the temperate mix (planes, lindens, oaks): "Yes, fix the mix". The 35 degrees is the
   main session's line: it keeps Sydney, Buenos Aires and Shanghai subtropical and moves Milan, Venice, Istanbul,
   New York and Tokyo.
+  The mediterranean mix plants date palms only below 300 m. MOY on 10 December 2026, told that the map planted
+  date palms in Ankara beside Anıtkabir, that Ankara shares its climate class with Antalya, Izmir and Barcelona,
+  and offered to leave it, to drop palms from the mix, or to plant them only below about 300 m: "C, palms below
+  300 m"; asked whether the rule covers the mediterranean mix only, so that desert and tropical highland cities
+  keep their palms: "Yes, Mediterranean only". The bake reads the height from the elevation files it already
+  holds, as a new value `altitude_m`. Told that holding the fine data whole would stop a planet bake, and
+  offered a coarse world grid (about 2 km a pixel) or the fine data behind a cache, with twenty places measured
+  the same side of 300 m by both: "Yes, use A", the coarse grid. Ankara's 120 palms became other mediterranean
+  kinds; Antalya, Izmir and Istanbul bake as before.
 - A tree model has no fixed triangle limit. MOY on 9 December 2026, when the fan palm could not match its concept
   inside a limit of 226 triangles the main session had set: "Yes we can have more triangles! I've never set the
   magic 200 number", "let's not do something subpar just because of magic numbers!". A tree takes the triangles its

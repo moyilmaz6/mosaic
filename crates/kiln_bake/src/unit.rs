@@ -268,6 +268,7 @@ fn store_row<'r, 's>(
         feature.fact,
         feature.tiebreak,
         Some(feature.id().0),
+        rule.altitudes.as_deref(),
     );
     (prog, saved, row)
 }
