@@ -7,13 +7,13 @@ use tessera::{Decoder, GRID, Layer, Manifest, SIZE_ONE, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
-use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_of, tile_point};
+use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
     Rows, SkyPass, Sprite, Volumes, grid,
 };
 use crate::labels::{self, Labels, Landmark, Scene, Stats, TileLabels};
-use crate::landmarks::{self, Footprint};
+use crate::landmarks::{self, Footprint, LANDMARK_ASK_REACH_M};
 use crate::look::{LayerLook, Look, ModelPaint};
 use crate::markers::{Marker, Markers};
 use crate::model::{self, Outline};
@@ -35,8 +35,6 @@ const SOUTH_CAP: u32 = 2;
 const RAISED_TRIANGLE_LIMIT: u64 = 2_000_000;
 const SHADOW_GROWTH: f64 = 0.5;
 const COARSE: u8 = 2;
-// A landmark's file is asked while the tile at this zoom holding its anchor overlaps one in view.
-const LANDMARK_ASK_ZOOM: u8 = 14;
 
 // What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -311,6 +309,12 @@ impl Map {
                     for (entry, l) in look.landmarks().iter().enumerate() {
                         if l.file == name {
                             let footprint = Footprint::new(entry, l, &plan);
+                            let reach = footprint.reach_m();
+                            if reach > LANDMARK_ASK_REACH_M {
+                                self.reports.push(Report::Model(format!(
+                                    "{name}: reaches {reach:.0} m from its at, past the {LANDMARK_ASK_REACH_M:.0} m within which a landmark is asked"
+                                )));
+                            }
                             self.cache.mark_stale(&footprint);
                             let at = self.footprints.partition_point(|f| f.entry < entry);
                             self.footprints.insert(at, footprint);
@@ -732,11 +736,7 @@ impl Map {
             .filter(|l| {
                 !self.models.contains_key(&l.file)
                     && zoom >= f64::from(l.from) - 1.0
-                    && self
-                        .plan
-                        .bare
-                        .iter()
-                        .any(|k| k.overlaps(tile_of(l.world, LANDMARK_ASK_ZOOM)))
+                    && (self.plan.bare.iter()).any(|&k| landmarks::meets(landmarks::asked(l), k))
             })
             .map(|l| {
                 let at = point(l.at[0].to_radians(), l.at[1].to_radians());
@@ -848,7 +848,12 @@ impl Map {
                             calls.push(DrawCall {
                                 pipe,
                                 paint,
-                                geometry: Geometry::Run(lines, *run),
+                                geometry: Geometry::Run(
+                                    lines,
+                                    *run,
+                                    &drawn_keys,
+                                    &layer.under_landmark,
+                                ),
                                 uniform: uniform(pick),
                             });
                         }
@@ -1010,7 +1015,7 @@ impl Map {
                 && self.plan.bare.iter().any(|&k| f.meets(k))
         }));
         for (layer, picks) in look.layers.iter().zip(chosen) {
-            if !layer.raised {
+            if !(layer.raised || layer.hides_under_landmarks()) {
                 continue;
             }
             for p in picks {
@@ -1086,7 +1091,10 @@ impl Map {
                             Drawn::Shapes(self.gpu.mesh(&l.corners, &l.classes, &l.indices)),
                         )),
                         Layer::Lines(l) if !l.points.is_empty() => {
-                            Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points))))
+                            let (stretches, met) =
+                                landmarks::clip(l, key, &self.footprints, &mut self.split);
+                            seen = Some(met);
+                            Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points, stretches))))
                         }
                         Layer::Labels(l) if !l.candidates.is_empty() => Some((
                             l.layer,

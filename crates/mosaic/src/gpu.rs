@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use tessera::{LinePoint, ModelRow, VolumeCorner};
 use wgpu::util::DeviceExt;
 
-use crate::landmarks::Covered;
+use crate::landmarks::{Covered, Stretch};
 use crate::light::{COVER_SIDE, SHADOW_SIDE};
 use crate::model::{ModelData, ModelVertex};
 use crate::style::Rgb;
@@ -136,6 +136,35 @@ pub(crate) struct Mesh {
 pub(crate) struct Lines {
     points: wgpu::Buffer,
     pub runs: Vec<Run>,
+    stretches: Vec<Stretch>,
+}
+
+impl Lines {
+    // The run's segments less the stretches hidden under the landmarks drawn, as ranges of segments.
+    pub(crate) fn shown(
+        &self,
+        run: Run,
+        drawn: &HashSet<u64>,
+        under_landmark: &[bool],
+        mut each: impl FnMut(Range<u32>),
+    ) {
+        let end = run.first + run.count - 1;
+        let mut open = run.first;
+        let hidden = self.stretches.iter().filter(|s| {
+            s.segments.start >= run.first
+                && s.segments.end <= end
+                && s.hidden(drawn, under_landmark)
+        });
+        for s in hidden {
+            if s.segments.start > open {
+                each(open..s.segments.start);
+            }
+            open = open.max(s.segments.end);
+        }
+        if end > open {
+            each(open..end);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -276,7 +305,7 @@ impl Pipe {
 
 pub(crate) enum Geometry<'a> {
     Mesh(&'a Mesh),
-    Run(&'a Lines, Run),
+    Run(&'a Lines, Run, &'a HashSet<u64>, &'a [bool]),
     Roofs(&'a Volumes, &'a HashSet<u64>),
     Walls(&'a Volumes, &'a HashSet<u64>),
     Model(&'a ModelMesh, &'a Rows, ModelRun),
@@ -1331,7 +1360,7 @@ impl Gpu {
     }
 
     // Sorted by level; the buffer holds one point more, so every segment can read the next point.
-    pub(crate) fn lines(&self, points: &[LinePoint]) -> Lines {
+    pub(crate) fn lines(&self, points: &[LinePoint], stretches: Vec<Stretch>) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
         for (i, p) in points.iter().enumerate() {
             match runs.last_mut() {
@@ -1351,6 +1380,7 @@ impl Gpu {
         Lines {
             points: self.buffer(bytemuck::cast_slice(&padded), wgpu::BufferUsages::VERTEX),
             runs,
+            stretches,
         }
     }
 
@@ -1654,17 +1684,17 @@ impl Gpu {
         pass.set_bind_group(1, call.paint.unwrap_or(&self.nothing), &[]);
         match call.geometry {
             Geometry::Mesh(mesh) => draw_mesh(pass, mesh),
-            Geometry::Run(lines, run) => {
-                let (first, last) = (u64::from(run.first), u64::from(run.first + run.count));
+            Geometry::Run(lines, run, drawn, under_landmark) => {
                 pass.set_vertex_buffer(0, self.template.slice(..));
-                pass.set_vertex_buffer(1, lines.points.slice(first * POINT..(last - 1) * POINT));
-                pass.set_vertex_buffer(2, lines.points.slice((first + 1) * POINT..last * POINT));
-                pass.set_vertex_buffer(
-                    3,
-                    lines.points.slice((first + 2) * POINT..(last + 1) * POINT),
-                );
                 pass.set_index_buffer(self.template_indices.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed(0..TEMPLATE_LEN, 0, 0..run.count - 1);
+                lines.shown(run, drawn, under_landmark, |r| {
+                    let (a, b) = (u64::from(r.start), u64::from(r.end));
+                    for (slot, k) in [(1, 0), (2, 1), (3, 2)] {
+                        let view = lines.points.slice((a + k) * POINT..(b + k) * POINT);
+                        pass.set_vertex_buffer(slot, view);
+                    }
+                    pass.draw_indexed(0..TEMPLATE_LEN, 0, 0..r.len() as u32);
+                });
             }
             Geometry::Roofs(volumes, drawn) => {
                 if let Some(indices) = &volumes.indices {
