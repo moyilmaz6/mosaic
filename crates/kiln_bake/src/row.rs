@@ -3,13 +3,15 @@ use std::fmt::{self, Display, Formatter};
 use std::io::Write;
 
 use kiln_core::{
-    CLIMATE, DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, SPLIT_ZOOM, tiebreak_scale,
+    ALTITUDE, CLIMATE, DatasetId, GAP_M, GeomKind, GersId, MERCATOR_SCALE, SPLIT_ZOOM,
+    tiebreak_scale,
 };
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 use kiln_profile::{ClassSchema, ZoomSchema};
 use kiln_settings::AttrKind;
 use kiln_store::{Column, DatasetView, Value as Stored};
 
+use crate::altitude::Altitudes;
 use crate::climate::climate;
 
 pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
@@ -22,7 +24,8 @@ pub(crate) const SCALE: Slot = Slot(4);
 // The feature's GERS id as text, lowercase with dashes.
 pub(crate) const ID: Slot = Slot(5);
 pub(crate) const CLIMATE_SLOT: Slot = Slot(6);
-const PATHS: u32 = 7;
+pub(crate) const ALTITUDE_SLOT: Slot = Slot(7);
+const PATHS: u32 = 8;
 const ID_LEN: usize = 36;
 
 pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
@@ -168,6 +171,7 @@ impl LayerSchema {
             MERCATOR_SCALE => (SCALE, Type::Float, ROW_LEVEL),
             "id" => (ID, Type::Str, ROW_LEVEL),
             CLIMATE => (CLIMATE_SLOT, Type::Str, ROW_LEVEL),
+            ALTITUDE => (ALTITUDE_SLOT, Type::Int, ROW_LEVEL),
             _ => {
                 let i = self.names.iter().position(|n| n.name == name)?;
                 let held = self.names[i].held()?;
@@ -318,6 +322,7 @@ pub(crate) struct StoreRow<'a, 's> {
     pub tiebreak: u64,
     pub id: Option<u128>,
     pub text: OnceCell<[u8; ID_LEN]>,
+    pub altitudes: Option<&'a Altitudes>,
 }
 
 impl<'a, 's> StoreRow<'a, 's> {
@@ -327,6 +332,7 @@ impl<'a, 's> StoreRow<'a, 's> {
         fact: f64,
         tiebreak: u64,
         id: Option<u128>,
+        altitudes: Option<&'a Altitudes>,
     ) -> StoreRow<'a, 's> {
         StoreRow {
             columns,
@@ -335,6 +341,7 @@ impl<'a, 's> StoreRow<'a, 's> {
             tiebreak,
             id,
             text: OnceCell::new(),
+            altitudes,
         }
     }
 
@@ -370,6 +377,12 @@ impl Row for StoreRow<'_, '_> {
         }
         if slot == CLIMATE_SLOT {
             return Value::Str(climate(self.tiebreak).as_bytes());
+        }
+        if slot == ALTITUDE_SLOT {
+            return self
+                .altitudes
+                .and_then(|a| a.at(self.tiebreak))
+                .map_or(Value::Null, Value::Int);
         }
         match self.stored(slot) {
             Some(Stored::Bool(b)) => Value::Bool(b),

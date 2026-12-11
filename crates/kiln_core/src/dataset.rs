@@ -181,6 +181,9 @@ pub const MERCATOR_SCALE: &str = "mercator_scale";
 // Every feature's Köppen–Geiger climate at its tiebreak position, one of `KOPPEN`.
 pub const CLIMATE: &str = "climate";
 
+// Every feature's regional ground height above sea level in whole metres: the `ALTITUDE_ZOOM` elevation pixel under its tiebreak position, not the ground under the exact point.
+pub const ALTITUDE: &str = "altitude_m";
+
 // The Köppen–Geiger symbols in the legend order of Beck et al. (2023): class k is `KOPPEN[k - 1]`.
 pub const KOPPEN: [&str; 30] = [
     "Af", "Am", "Aw", "BWh", "BWk", "BSh", "BSk", "Csa", "Csb", "Csc", "Cwa", "Cwb", "Cwc", "Cfa",

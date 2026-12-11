@@ -563,7 +563,14 @@ pub(crate) fn fill_rows(
         } else {
             (0.0, 0, None)
         };
-        let row = StoreRow::new(&shard.columns, tuple, fact, tiebreak, id);
+        let row = StoreRow::new(
+            &shard.columns,
+            tuple,
+            fact,
+            tiebreak,
+            id,
+            rule.altitudes.as_deref(),
+        );
         (prog, NONE, row)
     });
 }
