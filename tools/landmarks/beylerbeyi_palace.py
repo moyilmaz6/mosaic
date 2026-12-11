@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, GLASS, VOID, ROOF, GILT = "marble", "marble_shade", "glass", "void", "steel", "gilt"
+STONE, SHADE, GLASS, VOID, ROOF, GILT = "travertine", "travertine_shade", "glass", "void", "granite", "gilt"
 
 BASEMENT, FLOOR, FLOOR_TOP, ENT, CORNICE, PARAPET = 4.3, 12.0, 13.3, 20.0, 23.0, 25.4
 

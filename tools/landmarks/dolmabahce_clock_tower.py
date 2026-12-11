@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-STONE, SHADE, VOID, DIAL, IRON = "marble", "marble_shade", "void", "trencadis", "anthracite"
+STONE, SHADE, VOID, DIAL, IRON = "travertine", "travertine_shade", "void", "trencadis", "anthracite"
 
 # Faces k quarter turns clockwise from +y: 0 the Bosphorus, 1 the mosque, 2 the land, 3 the palace's Treasury Gate.
 DOOR = 2

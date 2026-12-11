@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-STEEL, CONCRETE, GLASS, DARK, RED, YELLOW = "steel", "concrete", "glass", "anthracite", "garnet", "albero"
+STEEL, CONCRETE, GLASS, DARK, RED, YELLOW = "steel", "concrete", "glass", "anthracite", "garnet", "seat_yellow"
 
 # The roof's outline (OpenStreetMap relation 4865967), its opening, and the pitch, in the look's frame.
 ROOF_EDGE = [
