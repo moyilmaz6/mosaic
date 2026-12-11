@@ -824,7 +824,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kiln"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_bake"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "kiln_core",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -878,14 +878,14 @@ dependencies = [
 
 [[package]]
 name = "kiln_expr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_math",
 ]
 
 [[package]]
 name = "kiln_geom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_core",
  "kiln_math",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_ingest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -919,11 +919,11 @@ dependencies = [
 
 [[package]]
 name = "kiln_math"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "kiln_overture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_core",
  "kiln_expr",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_pmtiles"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -943,14 +943,14 @@ dependencies = [
 
 [[package]]
 name = "kiln_png"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "kiln_profile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_core",
  "kiln_expr",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_core",
  "serde",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "kiln_store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "harfrust",
@@ -1074,7 +1074,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic_android"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jni-sys 0.3.1",
  "mosaic_sdk",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic_cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "kiln_pmtiles",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic_ios"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mosaic_sdk",
  "wgpu",
@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic_sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kiln_png",
  "mosaic",
@@ -1113,7 +1113,7 @@ dependencies = [
 
 [[package]]
 name = "mosaic_web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "mosaic_sdk",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "tessera"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "flate2",
