@@ -377,6 +377,13 @@ WebGL2), the iOS simulator and the Android emulators.
   horse's head hangs nearly vertical; Kocatepe's small half-domes are left out; the Assembly's inner gardens
   are placed from a description; the station's track side and roof are guessed): "Yes, sign off". Anıtkabir is
   shown on its own.
+- Izmir has six: the Clock Tower and Alsancak Station in one honey stone (`honey`), Konak Mosque's door and
+  Konak Pier's glass roof in one `turquoise`, the city's red tile (`brick_vermilion`) on the pier, the station
+  and the Asansör's brick, and Folkart Towers with their wave and slanted crowns. MOY on 10 December 2026,
+  shown each beside its photograph and on the map by day and at night, and told where they fall short (the
+  Clock Tower's carved tiers and the mosque's blue tiles read only up close; the Asansör's bridge ends in the
+  air, the cliff it reaches not being on the flat map; Folkart's wave and crowns are simpler than the real
+  ones): "Yes, sign off".
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
