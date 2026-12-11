@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-FIELD, NICHE, STUCCO, SHADE, GOLD, VOID, PLINTH = "aqua", "aqua_shade", "marble", "marble_shade", "gilt", "void", "anthracite"
+FIELD, NICHE, STUCCO, SHADE, GOLD, VOID, PLINTH = "aqua", "aqua_shade", "marble", "marble_shade", "gold", "void", "anthracite"
 
 # Tiers bottom up: (half-width along x, the passage axis; half-width along y; chamfer; foot; wall top; cornice top).
 T1 = (9.4, 10.7, 0.0, 0.0, 12.2, 13.3)

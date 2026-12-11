@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-WALL, SHADE, GREEN, GOLD, ROOF, GLASS = "marble", "marble_shade", "verde_dark", "gilt", "lead_shade", "glass"
+WALL, SHADE, GREEN, GOLD, ROOF, GLASS = "marble", "marble_shade", "emerald", "gold", "lead_shade", "glass"
 
 CX = -0.2
 X0, X1, Y0, Y1 = CX - 11.3, CX + 11.3, 0.0, 26.0

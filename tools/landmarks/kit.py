@@ -86,6 +86,8 @@ PALETTE = {
     "bronze": "#5a6a60",
     "bronze_dark": "#4f4a42",
     "gilt": "#ccb078",
+    "gold": "#ecc04a",
+    "emerald": "#4f9a63",
     "bark": "#8c7b6c",
     "bark_pale": "#ddd8cb",
     "bark_plane": "#b5aa91",

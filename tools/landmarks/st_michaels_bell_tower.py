@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-WALL, WALL_SHADE, TRIM, ROOF, GILT, VOID = "azure", "azure_shade", "marble", "verde_dark", "gilt", "void"
+WALL, WALL_SHADE, TRIM, ROOF, GILT, VOID = "azure", "azure_shade", "marble", "emerald", "gold", "void"
 
 AXIS = (-0.2, -0.7)
 
