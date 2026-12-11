@@ -2882,8 +2882,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "church_of_mary.glb"
-at = [27.33943, 37.94505]
-turn = 106
+at = [27.33941, 37.94498]
+turn = 104.3
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
