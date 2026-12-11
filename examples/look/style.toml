@@ -2362,8 +2362,16 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "anitkabir.glb"
-at = [32.83801, 39.92564]
-turn = 142
+at = [32.838013, 39.925636]
+turn = 52.2
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "anitkabir_lions_road.glb"
+at = [32.835611, 39.926328]
+turn = 52.2
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
@@ -2690,8 +2698,8 @@ floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "fsm_bridge.glb"
-at = [29.06100, 41.09120]
-turn = 86
+at = [29.06140, 41.09131]
+turn = 86.5
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
