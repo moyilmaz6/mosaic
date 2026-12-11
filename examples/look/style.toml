@@ -3026,8 +3026,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "independence_monument.glb"
-at = [30.52539, 50.44953]
-turn = 0
+at = [30.52539, 50.44955]
+turn = 309
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
