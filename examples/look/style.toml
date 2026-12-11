@@ -3115,7 +3115,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "kyiv_tv_tower.glb"
 at = [30.45348, 50.47118]
-turn = 0
+turn = 2.5
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
