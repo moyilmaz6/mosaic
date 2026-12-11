@@ -6,7 +6,7 @@ from mathutils import Vector
 
 import kit
 
-SEAT, RISER, STONE, STONE_SHADE, DARK = "travertine", "marble_shade", "travertine", "travertine_shade", "void"
+SEAT, RISER, STONE, STONE_SHADE, DARK = "travertine", "honey_shade", "travertine", "travertine_shade", "void"
 
 OUTLINE = [
     (-70.7, 46.3), (-71.9, 42.0), (-73.0, 37.5), (-73.7, 32.9), (-74.1, 29.4), (-74.3, 24.9), (-74.2, 19.7),
