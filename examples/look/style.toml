@@ -2530,8 +2530,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "topkapi_harem.glb"
-at = [28.98330, 41.01230]
-turn = 27
+at = [28.98299, 41.01276]
+turn = 32
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
