@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WHITE, PINK, GLASS, ROOF, PANE, IRON = "marble", "rose", "glass", "lead", "glass_light", "anthracite"
+WHITE, PINK, GLASS, ROOF, PANE, IRON = "marble", "rose_deep", "glass", "lead", "glass_light", "anthracite"
 
 FRONT_Y, WEST_X, SOUTH_Y, EAST_X = 39.62, -31.93, -40.45, 30.55
 INNER_X, INNER_Y = -19.9, 26.55

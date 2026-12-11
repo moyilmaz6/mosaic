@@ -1,7 +1,7 @@
 import kit
 
 STEP, LANDING, RISER, PARAPET = "travertine", "lead_shade", "lead_shade", "granite"
-BRONZE, RED, PALE, PLAQUE = "copper_dark", "brick_red_shade", "concrete", "gold"
+BRONZE, RED, PALE, PLAQUE = "copper_dark", "brick_red_shade", "concrete", "copper_dark"
 
 P = 0.15
 TOP_W, FOOT_W = 12.5, 21.7

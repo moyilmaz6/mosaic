@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, BASE, SHADE, GLASS, TRIM, ROOF, RIB = "honey", "honey", "honey_shade", "glass", "marble", "lead", "lead_shade"
+WALL, BASE, SHADE, GLASS, TRIM, ROOF, RIB, DEEP = "honey", "honey_shade", "honey_shade", "glass", "marble", "lead", "lead_shade", "void"
 
 R, BAND = 30.0, 2.0
 END_Y = -1.6
@@ -153,8 +153,8 @@ def portico_body():
 def portico_cuts():
     with kit.side((PORTICO_X, PORTICO_FRONT), (-PORTICO_X, PORTICO_FRONT)) as length:
         through = LOGGIA_BACK - PORTICO_FRONT
-        kit.hole(kit.opening(4.4, 0.0, 5.2, 7.4, u=length / 2), through, SHADE, SHADE)
-        kit.hole(kit.opening(6.4, 9.6, 12.8, 16.0, u=length / 2), through, SHADE, SHADE)
+        kit.hole(kit.opening(4.4, 0.0, 5.2, 7.4, u=length / 2), through, DEEP, DEEP)
+        kit.hole(kit.opening(6.4, 9.6, 12.8, 16.0, u=length / 2), through, DEEP, DEEP)
     with kit.side((PORTICO_X, PORTICO_BACK), (PORTICO_X, PORTICO_FRONT)) as length:
         u = 3.4
         kit.hole(kit.opening(2.6, 0.0, 5.3, 6.6, u=u), 2 * PORTICO_X, SHADE, SHADE)
