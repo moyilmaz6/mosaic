@@ -2951,3 +2951,171 @@ turn = 104.3
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
+
+[[landmark]]
+file = "st_sophia_kyiv.glb"
+at = [30.51428, 50.45290]
+turn = 56
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "sophia_bell_tower.glb"
+at = [30.51528, 50.45286]
+turn = 149
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lavra_bell_tower.glb"
+at = [30.55647, 50.43478]
+turn = 67
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lavra_dormition.glb"
+at = [30.55744, 50.43519]
+turn = 73
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lavra_refectory.glb"
+at = [30.55787, 50.43481]
+turn = 66
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lavra_trinity_gate.glb"
+at = [30.55513, 50.43472]
+turn = 152
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "motherland_monument.glb"
+at = [30.56309, 50.42661]
+turn = 90
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_michaels.glb"
+at = [30.52277, 50.45571]
+turn = 85
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_michaels_bell_tower.glb"
+at = [30.52186, 50.45562]
+turn = 132
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "independence_monument.glb"
+at = [30.52539, 50.44953]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_andrews_church.glb"
+at = [30.51799, 50.45900]
+turn = 49
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "golden_gate.glb"
+at = [30.51336, 50.44885]
+turn = 19
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kyiv_opera.glb"
+at = [30.51244, 50.44671]
+turn = 104
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_volodymyr_cathedral.glb"
+at = [30.50879, 50.44494]
+turn = 8
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "mariinskyi_palace.glb"
+at = [30.53787, 50.44822]
+turn = 42
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "red_university.glb"
+at = [30.51053, 50.44212]
+turn = 104
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "friendship_arch.glb"
+at = [30.52997, 50.45444]
+turn = 131
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "house_with_chimeras.glb"
+at = [30.52850, 50.44510]
+turn = 126
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_nicholas_kyiv.glb"
+at = [30.51761, 50.42689]
+turn = 69
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "olimpiyskiy.glb"
+at = [30.52186, 50.43337]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kyiv_tv_tower.glb"
+at = [30.45348, 50.47118]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
