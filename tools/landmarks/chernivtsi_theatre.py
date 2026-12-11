@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, SHADE, TRIM, DARK, PALE, GLASS = "ochre", "ochre_shade", "marble", "anthracite", "lead", "glass"
+WALL, SHADE, TRIM, DARK, PALE, GLASS = "stucco_lime", "stucco_lime_shade", "marble", "anthracite", "lead", "glass"
 
 X, Y0, YF = 14.8, -25.6, 22.8
 RX, YR = 6.0, 25.3
@@ -18,8 +18,8 @@ GX, GRISE = 7.4, 3.8
 COLUMNS, COLUMN_Y = (4.2, 5.8), 26.0
 PLATFORM, STEPS_Y = 1.0, 27.6
 
-DOME_Y, DOME_BASE, DOME_R, DOME_Z, DOME_RISE = 16.6, 6.6, 6.3, 13.2, 4.3
-LANTERN_R, SPIRE_TOP = 1.7, 22.7
+DOME_Y, DOME_BASE, DOME_R, DOME_Z, DOME_RISE, DOME_BELL = 16.6, 6.6, 6.5, 11.8, 7.4, 2.6
+LANTERN_R, SPIRE_TOP = 1.7, 24.5
 
 STAGE = (-11.0, -24.6, 11.0, -8.0)
 STAGE_TOP, STAGE_RISE = 13.6, 2.0
@@ -157,7 +157,7 @@ def griffin(x, y, z):
 
 def dormer():
     with kit.frame(DOME_R - 0.2, DOME_Y, turn=90.0):
-        z0 = DOME_Z + 0.6
+        z0 = DOME_Z + 2.2
         kit.box(-0.9, -1.4, z0, 0.9, 0.5, z0 + 1.6, DARK)
         with kit.side((-0.9, 0.5), (0.9, 0.5)) as length:
             window = kit.trace(kit.Polygon(0.5, 12, x=length / 2, y=z0 + 0.8))
@@ -230,11 +230,10 @@ def podium():
 
 def dome():
     y = DOME_Y
-    kit.box(-DOME_BASE, y - DOME_BASE, EAVES, DOME_BASE, y + DOME_BASE, DOME_Z - 0.45, WALL)
-    kit.box(-DOME_BASE - 0.25, y - DOME_BASE - 0.25, DOME_Z - 0.45, DOME_BASE + 0.25, y + DOME_BASE + 0.25, DOME_Z, TRIM, top=DARK)
-    steps = 14
-    top = math.acos(LANTERN_R / DOME_R)
-    profile = [(DOME_R * math.cos(top * i / steps), DOME_Z + DOME_RISE * math.sin(top * i / steps)) for i in range(steps + 1)]
+    kit.box(-DOME_BASE - 0.25, y - DOME_BASE - 0.25, EAVES - 0.2, DOME_BASE + 0.25, y + DOME_BASE + 0.25, DOME_Z, TRIM, top=DARK)
+    steps, e = 16, 2.0 / DOME_BELL
+    top = math.acos((LANTERN_R / DOME_R) ** (1.0 / e))
+    profile = [(DOME_R * math.cos(top * i / steps) ** e, DOME_Z + DOME_RISE * math.sin(top * i / steps) ** e) for i in range(steps + 1)]
     kit.lathe([(DOME_BASE, DOME_Z)] + profile + [(0.0, profile[-1][1])], DARK, 0.0, y, segments=48)
     z = profile[-1][1]
     oct = kit.trace(kit.Polygon(LANTERN_R + 0.1, 8, start=22.5, y=y))

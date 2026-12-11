@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-WALL, SHADE, GLASS, BLUE, GOLD, ROOF = "marble", "marble_shade", "glass", "seat_blue_deep", "gold", "brick_vermilion_shade"
+WALL, SHADE, GLASS, BLUE, GOLD, ROOF = "marble", "marble_shade", "glass", "seat_blue_deep", "gold", "brick_brown"
 
 HX, HY = 7.15, 7.7
 TXO, TYO = 10.91, 11.3
@@ -404,7 +404,7 @@ def twisted_drum(cx, cy, z0, z1, r, count, window, hand, slant=SLANT, depth=0.45
 
 
 def small_tower(x, y, hand):
-    twisted_drum(x, y, SMALL_Z0, SMALL_Z1, SMALL_R, 6, (0.6, SMALL_Z0 + 0.6, SMALL_Z1 - 0.75), hand)
+    twisted_drum(x, y, SMALL_Z0, SMALL_Z1, SMALL_R, 6, (0.85, SMALL_Z0 + 0.5, SMALL_Z1 - 0.8), hand)
     flare(x, y, SMALL_R + 0.05, SMALL_Z1, 0.6, SMALL_DOME_Z - SMALL_Z1 - 0.15, 0.15, 32)
     dome(x, y, SMALL_DOME_Z, SMALL_DOME_R, SMALL_DOME_RISE, 10, [(2, 9, 0.0), (5, 6, 0.5)], 0.17)
     top = SMALL_DOME_Z + SMALL_DOME_RISE
