@@ -221,6 +221,10 @@ impl Landmark<'_> {
     }
 }
 
+fn on_landmark(landmarks: &[(Vec<[f64; 2]>, Rect)], r: Rect) -> bool {
+    (landmarks.iter()).any(|(ring, bounds)| overlaps_convex(r, ring, *bounds))
+}
+
 impl<'a> Scene<'a> {
     fn key(&self) -> u64 {
         let mut h = DefaultHasher::new();
@@ -477,6 +481,8 @@ struct Fit<'f> {
     // The ground's depth here over its depth at the centre: the clear space around the label grows with it.
     far: f64,
     spacing: Spacing,
+    // A point label of a layer whose labels are laid along lines; it keeps off landmarks as those labels do.
+    along_line: bool,
     side: Option<Side>,
     order: u32,
     priorities: &'f [f32],
@@ -856,6 +862,7 @@ impl Labels {
                 pad,
                 far,
                 spacing: o.look.spacing(zoom),
+                along_line: scene.sources[o.source].look.spacing_px.is_some(),
                 side,
                 order: k as u32,
                 priorities: &priorities,
@@ -863,7 +870,8 @@ impl Labels {
             };
             let placing = match o.tile.layer.candidates[o.i].path {
                 0 => self.point_label(
-                    text, queue, scene.pins, view, &mut grid, &points, &mut lines, &o, &fit,
+                    text, queue, scene.pins, view, &mut grid, &points, &mut lines, &landmarks, &o,
+                    &fit,
                 ),
                 _ => self.path_label(text, queue, view, &mut grid, &landmarks, &o, &fit),
             };
@@ -963,13 +971,10 @@ impl Labels {
         if !squares.iter().all(|r| view.on_globe(*r)) {
             return Placing::Skipped;
         }
-        let on_landmark = squares.iter().any(|&r| {
-            let r = grow(r, fit.pad);
-            landmarks
-                .iter()
-                .any(|(ring, bounds)| overlaps_convex(r, ring, *bounds))
-        });
-        if on_landmark {
+        if squares
+            .iter()
+            .any(|&r| on_landmark(landmarks, grow(r, fit.pad)))
+        {
             return Placing::Skipped;
         }
         let boxes: Vec<Rect> = squares
@@ -1002,6 +1007,7 @@ impl Labels {
         grid: &mut Grid,
         points: &Grid,
         lines: &mut Grid,
+        landmarks: &[(Vec<[f64; 2]>, Rect)],
         o: &Offer,
         fit: &Fit,
     ) -> Placing {
@@ -1077,6 +1083,9 @@ impl Labels {
                 let beside =
                     |b: u32| fit.kinds[(b & !MOVED) as usize] == kind && (moved || b & MOVED != 0);
                 let free = drawn.iter().flatten().all(|r| view.on_globe(*r))
+                    && !(fit.along_line
+                        && (drawn.iter().flatten())
+                            .any(|&r| on_landmark(landmarks, grow(r, fit.pad))))
                     && !boxes.iter().flatten().any(|r| grid.hits(*r, NO_OWNER))
                     && (icon.is_some()
                         || !boxes[0].is_some_and(|r| lines.hits_owned(widen(r, apart), beside)));
