@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, BRICK, ROOF, GLASS, VOID = "lead", "lead_shade", "brick_vermilion", "brick_vermilion_shade", "glass", "void"
+STONE, SHADE, BRICK, ROOF, GLASS, VOID, PALE = "lead", "lead_shade", "brick_vermilion", "brick_vermilion_shade", "glass", "void", "glass_pale"
 
 PORCH, FACE, BACK = -24.0, -22.0, -13.3
 TOWER_IN, TOWER_OUT = 3.9, 12.6
@@ -150,10 +150,10 @@ def patterns():
     lo, hi = EAVES, RIDGE
     for s in (1, -1):
         w = s * (NAVE + 0.3)
-        diamonds((w, FACE + 1.5, lo), (w, CROSS_W - 0.6, lo), (0.0, CROSS_W - 0.6, hi), (0.0, FACE + 1.5, hi), 9, 4, GLASS)
+        diamonds((w, FACE + 1.5, lo), (w, CROSS_W - 0.6, lo), (0.0, CROSS_W - 0.6, hi), (0.0, FACE + 1.5, hi), 9, 4, VOID)
         for y0, y1 in ((CROSS_W - 0.3, CROSS_Y), (CROSS_E + 0.3, CROSS_Y)):
             x0, x1 = s * (NAVE + 0.6), s * (TRANSEPT - 0.9)
-            diamonds((x0, y0, lo), (x1, y0, lo), (x1, y1, hi), (x0, y1, hi), 6, 4, GLASS)
+            diamonds((x0, y0, lo), (x1, y0, lo), (x1, y1, hi), (x0, y1, hi), 6, 4, VOID)
         for y in (-15.5, -9.0, -2.5):
             dormer(s * 3.4, y, 22.4, 90.0 * s)
         for x in (11.0, 15.5):
@@ -223,7 +223,7 @@ def spire(x, y, r0=3.0, rows=7):
             mid = [(a[n] + b[n] + c[n] + d[n]) / 4 for n in range(3)]
             out = (mid[0] - x, mid[1] - y, 0.0)
             if i >= rows - 2:
-                kit.face([a, b, c, d] if i < rows - 1 else [a, b, d], out, STONE)
+                kit.face([a, b, c, d] if i < rows - 1 else [a, b, d], out, PALE)
                 continue
             cell(a, b, c, d, out)
     kit.face([at(zs[0], k) for k in range(8)], (0, 0, -1), STONE)
@@ -232,10 +232,10 @@ def spire(x, y, r0=3.0, rows=7):
             z = LANTERN + (SPIRE - LANTERN) * i / (2 * rows)
             px, py, _ = at(z, k)
             ox, oy = math.cos(corners[k]), math.sin(corners[k])
-            kit.bar((px - 0.1 * ox, py - 0.1 * oy, z), (px + 0.6 * ox, py + 0.6 * oy, z + 0.6), 0.2, STONE, sides=4, capped=True)
+            kit.bar((px - 0.1 * ox, py - 0.1 * oy, z), (px + 0.6 * ox, py + 0.6 * oy, z + 0.6), 0.2, PALE, sides=4, capped=True)
     kit.box(x - 0.25, y - 0.25, SPIRE - 0.5, x + 0.25, y + 0.25, CROSS, SHADE)
     kit.box(x - 0.9, y - 0.22, CROSS - 1.3, x + 0.9, y + 0.22, CROSS - 0.85, SHADE)
-    kit.lathe([(0.0, SPIRE - 0.6), (0.55, SPIRE - 0.3), (0.5, SPIRE + 0.2), (0.0, SPIRE + 0.45)], STONE, x, y, segments=8)
+    kit.lathe([(0.0, SPIRE - 0.6), (0.55, SPIRE - 0.3), (0.5, SPIRE + 0.2), (0.0, SPIRE + 0.45)], PALE, x, y, segments=8)
 
 
 # One spire face a b c d (corners round from the bottom left) with a pointed slot sunk into it.
@@ -247,10 +247,10 @@ def cell(a, b, c, d, out, width=0.5, height=0.72, depth=0.35):
 
     u0, u1, v0, v1 = (1 - width) / 2, (1 + width) / 2, (1 - height) / 2, (1 + height) / 2
     inner = [at(u0, v0), at(u1, v0), at(u1, v1), at(0.5, v1 + 0.12), at(u0, v1)]
-    kit.face([a, b, inner[1], inner[0]], out, STONE)
-    kit.face([b, c, inner[2], inner[1]], out, STONE)
-    kit.face([c, d, inner[4], inner[3], inner[2]], out, STONE)
-    kit.face([d, a, inner[0], inner[4]], out, STONE)
+    kit.face([a, b, inner[1], inner[0]], out, PALE)
+    kit.face([b, c, inner[2], inner[1]], out, PALE)
+    kit.face([c, d, inner[4], inner[3], inner[2]], out, PALE)
+    kit.face([d, a, inner[0], inner[4]], out, PALE)
     n = math.hypot(out[0], out[1])
     back = [(p[0] - out[0] / n * depth, p[1] - out[1] / n * depth, p[2]) for p in inner]
     centre = [sum(p[k] for p in inner) / 5 for k in range(3)]

@@ -5,8 +5,8 @@ from mathutils import Vector
 
 import kit
 
-MEMBRANE, SKYLIGHT, STRUCTURE, DARK, BLUE, YELLOW = "marble", "glass_pale", "concrete", "anthracite", "seat_blue", "seat_yellow"
-FACADE, MAST, TRACK = SKYLIGHT, MEMBRANE, BLUE
+MEMBRANE, SKYLIGHT, STRUCTURE, DARK, BLUE, YELLOW = "marble", "marble", "concrete", "anthracite", "seat_blue", "seat_yellow"
+FACADE, MAST, TRACK = "glass_pale", MEMBRANE, "seat_blue_deep"
 
 # The roof's outer edge and the podium (OpenStreetMap way 4319883), in the look's frame.
 OUTER = [

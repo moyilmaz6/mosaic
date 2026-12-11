@@ -32,7 +32,7 @@ ARCH_Y, ARCH_HALF, ARCH_TOP = 34.7, 12.5, 29.6
 
 R_ROWS = [("arch", 1.6, 1.5, 5.2), ("arch", 1.9, 7.2, 12.4), ("flat", 1.5, 13.3, 15.3)]
 PAVILION_ROWS = [("arch", 2.4, 0.0, 5.4), ("arch", 2.6, 7.2, 13.8)]
-FRONT_ROWS = [("arch", 2.2, 0.0, 5.2), ("flat", 1.9, 8.6, 13.4), ("round", 1.05, 15.4)]
+FRONT_ROWS = [("arch", 2.2, PLINTH, 5.2), ("flat", 1.9, 8.6, 13.4), ("round", 1.05, 15.4)]
 BAY_ROWS = [("arch", 1.1, 1.6, 4.4), ("arch", 1.3, 6.8, 10.6)]
 STAGE_ROWS = [("pair", 1.4, 19.6, 24.0), ("pair", 1.4, 26.0, 29.8)]
 
@@ -246,7 +246,7 @@ def curves():
 
 def front_dress():
     for arc in curves():
-        kit.openings(arc, 3, 0.0, 7.4, 2.0, 0.0, 5.2, WALL, GLASS, depth=1.0, back=BAND - 1.0, arch=True)
+        kit.openings(arc, 3, 0.0, 7.4, 2.0, PLINTH, 5.2, WALL, GLASS, depth=1.0, back=BAND - 1.0, arch=True)
         kit.openings(arc, 3, 7.4, 17.0, 2.5, 8.4, 15.6, WALL, GLASS, depth=1.6, back=BAND - 1.6, arch=True)
         kit.wall(arc, 17.0, FRONT_EAVES, BAND, WALL)
         kit.wall(arc, 0.0, PLINTH, 0.5, TRIM, offset=0.2)
@@ -308,7 +308,7 @@ def portal():
 def portal_cuts():
     with kit.side((-PORTAL_HALF, PORTAL_FRONT), (PORTAL_HALF, PORTAL_FRONT)):
         kit.hole(kit.opening(6.0, 7.6, 14.6, 17.6, u=PORTAL_HALF), 2.2, SHADE, GLASS)
-        kit.hole(kit.opening(3.0, 0.0, 5.4, 5.4, u=PORTAL_HALF), 1.0, SHADE, GLASS)
+        kit.hole(kit.opening(3.0, PLINTH, 5.4, 5.4, u=PORTAL_HALF), 1.0, SHADE, GLASS)
 
 
 def portal_dress():
@@ -390,10 +390,10 @@ def griffins(y, z):
     kit.box(-2.5, y - 1.4, z - 0.3, 2.5, y + 1.4, z, TRIM)
     for s in (-1, 1):
         x = s * 1.4
-        kit.blob(0.85, 0.7, ROOF, x, y, z + 0.75, segments=10, steps=4)
-        kit.blob(0.5, 0.6, ROOF, x - s * 0.35, y + 0.35, z + 1.75, segments=8, steps=3)
-        kit.blob(0.32, 0.3, ROOF, x - s * 0.6, y + 0.5, z + 2.45, segments=8, steps=3)
-        kit.prism([(x, z + 1.0), (x + s * 1.3, z + 1.9), (x + s * 0.9, z + 3.6), (x + s * 0.1, z + 2.6)][:: s], y - 0.5, y - 0.2, ROOF, axis="y")
+        kit.blob(0.85, 0.7, DOME, x, y, z + 0.75, segments=10, steps=4)
+        kit.blob(0.5, 0.6, DOME, x - s * 0.35, y + 0.35, z + 1.75, segments=8, steps=3)
+        kit.blob(0.32, 0.3, DOME, x - s * 0.6, y + 0.5, z + 2.45, segments=8, steps=3)
+        kit.prism([(x, z + 1.0), (x + s * 1.3, z + 1.9), (x + s * 0.9, z + 3.6), (x + s * 0.1, z + 2.6)][:: s], y - 0.5, y - 0.2, DOME, axis="y")
     for s in (-1, 1):
         kit.bar((s * 0.45, y, z), (s * 0.75, y, z + 2.9), 0.17, GOLD, sides=6)
     kit.bar((-0.85, y, z + 2.75), (0.85, y, z + 2.75), 0.14, GOLD, sides=6)

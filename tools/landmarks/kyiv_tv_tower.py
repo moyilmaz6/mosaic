@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WHITE, RED, PIPE, GLASS, HALL = "marble", "girder_red", "lead", "glass", "concrete"
+WHITE, RED, PIPE, GLASS, HALL = "marble", "crimson", "lead", "glass", "concrete"
 
 FOOT = 49.3
 HALF = 8.25

@@ -4,7 +4,7 @@ from mathutils import Vector
 
 import kit
 
-WALL, BEAST, PANEL, GLASS, ROOF, METAL = "concrete", "concrete", "verde", "glass", "lead", "anthracite"
+WALL, BEAST, PANEL, GLASS, ROOF, METAL = "granite", "granite", "khaki", "glass", "lead", "anthracite"
 
 # The plan in the model's frame (turn 126: +y toward Bankova Street), from OpenStreetMap's way 23708614 (Bankova 10).
 CHORD = ((12.92, -2.39), (5.38, -8.08))
