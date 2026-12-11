@@ -436,6 +436,20 @@ WebGL2), the iOS simulator and the Android emulators.
 - Each Ephesus ruin keeps its pale stone floor slab. MOY on 10 December 2026, shown the slabs reading as paved
   patches where the site is grass and earth, and offered keeping them, a grass-coloured slab, or no slab with
   the map's own ground showing: "A, keep the slabs".
+- Ephesus's twenty-one are signed off: the seventeen and four clusters of lesser ruins (the upper ruins with
+  the Temple of Domitian, the harbour ruins with the Harbour Baths, the north ruins with the fountain house,
+  and Ayasuluk's with the İsa Bey Hamam). The site is one warm stone (`honey`) and one red-brown brick
+  (`brick_red`); İsa Bey Mosque keeps its white marble. MOY on 10 December 2026, shown each beside its
+  photograph and on the map by day and at night, a part of the site at a time, and told where each falls
+  short:
+  - The lower site (the Library read cool grey-white by day where the real stone is warm honey; the Harbour
+    Baths a smooth block; the gymnasiums and the stadium clean floor plans of low walls), asked whether to
+    sign it off and warm the Library's stone: "Yes, warm Library".
+  - The upper site (the Temple of Hadrian and the Fountain of Trajan in the same cold stone; the East
+    Gymnasium a smooth block on a large slab; the carving simplified), asked whether to sign it off and warm
+    all of Ephesus's marble to match the Library: "Yes, warm all".
+  - Selçuk (the Temple of Artemis one column on a large pale slab; the hamam's domes smooth and whole; the
+    Basilica small): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
