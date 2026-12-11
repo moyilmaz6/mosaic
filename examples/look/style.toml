@@ -3002,8 +3002,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "motherland_monument.glb"
-at = [30.56309, 50.42661]
-turn = 90
+at = [30.56306, 50.42655]
+turn = 54
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
