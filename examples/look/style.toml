@@ -2459,7 +2459,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "konak_mosque.glb"
 at = [27.12932, 38.41906]
-turn = 144
+turn = 138
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
