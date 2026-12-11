@@ -18,8 +18,6 @@ PLAN = [
     (69.6, -128.7), (69.9, -136.5), (65.9, -144.0),
 ]
 
-EAVE = 4.8
-
 # Covered streets (OpenStreetMap's building passages) clipped inside the plan: (main street, centreline).
 STREETS = [
     (True, [(61.5, -143.2), (61.4, -140.1), (62.4, -123.9), (63.7, -103.5), (64.1, -96.6), (65.9, -79.0), (64.9, -59.7), (64.7, -42.0), (64.8, 64.7)]),
@@ -97,10 +95,13 @@ STREETS = [
     (False, [(-74.7, 59.4), (-71.5, 60.7), (-64.9, 62.7)]),
 ]
 
-# Street roofs: half width, where the shop roofs meet the wall, the clerestory's sill and head, eaves, ridge rise.
-MAIN = (3.2, 6.2, 6.7, 7.8, 8.5, 1.6)
-LANE = (2.2, 6.0, 6.4, 7.3, 8.0, 1.3)
-SHOPS = 7.0
+# Street roofs: half width, where the shop roofs meet the street wall, clerestory windows; the pitch is exaggerated to read at tilt.
+MAIN = (3.2, 6.6, True)
+LANE = (2.2, 6.2, False)
+FLOOR, GUTTER, MAX_SHOP, PITCH = 4.0, 1.5, 9.0, 38.0
+
+# The share of a shop roof, from the street out, under the street's tile; the rest down to the gutter is lead.
+TILED = 0.5
 
 INNER = [(-17.5, 2.9), (14.8, 2.9), (14.8, 50.8), (-17.5, 50.8)]
 SANDAL = (47.8, 110.5, 10.1, 42.1, 34.2)
@@ -118,48 +119,63 @@ def sandal_plan():
 WALLS = [PLAN, INNER, sandal_plan()]
 
 
-# Distance from p along unit direction d to the nearest wall of the plan or a bedesten.
-def reach(p, d):
-    best = 99.0
+def hit(p, d, a, b):
+    ex, ey = b[0] - a[0], b[1] - a[1]
+    den = d[0] * ey - d[1] * ex
+    if abs(den) < 1e-9:
+        return None
+    t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den
+    u = ((a[0] - p[0]) * d[1] - (a[1] - p[1]) * d[0]) / den
+    return t if t > 0.01 and 0.0 <= u <= 1.0 else None
+
+
+# How far from a street's centreline at p its shop roofs reach along d: to a wall, or to the gutter halfway to the next street.
+def room(p, d, hw, own):
+    best = hw + MAX_SHOP
     for poly in WALLS:
         for a, b in zip(poly, poly[1:] + poly[:1]):
-            ex, ey = b[0] - a[0], b[1] - a[1]
-            den = d[0] * ey - d[1] * ex
-            if abs(den) < 1e-9:
-                continue
-            t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den
-            u = ((a[0] - p[0]) * d[1] - (a[1] - p[1]) * d[0]) / den
-            if t > 0.0 and 0.0 <= u <= 1.0:
-                best = min(best, t)
+            if (t := hit(p, d, a, b)) is not None:
+                best = min(best, t - (0.3 if poly is PLAN else 0.05))
+    for k, (main, points) in enumerate(STREETS):
+        if k == own:
+            continue
+        other = (MAIN if main else LANE)[0]
+        for a, b in zip(points, points[1:]):
+            if (t := hit(p, d, a, b)) is not None:
+                best = min(best, (hw + t - other - GUTTER) / 2)
     return best
 
 
-def shops(a, b, length, hw, sill):
+def shops(a, b, length, hw, top, own):
     ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
     for side in (1.0, -1.0):
         d = (uy * side, -ux * side)
-        room = min(reach((a[0] + ux * s, a[1] + uy * s), d) for s in [length * k / 8 for k in range(9)])
-        width = min(SHOPS, room - hw - 0.3)
+        reach = sorted(room((a[0] + ux * s, a[1] + uy * s), d, hw, own) for s in [length * k / 8 for k in range(1, 8)])[1]
+        width = reach - hw
         if width < 1.0:
             continue
-        x0, x1 = side * (hw - 0.1), side * (hw + width)
-        section = [(x0, EAVE - 0.4), (x1, EAVE - 0.4), (x1, EAVE), (x0, sill - 0.05)]
-        kit.prism(section, 0.0, length, TILE, axis="y")
+        x0, x1 = side * (hw - 0.1), side * reach
+        xm, zm = x0 + (x1 - x0) * TILED, top - (top - FLOOR) * TILED
+        section = [(x0, FLOOR - 0.4), (x1, FLOOR - 0.4), (x1, FLOOR), (xm, zm), (x0, top)]
+        kit.prism(section, 0.0, length, WALL, axis="y", edges=[WALL, WALL, ROOF, TILE, WALL])
 
 
-def street(points, spec):
-    hw, sill, low, head, eaves, rise = spec
-    section = [
-        (-hw, EAVE - 0.4), (hw, EAVE - 0.4), (hw, low), (hw - 0.5, low), (hw - 0.5, head), (hw, head), (hw, eaves),
-        (hw + 0.4, eaves), (0.0, eaves + rise), (-hw - 0.4, eaves), (-hw, eaves), (-hw, head), (-hw + 0.5, head), (-hw + 0.5, low), (-hw, low),
-    ]
-    edges = [WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL, WALL, TILE, TILE, WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL]
+def street(points, spec, own):
+    hw, top, windows = spec
+    eaves = top + (1.9 if windows else 1.2)
+    over = hw + 0.45
+    ridge = eaves + over * math.tan(math.radians(PITCH))
+    band = [(hw, top + 0.3), (hw - 0.5, top + 0.3), (hw - 0.5, top + 1.5), (hw, top + 1.5)] if windows else []
+    right = [(hw, FLOOR - 0.4), *band, (hw, eaves - 0.3), (over, eaves - 0.3), (over, eaves)]
+    section = [(-x, z) for x, z in reversed(right)] + right + [(0.0, ridge)]
+    side = [WALL, *([WALL_SHADE, VOID, WALL_SHADE, WALL] if windows else []), WALL, ROOF]
+    edges = [*reversed(side), WALL, *side, TILE, TILE]
     for a, b in zip(points, points[1:]):
         length = math.dist(a, b)
         turn = math.degrees(math.atan2(b[0] - a[0], b[1] - a[1]))
         with kit.frame(a[0], a[1], turn=turn):
             kit.prism(section, -hw * 0.6, length + hw * 0.6, WALL, axis="y", cap=WALL, base=WALL, edges=edges)
-            shops(a, b, length, hw, sill)
+            shops(a, b, length, hw, top, own)
 
 
 def domes(x0, x1, y0, y1, nx, ny):
@@ -204,9 +220,9 @@ def gate(x, y, turn):
             kit.needle(u, -0.2, 10.3, 11.2, 0.3, STONE, sides=6)
 
 
-kit.prism(PLAN, 0.0, EAVE, WALL, cap=TILE)
-for main, points in STREETS:
-    street(points, MAIN if main else LANE)
+kit.prism(PLAN, 0.0, FLOOR, WALL, cap=ROOF)
+for k, (main, points) in enumerate(STREETS):
+    street(points, MAIN if main else LANE, k)
 bedesten(INNER[0][0], INNER[1][0], INNER[0][1], INNER[2][1], 3, 5, False)
 cx, cy, turn, length, width = SANDAL
 with kit.frame(cx, cy, turn=turn):
