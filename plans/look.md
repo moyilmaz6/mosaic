@@ -406,6 +406,9 @@ WebGL2), the iOS simulator and the Android emulators.
   Gymnasium of Vedius, the Theatre Gymnasium, the Commercial Agora, the State Agora with its baths, the East
   Gymnasium with the Magnesian Gate, and the Church of Mary. A ruin is built as it stands today, not
   reconstructed.
+- Each Ephesus ruin keeps its pale stone floor slab. MOY on 10 December 2026, shown the slabs reading as paved
+  patches where the site is grass and earth, and offered keeping them, a grass-coloured slab, or no slab with
+  the map's own ground showing: "A, keep the slabs".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
