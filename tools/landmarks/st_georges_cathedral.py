@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, TRIM, ROOF, GOLD, STONE, VOID, PANEL = "stucco_yellow", "marble", "anthracite", "gold", "limestone", "void", "rose"
+WALL, TRIM, ROOF, GOLD, STONE, VOID, PANEL = "stucco_pale", "marble", "anthracite", "gold", "limestone", "void", "stucco_pale"
 
 ARM, SIDE = 6.7, 12.05
 FRONT, CORE_F, CORE_B, BACK = -20.65, -11.4, 12.7, 21.1

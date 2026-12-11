@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, PALE, RED, GREEN, GOLD, ROOF, DARK = "piperno", "travertine", "brick_vermilion", "emerald", "gold", "anthracite", "glass"
+STONE, PALE, RED, GREEN, GOLD, ROOF, DARK = "stone_dark", "travertine", "brick_vermilion", "emerald", "gold", "anthracite", "glass"
 
 NORTH, SOUTH, WEST = -1.5, 14.2, -22.0
 AXIS = (NORTH + SOUTH) / 2
@@ -271,7 +271,7 @@ def chapel_dress():
         mid = length / 2
         for u in (0.45, mid - 2.15, mid + 2.15, length - 0.45):
             kit.relief(u - 0.45, u + 0.45, PLINTH, CHAPEL_EAVES - 0.9, 0.3, STONE)
-        kit.surround(arched(1.7, 0.0, 3.9, mid), 0.45, 0.25, STONE)
+        kit.surround(arched(1.7, 0.45, 3.9, mid), 0.45, 0.25, STONE)
         kit.relief(mid - 1.4, mid + 1.4, 4.6, 6.6, 0.2, STONE)
         kit.relief(mid - 1.1, mid + 1.1, 4.85, 6.35, 0.25, PALE)
     kit.box(x0 - 0.15, y0 - 0.15, CHAPEL_EAVES - 0.9, x1, y1, CHAPEL_EAVES, STONE)

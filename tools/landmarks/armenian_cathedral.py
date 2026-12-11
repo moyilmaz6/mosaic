@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, STONE, ROOF, DARK, GREEN, GLASS, GOLD = "honey", "limestone", "lead", "anthracite", "emerald", "glass", "gold"
+WALL, STONE, ROOF, DARK, GREEN, GLASS, GOLD = "stucco_pale", "limestone", "lead", "anthracite", "copper_dark", "glass", "gold"
 SHADE = STONE
 
 AX = 0.45
