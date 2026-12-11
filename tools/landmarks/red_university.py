@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, BLACK, GLASS, ROOF, STONE = "garnet", "bronze_dark", "glass_pale", "lead_pale", "granite"
+WALL, BLACK, GLASS, ROOF, STONE = "crimson", "bronze_dark", "glass_pale", "lead_pale", "granite"
 
 EAVE, RIDGE = 17.4, 21.4
 PLINTH = 0.8
@@ -157,8 +157,9 @@ def portico():
     for k, depth in enumerate((0.0, 0.4, 0.8)):
         kit.box(x0, FRONT_Y - 0.2, FLOOR * k / 3, x1, PORTICO_Y - depth, FLOOR * (k + 1) / 3, STONE)
     for x in COLUMNS:
-        kit.box(x - 1.0, COLUMN_Y - 1.0, FLOOR, x + 1.0, COLUMN_Y + 1.0, PEDESTAL - 0.35, WALL)
-        kit.box(x - 1.12, COLUMN_Y - 1.12, PEDESTAL - 0.35, x + 1.12, COLUMN_Y + 1.12, PEDESTAL, WALL)
+        colour = BLACK if x in (COLUMNS[0], COLUMNS[-1]) else WALL
+        kit.box(x - 1.0, COLUMN_Y - 1.0, FLOOR, x + 1.0, COLUMN_Y + 1.0, PEDESTAL - 0.35, colour)
+        kit.box(x - 1.12, COLUMN_Y - 1.12, PEDESTAL - 0.35, x + 1.12, COLUMN_Y + 1.12, PEDESTAL, colour)
         column(x, COLUMN_Y, PEDESTAL, CAPITAL, 0.65)
     back = FRONT_Y - 0.1
     kit.box(x0, back, CAPITAL, x1, 61.4, 15.9, WALL)

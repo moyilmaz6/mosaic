@@ -2,7 +2,7 @@ import math
 
 import kit
 
-BRICK, SHADE, TIMBER, ROOF, GOLD, DARK, GRASS = "brick_vermilion", "brick_vermilion_shade", "limestone_shade", "lead", "gold", "bronze_dark", "birch"
+BRICK, SHADE, TIMBER, ROOF, GOLD, DARK, GRASS = "brick_salmon", "brick_salmon_shade", "timber", "lead", "gold", "bronze_dark", "birch"
 
 TX, HW = 0.35, 5.2
 X0, X1 = TX - HW, TX + HW
