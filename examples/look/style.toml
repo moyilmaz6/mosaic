@@ -3086,7 +3086,7 @@ at = [30.52997, 50.45444]
 turn = 131
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "house_with_chimeras.glb"
@@ -3110,7 +3110,7 @@ at = [30.52186, 50.43337]
 turn = 0
 from = 13
 tint = "landmark"
-floodlight = "floodlight"
+floodlight = "floodlight_cool"
 
 [[landmark]]
 file = "kyiv_tv_tower.glb"
