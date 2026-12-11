@@ -471,8 +471,8 @@ WebGL2), the iOS simulator and the Android emulators.
   list of our own to maintain with every release: "Yes, leave them".
 - Ukraine's landmark cities are Kyiv, Lviv, Odesa, Kharkiv and Chernivtsi. MOY on 10 December 2026, asked to
   approve Kyiv, Lviv, Odesa and Kharkiv (Dnipro left out): "let's add chernivski too" (taken as Chernivtsi).
-- Ukraine has about fifty-four models in five cities. MOY on 10 December 2026, shown the list per city with the
-  rest held: "Yes, approve". Kyiv sixteen places, twenty-two models: St Sophia Cathedral and its bell tower;
+- Ukraine has fifty-three models in five cities. MOY on 10 December 2026, shown the list per city with the
+  rest held: "Yes, approve". Kyiv sixteen places, twenty-one models: St Sophia Cathedral and its bell tower;
   the Pechersk Lavra's Great Bell Tower, Dormition Cathedral, Refectory church and Trinity Gate church; the
   Motherland Monument; St Michael's Golden-Domed Monastery and its bell tower; the Independence Monument;
   St Andrew's Church; the Golden Gate; St Volodymyr's Cathedral; St Nicholas Church; the National Opera;
