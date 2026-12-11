@@ -2446,3 +2446,307 @@ turn = 131
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
+
+[[landmark]]
+file = "izmir_clock_tower.glb"
+at = [27.12872, 38.41888]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "konak_mosque.glb"
+at = [27.12932, 38.41906]
+turn = 144
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "asansor.glb"
+at = [27.11748, 38.40879]
+turn = 172
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "konak_pier.glb"
+at = [27.12926, 38.42311]
+turn = 128
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "alsancak_station.glb"
+at = [27.14806, 38.43859]
+turn = 161
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "folkart_towers.glb"
+at = [27.17715, 38.45339]
+turn = 154
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "hagia_sophia.glb"
+at = [28.97995, 41.00848]
+turn = 124
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "blue_mosque.glb"
+at = [28.97666, 41.00541]
+turn = 134
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "topkapi_second_court.glb"
+at = [28.98330, 41.01090]
+turn = 27
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "topkapi_third_court.glb"
+at = [28.98440, 41.01250]
+turn = 27
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "topkapi_harem.glb"
+at = [28.98330, 41.01230]
+turn = 27
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "hagia_irene.glb"
+at = [28.98100, 41.00987]
+turn = 131
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "hippodrome_obelisks.glb"
+at = [28.97513, 41.00570]
+turn = 39
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "suleymaniye_mosque.glb"
+at = [28.96382, 41.01624]
+turn = 138
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "new_mosque.glb"
+at = [28.97206, 41.01698]
+turn = 139
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "spice_bazaar.glb"
+at = [28.97138, 41.01648]
+turn = 123
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "grand_bazaar.glb"
+at = [28.96820, 41.01060]
+turn = 85
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "rustem_pasha.glb"
+at = [28.96876, 41.01765]
+turn = 136
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "beyazit_tower.glb"
+at = [28.96490, 41.01279]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "little_hagia_sophia.glb"
+at = [28.97221, 41.00274]
+turn = 106
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "galata_tower.glb"
+at = [28.97421, 41.02563]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "galata_bridge.glb"
+at = [28.97340, 41.02020]
+turn = 27
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "taksim_monument.glb"
+at = [28.98516, 41.03704]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dolmabahce_palace.glb"
+at = [29.00030, 41.03880]
+turn = 159
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dolmabahce_clock_tower.glb"
+at = [28.99636, 41.03766]
+turn = 0
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dolmabahce_mosque.glb"
+at = [28.99532, 41.03674]
+turn = 147
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ciragan_palace.glb"
+at = [29.01531, 41.04347]
+turn = 157
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "ortakoy_mosque.glb"
+at = [29.02682, 41.04729]
+turn = 141
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "rumeli_fortress.glb"
+at = [29.05619, 41.08487]
+turn = 6
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "bosphorus_bridge.glb"
+at = [29.03470, 41.04540]
+turn = 143
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "fsm_bridge.glb"
+at = [29.06100, 41.09120]
+turn = 86
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "maidens_tower.glb"
+at = [29.00406, 41.02111]
+turn = 171
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "beylerbeyi_palace.glb"
+at = [29.04004, 41.04272]
+turn = 323
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "camlica_mosque.glb"
+at = [29.07032, 41.03445]
+turn = 152
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "haydarpasa_station.glb"
+at = [29.01883, 40.99628]
+turn = 233
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "besiktas_stadium.glb"
+at = [28.99441, 41.03944]
+turn = 141
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "fenerbahce_stadium.glb"
+at = [29.03695, 40.98763]
+turn = 155
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
+
+[[landmark]]
+file = "galatasaray_stadium.glb"
+at = [28.99096, 41.10338]
+turn = 35
+from = 13
+tint = "landmark"
+floodlight = "floodlight_cool"
