@@ -8,6 +8,7 @@ south_cap = "cover_snow"
 azimuth = 315.0
 elevation = 40.0
 shadow = 0.4
+landmark_shadow = 0.25
 occlusion = 0.55
 sun = "sunlight"
 sky = "skylight"

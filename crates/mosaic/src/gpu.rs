@@ -54,6 +54,7 @@ pub(crate) struct Globals {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
+    // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed.
     pub cap: [f32; 4],
     pub clip: [f32; 4],
     // A model draw's colour, multiplying the model's own.
@@ -84,11 +85,13 @@ pub(crate) struct Shading {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct Lighting {
-    pub sun: [f32; 4],     // the sun's light in linear rgb, normalised; 0
-    pub sky: [f32; 4],     // the sky's light in linear rgb, normalised; 0
-    pub cover_x: [f32; 4], // the cover map's u row
-    pub cover_y: [f32; 4], // the cover map's v row
-    pub shape: [f32; 4],   // occlusion; gamma; 0; 0
+    pub sun: [f32; 4],          // the sun's light in linear rgb, normalised; 0
+    pub sky: [f32; 4],          // the sky's light in linear rgb, normalised; 0
+    pub cover_x: [f32; 4],      // the cover map's u row
+    pub cover_y: [f32; 4],      // the cover map's v row
+    pub shape: [f32; 4],        // occlusion; gamma; 0; 0
+    pub landmark_sun: [f32; 4], // `sun` on a landmark model's own surface, from `landmark_shadow`
+    pub landmark_sky: [f32; 4], // `sky` on a landmark model's own surface, from `landmark_shadow`
 }
 
 #[repr(C)]
