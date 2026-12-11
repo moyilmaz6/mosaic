@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALLS, STONE, VOID, LEAD, MARBLE, TILE, TURQUOISE = "brick", "limestone", "void", "lead", "marble", "seat_blue", "copper"
+WALLS, STONE, VOID, LEAD, MARBLE, TILE, TURQUOISE = "brick", "limestone", "void", "lead", "marble", "seat_blue", "turquoise"
 
 APOTHEM = 5.3
 COS = math.cos(math.radians(22.5))
@@ -26,7 +26,7 @@ MINARET_AT = 6.0
 FOOT, FOOT_TOP = 0.95, 6.3
 SHAFT_R, SHAFT_TOP_R = 0.88, 0.82
 BALCONY, BALCONY_R = 15.0, 1.45
-CONE_BASE, CONE_R, CONE_TIP, MINARET_ALEM = 18.8, 0.85, 22.6, 1.2
+CONE_BASE, CONE_R, CONE_TIP, MINARET_ALEM = 17.9, 0.85, 23.0, 0.8
 CONE = [(1.0, 0.0), (0.75, 0.29), (0.5, 0.57), (0.24, 0.83), (0.0, 1.0)]
 
 TURRET_R, TURRET_TOP, TURRET_CAP = 0.65, 3.45, 0.75
