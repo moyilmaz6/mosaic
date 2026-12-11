@@ -4,7 +4,7 @@ import kit
 
 STONE, STONE_SHADE = "travertine", "travertine_shade"
 MARBLE = "marble"
-BRICK = "brick_ochre"
+BRICK = "brick_red"
 FLOOR = "travertine_shade"
 VOID = "void"
 SLAB = 0.2

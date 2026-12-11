@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK = "brick_ochre"
+BRICK = "brick_red"
 
 # The frame: +y along 101 degrees, the outline's long axis (OpenStreetMap way 183304727): the baths at -y (west), the
 # palaestra at +y (east), +x toward the stadium (south-south-west).

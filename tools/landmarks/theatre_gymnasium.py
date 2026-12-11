@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK, VOID = "brick_ochre", "void"
+BRICK, VOID = "brick_red", "void"
 
 # The frame: +y along 16 degrees, OpenStreetMap way 244582427's rectangle (74.8 x 131.3 m); the palaestra at -x, the bath block at +x against the hill.
 HALF_X, HALF_Y = 37.4, 65.6

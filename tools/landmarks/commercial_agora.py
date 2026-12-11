@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
-BRICK, VOID = "brick_ochre", "void"
+BRICK, VOID = "brick_red", "void"
 
 # The frame: +y along 14 degrees, the square's own axes from OpenStreetMap way 183304725; the gate of Mazeus and Mithridates at -y.
 WEST, EAST, SOUTH, NORTH = -73.6, 73.0, -70.9, 71.0

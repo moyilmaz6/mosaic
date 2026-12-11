@@ -4,7 +4,7 @@ import kit
 
 MARBLE, MARBLE_SHADE = "marble", "marble_shade"
 STONE, STONE_SHADE = "travertine", "travertine_shade"
-BRICK = "brick_ochre"
+BRICK = "brick_red"
 FLOOR, SLAB = STONE_SHADE, 0.2
 
 AXIS, HALF = -0.1, 4.8
