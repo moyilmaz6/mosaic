@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, TRIM, SHADE, GLASS, DOME, ROOF, GOLD = "honey", "marble", "marble_shade", "glass", "bronze_dark", "anthracite", "gold"
+WALL, TRIM, SHADE, GLASS, DOME, ROOF, GOLD = "stucco_pale", "marble", "marble_shade", "glass", "bronze_dark", "anthracite", "gold"
 
 NAVE, SIDE, RISALIT, TRANSEPT, PORCH = 8.2, 17.6, 19.6, 20.5, 24.4
 WEST, TOWER_FRONT, TOWER_BACK, EAST, FRONT = -46.6, -43.0, -30.1, 42.4, 46.2
