@@ -15,11 +15,10 @@ HX, HY = 13.75, 28.5
 FLOOR, FLOORS, SLAB = 3.5, 11, 1.4
 WAIST_TO, WAIST_STEP = 94.0, 2.0
 BANDS = [(86.0, 87.2), (88.6, 90.0)]
-SIGN, TOP_FLOORS, ROOF_Z, CROWN = 172.0, 176.0, 187.5, 200.0
-PARAPET = 1.0
+SIGN, TOP_FLOORS, ROOF_Z, LOW, CROWN = 172.0, 176.0, 181.0, 182.0, 200.0
 
-SWELL_X = [(0.0, 1.2), (40.0, 1.2), (63.0, 2.5), (WAIST_TO, 0.0)]
-SWELL_Y = [(0.0, 1.5), (40.0, 1.5), (63.0, 5.0), (WAIST_TO, 0.0)]
+SWELL_X = [(0.0, 1.2), (PODIUM_TOP, 1.2), (45.0, -0.8), (63.0, 3.5), (WAIST_TO, 0.0)]
+SWELL_Y = [(0.0, 1.5), (PODIUM_TOP, 1.5), (45.0, -1.5), (63.0, 7.0), (WAIST_TO, 0.0)]
 
 CORNER_IN, CORNER_OUT = 2.0, 0.5
 FIN_FROM, FIN_TO, FIN_W, FIN_OUT, FIN_IN = 42.0, 92.0, 1.0, 0.7, 0.2
@@ -29,7 +28,6 @@ END_FINS = [-0.5, 0.0, 0.5]
 
 SCREEN_IN, SCREEN_OUT, RAIL, POST = 0.8, 0.3, 0.6, 0.8
 SCREEN_POSTS = 4
-SCREEN_MID = 188.0
 
 
 def swell(z, keys):
@@ -48,6 +46,11 @@ def hx(z):
 
 def hy(z):
     return HY + swell(z, SWELL_Y)
+
+
+# The crown's top falls across the width from CROWN on the -x side to LOW on the +x side.
+def top(x):
+    return CROWN + (LOW - CROWN) * (x + HX) / (2 * HX)
 
 
 def rect(x0, y0, x1, y1):
@@ -70,7 +73,7 @@ def body():
     for z0, z1 in BANDS:
         rows = [r for r in rows if not z0 <= r[0] <= z1]
         rows += [(z0, WHITE), (z1, GLASS)]
-    rows += [(WAIST_TO, GLASS), (SIGN, WHITE), (TOP_FLOORS, DARK), (ROOF_Z - PARAPET, WHITE), (ROOF_Z, None)]
+    rows += [(WAIST_TO, GLASS), (SIGN, WHITE), (TOP_FLOORS, DARK), (ROOF_Z, None)]
     rows.sort()
     rings = [(z, rect(-hx(z), -hy(z), hx(z), hy(z)), c) if c else (z, rect(-hx(z), -hy(z), hx(z), hy(z))) for z, c in rows]
     kit.loft(rings, GLASS, cap=ROOF)
@@ -83,11 +86,10 @@ def body_levels():
 
 
 def corners():
-    zs = body_levels() + [CROWN]
     for sx in (-1, 1):
         for sy in (-1, 1):
             rings = []
-            for z in zs:
+            for z in body_levels() + [top(sx * HX)]:
                 x, y = sx * hx(z), sy * hy(z)
                 rings.append((z, rect(x - sx * CORNER_IN, y - sy * CORNER_IN, x + sx * CORNER_OUT, y + sy * CORNER_OUT)))
             kit.loft(rings, WHITE, cap=WHITE)
@@ -105,10 +107,18 @@ def fins():
     for sy in (-1, 1):
         for f in END_FINS:
             rings = []
-            for z in body_levels() + [ROOF_Z]:
+            for z in body_levels() + [TOP_FLOORS]:
                 x, y = f * hx(z), sy * hy(z)
                 rings.append((z, rect(x - RIB_W / 2, y - sy * FIN_IN, x + RIB_W / 2, y + sy * FIN_OUT)))
             kit.loft(rings, WHITE, cap=WHITE, base=WHITE)
+
+
+def mid(x):
+    return (TOP_FLOORS + top(x)) / 2
+
+
+def band(xa, xb, below, above, y0, y1, colour):
+    kit.prism([(xa, below(xa)), (xb, below(xb)), (xb, above(xb)), (xa, above(xa))], y0, y1, colour, axis="y")
 
 
 def crown():
@@ -116,12 +126,23 @@ def crown():
     for sx in (-1, 1):
         inner, outer = sx * (HX - SCREEN_IN), sx * (HX + SCREEN_OUT)
         x0, x1 = min(inner, outer), max(inner, outer)
-        kit.box(x0, -reach, TOP_FLOORS, x1, reach, CROWN - RAIL, DARK, top=WHITE)
-        kit.box(x0 - 0.1, -reach, CROWN - RAIL, x1 + 0.1, reach, CROWN, WHITE)
-        kit.box(x0 - 0.1, -reach, SCREEN_MID - RAIL / 2, x1 + 0.1, reach, SCREEN_MID + RAIL / 2, WHITE)
+        z1, zm = top(sx * HX), mid(sx * HX)
+        kit.box(x0, -reach, TOP_FLOORS, x1, reach, z1 - RAIL, DARK, top=WHITE)
+        kit.box(x0 - 0.1, -reach, z1 - RAIL, x1 + 0.1, reach, z1, WHITE)
+        kit.box(x0 - 0.1, -reach, zm - RAIL / 2, x1 + 0.1, reach, zm + RAIL / 2, WHITE)
         for k in range(1, SCREEN_POSTS + 1):
             y = -reach + 2 * reach * k / (SCREEN_POSTS + 1)
-            kit.box(x0 - 0.1, y - POST / 2, TOP_FLOORS, x1 + 0.1, y + POST / 2, CROWN - RAIL, WHITE)
+            kit.box(x0 - 0.1, y - POST / 2, TOP_FLOORS, x1 + 0.1, y + POST / 2, z1 - RAIL, WHITE)
+    reach = HX - CORNER_IN
+    for sy in (-1, 1):
+        inner, outer = sy * (HY - SCREEN_IN), sy * (HY + SCREEN_OUT)
+        y0, y1 = min(inner, outer), max(inner, outer)
+        band(-reach, reach, lambda x: TOP_FLOORS, lambda x: top(x) - RAIL, y0, y1, DARK)
+        band(-reach, reach, lambda x: top(x) - RAIL, top, y0 - 0.1, y1 + 0.1, WHITE)
+        band(-reach, reach, lambda x: mid(x) - RAIL / 2, lambda x: mid(x) + RAIL / 2, y0 - 0.1, y1 + 0.1, WHITE)
+        for f in END_FINS:
+            u = f * HX
+            band(u - POST / 2, u + POST / 2, lambda x: TOP_FLOORS, lambda x: top(x) - RAIL, y0 - 0.1, y1 + 0.1, WHITE)
 
 
 def tower():
