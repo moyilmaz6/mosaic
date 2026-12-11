@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, DARK, ROOF, BRONZE, FLAG, PINK = "travertine", "travertine_shade", "void", "lead", "bronze_dark", "girder_red", "porphyry"
+STONE, SHADE, DARK, ROOF, BRONZE, FLAG, WHITE = "honey", "honey_shade", "void", "lead", "bronze_dark", "girder_red", "travertine"
 
 P = 0.10
 RISER = 8.0 / 42
@@ -33,13 +33,12 @@ OPEN, CORNICE = FL + 5.1, FL + 7.2
 GALLERY = 5.0
 DEPTH = OUTER - FACE
 Y0 = -114.75
-HEAD_TOWER = (-53.7, -44.1)
-FAR_TOWER = (-188.2, -176.7)
+HEAD_TOWER = (-54.6, -42.6)
+FAR_TOWER = (-188.7, -176.7)
 FAR_FRONT, FAR_BACK = -177.0, -187.9
 FLOOR_FAR = -175.5
 EXIT = (-129.6, -99.9)
 ROAD = (-127.95, -101.55)
-MIDDLE = 20.8
 FLAGPOLE = (45.5, -114.95)
 
 
@@ -48,7 +47,7 @@ def plaza_steps(length, back, top=FL):
         [(-1.5, 0.0), (-1.5, P + 0.18), (-1.0, P + 0.18), (-1.0, P + 0.36), (-0.5, P + 0.36), (-0.5, top), (back, top), (back, 0.0)],
         0.0,
         length,
-        STONE,
+        WHITE,
         axis="x",
     )
 
@@ -77,9 +76,10 @@ def portico(length, count):
 
 def door(a, b):
     with kit.side(a, b) as length:
-        outline = kit.opening(2.2, FL, FL + 3.4, FL + 4.5, u=length / 2)
-        kit.prism(outline, 0.0, 0.08, DARK, axis="y")
-        kit.surround(outline, 0.4, 0.2, STONE)
+        outline = kit.opening(2.2, FL, FL + 4.0, FL + 4.0, u=length / 2)
+        kit.prism(outline, 0.0, 0.08, BRONZE, axis="y")
+        kit.surround(outline, 0.35, 0.2, WHITE)
+        kit.prism(kit.opening(2.9, FL + 4.35, FL + 4.35, FL + 5.8, u=length / 2), 0.0, 0.2, WHITE, axis="y")
 
 
 def spear(x, y, z):
@@ -89,7 +89,8 @@ def spear(x, y, z):
 def tower(x0, x1, y0, y1):
     kit.box(x0, y0, 0.0, x1, y1, CORNICE - 0.35, STONE)
     kit.box(x0 - 0.3, y0 - 0.3, CORNICE - 0.35, x1 + 0.3, y1 + 0.3, CORNICE, STONE)
-    rise = 2.4
+    kit.box(x0 - 0.1, y0 - 0.1, CORNICE - 1.0, x1 + 0.1, y1 + 0.1, CORNICE - 0.35, WHITE)
+    rise = 1.2
     kit.hip(x0 - 0.3, x1 + 0.3, y0 - 0.3, y1 + 0.3, CORNICE, rise, ROOF)
     spear((x0 + x1) / 2, (y0 + y1) / 2, CORNICE + rise - 0.1)
 
@@ -101,7 +102,7 @@ def bowl(x, y, z):
 
 def head():
     steps = [(HEAD - 1.5, 0.0), (HEAD - 1.5, P + 0.18), (HEAD - 1.0, P + 0.18), (HEAD - 1.0, P + 0.36), (HEAD - 0.5, P + 0.36), (HEAD - 0.5, FL), (HEAD, FL), (HEAD, 0.0)]
-    kit.prism(steps, ARM, TOWER_IN, STONE, axis="x")
+    kit.prism(steps, ARM, TOWER_IN, WHITE, axis="x")
     kit.box(ARM, HEAD, 0.0, TOWER_IN, HEAD_BACK, LANDING, STONE)
     with kit.side((TOWER_IN, HEAD), (ARM, HEAD)) as length:
         kit.relief(0.6, length - 0.6, FL + 0.5, LANDING - 0.8, 0.2, STONE)
@@ -115,11 +116,15 @@ def side(gap, outward_steps):
     door((TOWER_OUT, HEAD_TOWER[0]), (TOWER_IN, HEAD_TOWER[0]))
     tower(TOWER_IN, TOWER_OUT, *FAR_TOWER)
     door((TOWER_IN, FAR_TOWER[1]), (TOWER_OUT, FAR_TOWER[1]))
-    near_y, far_y = Y0 + MIDDLE + 4.4, Y0 - MIDDLE - 4.4
+    near_y, far_y = gap[1] + 12.0, gap[0] - 12.0
     tower(TOWER_IN, TOWER_OUT, gap[1], near_y)
-    door((TOWER_IN, Y0 + MIDDLE - 4.4), (TOWER_IN, near_y))
+    door((TOWER_IN, gap[1]), (TOWER_IN, near_y))
     tower(TOWER_IN, TOWER_OUT, far_y, gap[0])
-    door((TOWER_IN, far_y), (TOWER_IN, Y0 - MIDDLE + 4.4))
+    door((TOWER_IN, far_y), (TOWER_IN, gap[0]))
+    with kit.frame(FACE, near_y, turn=90.0):
+        plaza_steps(near_y - gap[1], TOWER_IN - FACE)
+    with kit.frame(FACE, gap[0], turn=90.0):
+        plaza_steps(gap[0] - far_y, TOWER_IN - FACE)
     with kit.frame(FACE, HEAD_TOWER[0], turn=90.0):
         portico(HEAD_TOWER[0] - near_y, 11)
     with kit.frame(FACE, far_y, turn=90.0):
@@ -133,7 +138,7 @@ def side(gap, outward_steps):
                 [(back, 0.0), (back, FL), (back + 0.5, FL), (back + 0.5, FL - 0.18), (back + 1.0, FL - 0.18), (back + 1.0, FL - 0.36), (back + 1.5, FL - 0.36), (back + 1.5, 0.0)],
                 0.0,
                 length,
-                STONE,
+                WHITE,
                 axis="x",
             )
     head()
@@ -144,9 +149,10 @@ def flagpole():
     kit.box(x - 1.5, y - 2.15, FL, x + 1.5, y + 2.15, FL + 0.8, STONE)
     kit.box(x - 1.0, y - 1.3, FL + 0.8, x + 1.0, y + 1.3, FL + 1.4, STONE)
     base, top = FL + 1.4, FL + 1.4 + 29.53
-    kit.cylinder(0.36, base, top, STONE, x, y, segments=8, top=0.2)
+    kit.cylinder(0.36, base, top, WHITE, x, y, segments=8, top=0.2)
     kit.lathe([(0.0, top), (0.3, top + 0.05), (0.42, top + 0.35), (0.3, top + 0.65), (0.0, top + 0.7)], BRONZE, x, y, segments=8)
-    flag(x + 0.3, y, top - 0.5)
+    with kit.frame(x, y, turn=45.0):
+        flag(0.3, 0.0, top - 0.5)
 
 
 def arc(cx, r, a0, a1, steps):
@@ -167,7 +173,7 @@ def flag(x0, y, z):
     radii = [g / 8 if k % 2 == 0 else g / 8 * 0.382 for k in range(10)]
     star = [(star_x + r * math.cos(math.radians(180 + 36 * k)), r * math.sin(math.radians(180 + 36 * k))) for k, r in enumerate(radii)]
     for shape in (crescent, star):
-        kit.prism([(x0 + u, zc + v) for u, v in shape], y - 0.09, y + 0.09, STONE, axis="y")
+        kit.prism([(x0 + u, zc + v) for u, v in shape], y - 0.09, y + 0.09, WHITE, axis="y")
 
 
 def far_colonnade():
@@ -180,12 +186,12 @@ def far_colonnade():
         eaves(length, 0.0, depth, 1.2)
         u, v = length / 2, 3.4
         kit.box(u - 1.4, v - 1.9, FL, u + 1.4, v + 1.9, FL + 0.35, STONE)
-        kit.prism([(u - 1.0, v - 1.5), (u + 1.0, v - 1.5), (u + 1.0, v + 1.5), (u - 1.0, v + 1.5)], FL + 0.35, FL + 1.35, PINK)
-        kit.prism([(u - 1.0, FL + 1.35), (u + 1.0, FL + 1.35), (u, FL + 2.0)], v - 1.5, v + 1.5, PINK, axis="y")
+        kit.prism([(u - 1.0, v - 1.5), (u + 1.0, v - 1.5), (u + 1.0, v + 1.5), (u - 1.0, v + 1.5)], FL + 0.35, FL + 1.35, DARK)
+        kit.prism([(u - 1.0, FL + 1.35), (u + 1.0, FL + 1.35), (u, FL + 2.0)], v - 1.5, v + 1.5, DARK, axis="y")
 
 
 def plaza():
-    kit.box(-EDGE, FLOOR_FAR, 0.0, EDGE, HEAD - 1.5, P, STONE)
+    kit.box(-EDGE, FLOOR_FAR, 0.0, EDGE, HEAD - 1.5, P, WHITE)
     cols, rows = 9, 15
     x0, x1, y0, y1 = -24.3, 24.3, -162.3, -81.5
     band, z = 0.5, P + 0.03
@@ -201,7 +207,7 @@ def plaza():
     for i in range(cols):
         for j in range(rows):
             cx, cy = x0 + (i + 0.5) * w, y0 + (j + 0.5) * h
-            kit.prism([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], P, z, PINK)
+            kit.prism([(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)], P, z, SHADE)
 
 
 def stair():
@@ -211,9 +217,9 @@ def stair():
         y = FOOT + k * run
         kit.box(-w, y, 0.0, w, y + run, P + (k + 1) * RISER, STONE)
     kit.box(-HX, MID_FRONT, 0.0, HX, MID_BACK, MID, STONE)
-    kit.box(-3.6, -56.5, 0.0, 3.6, MID_FRONT, MID + 0.15, STONE)
+    kit.box(-3.6, -56.5, 0.0, 3.6, MID_FRONT, MID + 0.15, WHITE)
     for x0, x1, y0, y1 in ((-3.6, 3.6, -56.5, -56.1), (-3.6, -3.2, -56.5, MID_FRONT), (3.2, 3.6, -56.5, MID_FRONT)):
-        kit.box(x0, y0, MID + 0.15, x1, y1, MID + 1.05, STONE)
+        kit.box(x0, y0, MID + 0.15, x1, y1, MID + 1.05, WHITE)
     run = (LANDING_FRONT - MID_BACK) / 11
     for k in range(11):
         y = MID_BACK + k * run
@@ -250,11 +256,14 @@ def hall():
     c = CELLA_X
     cella = [(-c, CELLA_Y0), (-PORCH_X, CELLA_Y0), (-PORCH_X, PORCH_BACK), (PORCH_X, PORCH_BACK), (PORCH_X, CELLA_Y0), (c, CELLA_Y0), (c, CELLA_Y1), (-c, CELLA_Y1)]
     kit.prism(cella, FLOOR, PIER_TOP, DARK)
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * (FRONT[1] + PIER / 2), sx * CELLA_X))
+        kit.box(x0, CELLA_Y0 - 0.1, FLOOR, x1, CELLA_Y0, PIER_TOP, SHADE)
     for x in (-FRONT[0], FRONT[0]):
         kit.box(x - PIER / 2, CELLA_Y0, FLOOR, x + PIER / 2, PORCH_BACK, PIER_TOP, SHADE)
     with kit.side((2.4, PORCH_BACK), (-2.4, PORCH_BACK)) as length:
         jamb = kit.opening(3.8, FLOOR, FLOOR + 9.6, FLOOR + 10.4, u=length / 2)
-        kit.surround(jamb, 0.5, 0.25, STONE, back=0.0)
+        kit.surround(jamb, 0.5, 0.25, WHITE, back=0.0)
     kit.prism([(-HX, -HY), (HX, -HY), (HX, HY), (-HX, HY)], PIER_TOP, TOP - 1.7, STONE, base=DARK)
     kit.box(-HX - 0.25, -HY - 0.25, TOP - 1.7, HX + 0.25, HY + 0.25, TOP - 0.45, STONE)
     kit.box(-HX - 0.45, -HY - 0.45, TOP - 0.45, HX + 0.45, HY + 0.45, TOP, STONE)
