@@ -430,6 +430,13 @@ WebGL2), the iOS simulator and the Android emulators.
   December 2026, shown it before and after beside the photographs, and told where it falls short (from far
   out still mostly a red patch, the pattern showing from about zoom 18; clean unbroken ridges; the gates
   small): "Yes, sign off".
+- Süleymaniye has a second model, its outer complex: the guest house, the kitchens and the hospital, the four
+  medreses with their shop range and the primary school, the darülhadis, the hamam and Sinan's tomb, each a
+  court under rows of small `lead` domes in the mosque's stone; Istanbul's thirty-third. MOY on 10 December
+  2026, told they were still the map's plain blocks and asked whether to build them: "Yes, build it"; shown
+  the model with the mosque beside photographs, by day and at night, and told where it falls short (no
+  monumental gates; no stepping down the hill; the medical school's later tiled ranges left as the map's
+  blocks): "Yes, sign off".
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
