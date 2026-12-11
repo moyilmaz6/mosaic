@@ -2,7 +2,7 @@ import math
 
 import kit
 
-RUBBLE, RUBBLE_SHADE, MARBLE, MARBLE_SHADE, VOID = "travertine", "travertine_shade", "marble", "marble_shade", "void"
+RUBBLE, RUBBLE_SHADE, MARBLE, MARBLE_SHADE, VOID = "travertine", "travertine_shade", "honey", "honey_shade", "void"
 FLOOR_COLOUR = "travertine_shade"
 
 FLOOR = 0.2
