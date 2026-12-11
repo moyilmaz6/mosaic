@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT = "marble", "marble_shade", "void", "lead", "gilt"
+STONE, SHADE, VOID, LEAD, GILT, CONE = "marble", "marble_shade", "void", "lead", "gilt", "anthracite"
 
 AXIS = (-0.2, 0.0)
 
@@ -198,7 +198,7 @@ def court_domes():
 def minarets():
     for s in (-1, 1):
         for y, measure in ((HALL_MINARET_Y, TALL), (COURT_MINARET_Y, SHORT)):
-            kit.minaret(s * MINARETS_X, y, STONE, LEAD, measure["foot"], measure["shaft"], measure["balconies"], measure["cone"], finial=measure["finial"])
+            kit.minaret(s * MINARETS_X, y, STONE, CONE, measure["foot"], measure["shaft"], measure["balconies"], measure["cone"], finial=measure["finial"])
 
 
 def octagon(apothem, x, y):

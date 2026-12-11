@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT, BRICK = "marble", "marble_shade", "void", "lead", "gilt", "brick_red"
+STONE, SHADE, VOID, LEAD, GILT, BRICK, CONE = "marble", "marble_shade", "void", "lead", "gilt", "brick_red", "anthracite"
 
 AXIS = (1.0, 0.0)
 PLAT, LEDGE = 2.8, 0.5
@@ -229,7 +229,7 @@ with kit.frame(*AXIS):
     kit.carve(court, court_cuts)
     court_domes()
     for x in (-MINARET_X, MINARET_X):
-        kit.minaret(x, MINARET_Y, STONE, LEAD, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), BALCONIES, (CONE_BASE, CONE_TIP), finial=MINARET_TOP - CONE_TIP + 0.3, foot_sides=4)
+        kit.minaret(x, MINARET_Y, STONE, CONE, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), BALCONIES, (CONE_BASE, CONE_TIP), finial=MINARET_TOP - CONE_TIP + 0.3, foot_sides=4)
 
 kit.carve(pavilion, pavilion_cuts)
 pavilion_roof()

@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT = "marble", "marble_shade", "void", "lead", "gilt"
+STONE, SHADE, VOID, LEAD, GILT, CONE = "marble", "marble_shade", "void", "lead", "gilt", "anthracite"
 
 CY, HALF = 9.3, 11.65
 WALL_TOP, LINK_Y = 15.6, -5.15
@@ -22,7 +22,7 @@ PAV_TOP, BAND, CORNICE, ROOF_RISE = 10.9, (5.7, 6.0), 11.5, 1.3
 MINARET_X, MINARET_Y = 16.8, -18.3
 PEDESTAL, PEDESTAL_TOP = 1.7, 13.8
 SHAFT = [(1.45, 14.3), (1.45, 14.6), (1.3, 14.9), (1.17, 15.2), (1.0, 29.3), (1.1, 30.0), (1.3, 30.7), (1.55, 31.05), (1.85, 31.2), (1.85, 31.6)]
-UPPER = [(0.78, 31.6), (0.78, 36.6), (1.0, 36.7), (1.0, 37.1), (0.92, 37.1, LEAD), (0.72, 39.5, LEAD), (0.46, 42.0, LEAD), (0.18, 44.5, LEAD), (0.0, 45.4)]
+UPPER = [(0.78, 31.6), (0.78, 36.6), (1.0, 36.7), (1.0, 37.1), (0.92, 37.1, CONE), (0.72, 39.5, CONE), (0.46, 42.0, CONE), (0.18, 44.5, CONE), (0.0, 45.4)]
 RAIL = (1.5, 31.6, 32.6)
 
 HALL_FACES = (
