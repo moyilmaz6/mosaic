@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-WALL, WALL_SHADE, TRIM, ROOF, GILT, VOID = "azure", "azure_shade", "marble", "emerald", "gold", "void"
+WALL, WALL_SHADE, TRIM, ROOF, GILT, VOID = "sky", "sky_shade", "marble", "emerald", "gold", "void"
 
 AXIS = (-0.2, -0.7)
 
@@ -185,7 +185,7 @@ def tier3():
         with face(k, T3_HALF):
             kit.prism(star(CLOCK_R, CLOCK_Z), -0.05, 0.12, TRIM, axis="y")
             kit.prism([(0.3 * math.sin(2 * math.pi * i / 10), CLOCK_Z + 0.3 * math.cos(2 * math.pi * i / 10)) for i in range(10)], 0.1, 0.2, VOID, axis="y")
-            kit.surround([(0.8 * math.sin(2 * math.pi * i / 24), CLOCK_Z + 0.8 * math.cos(2 * math.pi * i / 24)) for i in range(24)], 0.22, 0.17, VOID, back=0.1)
+            kit.surround([(0.8 * math.sin(2 * math.pi * i / 24), CLOCK_Z + 0.8 * math.cos(2 * math.pi * i / 24)) for i in range(24)], 0.22, 0.17, GILT, back=0.1)
             kit.relief(-0.9, 0.9, 26.6, 27.2, 0.1, TRIM, bottom=True)
             for s in (1, -1):
                 u0, u1 = PANEL_U
