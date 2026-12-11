@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, CREAM, STONE, ROOF, TEAL, GLASS, IRON = "brick_ochre", "ochre", "travertine", "brick_vermilion", "copper", "glass", "lead"
+WALL, CREAM, STONE, ROOF, TEAL, GLASS, IRON = "brick_ochre", "ochre", "travertine", "brick_vermilion", "turquoise", "glass", "lead"
 
 # The outline (OpenStreetMap way 1360403893) in the frame of turn 308: the land end at -y, the NE side at +x.
 X0, X1, Y0, Y1 = -16.2, 15.2, -102.5, 101.0
@@ -167,7 +167,7 @@ def glass_hall():
 
 def arcade():
     kit.box(X0, HALL1, 0.0, XL, SEA, 5.5, GLASS)
-    kit.gable(X0 - 0.3, XL, HALL1, SEA, 5.5, 1.9, GLASS, IRON, front=GLASS)
+    kit.gable(X0 - 0.3, XL, HALL1, SEA, 5.5, 1.9, GLASS, ROOF, front=GLASS)
     ironwork(HALL1, SEA, 5.5, 4.0, 13)
 
 
