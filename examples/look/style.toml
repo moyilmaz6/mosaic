@@ -3209,14 +3209,6 @@ tint = "landmark"
 floodlight = "floodlight"
 
 [[landmark]]
-file = "potemkin_stairs.glb"
-at = [30.741974, 46.488559]
-turn = 52.2
-from = 13
-tint = "landmark"
-floodlight = "floodlight"
-
-[[landmark]]
 file = "transfiguration_cathedral.glb"
 at = [30.73097, 46.48317]
 turn = 96
