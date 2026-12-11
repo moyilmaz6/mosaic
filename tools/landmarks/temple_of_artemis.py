@@ -2,7 +2,7 @@ import math
 
 import kit
 
-MARBLE, MARBLE_SHADE = "marble", "marble_shade"
+MARBLE, MARBLE_SHADE = "honey", "honey_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 
 # The frame: +y along 106 degrees, the temple's axis from OpenStreetMap way 244592660; the west front at -y.

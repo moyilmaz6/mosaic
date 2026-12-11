@@ -3,7 +3,7 @@ import math
 import kit
 
 STONE, STONE_SHADE = "travertine", "travertine_shade"
-MARBLE = "marble"
+MARBLE = "honey"
 BRICK = "brick_red"
 FLOOR = "travertine_shade"
 VOID = "void"
