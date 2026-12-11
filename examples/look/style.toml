@@ -3202,8 +3202,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "odesa_opera.glb"
-at = [30.74122, 46.48543]
-turn = 7
+at = [30.741162, 46.485375]
+turn = 6
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
