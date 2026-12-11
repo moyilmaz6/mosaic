@@ -2538,7 +2538,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "hagia_irene.glb"
-at = [28.98100, 41.00987]
+at = [28.980945, 41.009822]
 turn = 131
 from = 13
 tint = "landmark"
@@ -2786,8 +2786,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "ephesus_odeon.glb"
-at = [27.34493, 37.93693]
-turn = 15
+at = [27.344904, 37.936846]
+turn = 195
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
