@@ -22,16 +22,6 @@ pub(crate) fn world_y(lat: f64) -> u32 {
     y.round().clamp(1.0, Y_STEPS - 1.0) as u32
 }
 
-// The tile at zoom `z` holding a point given in the world steps of `world_x` and `world_y`.
-pub(crate) fn tile_of([x, y]: [u32; 2], z: u8) -> TileKey {
-    let shift = |steps: u32, bits: u32| (u64::from(steps) >> (bits - u32::from(z))) as u32;
-    TileKey {
-        z,
-        x: shift(x, 32),
-        y: shift(y, 31),
-    }
-}
-
 pub(crate) fn mercator(lat: f64) -> f64 {
     lat.tan().asinh()
 }
@@ -79,12 +69,6 @@ impl TileKey {
             x: self.x >> up,
             y: self.y >> up,
         }
-    }
-
-    // Whether one tile is the other or holds it.
-    pub(crate) fn overlaps(self, other: TileKey) -> bool {
-        let z = self.z.min(other.z);
-        self.ancestor(z) == other.ancestor(z)
     }
 
     pub(crate) fn children(self) -> [TileKey; 4] {

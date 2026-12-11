@@ -36,6 +36,8 @@ pub(crate) struct LayerLook {
     pub table: Option<Table>,
     // A model layer's paint per style entry.
     models: Vec<ModelPaint>,
+    // Per tile class, whether a line is hidden where a drawn landmark covers it; empty outside line layers.
+    pub under_landmark: Vec<bool>,
 }
 
 // A model entry's colours as last painted, in the target's space: its tint, and its floodlight where it is lit.
@@ -65,6 +67,10 @@ impl ModelPaint {
 }
 
 impl LayerLook {
+    pub(crate) fn hides_under_landmarks(&self) -> bool {
+        self.under_landmark.contains(&true)
+    }
+
     fn write<T: Pod>(&self, gpu: &Gpu, rows: &[T]) {
         if let Some(table) = &self.table {
             gpu.write(table, rows);
@@ -224,6 +230,7 @@ impl Look {
                         hidden: false,
                         table: kind.map(|k| gpu.table(k)),
                         models: Vec::new(),
+                        under_landmark: Vec::new(),
                     });
                 }
             }
@@ -255,6 +262,12 @@ impl Look {
         };
         for l in &mut self.layers {
             l.shows = shows(&manifest.layers[l.layer], &l.plain);
+            l.under_landmark = match &self.style.layers[l.style].paint {
+                Paint::Line(lines) => (l.shows.iter())
+                    .map(|s| s.is_some_and(|i| lines[i].under_landmark))
+                    .collect(),
+                _ => Vec::new(),
+            };
         }
         for l in &mut self.labels {
             l.shows = shows(&manifest.layers[l.layer], &l.plain);

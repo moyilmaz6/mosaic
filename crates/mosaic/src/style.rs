@@ -86,6 +86,7 @@ pub(crate) struct Line {
     pub edge: Option<(Stops<f32>, Stops<usize>)>,
     pub dash: Option<[Stops<f32>; 2]>,
     pub end: End,
+    pub under_landmark: bool,
 }
 
 // A colour by zoom as its day and night values, without the colour sets; it flips at light 0.5.
@@ -409,6 +410,7 @@ struct LineFile {
     end: End,
     edge: Option<EdgeFile>,
     dash: Option<[Num; 2]>,
+    under_landmark: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1104,12 +1106,18 @@ impl Line {
             }
             None => None,
         };
+        let under_landmark = match file.under_landmark.as_deref() {
+            None => false,
+            Some("hidden") => true,
+            Some(_) => return Err(bad("under_landmark is only \"hidden\"")),
+        };
         Ok(Line {
             width,
             colour: names.stops(at, file.colour)?,
             edge,
             dash,
             end: file.end,
+            under_landmark,
         })
     }
 }

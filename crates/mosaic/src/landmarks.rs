@@ -4,14 +4,17 @@ use std::f64::consts::TAU;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use tessera::{GRID, SIZE_ONE, VolumeCorner, VolumeLayer};
+use tessera::{
+    END_CUT, END_FIRST, END_LAST, GRID, LineLayer, LinePoint, SIZE_ONE, VolumeCorner, VolumeLayer,
+};
 
 use crate::globe::{EARTH_RADIUS_M, TileKey};
-use crate::model::Plan;
+use crate::model::{PLAN_CELLS, Plan};
 use crate::style::LandmarkLook;
 
 const X_STEPS: f64 = 4_294_967_296.0;
 const Y_STEPS: f64 = 2_147_483_648.0;
+pub(crate) const LANDMARK_ASK_REACH_M: f64 = 1_000.0;
 
 // A landmark's ground plan where its entry places it; `entry` is its place in the look's list.
 pub(crate) struct Footprint {
@@ -41,13 +44,55 @@ impl Covered {
     }
 }
 
+// The points of a line tile the same landmarks cover, as the segments from its first point up to its last; hidden
+// while any of `keys` is drawn and the look hides its class under a landmark.
+#[derive(Clone, Debug)]
+pub(crate) struct Stretch {
+    pub keys: Vec<u64>,
+    pub class: u8,
+    pub segments: Range<u32>,
+}
+
+impl Stretch {
+    pub(crate) fn hidden(&self, drawn: &HashSet<u64>, under_landmark: &[bool]) -> bool {
+        under_landmark
+            .get(usize::from(self.class))
+            .copied()
+            .unwrap_or(false)
+            && self.keys.iter().any(|k| drawn.contains(k))
+    }
+}
+
+// Whether a box in world units, x and y from 0 to 1, meets the tile, edges included.
+pub(crate) fn meets(bounds: [f64; 4], key: TileKey) -> bool {
+    let n = f64::from(1u32 << key.z);
+    let [x, y] = [key.x, key.y].map(|v| f64::from(v) / n);
+    overlaps(bounds, [x, y, x + 1.0 / n, y + 1.0 / n])
+}
+
+// The box within which a landmark's file is asked: `LANDMARK_ASK_REACH_M` around its anchor on every side.
+pub(crate) fn asked(look: &LandmarkLook) -> [f64; 4] {
+    let (at, metres) = anchor(look);
+    let reach = LANDMARK_ASK_REACH_M / metres;
+    [at[0] - reach, at[1] - reach, at[0] + reach, at[1] + reach]
+}
+
+// A landmark's anchor in world units and the metres one world unit spans there.
+fn anchor(look: &LandmarkLook) -> ([f64; 2], f64) {
+    let at = [
+        f64::from(look.world[0]) / X_STEPS,
+        f64::from(look.world[1]) / Y_STEPS,
+    ];
+    (at, TAU * EARTH_RADIUS_M * look.at[1].to_radians().cos())
+}
+
+fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
 impl Footprint {
     pub(crate) fn new(entry: usize, look: &LandmarkLook, plan: &Plan) -> Footprint {
-        let at = [
-            f64::from(look.world[0]) / X_STEPS,
-            f64::from(look.world[1]) / Y_STEPS,
-        ];
-        let metres = TAU * EARTH_RADIUS_M * look.at[1].to_radians().cos();
+        let (at, metres) = anchor(look);
         let (s, c) = (f64::from(look.turn) * TAU / 65_536.0).sin_cos();
         let size = f64::from(look.size) / f64::from(SIZE_ONE);
         let mut bounds = [at[0], at[1], at[0], at[1]];
@@ -90,10 +135,27 @@ impl Footprint {
 
     // Whether the plan's box on the map meets the tile, edges included.
     pub(crate) fn meets(&self, key: TileKey) -> bool {
+        meets(self.bounds, key)
+    }
+
+    // How far the plan's box reaches from the anchor, east, west, north or south.
+    pub(crate) fn reach_m(&self) -> f64 {
+        let ([x, y], [x0, y0, x1, y1]) = (self.at, self.bounds);
+        (x - x0).max(y - y0).max(x1 - x).max(y1 - y) * self.metres
+    }
+
+    // The plan's box on a tile's grid, grown by a cell, as a covered cell may reach past the triangles.
+    fn grid_box(&self, key: TileKey) -> [f64; 4] {
         let n = f64::from(1u32 << key.z);
-        let [x, y] = [key.x, key.y].map(|v| f64::from(v) / n);
+        let grow = f64::from(self.plan.cell) * self.size / self.metres;
         let [x0, y0, x1, y1] = self.bounds;
-        x <= x1 && x + 1.0 / n >= x0 && y <= y1 && y + 1.0 / n >= y0
+        let grid = |v: f64, tile: u32| (v * n - f64::from(tile)) * f64::from(GRID);
+        [
+            grid(x0 - grow, key.x),
+            grid(y0 - grow, key.y),
+            grid(x1 + grow, key.x),
+            grid(y1 + grow, key.y),
+        ]
     }
 
     // The map from a tile's grid to plan cells, as column and row of x and y.
@@ -148,6 +210,9 @@ pub(crate) struct Scratch {
     order: Vec<u32>,
     corners: Vec<VolumeCorner>,
     indices: Vec<u32>,
+    points: Vec<LinePoint>,
+    breaks: Vec<f64>,
+    piece_sets: Vec<u64>,
 }
 
 // Moves the covered pieces behind the kept ones, one group per set of footprints covering them, as `[kept][group]...`.
@@ -185,6 +250,7 @@ pub(crate) fn split(
         order,
         corners: new_corners,
         indices: new_indices,
+        ..
     } = scratch;
 
     runs.clear();
@@ -346,6 +412,151 @@ pub(crate) fn split(
         })
         .collect();
     (out, seen)
+}
+
+// Cuts every line where it enters or leaves a plan, the cut point placed twice, as the last point of one line and
+// the first of the next, so each covered stretch is its own line where it was. Returns those stretches and the keys
+// of every footprint that meets the tile.
+pub(crate) fn clip(
+    layer: &mut LineLayer,
+    key: TileKey,
+    footprints: &[Footprint],
+    scratch: &mut Scratch,
+) -> (Vec<Stretch>, Vec<u64>) {
+    let met: Vec<(&Footprint, Affine, [f64; 4])> = footprints
+        .iter()
+        .filter(|f| f.meets(key))
+        .map(|f| (f, f.cells(key), f.grid_box(key)))
+        .collect();
+    let seen: Vec<u64> = met.iter().map(|(f, ..)| f.key).collect();
+    let points = &layer.points;
+    let n = points.len();
+    let span = |k: usize| {
+        let [a, b] = [points[k].at, points[k + 1].at].map(|p| p.map(f64::from));
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+        ]
+    };
+    let touched = (0..n.saturating_sub(1)).any(|k| {
+        points[k].end & END_LAST == 0 && met.iter().any(|(.., area)| overlaps(span(k), *area))
+    });
+    if !touched {
+        return (Vec::new(), seen);
+    }
+    let Scratch {
+        points: out,
+        breaks,
+        piece_sets,
+        ..
+    } = scratch;
+    let words = met.len().div_ceil(64);
+    piece_sets.clear();
+    piece_sets.resize(2 * words, 0);
+    let (current, next) = piece_sets.split_at_mut(words);
+    let mut stretches = Vec::new();
+    let mut close = |set: &[u64], class: u8, segments: Range<usize>| {
+        if !segments.is_empty() && set.iter().any(|&w| w != 0) {
+            stretches.push(Stretch {
+                keys: (0..met.len())
+                    .filter(|&j| set[j / 64] >> (j % 64) & 1 == 1)
+                    .map(|j| seen[j])
+                    .collect(),
+                class,
+                segments: segments.start as u32..segments.end as u32,
+            });
+        }
+    };
+    out.clear();
+    let mut start = 0;
+    let mut open = false;
+    for k in 0..n {
+        let p = points[k];
+        if !open {
+            out.push(p);
+            start = out.len() - 1;
+            current.fill(0);
+            open = true;
+        }
+        if p.end & END_LAST != 0 || k + 1 == n {
+            close(current, p.class, start..out.len() - 1);
+            open = false;
+            continue;
+        }
+        let q = points[k + 1];
+        let [a, b] = [p.at, q.at].map(|v| v.map(f64::from));
+        let lerp = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let box_k = span(k);
+        breaks.clear();
+        for (_, cells, _) in met.iter().filter(|(.., area)| overlaps(box_k, *area)) {
+            let ((c0, r0), (c1, r1)) = (cells.at(a), cells.at(b));
+            crossings(c0, c1, breaks);
+            crossings(r0, r1, breaks);
+        }
+        breaks.sort_unstable_by(f64::total_cmp);
+        breaks.dedup();
+        for i in 0..=breaks.len() {
+            let from = if i == 0 { 0.0 } else { breaks[i - 1] };
+            let mid = lerp((from + breaks.get(i).copied().unwrap_or(1.0)) / 2.0);
+            next.fill(0);
+            for (j, (f, cells, area)) in met.iter().enumerate() {
+                if overlaps(box_k, *area) {
+                    let (col, row) = cells.at(mid);
+                    if f.plan.covers(col, row) {
+                        next[j / 64] |= 1 << (j % 64);
+                    }
+                }
+            }
+            if next == current {
+                continue;
+            }
+            if i > 0 {
+                let at = lerp(from).map(|v| v.round() as u16);
+                if at == q.at {
+                    continue;
+                }
+                if at != out[out.len() - 1].at {
+                    let rise = f64::from(q.along.wrapping_sub(p.along)) * from;
+                    out.push(LinePoint {
+                        at,
+                        along: p.along.wrapping_add(rise.round() as u32),
+                        end: 0,
+                        ..p
+                    });
+                }
+            }
+            let last = out.len() - 1;
+            if last > start {
+                close(current, p.class, start..last);
+                out[last].end = END_LAST | END_CUT;
+                out.push(LinePoint {
+                    end: END_FIRST | END_CUT,
+                    ..out[last]
+                });
+                start = last + 1;
+            }
+            current.copy_from_slice(next);
+        }
+        out.push(q);
+    }
+    std::mem::swap(&mut layer.points, out);
+    (stretches, seen)
+}
+
+// The steps in `0..1` at which a coordinate going from `a` to `b` crosses a whole cell line within the plan.
+fn crossings(a: f64, b: f64, into: &mut Vec<f64>) {
+    let (low, high) = (a.min(b).max(0.0), a.max(b).min(PLAN_CELLS as f64));
+    if a == b || low > high {
+        return;
+    }
+    for line in low.ceil() as u32..=high.floor() as u32 {
+        let t = (f64::from(line) - a) / (b - a);
+        if t > 0.0 && t < 1.0 {
+            into.push(t);
+        }
+    }
 }
 
 // Twice the ring's area on the tile grid, y down: above 0 for an outer ring, below for a hole.
