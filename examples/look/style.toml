@@ -3155,7 +3155,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "st_georges_cathedral.glb"
 at = [24.01295, 49.83865]
-turn = 95
+turn = 275
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
