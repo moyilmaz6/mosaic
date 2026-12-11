@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, WALL_SHADE, VOID, ROOF, FLAT, STONE = "marble", "marble_shade", "void", "lead", "lead_shade", "travertine"
+WALL, WALL_SHADE, VOID, ROOF, STONE, TILE = "marble", "marble_shade", "void", "lead", "travertine", "brick_red"
 
 # The roofed outline in the look's frame: OpenStreetMap way 303807317 less the hans and shops our data has inside it.
 PLAN = [
@@ -144,7 +144,7 @@ def shops(a, b, length, hw, sill):
             continue
         x0, x1 = side * (hw - 0.1), side * (hw + width)
         section = [(x0, EAVE - 0.4), (x1, EAVE - 0.4), (x1, EAVE), (x0, sill - 0.05)]
-        kit.prism(section, 0.0, length, ROOF, axis="y")
+        kit.prism(section, 0.0, length, TILE, axis="y")
 
 
 def street(points, spec):
@@ -153,7 +153,7 @@ def street(points, spec):
         (-hw, EAVE - 0.4), (hw, EAVE - 0.4), (hw, low), (hw - 0.5, low), (hw - 0.5, head), (hw, head), (hw, eaves),
         (hw + 0.4, eaves), (0.0, eaves + rise), (-hw - 0.4, eaves), (-hw, eaves), (-hw, head), (-hw + 0.5, head), (-hw + 0.5, low), (-hw, low),
     ]
-    edges = [WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL, WALL, ROOF, ROOF, WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL]
+    edges = [WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL, WALL, TILE, TILE, WALL, WALL, WALL_SHADE, VOID, WALL_SHADE, WALL]
     for a, b in zip(points, points[1:]):
         length = math.dist(a, b)
         turn = math.degrees(math.atan2(b[0] - a[0], b[1] - a[1]))
@@ -170,7 +170,7 @@ def domes(x0, x1, y0, y1, nx, ny):
             x, y = x0 + bx * (i + 0.5), y0 + by * (j + 0.5)
             kit.cylinder(r + 0.3, HALL + 0.4, HALL + DRUM, WALL, x, y, segments=16, smooth=False)
             kit.dome(r, HALL + DRUM, DOME, ROOF, x, y, segments=24, steps=6)
-            kit.cylinder(0.25, HALL + DRUM + DOME - 0.1, HALL + DRUM + DOME + 0.7, FLAT, x, y, segments=6)
+            kit.cylinder(0.25, HALL + DRUM + DOME - 0.1, HALL + DRUM + DOME + 0.7, ROOF, x, y, segments=6)
 
 
 def bedesten(x0, x1, y0, y1, nx, ny, arch):
@@ -182,7 +182,7 @@ def bedesten(x0, x1, y0, y1, nx, ny, arch):
         count = round(math.dist((ax, ay), (bx, by)) / 4.0)
         kit.openings(kit.Line((ax, ay), (bx, by)), count, band, HALL, 1.4, band + 0.5, HALL - 0.5, WALL, VOID, depth=0.5, back=0.5, arch=arch)
         kit.box(min(ax, ax + (inset if ax == x0 else -inset)), min(ay, ay + (inset if ay == y0 else -inset)), band, max(ax, ax + (inset if ax == x0 else -inset)), max(ay, ay + (inset if ay == y0 else -inset)), HALL, WALL)
-    kit.box(x0 - 0.3, y0 - 0.3, HALL, x1 + 0.3, y1 + 0.3, HALL + 0.4, WALL, top=FLAT)
+    kit.box(x0 - 0.3, y0 - 0.3, HALL, x1 + 0.3, y1 + 0.3, HALL + 0.4, WALL, top=ROOF)
     domes(x0, x1, y0, y1, nx, ny)
 
 
@@ -204,7 +204,7 @@ def gate(x, y, turn):
             kit.needle(u, -0.2, 10.3, 11.2, 0.3, STONE, sides=6)
 
 
-kit.prism(PLAN, 0.0, EAVE, WALL, cap=FLAT)
+kit.prism(PLAN, 0.0, EAVE, WALL, cap=TILE)
 for main, points in STREETS:
     street(points, MAIN if main else LANE)
 bedesten(INNER[0][0], INNER[1][0], INNER[0][1], INNER[2][1], 3, 5, False)

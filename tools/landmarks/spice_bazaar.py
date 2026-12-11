@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, BRICK, VOID, LEAD, GILT = "travertine", "travertine_shade", "brick_red", "void", "lead", "gilt"
+STONE, SHADE, BRICK, VOID, LEAD, GILT = "marble", "marble_shade", "brick_red", "void", "lead", "gilt"
 
 # The outline from OpenStreetMap way 24234971 in the frame turned 124.4: arm A along y, arm B along x, the corner at (+x, -y).
 OUT = [
