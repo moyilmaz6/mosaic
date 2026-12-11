@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, TRIM, SHADE, GLASS, ROOF, GOLD = "stucco_yellow", "marble", "marble_shade", "glass", "granite", "gold"
+WALL, TRIM, SHADE, GLASS, ROOF, GOLD = "stucco_pale", "marble", "marble_shade", "glass", "granite", "gold"
 
 # Kharkiv-Pasazhyrskyi (1952), turn 260: the front faces -y (east) onto the square, tracks at +y, the clock tower at -x (south).
 AX = 11.8
@@ -92,7 +92,8 @@ def body():
     x0, x1, y0, y1 = CENTRAL
     kit.box(x0, y0, 0.0, x1, y1, CENTRAL_H, WALL)
     for tx in TOWERS:
-        kit.box(tx - TOWER_HALF, TOWER_Y[0], 0.0, tx + TOWER_HALF, TOWER_Y[1], CROWN, WALL)
+        kit.box(tx - TOWER_HALF, TOWER_Y[0], 0.0, tx + TOWER_HALF, TOWER_Y[1], CENTRAL_H, WALL)
+        kit.box(tx - TOWER_HALF, TOWER_Y[0], CENTRAL_H, tx + TOWER_HALF, TOWER_Y[1], CROWN, TRIM)
         px = porch_centre(tx)
         kit.box(px - PORCH_HALF, PORCH_Y[0], 0.0, px + PORCH_HALF, PORCH_Y[1], PORCH_H, WALL)
 
@@ -278,7 +279,7 @@ def tower(tx, clock):
     loop = kit.Loop(kit.offset(plan, 0.3))
     kit.openings(loop, 24, CROWN, CROWN + 1.2, 0.5, CROWN + 0.25, CROWN + 0.95, TRIM, SHADE, depth=0.25, back=0.25)
     ym = (y0 + y1) / 2
-    kit.box(tx - 2.5, ym - 2.5, CROWN, tx + 2.5, ym + 2.5, TOP, WALL)
+    kit.box(tx - 2.5, ym - 2.5, CROWN, tx + 2.5, ym + 2.5, TOP, TRIM)
     kit.box(tx - 2.8, ym - 2.8, TOP, tx + 2.8, ym + 2.8, TOP + 0.4, TRIM, top=ROOF)
     for cx in (x0 + 0.5, x1 - 0.5):
         for cy in (y0 + 0.5, y1 - 0.5):
