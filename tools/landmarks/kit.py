@@ -36,6 +36,8 @@ PALETTE = {
     "brick_shade": "#a09082",
     "ochre": "#ddc59c",
     "ochre_shade": "#bea783",
+    "limestone": "#cfbb9e",
+    "limestone_shade": "#af9b82",
     "glass": "#5f6b78",
     "glass_pale": "#9db3c6",
     "steel": "#d8dcdf",
@@ -881,8 +883,8 @@ def loft(rings, colour, edges=None, cap=None, smooth=True, base=None):
         _face(grid[-1], cap)
 
 
-# A band z0..z1 of `count` bays, each opening `width` wide from sill to head (arch crown), `depth` deep in shade, `back` behind.
-def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, back=1.0, arch=False, segments=6):
+# A band z0..z1 of `count` bays, each opening `width` wide from sill to head (arch crown), `depth` deep in shade, `back` behind; arch rounds the head, pointed (its rise over the half-width, above 1) points it.
+def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, back=1.0, arch=False, segments=6, pointed=0.0):
     verts = _Verts()
     bay = path.length / count
     v0, smooth = -(depth + back), _curved(path)
@@ -891,8 +893,11 @@ def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, b
         u0, u1 = k * bay, (k + 1) * bay
         uc = (u0 + u1) / 2
         ua, ub = uc - width / 2, uc + width / 2
-        spring = head - width / 2 if arch else head
-        if arch:
+        if pointed:
+            spring = head - pointed * width / 2
+            outline = opening(width, sill, spring, head, uc, max(1, segments // 2))[:1:-1]
+        elif arch:
+            spring = head - width / 2
             outline = [
                 (
                     uc - width / 2 * math.cos(math.pi * i / segments),
@@ -901,6 +906,7 @@ def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, b
                 for i in range(segments + 1)
             ]
         else:
+            spring = head
             outline = [(ua, head), (ub, head)]
         us = [u0, ua, ub, u1]
         all_us += us[1:]
@@ -1243,6 +1249,75 @@ def pinnacle(x, y, z0, z1, tip, width, colour, spikes=True, figure=0.0):
     needle(x, y, z1, top, 0.5 * h, colour)
     if figure:
         statue(x, y, top - 0.1 * figure, figure, colour, segments=6, profile=_FINIAL)
+
+
+_ALEM = [(0.16, 0.0), (0.16, 0.16), (0.42, 0.24), (0.45, 0.33), (0.2, 0.42), (0.16, 0.5), (0.34, 0.58), (0.35, 0.66), (0.14, 0.74), (0.08, 0.86), (0.0, 1.0)]
+_CONE = [(2.15, 0.0), (1.62, 3.1), (1.07, 6.2), (0.52, 9.0), (0.0, 10.8)]
+
+
+def _faced(apothem, sides, x, y):
+    half = 180.0 / sides
+    return Polygon(apothem / math.cos(math.radians(half)), sides, start=half, x=x, y=y)
+
+
+# An alem (a finial of stacked bulbs) `height` tall standing on (x, y, z).
+def alem(x, y, z, height, colour="gilt"):
+    s = height / 3.0
+    lathe([(r * s, z + f * height) for r, f in _ALEM], colour, x, y, segments=10)
+
+
+# A dome of radius r on a drum of `sides` flat faces from z: the drum `drum` tall (windows (width, sill, head) or blind), a cornice, the dome `rise` high in cap, an alem `finial` tall.
+def domed(x, y, z, r, rise, drum, colour, cap, windows=None, finial=0.0, segments=32, sides=8):
+    top = z + drum
+    if windows:
+        width, sill, head = windows
+        openings(_faced(r, sides, x, y), sides, z, top, width, sill, head, colour, "void", depth=0.4, back=0.5, arch=True)
+    elif drum > 0:
+        prism(trace(_faced(r, sides, x, y)), z, top, colour)
+    prism(trace(_faced(r + 0.3, sides, x, y)), top, top + 0.35, colour)
+    dome(0.98 * r, top + 0.35, rise, cap, x, y, segments=segments, steps=8)
+    if finial:
+        alem(x, y, top + 0.3 + rise, finial)
+
+
+# A minaret on (x, y): a foot of `foot_sides` faces (half-width, top) under a cornice, a shaft of `sides` faces tapering (radius at its foot, at its top) to 0.5 below the cone, a balcony on a flared corbel at each of balconies (height, or (height, radius); the foot's half-width by default), a cone (base, tip) in cap and an alem `finial` tall.
+def minaret(x, y, colour, cap, foot, shaft, balconies, cone, finial=0.0, sides=16, foot_sides=8):
+    half, top = foot
+    r0, r1 = shaft
+    base, tip = cone
+    prism(trace(_faced(half, foot_sides, x, y)), 0.0, top, colour)
+    prism(trace(_faced(half + 0.25, foot_sides, x, y)), top, top + 0.6, colour)
+    z0, petek, face = top + 0.6, base - 0.5, 2 * math.pi / foot_sides
+    angles = [2 * math.pi * k / sides for k in range(sides)]
+    off = [(t - math.pi / 2) % face for t in angles]
+    under = [half / math.cos(min(d, face - d)) for d in off]
+    rings = [(z0, under), (z0 + 3.0, [r0] * sides)]
+    loft([(z, [(x + r * math.cos(t), y + r * math.sin(t)) for r, t in zip(rs, angles)]) for z, rs in rings], colour, smooth=False)
+    lathe([(r0, z0 + 3.0), (r1, petek)], colour, x, y, segments=sides)
+    for b in balconies:
+        zb, rb = b if isinstance(b, tuple | list) else (b, half)
+        r = r0 - (r0 - r1) * (zb - z0) / (petek - z0)
+        corbel = [(r - 0.05, zb - 2.5), (r + 0.15, zb - 1.9), (r + 0.5, zb - 1.3), (rb - 0.35, zb - 0.75), (rb, zb - 0.35), (rb, zb)]
+        lathe(corbel, colour, x, y, segments=24)
+        ring(rb - 0.35, rb, zb, zb + 1.2, colour, x, y, segments=24)
+    lathe([(r1 - 0.05, petek - 0.6), (r1 + 0.45, petek), (r1 + 0.45, base), (0.0, base)], colour, x, y, segments=24)
+    rc, h = r1 + 0.3, tip - base
+    lathe([(r * rc / 2.15, base + z * h / 10.8) for r, z in _CONE], cap, x, y, segments=24)
+    if finial:
+        alem(x, y, tip - 0.3, finial)
+
+
+# A half dome on the side of the square round (x, y) at bearing `turn`: its band z..spring on a half ellipse `span` across (half-width, and its distance from (x, y)) and `depth` out, windows (count, width, sill, head) or blind; a cornice; the shell in cap rising to crown.
+def half_dome(x, y, turn, span, depth, z, spring, crown, colour, cap, windows=None):
+    with frame(x, y, turn=turn):
+        band = Ellipse(span, depth, start=-90.0, end=90.0, y=span)
+        if windows:
+            count, width, sill, head = windows
+            openings(band, count, z, spring, width, sill, head, colour, "void", depth=0.6, back=0.8, arch=True)
+        else:
+            wall(band, z, spring, 1.4, colour)
+        sweep(band, [(-1.4, spring - 0.1), (0.45, spring - 0.1), (0.45, spring + 0.4), (-1.4, spring + 0.4)], colour, closed=True)
+        hood(-span, span, span, spring + 0.4, crown - spring - 0.4, depth, cap, steps=16, rings=8)
 
 
 def _solid(name, build):
