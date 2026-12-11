@@ -395,7 +395,7 @@ WebGL2), the iOS simulator and the Android emulators.
   the same for the bridges already signed off, road shields keep off a bridge, streets and rivers passing
   under stay): "Yes, build the hide version". A line class or a label class says so in the look with
   `under_landmark = "hidden"`; the bridge classes and the road shields carry it.
-- Thirty-one of Istanbul's thirty-two are signed off; the Grand Bazaar's roof is sent back. Every Ottoman
+- Thirty-one of Istanbul's thirty-two were signed off by area; the Grand Bazaar's roof was sent back (below). Every Ottoman
   mosque is in one white stone (`marble`) with `lead` domes and dark minaret cones (`anthracite`); the palaces
   on the Bosphorus share one warm stone (`travertine`) and a pale roof (`granite`), Topkapı's roofs included;
   the stadiums carry their clubs' seat colours; both Bosphorus bridges show from zoom 14, the map's road below
@@ -417,6 +417,11 @@ WebGL2), the iOS simulator and the Android emulators.
   - The Asian side and the stadiums (the Maiden's Tower, Haydarpaşa Station, Çamlıca Mosque, Beşiktaş's,
     Fenerbahçe's and Galatasaray's stadiums; Galatasaray's roof dark and heavy, Çamlıca's minarets thin):
     "Yes, sign off".
+- The Grand Bazaar is signed off as reworked: every covered street under its own ridged tile roof
+  (`brick_red`, pitched steeper than the real one so it shades), `lead` valleys and gutters between. MOY on 10
+  December 2026, shown it before and after beside the photographs, and told where it falls short (from far
+  out still mostly a red patch, the pattern showing from about zoom 18; clean unbroken ridges; the gates
+  small): "Yes, sign off".
 - Ephesus is Turkey's fifth place, with seventeen models. MOY on 10 December 2026, asked whether it was being
   done: "Okay, if it's not too much work, we can edit. But also, there's so much stuff going on over there. How
   much of it can we capture actually? It's one of my favorite places." Shown the site as the map drew it (the
