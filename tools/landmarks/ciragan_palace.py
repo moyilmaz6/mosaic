@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, GLASS, ROOF, VOID = "marble", "marble_shade", "glass", "copper", "void"
+STONE, SHADE, GLASS, ROOF, VOID = "travertine", "travertine_shade", "glass", "copper", "void"
 
 E, P, C = 61.1, 29.9, 18.35
 FRONT, LINK, BACK = 21.7, 17.9, -20.9

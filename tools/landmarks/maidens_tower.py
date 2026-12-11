@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, WHITE, LEAD, TILE, IRON, RED, GOLD = "limestone", "marble", "lead_shade", "brick_red", "anthracite", "girder_red", "gilt"
+STONE, WHITE, LEAD, TILE, IRON, RED, GOLD = "travertine", "marble", "lead_shade", "brick_red", "anthracite", "girder_red", "gilt"
 
 X0, X1, Y0, Y1 = -4.8, 2.2, 2.07, 9.07
 CX, CY, HALF = (X0 + X1) / 2, (Y0 + Y1) / 2, (X1 - X0) / 2

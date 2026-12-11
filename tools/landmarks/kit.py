@@ -65,6 +65,8 @@ PALETTE = {
     "brick_vermilion_shade": "#954d3c",
     "garnet": "#9a3a4c",
     "seat_blue_deep": "#4f6fa8",
+    "seat_navy": "#3b4f7d",
+    "seat_yellow": "#f2b632",
     "salmon": "#e0a886",
     "granite": "#bfc3c5",
     "brick_ochre": "#dcb088",
