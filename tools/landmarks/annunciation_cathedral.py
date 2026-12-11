@@ -24,11 +24,11 @@ CORNER_DRUM, CORNER_BASE, CORNER_TOP = 3.4, 20.0, 25.6
 CORNER_DOME = [(3.95, 0.0, SLATE), (3.95, 0.3), (3.8, 0.9), (3.55, 1.6), (3.05, 2.35), (2.3, 3.0), (1.35, 3.45), (0.0, 3.7)]
 
 TOWER_Y = -29.5
-TIERS = [(0.0, 20.0, 6.9, 6.35), (20.0, 33.0, 5.6, 5.1), (33.0, 42.0, 4.3, 3.85)]
-BELFRY_R, BELFRY_TOP = 3.4, 49.0
-HELMET = [(3.8, 49.4), (3.95, 49.9), (3.8, 50.8), (3.5, 52.0), (3.0, 53.2), (2.4, 54.3), (1.85, 55.3), (1.5, 56.1), (1.45, 56.5)]
-LANTERN = (1.25, 56.5, 60.0)
-NEEDLE = [(1.95, 60.0), (1.95, 60.5), (1.45, 60.6), (1.65, 61.4), (1.6, 62.4), (1.2, 63.4), (0.75, 64.2), (0.7, 66.8), (0.95, 67.0), (0.5, 67.4), (0.1, 73.6)]
+TIERS = [(0.0, 21.4, 6.9, 6.35), (21.4, 35.4, 5.6, 5.1), (35.4, 45.0, 4.3, 3.85)]
+BELFRY_R, BELFRY_TOP = 3.4, 55.5
+HELMET = [(3.8, 55.9), (3.95, 56.4), (3.8, 57.3), (3.5, 58.5), (3.0, 59.7), (2.4, 60.8), (1.85, 61.8), (1.5, 62.6), (1.45, 63.0)]
+LANTERN = (1.25, 63.0, 68.0)
+NEEDLE = [(1.95, 68.0), (1.95, 68.24), (1.45, 68.29), (1.65, 68.67), (1.6, 69.15), (1.2, 69.62), (0.75, 70.01), (0.7, 71.25), (0.95, 71.35), (0.5, 71.54), (0.1, 74.5)]
 WING_X0, WING_X1, WING_Y0, WING_Y1, WING_TOP = 6.9, 16.0, -36.0, -17.6, 10.0
 LINK_TOP = 19.0
 
@@ -251,17 +251,17 @@ def tower_cuts():
         kit.hole(arched(4.4, 0.0, 9.6), 1.8, SHADE, GLASS)
     for k in faces(*TIERS[0][2:]):
         for u in (-3.0, 3.0):
-            kit.hole(arched(1.5, 12.0, 17.0, u), 0.8, SHADE, GLASS)
+            kit.hole(arched(1.5, 12.8, 18.2, u), 0.8, SHADE, GLASS)
     for k in faces(*TIERS[1][2:]):
-        kit.hole(arched(4.0, 22.4, 31.4), 1.6, SHADE, GLASS)
+        kit.hole(arched(4.0, 24.0, 33.6), 1.6, SHADE, GLASS)
     for k in faces(*TIERS[2][2:]):
         for u in (-1.0, 1.0):
-            kit.hole(arched(1.3, 34.8, 40.4, u), 0.8, SHADE, GLASS)
+            kit.hole(arched(1.3, 37.2, 43.2, u), 0.8, SHADE, GLASS)
     for k in range(8):
         t = 45.0 * k + 22.5
         a = math.radians(t)
         with kit.frame(BELFRY_R * math.sin(a), TOWER_Y + BELFRY_R * math.cos(a), turn=t):
-            kit.hole(arched(1.3, 43.2, 47.8), 0.7, SHADE, GLASS)
+            kit.hole(arched(1.3, 47.6, 53.6), 0.7, SHADE, GLASS)
 
 
 def spire():
@@ -283,9 +283,9 @@ def tower_dress():
     for z0, z1, hx, hy in TIERS:
         kit.prism(kit.offset(rect(-hx, TOWER_Y - hy, hx, TOWER_Y + hy), 0.3), z1 - 0.5, z1, CREAM)
     for k in faces(*TIERS[1][2:]):
-        kit.surround(arched(4.0, 22.4, 31.4), 0.5, 0.3, CREAM)
+        kit.surround(arched(4.0, 24.0, 33.6), 0.5, 0.3, CREAM)
     for k in faces(*TIERS[2][2:]):
-        kit.surround(kit.opening(4.0, 34.4, 39.6, 41.4, steps=6), 0.3, 0.2, CREAM)
+        kit.surround(kit.opening(4.0, 36.8, 42.4, 44.3, steps=6), 0.3, 0.2, CREAM)
     with kit.frame(0.0, TOWER_Y - TIERS[0][3], turn=180.0):
         archivolt(0.0, 2.2, 7.4, 2.2, 0.7, 0.4)
         for u in (-2.9, 2.9):
@@ -297,7 +297,7 @@ def tower_dress():
         roundel = kit.trace(kit.Polygon(1.0, 12, x=0.0, y=TIERS[0][1] + 0.6))
         kit.prism(roundel, -0.2, 0.25, GLASS, axis="y")
         kit.surround(roundel, 0.3, 0.35, CREAM)
-    for (z0, z1, hx, hy), r, top in ((TIERS[1], 0.95, 34.4), (TIERS[2], 0.75, 43.2)):
+    for (z0, z1, hx, hy), r, top in ((TIERS[1], 0.95, 36.8), (TIERS[2], 0.75, 46.2)):
         for sx in (-1, 1):
             for sy in (-1, 1):
                 turret(sx * hx, TOWER_Y + sy * hy, z0, top, r)
