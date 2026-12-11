@@ -3119,3 +3119,259 @@ turn = 0
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
+
+[[landmark]]
+file = "lviv_town_hall.glb"
+at = [24.03159, 49.84187]
+turn = 71
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "latin_cathedral.glb"
+at = [24.03051, 49.84081]
+turn = 77
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "boim_chapel.glb"
+at = [24.031081, 49.840702]
+turn = 68
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "lviv_opera.glb"
+at = [24.02624, 49.84405]
+turn = 340
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_georges_cathedral.glb"
+at = [24.01295, 49.83865]
+turn = 95
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dormition_church_lviv.glb"
+at = [24.03450, 49.84215]
+turn = 71
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dominican_church.glb"
+at = [24.03408, 49.84281]
+turn = 77
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "olha_elizabeth.glb"
+at = [24.00482, 49.83693]
+turn = 63
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "bernardine_church.glb"
+at = [24.03475, 49.83965]
+turn = 80
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "armenian_cathedral.glb"
+at = [24.03048, 49.84345]
+turn = 89
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "odesa_opera.glb"
+at = [30.74122, 46.48543]
+turn = 7
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "potemkin_stairs.glb"
+at = [30.7423, 46.4884]
+turn = 60
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "transfiguration_cathedral.glb"
+at = [30.73097, 46.48317]
+turn = 96
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "vorontsov_palace.glb"
+at = [30.73870, 46.49035]
+turn = 8
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "odesa_city_hall.glb"
+at = [30.74406, 46.48550]
+turn = 233
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "odesa_passage.glb"
+at = [30.73320, 46.48398]
+turn = 6
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "odesa_station.glb"
+at = [30.74054, 46.46729]
+turn = 7
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "odesa_philharmonic.glb"
+at = [30.74317, 46.48046]
+turn = 96
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "derzhprom.glb"
+at = [36.22704, 50.00654]
+turn = 32
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "karazin_university.glb"
+at = [36.22784, 50.00423]
+turn = 119
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "annunciation_cathedral.glb"
+at = [36.22401, 49.99056]
+turn = 84
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "dormition_cathedral_kharkiv.glb"
+at = [36.23062, 49.98990]
+turn = 87
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "pokrovsky_monastery.glb"
+at = [36.22885, 49.99175]
+turn = 89
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "mirror_stream.glb"
+at = [36.23445, 49.99868]
+turn = 16
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kharkiv_opera.glb"
+at = [36.23220, 49.99919]
+turn = 102
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "kharkiv_station.glb"
+at = [36.20441, 49.98946]
+turn = 260
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "chernivtsi_university.glb"
+at = [25.9248, 48.2966]
+turn = 53
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "chernivtsi_theatre.glb"
+at = [25.93086, 48.29178]
+turn = 85
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "chernivtsi_town_hall.glb"
+at = [25.93474, 48.29152]
+turn = 16
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "holy_spirit_cathedral.glb"
+at = [25.93680, 48.28774]
+turn = 66
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "st_nicholas_chernivtsi.glb"
+at = [25.94378, 48.29109]
+turn = 144
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
+
+[[landmark]]
+file = "armenian_church_chernivtsi.glb"
+at = [25.93903, 48.28880]
+turn = 63
+from = 13
+tint = "landmark"
+floodlight = "floodlight"
