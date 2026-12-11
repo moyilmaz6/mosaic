@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, WHITE, DARK, ROOF, TILE, RED = "travertine", "travertine_shade", "marble", "void", "lead", "tile", "girder_red"
+STONE, SHADE, WHITE, DARK, ROOF, TILE, RED = "honey", "honey_shade", "marble", "void", "lead", "brick_vermilion", "girder_red"
 
 # Alsancak Garı in the frame of turn 251: +y the front off Atatürk Caddesi, +x north-north-west, -y the platforms.
 SHED = (-64.8, 65.4, -30.6, -3.4)

@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 import kit
 
-STONE, SHADE, VOID, MARBLE, LEAD = "travertine", "travertine_shade", "void", "marble", "lead"
+STONE, SHADE, VOID, MARBLE, LEAD = "honey", "honey_shade", "void", "marble", "lead"
 
 T = math.tan(math.radians(22.5))
 
