@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT = "steel", "granite", "void", "lead", "gilt"
+STONE, SHADE, VOID, LEAD, GILT, CONE = "marble", "marble_shade", "void", "lead", "gilt", "anthracite"
 FLAT = STONE
 
 AXIS = (0.3, 0.0)
@@ -153,7 +153,7 @@ def court_domes():
     kit.domed(0.0, ring_y0, 13.0, 2.6, 2.2, 1.4, STONE, LEAD, finial=1.5, segments=24)
     kit.domed(0.0, ring_y1, 14.0, 3.3, 2.8, 1.0, STONE, LEAD, finial=1.8, segments=24)
     centre = (OPEN_Y0 + OPEN_Y1) / 2
-    kit.box(-OPEN_X, OPEN_Y0, 0.0, OPEN_X, OPEN_Y1, 0.15, SHADE)
+    kit.box(-OPEN_X, OPEN_Y0, 0.0, OPEN_X, OPEN_Y1, 0.15, STONE)
     kit.prism(kit.trace(kit.Polygon(3.0, 6, start=30.0, y=centre)), 0.0, 4.4, STONE)
     kit.dome(2.8, 4.4, 2.2, LEAD, y=centre, segments=24, steps=6)
 
@@ -168,8 +168,8 @@ with kit.frame(*AXIS):
     court_domes()
     for mx in (-1, 1):
         for x, y in HALL_MINARETS:
-            kit.minaret(mx * x, y, STONE, LEAD, (1.8, ROOF), SHAFT, [(z, 2.5) for z in BALCONIES], (50.0, 60.5), finial=3.8, foot_sides=4)
+            kit.minaret(mx * x, y, STONE, CONE, (1.8, ROOF), SHAFT, [(z, 2.5) for z in BALCONIES], (50.0, 60.5), finial=3.8, foot_sides=4)
         x, y = COURT_MINARET
-        kit.minaret(mx * x, y, STONE, LEAD, (1.8, COURT_TOP + 1.5), SHAFT, [(z, 2.5) for z in BALCONIES[:2]], (41.5, 50.8), finial=3.4, foot_sides=4)
+        kit.minaret(mx * x, y, STONE, CONE, (1.8, COURT_TOP + 1.5), SHAFT, [(z, 2.5) for z in BALCONIES[:2]], (41.5, 50.8), finial=3.4, foot_sides=4)
 
 kit.finish("blue_mosque")

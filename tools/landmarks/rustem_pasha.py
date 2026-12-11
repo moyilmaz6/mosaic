@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, VOID, LEAD = "marble", "marble_shade", "void", "lead"
+STONE, SHADE, VOID, LEAD, CONE = "marble", "marble_shade", "void", "lead", "anthracite"
 SHOP = "granite"
 
 OUTLINE = [
@@ -109,6 +109,6 @@ kit.carve(hall, hall_cuts)
 dome()
 porch()
 terrace()
-kit.minaret(*MINARET, STONE, LEAD, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), [(BALCONY, BALCONY_R)], (CONE_BASE, CONE_TIP), finial=2.6)
+kit.minaret(*MINARET, STONE, CONE, (FOOT, FOOT_TOP), (SHAFT_R, SHAFT_TOP_R), [(BALCONY, BALCONY_R)], (CONE_BASE, CONE_TIP), finial=2.6)
 
 kit.finish("rustem_pasha")

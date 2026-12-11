@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, BRICK, LEAD, GILT, IRON = "travertine", "travertine_shade", "void", "brick_red", "lead_shade", "gilt", "anthracite"
+STONE, SHADE, VOID, BRICK, LEAD, GILT, IRON = "travertine", "travertine_shade", "void", "brick_red", "anthracite", "gilt", "anthracite"
 
 R0, SHAFT_TOP, R1 = 8.22, 32.6, 7.45
 BANDS = ((13.2, 0.25), (17.17, 0.25), (31.85, 0.45))

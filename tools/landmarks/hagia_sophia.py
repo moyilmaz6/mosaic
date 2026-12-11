@@ -16,7 +16,7 @@ HALF_Y, HALF_R, HALF_BAND, HALF_SPRING, HALF_CROWN = 17.0, 14.5, 31.0, 34.0, 40.
 EXEDRA_X, EXEDRA_Y, EXEDRA_R, EXEDRA_CROWN = 14.1, 25.8, 6.25, 30.8
 TOWER_Y, TOWER_X, TOWER_TOP = (11.5, 18.5), 37.0, 35.5
 TURRET_X, TURRET_Y = 10.3, -35.05
-LUNETTE_HALF, LUNETTE_SPAN, LUNETTE_RISE = 8.6, 11.0, 4.5
+LUNETTE_HALF, LUNETTE_SPAN, LUNETTE_RISE = 8.6, 14.0, 4.8
 BASE_TOP, FOOT_TOP, SEREFE, CONE = 22.0, 33.0, 53.0, (61.5, 70.5)
 
 APSE = [(-6.5, 39.0), (-6.5, 40.6), (-2.5, 44.5), (3.2, 44.5), (7.2, 40.4), (7.2, 39.0)]
@@ -262,7 +262,7 @@ def minarets():
     kit.lathe([(r1 + 0.5, petek - 0.65), (r1 + 0.5, CONE[0] + 0.05)], MARBLE, x, y, segments=24)
 
 
-kit.prism(OUTLINE, 0.0, 0.2, MARBLE)
+kit.prism(OUTLINE, 0.0, 0.2, LEAD)
 kit.carve(aisles, aisle_windows)
 body()
 with kit.frame(x=CX):

@@ -1,6 +1,6 @@
 import kit
 
-WALL, SHADE, VOID, LEAD, MARBLE, GILT, BRICK = "travertine", "travertine_shade", "void", "lead", "marble", "gilt", "brick"
+WALL, SHADE, VOID, LEAD, MARBLE, GILT, BRICK = "travertine", "travertine_shade", "void", "granite", "marble", "gilt", "brick"
 
 OVER = 0.7
 

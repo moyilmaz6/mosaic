@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT, BRICK, FLUE = "travertine", "travertine_shade", "void", "lead", "gilt", "brick", "rose"
+STONE, SHADE, VOID, LEAD, GILT, BRICK, FLUE = "travertine", "travertine_shade", "void", "granite", "gilt", "brick", "travertine"
 COS8 = math.cos(math.radians(22.5))
 
 GATE_FRONT, GATE_BACK, GATE_X0, GATE_X1 = -83.4, -66.5, -36.0, 6.0

@@ -1,6 +1,6 @@
 import kit
 
-STONE, SHADE, VOID, LEAD, GILT = "marble", "marble_shade", "void", "lead", "gilt"
+STONE, SHADE, VOID, LEAD, GILT, CONE = "marble", "marble_shade", "void", "lead", "gilt", "anthracite"
 
 HX, HY0, HY1 = 49.0, -3.4, 88.0
 WALL_TOP, RAIL = 21.0, 22.0
@@ -191,7 +191,7 @@ def fountain():
 def minarets():
     for s in (-1, 1):
         for x, y, m in [(TALL_X, y, TALL) for y in TALL_YS] + [(SHORT_X, SHORT_Y, SHORT)]:
-            kit.minaret(s * x, y, STONE, LEAD, m["foot"], m["shaft"], m["balconies"], m["cone"], finial=m["finial"])
+            kit.minaret(s * x, y, STONE, CONE, m["foot"], m["shaft"], m["balconies"], m["cone"], finial=m["finial"])
 
 
 kit.carve(hall, hall_cuts)

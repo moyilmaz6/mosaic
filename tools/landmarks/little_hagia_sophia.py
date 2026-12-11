@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, WALL_SHADE, PLASTER, STONE, LEAD, VOID, GILT = "brick_red", "brick_red_shade", "salmon", "travertine", "lead", "void", "gilt"
+WALL, WALL_SHADE, PLASTER, STONE, LEAD, VOID, GILT = "brick_red", "brick_red_shade", "tile", "marble", "lead", "void", "gilt"
 
 NAOS = [(-14.6, -9.3), (13.7, -10.3), (12.9, 17.7), (-13.6, 18.3)]
 NARTHEX = [(-12.4, -17.2), (11.6, -17.2), (11.6, -9.0), (-12.4, -9.0)]

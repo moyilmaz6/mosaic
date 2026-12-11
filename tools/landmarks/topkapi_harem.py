@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, SHADE, VOID, LEAD, BRICK = "travertine", "travertine_shade", "void", "lead", "brick_red"
+WALL, SHADE, VOID, LEAD, BRICK = "travertine", "travertine_shade", "void", "granite", "brick_red"
 
 # Plan pieces from OpenStreetMap (the Harem, relation 4743322; the Halberdiers' dormitory, way 32396154) in the frame of at 28.98299, 41.01276, turn 32, as (outline, eave).
 PIECES = {
