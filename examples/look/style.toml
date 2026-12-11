@@ -2708,7 +2708,7 @@ floodlight = "floodlight"
 file = "bosphorus_bridge.glb"
 at = [29.03424, 41.04563]
 turn = 142
-from = 13
+from = 14
 tint = "landmark"
 floodlight = "floodlight_cool"
 
@@ -2716,7 +2716,7 @@ floodlight = "floodlight_cool"
 file = "fsm_bridge.glb"
 at = [29.06140, 41.09131]
 turn = 86.5
-from = 13
+from = 14
 tint = "landmark"
 floodlight = "floodlight_cool"
 
