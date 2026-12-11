@@ -2,12 +2,13 @@ import math
 
 import kit
 
-WALL, SHADE, VOID, DOME, GREEN, GOLD, ROOF = "honey", "honey_shade", "void", "lead", "emerald", "gold", "lead_shade"
+WALL, SHADE, VOID, DOME, GREEN, GOLD, ROOF = "honey", "honey_shade", "void", "anthracite", "copper", "gold", "lead"
 
 AX = 0.5
 X0, X1, FRONT, REAR = -14.1, 15.1, -21.0, 24.9
 PLINTH, EAVES, PARAPET = 1.0, 12.6, 13.6
 ROOF_RISE = 3.2
+CHOIR_HALF, CHOIR_FROM, CHOIR_RISE = 6.5, 10.5, 4.5
 
 DY, DA, DB = 1.5, 10.2, 12.2
 BAYS = 10
@@ -228,6 +229,13 @@ def tower():
     cross(cx, cy, TOWER_LANTERN[-1][1] - 0.1, 2.4)
 
 
+# The choir's gable over the east end: a pediment with its carved tympanum and an urn (x01, x03).
+def choir_gable():
+    kit.pediment(AX - CHOIR_HALF, AX + CHOIR_HALF, CHOIR_FROM, REAR + 0.3, PARAPET, CHOIR_RISE, WALL, ROOF, SHADE)
+    z = PARAPET + CHOIR_RISE
+    kit.lathe([(0.45, z - 0.2), (0.4, z + 0.3), (0.6, z + 0.8), (0.45, z + 1.3), (0.2, z + 1.5), (0.3, z + 1.8), (0.0, z + 2.1)], WALL, AX, REAR - 0.2, segments=12)
+
+
 # --- the drum, the dome and the lantern
 
 def drum_path(v=0.0):
@@ -321,6 +329,7 @@ def lantern():
 
 kit.carve(body, body_cuts)
 body_dress()
+choir_gable()
 for side in (-1, 1):
     bulge(side)
 frontispiece()

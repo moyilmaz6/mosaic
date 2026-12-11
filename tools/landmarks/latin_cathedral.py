@@ -2,7 +2,7 @@ import math
 
 import kit
 
-WALL, SHADE, CHAPEL, GLASS, ROOF, HELMET, GOLD = "honey", "honey_shade", "ochre", "glass", "anthracite", "emerald", "gold"
+WALL, SHADE, CHAPEL, GLASS, ROOF, HELMET, GOLD = "honey", "honey_shade", "ochre", "glass", "anthracite", "copper_dark", "gold"
 
 AX = 0.45
 HN, HS, HW, HE = -11.4, 12.3, -18.0, 3.6
