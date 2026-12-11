@@ -515,6 +515,23 @@ WebGL2), the iOS simulator and the Android emulators.
   - Mariinskyi Palace, the House with Chimeras, the Arch of Freedom, the Olimpiyskiy stadium, the TV tower
     (the chimeras read as lumps until close, the arch pale and smooth, the palace mostly grey roofs from the
     map's tilt, the tower's lattice coarse): "Yes, sign off".
+- Lviv's ten are signed off. MOY on 11 December 2026, shown three sheets and told where each fell short:
+  - Round Rynok Square: the Town Hall, the Latin Cathedral, the Boim Chapel, the Armenian Cathedral (the
+    chapel's carved front a dark block and a speck at the usual view, the Armenian Cathedral small and read
+    from the north only, the Latin Cathedral's walls flat): "Yes, sign off".
+  - The Dormition Church with the Korniakt Tower, the Dominican Church, the Bernardine Church with its
+    belfry (the Dormition's body one dark block, the Dominican's front far simpler, the belfry's roof dark
+    where the real one is pale): "Yes, sign off".
+  - The Opera, St George's Cathedral, Sts Olha and Elizabeth (St George's pale yellow throughout and its
+    stair a smooth slab, Olha and Elizabeth's front far less carved, the opera's sculpture thin): "Yes,
+    sign off".
+- Seven of Odesa's eight are signed off. MOY on 11 December 2026, shown two sheets:
+  - The Opera, the City Hall, Vorontsov Palace (the opera's sculpture plain white masses, the palace mostly
+    roof from the map's tilt with a dark skylight): "Yes, sign off". The Potemkin Stairs on the same sheet,
+    laid flat: "stairs look broken, what can we do?".
+  - The Transfiguration Cathedral, the Passage, the railway station, the Philharmonic (the Passage plainer
+    and without its rooftop lettering, the Philharmonic's brick one colour and its roofs a guess, the
+    station's track side generic): "Yes, sign off".
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
