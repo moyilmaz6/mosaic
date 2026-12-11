@@ -5,7 +5,6 @@ import kit
 
 WALL, WALL_SHADE, TRIM, ROOF, GILT, VOID = "sky", "sky_shade", "marble", "emerald", "gold", "void"
 
-AXIS = (-0.2, -0.7)
 
 GATE_X, BAY_X, GATE_Y, END_Y = 6.3, 5.9, 5.8, 9.15
 PORTAL_Y, PORTAL_OUT = 3.5, 0.15
@@ -218,10 +217,9 @@ def crown():
     kit.box(-t, -CROSS_SPAN / 2, CROSS_BAR - t, t, CROSS_SPAN / 2, CROSS_BAR + t, GILT)
 
 
-with kit.frame(*AXIS):
-    tier1()
-    tier2()
-    tier3()
-    crown()
+tier1()
+tier2()
+tier3()
+crown()
 
 kit.finish("st_michaels_bell_tower")

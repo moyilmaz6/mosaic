@@ -4,7 +4,6 @@ import kit
 
 BLUE, BLUE_SHADE, WHITE, GOLD, ROOF, DARK, GLASS = "sky", "sky_shade", "marble", "gold", "lead_shade", "anthracite", "glass"
 
-AXIS = -0.12
 CORE, OUT = 10.35, 20.7
 WEST, EAST = -13.15, 15.3
 ARM0, ARM1 = -4.1, 6.25
@@ -302,16 +301,15 @@ def east_end():
     kit.box(-CORE - 0.3, WEST - 0.3, HIGH - 0.5, CORE + 0.3, EAST + 0.3, HIGH - 0.02, WHITE)
 
 
-with kit.frame(x=AXIS):
-    kit.carve(body, cuts)
-    frames()
-    both(lower_dress)
-    east_end()
-    frontispiece()
-    porch()
-    main_cupola()
-    for x, y, z in SMALL_DOMES:
-        small_cupola(x, y, z)
-        small_cupola(-x, y, z)
+kit.carve(body, cuts)
+frames()
+both(lower_dress)
+east_end()
+frontispiece()
+porch()
+main_cupola()
+for x, y, z in SMALL_DOMES:
+    small_cupola(x, y, z)
+    small_cupola(-x, y, z)
 
 kit.finish("st_michaels")

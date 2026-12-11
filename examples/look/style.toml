@@ -3018,7 +3018,7 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "st_michaels_bell_tower.glb"
-at = [30.52186, 50.45562]
+at = [30.521855, 50.455626]
 turn = 132
 from = 13
 tint = "landmark"
