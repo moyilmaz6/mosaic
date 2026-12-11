@@ -469,6 +469,24 @@ WebGL2), the iOS simulator and the Android emulators.
   of three at Ephesus ("Ephesus Ancient Greek Stadium" inside the Great Theatre, "Domitian Tapınağı" beside
   the Temple of Hadrian, "Efes Deneyimi Müzesi" at the Temple of Artemis) and that correcting them means a
   list of our own to maintain with every release: "Yes, leave them".
+- Ukraine's landmark cities are Kyiv, Lviv, Odesa, Kharkiv and Chernivtsi. MOY on 10 December 2026, asked to
+  approve Kyiv, Lviv, Odesa and Kharkiv (Dnipro left out): "let's add chernivski too" (taken as Chernivtsi).
+- Ukraine has about fifty-four models in five cities. MOY on 10 December 2026, shown the list per city with the
+  rest held: "Yes, approve". Kyiv sixteen places, twenty-two models: St Sophia Cathedral and its bell tower;
+  the Pechersk Lavra's Great Bell Tower, Dormition Cathedral, Refectory church and Trinity Gate church; the
+  Motherland Monument; St Michael's Golden-Domed Monastery and its bell tower; the Independence Monument;
+  St Andrew's Church; the Golden Gate; St Volodymyr's Cathedral; St Nicholas Church; the National Opera;
+  Mariinskyi Palace; the university's red building; the House with Chimeras; the Arch of Freedom; the
+  Olimpiyskiy stadium; the TV tower. Lviv nine places, ten models: the Town Hall, the Opera, the Latin
+  Cathedral and the Boim Chapel, St George's Cathedral, the Dormition Church with the Korniakt Tower, the
+  Dominican Church, Sts Olha and Elizabeth, the Bernardine Church, the Armenian Cathedral. Odesa eight: the
+  Opera, the Potemkin Stairs with the Duke's statue, the Transfiguration Cathedral, Vorontsov Palace with its
+  colonnade, the City Hall, the Passage, the railway station, the Philharmonic. Kharkiv eight: Derzhprom,
+  Karazin University, the Annunciation Cathedral, the Dormition Cathedral's bell tower, Pokrovsky Monastery,
+  the Mirror Stream, the opera, the railway station. Chernivtsi six: the university (the Metropolitans'
+  Residence), the theatre, the Town Hall, the Holy Spirit Cathedral, St Nicholas Cathedral, the Armenian
+  Church. Held, among others: the Verkhovna Rada, Kyiv's station, Lviv's High Castle (a hill on a flat map),
+  the stadiums of Lviv, Odesa and Kharkiv, Kharkiv's regional administration.
 - The rain tree is about 19 m wide and 12 m tall. It was 27 m by 17 m, true to a mature tree, but in a test city
   with the tropical mix its crowns stood over three-storey buildings and covered streets and roofs. MOY on 9
   December 2026, asked whether to shrink it to about 19 m wide and 12 m tall: "sure".
