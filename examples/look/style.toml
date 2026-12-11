@@ -2587,7 +2587,7 @@ floodlight = "floodlight"
 [[landmark]]
 file = "grand_bazaar.glb"
 at = [28.96820, 41.01060]
-turn = 85
+turn = 78
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
