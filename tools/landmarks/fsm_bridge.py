@@ -2,24 +2,22 @@ import math
 
 import kit
 
-STEEL, STEEL_SHADE, STONE = "lead", "lead_shade", "granite"
+STEEL, CABLE, STONE = "steel", "lead", "granite"
 
-DECK = 64.0
-GIRDER = 3.0
+DECK = 3.0
 HALF = 19.5
-BOX = 16.9
-SOFFIT = 12.5
+RAMP, END_Z = 40.0, 0.3
 
 TOWER = 545.0
 TOP = DECK + 105.0
 LEG_X = 20.5
 LEG_FOOT, LEG_HEAD = (3.0, 4.0), (2.5, 3.25)
-BEAMS = [(TOP - 7.0, TOP, 2.5), (DECK + 41.0, DECK + 49.0, 2.2), (DECK - GIRDER - 6.0, DECK - GIRDER, 2.5)]
-PLINTH = (5.5, 6.0, 3.0)
+BEAMS = [(TOP - 7.0, TOP, 2.5), (DECK + 41.0, DECK + 49.0, 2.2)]
 
 ANCHORS = {-1: 755.0, 1: 720.0}
-BLOCK_LONG, BLOCK_WIDE = 20.0, 25.0
+BLOCK_LONG, BLOCK_IN, BLOCK_OUT, BLOCK_TOP = 20.0, 18.0, 26.5, 6.0
 ENTRY = {sign: anchor - 10.0 for sign, anchor in ANCHORS.items()}
+ENDS = {sign: anchor + BLOCK_LONG for sign, anchor in ANCHORS.items()}
 
 CABLE_X = 19.0
 CABLE_R = 0.75
@@ -28,27 +26,33 @@ LOWEST = DECK + 2.0
 HANGER_R = 0.3
 HANGERS = 60
 PARAPET = 1.3
+MEDIAN = 0.9
 
 
 def cable_z(y):
     if abs(y) <= TOWER:
         return LOWEST + (SADDLE - LOWEST) * (y / TOWER) ** 2
     t = (abs(y) - TOWER) / (ENTRY[math.copysign(1, y)] - TOWER)
-    return SADDLE + (DECK - SADDLE) * t
+    return SADDLE + (BLOCK_TOP - SADDLE) * t
+
+
+def wedge(sign, lift, x0, x1, colour, top):
+    y0, y1 = sign * (ENDS[sign] - RAMP), sign * ENDS[sign]
+    kit.prism([(y0, 0.0), (y1, 0.0), (y1, END_Z + lift), (y0, DECK + lift)], x0, x1, colour, axis="x", edges=[colour, colour, top, colour])
 
 
 def deck():
-    section = [
-        (HALF, DECK), (-HALF, DECK), (-HALF, DECK - 0.6), (-BOX, DECK - 0.7), (-SOFFIT, DECK - GIRDER),
-        (SOFFIT, DECK - GIRDER), (BOX, DECK - 0.7), (HALF, DECK - 0.6),
-    ]
-    edges = [STONE, STEEL, STEEL, STEEL, STEEL_SHADE, STEEL, STEEL, STEEL]
-    west, east = -(ANCHORS[-1] - BLOCK_LONG), ANCHORS[1] - BLOCK_LONG
-    kit.prism(section, west, east, STEEL, axis="y", edges=edges)
-    for side in (-1, 1):
-        x0, x1 = sorted((side * HALF, side * (HALF - 0.4)))
-        kit.box(x0, west, DECK, x1, east, DECK + PARAPET, STEEL)
-    kit.box(-0.4, west, DECK, 0.4, east, DECK + 0.9, STEEL)
+    west, east = -(ENDS[-1] - RAMP), ENDS[1] - RAMP
+    kit.box(-HALF, west, 0.0, HALF, east, DECK, STEEL, top=STONE)
+    rails = [(side * HALF, side * (HALF - 0.4), PARAPET) for side in (-1, 1)] + [(-0.4, 0.4, MEDIAN)]
+    for a, b, high in rails:
+        x0, x1 = sorted((a, b))
+        kit.box(x0, west, DECK, x1, east, DECK + high, CABLE)
+    for sign in (-1, 1):
+        wedge(sign, 0.0, -HALF, HALF, STEEL, STONE)
+        for a, b, high in rails:
+            x0, x1 = sorted((a, b))
+            wedge(sign, high, x0, x1, CABLE, CABLE)
 
 
 def leg(x, y):
@@ -57,9 +61,7 @@ def leg(x, y):
         return [(x - hx, y - hy), (x + hx, y - hy), (x + hx, y + hy), (x - hx, y + hy)]
 
     kit.loft([(0.0, plan(LEG_FOOT)), (TOP, plan(LEG_HEAD))], STEEL, cap=STEEL, base=STEEL, smooth=False)
-    px, py, pz = PLINTH
-    kit.box(x - px, y - py, 0.0, x + px, y + py, pz, STONE)
-    kit.box(x - 2.0, y - 2.6, TOP, x + 2.0, y + 2.6, TOP + 1.6, STEEL_SHADE)
+    kit.box(x - 2.0, y - 2.6, TOP, x + 2.0, y + 2.6, TOP + 1.6, CABLE)
 
 
 def half_width(z, foot, head):
@@ -72,26 +74,22 @@ def tower(y):
     for z0, z1, depth in BEAMS:
         inner = LEG_X - half_width(z0, LEG_FOOT[0], LEG_HEAD[0]) + 0.3
         kit.box(-inner, y - depth, z0, inner, y + depth, z1, STEEL)
-        kit.box(-inner + 1.0, y - depth - 0.25, z0 + 1.2, inner - 1.0, y + depth + 0.25, z1 - 1.2, STEEL_SHADE)
 
 
 def anchorage(sign):
     y0, y1 = sorted((sign * (ANCHORS[sign] - BLOCK_LONG), sign * (ANCHORS[sign] + BLOCK_LONG)))
-    kit.box(-BLOCK_WIDE, y0, 0.0, BLOCK_WIDE, y1, DECK, STONE)
-    kit.box(-BLOCK_WIDE - 1.5, y0 - 1.5, 0.0, BLOCK_WIDE + 1.5, y1 + 1.5, 4.0, STONE)
     for side in (-1, 1):
-        x0, x1 = sorted((side * (CABLE_X - 2.5), side * (CABLE_X + 2.5)))
-        e0, e1 = sorted((sign * (ENTRY[sign] - 6.0), sign * (ENTRY[sign] + 4.0)))
-        kit.box(x0, e0, DECK - 0.5, x1, e1, DECK + 2.2, STONE)
+        x0, x1 = sorted((side * BLOCK_IN, side * BLOCK_OUT))
+        kit.box(x0, y0, 0.0, x1, y1, BLOCK_TOP, STONE)
 
 
 def cable(x):
     ys = [-ENTRY[-1] - 4.0, -ENTRY[-1]] + [TOWER * (2 * i / 120 - 1) for i in range(121)] + [ENTRY[1], ENTRY[1] + 4.0]
     points = []
     for y in ys:
-        z = cable_z(y) if abs(y) <= ENTRY[math.copysign(1, y)] else DECK - 0.5
+        z = cable_z(y) if abs(y) <= ENTRY[math.copysign(1, y)] else BLOCK_TOP - 0.5
         points.append((x, y, z))
-    kit.tube(points, [CABLE_R] * len(points), STEEL, segments=8)
+    kit.tube(points, [CABLE_R] * len(points), CABLE, segments=8)
 
 
 def hangers(x):
@@ -100,7 +98,7 @@ def hangers(x):
         top = cable_z(y)
         if top - CABLE_R - DECK - PARAPET < 0.5:
             continue
-        kit.bar((x, y, DECK - 0.2), (x, y, top), HANGER_R, STEEL, sides=6, capped=False)
+        kit.bar((x, y, DECK - 0.2), (x, y, top), HANGER_R, CABLE, sides=6, capped=False)
 
 
 deck()
