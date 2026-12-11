@@ -2682,8 +2682,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "bosphorus_bridge.glb"
-at = [29.03470, 41.04540]
-turn = 143
+at = [29.03424, 41.04563]
+turn = 142
 from = 13
 tint = "landmark"
 floodlight = "floodlight_cool"
