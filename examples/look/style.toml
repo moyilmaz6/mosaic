@@ -2626,8 +2626,8 @@ floodlight = "floodlight"
 
 [[landmark]]
 file = "taksim_monument.glb"
-at = [28.98516, 41.03704]
-turn = 0
+at = [28.9851179, 41.036999]
+turn = 14
 from = 13
 tint = "landmark"
 floodlight = "floodlight"
