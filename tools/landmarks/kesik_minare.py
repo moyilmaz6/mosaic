@@ -2,7 +2,7 @@ import math
 
 import kit
 
-STONE, SHADE, VOID, ROOF, LEAD, WHITE, GILT = "ochre", "ochre_shade", "void", "brick_red", "lead", "travertine", "gilt"
+STONE, SHADE, VOID, ROOF, LEAD, WHITE, GILT = "limestone", "limestone_shade", "void", "brick_red", "lead", "travertine", "gilt"
 
 HALF, Y0, Y1 = 15.22, -20.55, 21.25
 NAVE = 6.5
