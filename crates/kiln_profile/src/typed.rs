@@ -9,9 +9,10 @@ use kiln_expr::{
 };
 use kiln_overture::{LogicalSchema, UnionSchema, rejected_literals};
 
+use crate::Check;
 use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
 use crate::source::Scalar;
-use crate::zoom::{ClassSchema, ZoomSchema};
+use crate::zoom::{ClassSchema, ZoomRow, ZoomSchema};
 
 // A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
 pub(crate) struct Compiled {
@@ -22,6 +23,24 @@ pub(crate) struct Compiled {
     pub reads: BTreeSet<&'static str>,
     pub climate: bool,
     pub altitude: bool,
+}
+
+impl Compiled {
+    // False where the zoom alone already fails `where` or a feature zoom for every row of the dataset.
+    pub(crate) fn shows_at(&self, z: u8) -> bool {
+        let p = self.program.specialize(&ZoomRow(z), Level(0));
+        [
+            ("where", Check::Filter),
+            ("feature_min_zoom", Check::MinZoom),
+            ("feature_max_zoom", Check::MaxZoom),
+        ]
+        .into_iter()
+        .all(|(name, check)| {
+            p.output(name)
+                .and_then(|i| p.constant(i))
+                .is_none_or(|v| check.pass(v, z))
+        })
+    }
 }
 
 struct Recording<'a> {

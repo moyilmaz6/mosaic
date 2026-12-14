@@ -24,57 +24,20 @@ struct Found {
     pairs: BTreeSet<(usize, usize)>,
 }
 
-// Every range's view code (every place's in a label layer), the view classes, a table per country.
-pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views, BakeError> {
+// Every range's view code (every place's in a label layer) in every part, the view classes, a table per country; `parts[i]` is bound to `stores[i]`, and every part gets the same classes.
+pub(crate) fn find(parts: &mut [BoundProfile<'_>], stores: &[Store]) -> Result<Views, BakeError> {
+    let Some(first) = parts.first() else {
+        return Ok(Views::new());
+    };
+    let with_views: Vec<usize> = (0..first.layers.len())
+        .filter(|&li| first.layers[li].views.is_some())
+        .collect();
     let mut found: Vec<Found> = Vec::new();
-    for li in 0..rules.layers.len() {
-        if rules.layers[li].views.is_none() {
-            continue;
-        }
-        let name = rules.layers[li].name.clone();
+    for li in with_views {
         let mut combos: Vec<Combo> = Vec::new();
-        let mut codes: BTreeMap<(DatasetId, usize), Arc<[u16]>> = BTreeMap::new();
         let mut pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
-        let bases = rules.layers[li].classes.len();
-        for rule in rules.zooms.iter_mut().flatten() {
-            if usize::from(rule.layer) != li {
-                continue;
-            }
-            let line = rule.kind == GeomKind::Line;
-            for src in &mut rule.sources {
-                let ds = src.ds;
-                let Some(d) = store.dataset(ds) else {
-                    continue;
-                };
-                for (k, shard) in src.shards.iter_mut().enumerate() {
-                    let view = shard.view;
-                    let [disputed, mode, countries] = Layer::VIEW_READS.map(|path| {
-                        d.attribute(path).map_or(Column::Null, |a| match line {
-                            true => view.tuple_column(a),
-                            false => view.column(a),
-                        })
-                    });
-                    let rows = match line {
-                        true => view.tuple_count(),
-                        false => view.features().len(),
-                    };
-                    let shard_codes = match codes.get(&(ds, k)) {
-                        Some(c) => Arc::clone(c),
-                        None => {
-                            let c: Arc<[u16]> = (0..rows as u32)
-                                .map(|t| code(&name, t, disputed, mode, countries, &mut combos))
-                                .collect::<Result<_, _>>()?;
-                            codes.insert((ds, k), Arc::clone(&c));
-                            c
-                        }
-                    };
-                    shard.views = shard_codes;
-                }
-            }
-            match line {
-                true => bases_seen(rule, bases, &rules.layers[li], &mut pairs),
-                false => places_seen(rule, bases, &rules.layers[li], &mut pairs),
-            }
+        for (rules, store) in parts.iter_mut().zip(stores) {
+            codes(rules, store, li, &mut combos, &mut pairs)?;
         }
         found.push(Found {
             layer: li,
@@ -82,7 +45,67 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, store: &Store) -> Result<Views,
             pairs,
         });
     }
-    tables(&mut rules.layers, &found)
+    let (head, rest) = parts.split_first_mut().expect("a part");
+    let views = tables(&mut head.layers, &found)?;
+    for rules in rest {
+        for f in &found {
+            rules.layers[f.layer] = head.layers[f.layer].clone();
+        }
+    }
+    Ok(views)
+}
+
+fn codes(
+    rules: &mut BoundProfile<'_>,
+    store: &Store,
+    li: usize,
+    combos: &mut Vec<Combo>,
+    pairs: &mut BTreeSet<(usize, usize)>,
+) -> Result<(), BakeError> {
+    let name = rules.layers[li].name.clone();
+    let mut codes: BTreeMap<(DatasetId, usize), Arc<[u16]>> = BTreeMap::new();
+    let bases = rules.layers[li].classes.len();
+    for rule in rules.zooms.iter_mut().flatten() {
+        if usize::from(rule.layer) != li {
+            continue;
+        }
+        let line = rule.kind == GeomKind::Line;
+        for src in &mut rule.sources {
+            let ds = src.ds;
+            let Some(d) = store.dataset(ds) else {
+                continue;
+            };
+            for (k, shard) in src.shards.iter_mut().enumerate() {
+                let view = shard.view;
+                let [disputed, mode, countries] = Layer::VIEW_READS.map(|path| {
+                    d.attribute(path).map_or(Column::Null, |a| match line {
+                        true => view.tuple_column(a),
+                        false => view.column(a),
+                    })
+                });
+                let rows = match line {
+                    true => view.tuple_count(),
+                    false => view.features().len(),
+                };
+                let shard_codes = match codes.get(&(ds, k)) {
+                    Some(c) => Arc::clone(c),
+                    None => {
+                        let c: Arc<[u16]> = (0..rows as u32)
+                            .map(|t| code(&name, t, disputed, mode, countries, combos))
+                            .collect::<Result<_, _>>()?;
+                        codes.insert((ds, k), Arc::clone(&c));
+                        c
+                    }
+                };
+                shard.views = shard_codes;
+            }
+        }
+        match line {
+            true => bases_seen(rule, bases, &rules.layers[li], pairs),
+            false => places_seen(rule, bases, &rules.layers[li], pairs),
+        }
+    }
+    Ok(())
 }
 
 fn tables(layers: &mut [LayerOut], found: &[Found]) -> Result<Views, BakeError> {
