@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 // A height step of a volume, in metres.
 pub const HEIGHT_STEP_M: f32 = 0.1;
 // The `size` of a model drawn as it is.
@@ -74,6 +74,37 @@ pub struct Manifest {
     pub languages: Vec<String>,
     // One per source the bake used.
     pub credits: Vec<Credit>,
+    // The deepest zoom outside every detail box.
+    pub base_zoom: u8,
+    pub detail: Vec<Detail>,
+}
+
+// A box baked deeper than `base_zoom`, from its first zoom to `max_zoom`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail {
+    pub r#box: TileBox,
+    pub max_zoom: u8,
+}
+
+// The tiles x0..=x1, y0..=y1 of zoom `zoom`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TileBox {
+    pub zoom: u8,
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+}
+
+impl TileBox {
+    // Whether tile z/x/y lies in the box; a tile above the box's zoom never does.
+    pub fn holds(&self, z: u8, x: u32, y: u32) -> bool {
+        let Some(up) = z.checked_sub(self.zoom).filter(|&up| up < 32) else {
+            return false;
+        };
+        let (x, y) = (x >> up, y >> up);
+        (self.x0..=self.x1).contains(&x) && (self.y0..=self.y1).contains(&y)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,11 +138,21 @@ impl Manifest {
             version: VERSION,
             stamp,
             grid: u32::from(GRID),
+            base_zoom: layers.iter().map(|l| l.max_zoom).max().unwrap_or(0),
             layers,
             views: Views::new(),
             languages: Vec::new(),
             credits: Vec::new(),
+            detail: Vec::new(),
         }
+    }
+
+    // The deepest zoom baked over tile z/x/y: its detail box's, else `base_zoom`.
+    pub fn deepest(&self, z: u8, x: u32, y: u32) -> u8 {
+        self.detail
+            .iter()
+            .find(|d| d.r#box.holds(z, x, y))
+            .map_or(self.base_zoom, |d| d.max_zoom)
     }
 
     // Runs the checks `from_json` runs, so a refused manifest is never written.

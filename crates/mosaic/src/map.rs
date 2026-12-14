@@ -1251,7 +1251,6 @@ impl Cache {
         let mut out = Vec::with_capacity(layers.len());
         for &layer in layers {
             let info = &manifest.layers[layer];
-            let deepest = info.max_zoom.min(max_zoom);
             let mut whole = Vec::new();
             let mut under: HashMap<TileKey, Vec<TileKey>> = HashMap::new();
             for &key in plan.layers.get(layer).map_or(&[][..], Vec::as_slice) {
@@ -1259,6 +1258,7 @@ impl Cache {
                     whole.push(Pick::whole(key));
                     continue;
                 }
+                let deepest = baked(manifest, key, max_zoom).min(info.max_zoom);
                 let mut open = Vec::new();
                 self.descend(key, deepest, frame, &mut whole, &mut open);
                 if open.is_empty() {
@@ -1349,8 +1349,9 @@ fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan 
             let mut seen = HashSet::new();
             bare.iter()
                 .filter_map(|t| {
-                    let z = t.z.min(max_zoom);
-                    (z >= info.min_zoom).then(|| t.ancestor(z.min(info.max_zoom)))
+                    let z = t.z.min(asked(manifest, *t, max_zoom)).min(info.max_zoom);
+                    let drawn = z.min(baked(manifest, *t, max_zoom));
+                    (drawn >= info.min_zoom).then(|| t.ancestor(z))
                 })
                 .filter(|t| seen.insert(*t))
                 .collect()
@@ -1360,7 +1361,7 @@ fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan 
     for (info, keys) in manifest.layers.iter().zip(&layers) {
         for &key in keys {
             coarse.push(key.ancestor(key.z.saturating_sub(COARSE).max(info.min_zoom)));
-            fine.push(key);
+            fine.push(key.ancestor(baked(manifest, key, max_zoom)));
         }
     }
     let camera = view.camera();
@@ -1376,6 +1377,19 @@ fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan 
         layers,
         fetch,
     }
+}
+
+// The deepest zoom baked over a tile: its detail box's or the base's, at most the archive's.
+fn baked(manifest: &Manifest, t: TileKey, max_zoom: u8) -> u8 {
+    manifest.deepest(t.z, t.x, t.y).min(max_zoom)
+}
+
+// The zoom a view tile is asked at: what is baked over it, but outside every box at least the boxes' first zoom, so no
+// base tile drawn whole straddles a box; `choose` draws such a key from its baked ancestor, clipped, and it is never fetched.
+fn asked(manifest: &Manifest, t: TileKey, max_zoom: u8) -> u8 {
+    let deepest = baked(manifest, t, max_zoom);
+    let first = manifest.detail.iter().map(|d| d.r#box.zoom).min();
+    first.map_or(deepest, |f| deepest.max(f.min(max_zoom)))
 }
 
 fn nearest(keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {

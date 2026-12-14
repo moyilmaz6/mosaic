@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use kiln_core::{DatasetId, GRID_SHIFT, GeomKind, KeepZoom, ZoomRange, world_per_px};
 use kiln_expr::{Expr, ExprError, Frame, Level, Program, Registry, Schema, Type, Value};
+use kiln_overture::LogicalSchema;
 use kiln_profile::{
     Attribute, Check, ClassSchema, ColumnType, Layer, Profile, ZoomSchema, ZoomValue,
 };
@@ -31,6 +32,8 @@ pub struct BoundProfile<'s> {
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
     // Per layer, what `explain` prints; empty unless bound for it.
     pub(crate) notes: Vec<LayerNote>,
+    // The datasets the layers shown at the bound zooms read and the store lacks; their names bind as null.
+    pub(crate) missing: Vec<DatasetId>,
     pub(crate) relief: Option<ReliefRule>,
 }
 
@@ -60,7 +63,8 @@ impl<'s> BoundProfile<'s> {
         }
     }
 
-    pub(crate) fn within(&mut self, zooms: ZoomRange) {
+    // The layers of `zooms`, the same in every part; rules only at the part's own zooms.
+    pub(crate) fn within(&mut self, zooms: ZoomRange, part: ZoomRange) {
         let listed: Vec<bool> = self
             .layers
             .iter()
@@ -75,7 +79,7 @@ impl<'s> BoundProfile<'s> {
             })
             .collect();
         for (z, rules) in (0u8..).zip(&mut self.zooms) {
-            if z < zooms.min || z > zooms.max {
+            if !part.contains(z) {
                 rules.clear();
             }
             for rule in rules {
@@ -121,46 +125,58 @@ pub enum BindError {
     Profile { layer: String, message: String },
 }
 
-// Per (layer, zoom): binds against the store, drops class keys no row can pass, specializes per class key.
+// Per (layer, zoom) within `zooms`: binds against the store, drops class keys no row can pass, specializes per class key; every layer is listed.
 pub fn bind<'s>(
     profile: &Profile,
     store: &'s Store,
     registry: &Registry,
+    zooms: ZoomRange,
 ) -> Result<BoundProfile<'s>, BindError> {
-    bind_with(profile, store, registry, false)
+    bind_with(profile, store, registry, zooms, false)
 }
 
-// Per layer and zoom: the classes kept, the residual expressions and the output columns.
-pub fn explain(profile: &Profile, store: &Store, registry: &Registry) -> Result<String, BindError> {
-    Ok(bind_with(profile, store, registry, true)?
-        .explain()
-        .to_string())
+// Per layer and zoom within `zooms`: the classes kept, the residual expressions and the output columns.
+pub fn explain(
+    profile: &Profile,
+    store: &Store,
+    registry: &Registry,
+    zooms: ZoomRange,
+) -> Result<String, BindError> {
+    let mut rules = bind_with(profile, store, registry, zooms, true)?;
+    rules.within(zooms, zooms);
+    Ok(rules.explain().to_string())
 }
 
 fn bind_with<'s>(
     profile: &Profile,
     store: &'s Store,
     registry: &Registry,
+    within: ZoomRange,
     explain: bool,
 ) -> Result<BoundProfile<'s>, BindError> {
     let limits = &store.manifest().limits;
     let mut layers = Vec::with_capacity(profile.layers.len());
     let mut zooms: Vec<Vec<Rule<'s>>> = Vec::new();
     let mut notes = Vec::with_capacity(profile.layers.len());
+    let mut missing = Vec::new();
     let mut frame = Frame::new();
     for (index, layer) in profile.layers.iter().enumerate() {
-        let shape = Shape::new(profile, layer, index, store, registry)?;
         let top = layer.max_zoom.min(profile.max_zoom);
-        if top > limits.max_zoom {
+        let (low, high) = (layer.min_zoom.max(within.min), top.min(within.max));
+        let shape = Shape::new(profile, layer, index, store, registry, low <= high)?;
+        if low <= high {
+            missing.extend(layer.from.iter().filter(|&&ds| store.dataset(ds).is_none()));
+        }
+        if low <= high && high > limits.max_zoom {
             return Err(shape.limit(
                 "limits.max_zoom",
-                top.to_string(),
-                format!("the layer shows up to zoom {top}"),
+                high.to_string(),
+                format!("the layer shows up to zoom {high}"),
             ));
         }
         let mut zoom_notes = Vec::new();
         if let Some(b) = &shape.bound {
-            for z in layer.min_zoom..=top {
+            for z in low..=high {
                 let (rule, note) = shape.rule(b, z, explain, &mut frame)?;
                 zoom_notes.extend(note);
                 if let Some(rule) = rule {
@@ -224,11 +240,14 @@ fn bind_with<'s>(
         max_zoom: r.max_zoom,
         cells: r.cells,
     });
+    missing.sort_unstable();
+    missing.dedup();
     Ok(BoundProfile {
         layers,
         languages: profile.languages.clone(),
         zooms,
         notes,
+        missing,
         relief,
     })
 }
@@ -259,10 +278,17 @@ impl<'a, 's> Shape<'a, 's> {
         index: usize,
         store: &'s Store,
         registry: &Registry,
+        shown: bool,
     ) -> Result<Shape<'a, 's>, BindError> {
         let mut ids = layer.from.clone();
+        ids.retain(|_| shown);
         ids.sort_unstable();
         ids.dedup();
+        let elsewhere = ids
+            .iter()
+            .filter(|&&ds| store.dataset(ds).is_none())
+            .filter_map(|&ds| LogicalSchema::new(ds))
+            .collect();
         let datasets: Vec<_> = ids
             .into_iter()
             .filter_map(|ds| Some((ds, store.dataset(ds)?)))
@@ -284,7 +310,7 @@ impl<'a, 's> Shape<'a, 's> {
         if shape.datasets.is_empty() {
             return Ok(shape);
         }
-        let schema = LayerSchema::new(layer.kind, &shape.datasets);
+        let schema = LayerSchema::new(layer.kind, &shape.datasets, elsewhere);
         let (program, outputs) = compile(profile, layer, &schema, registry).map_err(expr)?;
         let mut views = vec![program];
         let mut lacking: Vec<Vec<usize>> = vec![Vec::new()];

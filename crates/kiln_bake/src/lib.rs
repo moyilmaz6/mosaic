@@ -29,19 +29,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kiln_core::report::{DropReport, LabelReport, LayerReport, PhaseReport, Run, ZoomReport};
 use kiln_core::{
     ALTITUDE_ZOOM, Bbox, Budget, Counter, Counts, DataSource, GeomKind, MAX_LAT, Node, Resources,
-    ZoomRange, project,
+    WorldRect, ZoomRange, project,
 };
 use kiln_expr::Registry;
 use kiln_pmtiles::{ArchiveMeta, ArchiveWriter, PmtilesError};
 use kiln_profile::{Profile, Raised};
 use kiln_store::{Extent, Store, StoreError};
-use tessera::{Kind, LayerInfo, Manifest, SeamError, Side};
+use tessera::{Detail, Kind, LayerInfo, Manifest, SeamError, Side, TileBox};
 
 pub use bind::{BindError, BoundProfile, bind, explain};
 
 use crate::altitude::Altitudes;
 use crate::clock::{FULL_ZOOM, MAX_SHIFT, Phase, Timed};
-use crate::plan::{bake_bound, bound_of, plan, run_order, store_extent, tiles_in, zoom_range};
+use crate::plan::{
+    Task, bake_bound, bound_of, curve, plan, run_order, store_extent, tiles_in, zoom_range,
+};
 use crate::seams::Seams;
 use crate::task::{
     Drops, LabelStats, RaisedStats, ReliefStats, SizeStats, TaskResult, TaskShared, run_task,
@@ -50,17 +52,25 @@ use crate::window::Interiors;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakeOptions {
-    pub store: PathBuf,
     pub out: PathBuf,
-    // None = 0..profile max_zoom.
-    pub zooms: Option<ZoomRange>,
-    // None = the store's extent.
-    pub bbox: Option<Bbox>,
+    // Baked one after another into the one archive; their tiles never overlap.
+    pub parts: Vec<BakePart>,
     pub resources: Resources,
     pub check_union: bool,
     pub check_seams: bool,
     // The folder of elevation files, `<kiln home>/elevation`; the bake reads them and never fetches.
     pub elevation: PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BakePart {
+    pub store: PathBuf,
+    // None = 0..profile max_zoom.
+    pub zooms: Option<ZoomRange>,
+    // None = the store's extent.
+    pub bbox: Option<Bbox>,
+    // Listed in the manifest's detail: `bbox` lies on the tile edges of its first zoom.
+    pub detail: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -154,7 +164,7 @@ fn address(t: &Node) -> String {
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
 
-// Bind, plan, then every task in parallel under the memory budget; every bake is full.
+// Bind and plan every part, then each part's tasks in parallel under the memory budget; every bake is full.
 pub fn bake(
     opts: &BakeOptions,
     profile: &Profile,
@@ -162,46 +172,116 @@ pub fn bake(
     run: &mut Run,
 ) -> Result<()> {
     let stage = run.stage("bake.rules");
-    let store = Store::open(&opts.store)?;
-    let mut rules = bind(profile, &store, registry)?;
-    rules.check_union(opts.check_union);
+    let stores = opts
+        .parts
+        .iter()
+        .map(|p| Store::open(&p.store))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut parts = Vec::with_capacity(stores.len());
+    let mut zooms = Vec::with_capacity(stores.len());
+    let mut missing = Vec::new();
+    for (part, store) in opts.parts.iter().zip(&stores) {
+        let reach = part.zooms.unwrap_or(ZoomRange {
+            min: 0,
+            max: profile.max_zoom,
+        });
+        let mut rules = bind(profile, store, registry, reach)?;
+        rules.check_union(opts.check_union);
+        if !rules.missing.is_empty() {
+            let names: Vec<String> = rules.missing.iter().map(ToString::to_string).collect();
+            missing.push(format!(
+                "{}: {} not in the store, read by layers shown at zooms {}..={}; bound as null",
+                part.store.display(),
+                names.join(", "),
+                reach.min,
+                reach.max
+            ));
+        }
+        zooms.push(zoom_range(part, &rules));
+        parts.push(rules);
+    }
     drop(stage);
-    let zooms = zoom_range(opts, &rules);
-    rules.within(zooms);
-    let bound = bake_bound(opts, &store);
-    let altitude_bytes = if reads_altitude(profile, zooms) {
-        let _stage = run.stage("bake.altitudes");
-        let altitudes = Arc::new(Altitudes::load(&opts.elevation, bound)?);
-        rules.altitudes(&altitudes);
-        run.add_note(format!(
-            "altitude_m: {} elevation files of zoom {ALTITUDE_ZOOM}",
-            altitudes.files()
-        ));
-        altitudes.bytes()
-    } else {
-        0
+    for note in missing {
+        run.add_note(note);
+    }
+    let span = ZoomRange {
+        min: zooms.iter().map(|z| z.min).min().unwrap_or(0),
+        max: zooms.iter().map(|z| z.max).max().unwrap_or(0),
     };
+    for (rules, &z) in parts.iter_mut().zip(&zooms) {
+        rules.within(span, z);
+    }
+    let bounds: Vec<Option<WorldRect>> = opts
+        .parts
+        .iter()
+        .zip(&stores)
+        .map(|(p, store)| bake_bound(p, store))
+        .collect();
     let views = {
         let _stage = run.stage("bake.views");
-        views::find(&mut rules, &store)?
+        views::find(&mut parts, &stores)?
     };
-    for (layer, count) in views::places_with_perspectives(&rules) {
-        run.add_note(format!("layer {layer}: {count} places carry a perspective"));
+    for (rules, part) in parts.iter().zip(&opts.parts) {
+        for (layer, count) in views::places_with_perspectives(rules) {
+            run.add_note(format!(
+                "layer {layer}: {count} places of {} carry a perspective",
+                part.store.display()
+            ));
+        }
     }
+    let mut manifest = manifest(&stores, opts, profile, &parts[0], &zooms, run.build());
+    manifest.views = views;
+    manifest.base_zoom = opts
+        .parts
+        .iter()
+        .zip(&zooms)
+        .filter(|(p, _)| !p.detail)
+        .map(|(_, z)| z.max)
+        .max()
+        .unwrap_or(0);
+    manifest.detail = opts
+        .parts
+        .iter()
+        .zip(&zooms)
+        .zip(&bounds)
+        .filter(|((p, _), _)| p.detail)
+        .map(|((_, z), &bound)| detail(z, bound))
+        .collect();
+    let tileset_meta = tileset_meta(&manifest)?;
     {
         let _stage = run.stage("bake.alongs");
-        paths::find(&mut rules);
+        paths::find(&mut parts[0], 0);
     }
-    let mut manifest = manifest(&store, profile, &rules, zooms, opts.bbox, run.build());
-    manifest.views = views;
-    let tileset_meta = tileset_meta(&manifest)?;
-    let seams = opts
-        .check_seams
-        .then(|| Seams::new(&manifest, bound, store_extent(&store)));
-    let (tasks, interiors) = {
+    let (mut tasks, first): (Vec<Vec<Task>>, _) = {
         let _stage = run.stage("bake.plan");
-        rayon::join(|| plan(&rules, zooms, bound), || Interiors::new(&rules))
+        rayon::join(
+            || {
+                parts
+                    .iter()
+                    .zip(&opts.parts)
+                    .zip(zooms.iter().zip(&bounds))
+                    .map(|((rules, p), (&z, &bound))| {
+                        plan(rules, z, bound, if p.detail { z.min } else { 0 })
+                    })
+                    .collect()
+            },
+            || Interiors::new(&parts[0]),
+        )
     };
+    let mut first = Some(first);
+    let mut order: Vec<(u8, u64, usize, usize)> = tasks
+        .iter()
+        .enumerate()
+        .flat_map(|(p, ts)| {
+            ts.iter()
+                .enumerate()
+                .map(move |(i, t)| (t.zoom, curve(t.node), p, i))
+        })
+        .collect();
+    order.sort_unstable();
+    for (index, &(_, _, p, i)) in order.iter().enumerate() {
+        tasks[p][i].index = index;
+    }
     if let Some(dir) = opts.out.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir).map_err(|source| BakeError::Io {
             path: dir.to_path_buf(),
@@ -209,42 +289,75 @@ pub fn bake(
         })?;
     }
     let writer = ArchiveWriter::create(&opts.out)?;
-    let memory = (opts.resources.memory_mb() << 20)
-        .saturating_sub(interiors.bytes())
-        .saturating_sub(altitude_bytes)
-        .max(1);
-    let budget = Budget::new(memory);
-    let alone = tasks.iter().filter(|t| t.bytes >= memory).count();
     let totals = Mutex::new(Totals {
-        drops: vec![Drops::default(); rules.layer_count()],
+        drops: vec![Drops::default(); parts[0].layer_count()],
         ..Totals::default()
     });
-    {
-        let _stage = run.stage("bake.tasks");
-        let shared = TaskShared {
-            rules: &rules,
-            interiors: &interiors,
-            bound,
-            manifest: &manifest,
-            seams: seams.as_ref(),
-            writer: &writer,
-            elevation: &opts.elevation,
+    let mut alone = 0;
+    let mut corners = 0;
+    for (p, (mut rules, tasks)) in parts.into_iter().zip(tasks).enumerate() {
+        let (store, zooms, bound) = (&stores[p], zooms[p], bounds[p]);
+        let altitude_bytes = if reads_altitude(profile, zooms) {
+            let _stage = run.stage("bake.altitudes");
+            let altitudes = Arc::new(Altitudes::load(&opts.elevation, bound)?);
+            rules.altitudes(&altitudes);
+            run.add_note(format!(
+                "altitude_m: {} elevation files of zoom {ALTITUDE_ZOOM}",
+                altitudes.files()
+            ));
+            altitudes.bytes()
+        } else {
+            0
         };
-        budget.each(
-            &run_order(&tasks),
-            |t| t.bytes,
-            |&t| {
-                let r = run_task(&shared, t)?;
-                totals
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .add(&r);
-                Ok::<_, BakeError>(())
-            },
-        )?;
+        if p > 0 {
+            let _stage = run.stage("bake.alongs");
+            paths::find(&mut rules, p);
+        }
+        let seams = opts
+            .check_seams
+            .then(|| Seams::new(&manifest, bound, store_extent(store)));
+        let interiors = match first.take() {
+            Some(interiors) => interiors,
+            None => {
+                let _stage = run.stage("bake.interiors");
+                Interiors::new(&rules)
+            }
+        };
+        let memory = (opts.resources.memory_mb() << 20)
+            .saturating_sub(interiors.bytes())
+            .saturating_sub(altitude_bytes)
+            .max(1);
+        let budget = Budget::new(memory);
+        alone += tasks.iter().filter(|t| t.bytes >= memory).count();
+        {
+            let _stage = run.stage("bake.tasks");
+            let shared = TaskShared {
+                rules: &rules,
+                interiors: &interiors,
+                bound,
+                manifest: &manifest,
+                seams: seams.as_ref(),
+                writer: &writer,
+                elevation: &opts.elevation,
+            };
+            budget.each(
+                &run_order(&tasks),
+                |t| t.bytes,
+                |&t| {
+                    let r = run_task(&shared, t)?;
+                    totals
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .add(&r);
+                    Ok::<_, BakeError>(())
+                },
+            )?;
+        }
+        if let Some(seams) = seams {
+            corners += seams.finish()?;
+        }
     }
-    if let Some(seams) = seams {
-        let corners = seams.finish()?;
+    if opts.check_seams {
         run.add_note(format!("{corners} tile corners checked"));
     }
     let Totals {
@@ -258,19 +371,19 @@ pub fn bake(
         mut sightings,
         relief,
     } = totals.into_inner().unwrap_or_else(PoisonError::into_inner);
-    once_per_zoom(&rules, &mut sightings)?;
+    once_per_zoom(&manifest, &mut sightings)?;
     run.add_counts(&counts);
     run.add_layers(layer_reports(&manifest, sizes));
-    for note in relief_notes(&manifest, &rules, &relief) {
+    for note in relief_notes(&manifest, &relief) {
         run.add_note(note);
     }
-    run.add_labels(label_reports(&rules, labels));
+    run.add_labels(label_reports(&manifest, labels));
     for note in raised_notes(&manifest, &raised) {
         run.add_note(note);
     }
-    run.add_drops(drop_reports(&rules, &drops));
+    run.add_drops(drop_reports(&manifest, &drops));
     run.add_zooms(zoom_reports(&zoom_counts));
-    run.add_phases(phase_reports(&rules, &timed));
+    run.add_phases(phase_reports(&manifest, &timed));
     if alone > 0 {
         run.add_note(format!(
             "{alone} tasks estimated above the memory budget ran alone"
@@ -291,24 +404,47 @@ pub fn bake(
          tile checked and encoded) and bake.ns.seams (tile edges kept and every seam checked)."
     ));
 
-    let meta = archive_meta(profile, &store, tileset_meta, zooms, opts.bbox, run.build());
+    let meta = archive_meta(profile, &stores, opts, tileset_meta, span, run.build());
     writer.finish(&meta, run)?;
     Ok(())
 }
 
+// The part's box as the tiles of its first zoom it covers.
+fn detail(zooms: &ZoomRange, bound: Option<WorldRect>) -> Detail {
+    let z = zooms.min;
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for t in tiles_in(z, bound) {
+        (x0, y0, x1, y1) = (x0.min(t.x), y0.min(t.y), x1.max(t.x), y1.max(t.y));
+    }
+    Detail {
+        r#box: TileBox {
+            zoom: z,
+            x0,
+            y0,
+            x1,
+            y1,
+        },
+        max_zoom: zooms.max,
+    }
+}
+
+// `rules` is any part's: every part has the same layers.
 fn manifest(
-    store: &Store,
+    stores: &[Store],
+    opts: &BakeOptions,
     profile: &Profile,
     rules: &BoundProfile<'_>,
-    zooms: ZoomRange,
-    bbox: Option<Bbox>,
+    zooms: &[ZoomRange],
     build: [u8; 32],
 ) -> Manifest {
     let mut h = blake3::Hasher::new();
     h.update(&build);
-    h.update(&store.manifest().root.to_le_bytes());
-    h.update(&[zooms.min, zooms.max]);
-    h.update(format!("{bbox:?} {profile:?}").as_bytes());
+    h.update(format!("{profile:?}").as_bytes());
+    for ((store, part), z) in stores.iter().zip(&opts.parts).zip(zooms) {
+        h.update(&store.manifest().root.to_le_bytes());
+        h.update(&[z.min, z.max]);
+        h.update(format!("{:?}", part.bbox).as_bytes());
+    }
     let stamp = u64::from_le_bytes(h.finalize().as_bytes()[..8].try_into().expect("8 bytes"));
     let layers = rules
         .layers
@@ -344,10 +480,9 @@ fn manifest(
         });
     }
     manifest.languages = rules.languages.clone();
-    let held: BTreeSet<DataSource> = store
-        .manifest()
-        .datasets
-        .keys()
+    let held: BTreeSet<DataSource> = stores
+        .iter()
+        .flat_map(|s| s.manifest().datasets.keys())
         .map(|id| id.ty.data_source())
         .chain([DataSource::KoppenGeiger, DataSource::TerrainTiles])
         .collect();
@@ -368,27 +503,29 @@ fn manifest(
     manifest
 }
 
-// The elevation files the relief tiles of the bake's box and zooms and the altitude_m lookups read, sorted by z, x, y.
+// The elevation files the relief tiles of every part's box and zooms and the altitude_m lookups read, sorted by z, x, y.
 pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node>> {
-    let bound = bound_of(opts.bbox, &kiln_store::Manifest::read(&opts.store)?.extent);
     let mut out: Vec<Node> = Vec::new();
-    if let Some(r) = &profile.relief {
-        let (min, max) = match opts.zooms {
-            Some(z) => (r.min_zoom.max(z.min), r.max_zoom.min(z.max)),
-            None => (r.min_zoom, r.max_zoom),
-        };
-        out.extend(
-            (min..=max)
-                .flat_map(|z| tiles_in(z, bound))
-                .flat_map(|t| relief::sources(t, r.cells)),
-        );
-    }
-    let zooms = opts.zooms.unwrap_or(ZoomRange {
-        min: 0,
-        max: profile.max_zoom,
-    });
-    if reads_altitude(profile, zooms) {
-        out.extend(tiles_in(ALTITUDE_ZOOM, bound));
+    for part in &opts.parts {
+        let bound = bound_of(part.bbox, &kiln_store::Manifest::read(&part.store)?.extent);
+        if let Some(r) = &profile.relief {
+            let (min, max) = match part.zooms {
+                Some(z) => (r.min_zoom.max(z.min), r.max_zoom.min(z.max)),
+                None => (r.min_zoom, r.max_zoom),
+            };
+            out.extend(
+                (min..=max)
+                    .flat_map(|z| tiles_in(z, bound))
+                    .flat_map(|t| relief::sources(t, r.cells)),
+            );
+        }
+        let zooms = part.zooms.unwrap_or(ZoomRange {
+            min: 0,
+            max: profile.max_zoom,
+        });
+        if reads_altitude(profile, zooms) {
+            out.extend(tiles_in(ALTITUDE_ZOOM, bound));
+        }
     }
     out.sort_unstable_by_key(|t| (t.z, t.x, t.y));
     out.dedup();
@@ -450,7 +587,7 @@ impl Totals {
     }
 }
 
-fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]) -> Result<()> {
+fn once_per_zoom(manifest: &Manifest, sightings: &mut [(u16, u8, u64, u64)]) -> Result<()> {
     sightings.sort_unstable();
     let key = |s: &(u16, u8, u64, u64)| (s.0, s.1, s.2);
     match sightings.windows(2).find(|w| key(&w[0]) == key(&w[1])) {
@@ -459,7 +596,7 @@ fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]
             let (layer, zoom, id, a) = w[0];
             let tile = |h: u64| Node::from_hilbert(zoom, h);
             Err(BakeError::LabelTwice {
-                layer: rules.layers[usize::from(layer)].name.clone(),
+                layer: manifest.layers[usize::from(layer)].name.clone(),
                 zoom,
                 id,
                 a: tile(a),
@@ -469,19 +606,16 @@ fn once_per_zoom(rules: &BoundProfile<'_>, sightings: &mut [(u16, u8, u64, u64)]
     }
 }
 
-fn label_reports(
-    rules: &BoundProfile<'_>,
-    labels: BTreeMap<(u16, u8), LabelStats>,
-) -> Vec<LabelReport> {
+fn label_reports(manifest: &Manifest, labels: BTreeMap<(u16, u8), LabelStats>) -> Vec<LabelReport> {
     let by_tag = |counts: &[u64]| {
-        (rules.languages.iter().cloned())
+        (manifest.languages.iter().cloned())
             .zip(counts.iter().copied())
             .collect()
     };
     labels
         .into_iter()
         .map(|((layer, zoom), s)| LabelReport {
-            layer: rules.layers[usize::from(layer)].name.clone(),
+            layer: manifest.layers[usize::from(layer)].name.clone(),
             zoom,
             candidates: s.candidates,
             paths: s.paths,
@@ -518,15 +652,11 @@ fn raised_notes(manifest: &Manifest, raised: &BTreeMap<(u16, u8), RaisedStats>) 
         .collect()
 }
 
-fn relief_notes(
-    manifest: &Manifest,
-    rules: &BoundProfile<'_>,
-    relief: &BTreeMap<u8, ReliefStats>,
-) -> Vec<String> {
-    let Some(r) = rules.relief else {
+fn relief_notes(manifest: &Manifest, relief: &BTreeMap<u8, ReliefStats>) -> Vec<String> {
+    let Some(r) = manifest.layers.iter().find(|l| l.kind == Kind::Relief) else {
         return Vec::new();
     };
-    let name = &manifest.layers[usize::from(r.layer)].name;
+    let name = &r.name;
     relief
         .iter()
         .map(|(zoom, s)| {
@@ -550,25 +680,38 @@ fn tileset_meta(
 
 fn archive_meta(
     profile: &Profile,
-    store: &Store,
+    stores: &[Store],
+    opts: &BakeOptions,
     tileset: serde_json::Map<String, serde_json::Value>,
     zooms: ZoomRange,
-    bbox: Option<Bbox>,
     build: [u8; 32],
 ) -> ArchiveMeta {
-    let manifest = store.manifest();
-    let bounds = bbox
-        .or(match manifest.extent {
-            Extent::Bbox(b) => Some(b),
-            Extent::Planet => None,
+    let world = Bbox {
+        min_lon: -180.0,
+        min_lat: -MAX_LAT,
+        max_lon: 180.0,
+        max_lat: MAX_LAT,
+    };
+    let bounds = stores
+        .iter()
+        .zip(&opts.parts)
+        .map(|(store, part)| {
+            let manifest = store.manifest();
+            part.bbox
+                .or(match manifest.extent {
+                    Extent::Bbox(b) => Some(b),
+                    Extent::Planet => None,
+                })
+                .or(manifest.bounds)
+                .unwrap_or(world)
         })
-        .or(manifest.bounds)
-        .unwrap_or(Bbox {
-            min_lon: -180.0,
-            min_lat: -MAX_LAT,
-            max_lon: 180.0,
-            max_lat: MAX_LAT,
-        });
+        .reduce(|a, b| Bbox {
+            min_lon: a.min_lon.min(b.min_lon),
+            min_lat: a.min_lat.min(b.min_lat),
+            max_lon: a.max_lon.max(b.max_lon),
+            max_lat: a.max_lat.max(b.max_lat),
+        })
+        .unwrap_or(world);
     let mut extra = match serde_json::to_value(&profile.metadata) {
         Ok(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
@@ -582,7 +725,7 @@ fn archive_meta(
         center_zoom: center_zoom(&bounds),
         extra,
         engine_build: build,
-        store_root: manifest.root,
+        store_roots: stores.iter().map(|s| s.manifest().root).collect(),
     }
 }
 
@@ -654,12 +797,12 @@ fn zoom_reports(per: &BTreeMap<u8, Counts>) -> Vec<ZoomReport> {
         .collect()
 }
 
-fn phase_reports(rules: &BoundProfile<'_>, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<PhaseReport> {
+fn phase_reports(manifest: &Manifest, timed: &BTreeMap<(u8, u16), Timed>) -> Vec<PhaseReport> {
     timed
         .iter()
         .map(|(&(zoom, layer), t)| PhaseReport {
             zoom,
-            layer: rules.layers[usize::from(layer)].name.clone(),
+            layer: manifest.layers[usize::from(layer)].name.clone(),
             units_timed: t.units,
             ns: Phase::ALL
                 .iter()
@@ -684,10 +827,11 @@ fn layer_reports(manifest: &Manifest, sizes: BTreeMap<(u16, u8), SizeStats>) -> 
         .collect()
 }
 
-fn drop_reports(rules: &BoundProfile<'_>, drops: &[Drops]) -> Vec<DropReport> {
-    rules
+fn drop_reports(manifest: &Manifest, drops: &[Drops]) -> Vec<DropReport> {
+    manifest
         .layers
         .iter()
+        .filter(|l| l.kind != Kind::Relief)
         .zip(drops)
         .map(|(l, d)| DropReport {
             layer: l.name.clone(),
@@ -761,10 +905,23 @@ mod tests {
             .unwrap()
             .finish(&mut stored)
             .unwrap();
-        let store = Store::open(&dir).unwrap();
-        let rules = bind(&profile, &store, &Registry::builtin()).unwrap();
+        let stores = [Store::open(&dir).unwrap()];
         let zooms = ZoomRange { min: 0, max: 15 };
-        let baked = manifest(&store, &profile, &rules, zooms, None, [0; 32]);
+        let rules = bind(&profile, &stores[0], &Registry::builtin(), zooms).unwrap();
+        let opts = BakeOptions {
+            out: PathBuf::new(),
+            parts: vec![BakePart {
+                store: dir.clone(),
+                zooms: Some(zooms),
+                bbox: None,
+                detail: false,
+            }],
+            resources: Resources::default(),
+            check_union: true,
+            check_seams: true,
+            elevation: PathBuf::new(),
+        };
+        let baked = manifest(&stores, &opts, &profile, &rules, &[zooms], [0; 32]);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(baked.credits, [koppen]);
     }

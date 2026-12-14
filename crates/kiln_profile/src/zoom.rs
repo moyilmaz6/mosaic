@@ -1,4 +1,4 @@
-use kiln_expr::{Level, Schema, Slot, Type};
+use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 
 // Zoom-only expressions: the buffer, the label grid and the line merge length.
 pub struct ZoomSchema;
@@ -30,5 +30,29 @@ impl Schema for ClassSchema {
             "subtype" => Some((Self::SUBTYPE, Type::Str, Self::LEVEL)),
             _ => ZoomSchema.slot(name),
         }
+    }
+}
+
+// A row that knows only its zoom.
+pub(crate) struct ZoomRow(pub u8);
+
+impl Row for ZoomRow {
+    fn get(&self, slot: Slot) -> Value<'_> {
+        match slot {
+            ZoomSchema::ZOOM => Value::Int(i64::from(self.0)),
+            _ => Value::Null,
+        }
+    }
+
+    fn map_get(&self, _: Slot, _: &[u8]) -> Value<'_> {
+        Value::Null
+    }
+
+    fn list_first(&self, _: Slot) -> Value<'_> {
+        Value::Null
+    }
+
+    fn list_contains(&self, _: Slot, _: &[u8]) -> Option<bool> {
+        None
     }
 }

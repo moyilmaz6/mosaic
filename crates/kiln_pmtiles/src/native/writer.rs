@@ -363,8 +363,12 @@ fn metadata_json(meta: &ArchiveMeta, center_zoom: u8) -> Vec<u8> {
             .into(),
     );
     m.insert(
-        "store_root".into(),
-        format!("{:032x}", meta.store_root).into(),
+        "store_roots".into(),
+        meta.store_roots
+            .iter()
+            .map(|r| format!("{r:032x}"))
+            .collect::<Vec<_>>()
+            .into(),
     );
     Value::Object(m).to_string().into_bytes()
 }
@@ -409,7 +413,7 @@ mod tests {
             center_zoom: 8,
             extra: serde_json::Map::new(),
             engine_build: [0; 32],
-            store_root: 0,
+            store_roots: Vec::new(),
         };
         writer
             .finish(&meta, &mut Run::new("test", [0; 32]))
@@ -464,7 +468,7 @@ mod tests {
             center_zoom: 8,
             extra: serde_json::Map::new(),
             engine_build: [0; 32],
-            store_root: 0,
+            store_roots: Vec::new(),
         };
         writer
             .finish(&meta, &mut Run::new("test", [0; 32]))
