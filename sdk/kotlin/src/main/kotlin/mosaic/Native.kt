@@ -31,6 +31,8 @@ internal object Native {
 
     @JvmStatic external fun fail(view: Long, id: Long, retry: Boolean, why: ByteArray)
 
+    @JvmStatic external fun missing(view: Long, id: Long, why: ByteArray)
+
     @JvmStatic external fun whole(view: Long, id: Long)
 
     @JvmStatic external fun setTiles(view: Long, url: ByteArray?)

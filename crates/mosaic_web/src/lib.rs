@@ -104,6 +104,11 @@ impl MapViewCore {
         self.view.fail(id as u64, retry, why);
     }
 
+    // The host has no such file: HTTP 404.
+    pub fn missing(&mut self, id: f64, why: &str) {
+        self.view.missing(id as u64, why);
+    }
+
     // A ranged fetch was answered with the whole file.
     pub fn whole(&mut self, id: f64) {
         self.view.whole(id as u64);

@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
-use mosaic::{Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Map, Pin, Report};
+use mosaic::{Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Map, Part, Pin, Report};
 use serde_json::Value;
 
 const FRAMES: u32 = 100;
@@ -161,12 +161,14 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     }
     map.set_languages(&shot.languages);
     loop {
-        let wants = map.wanted().ranges;
+        let wants = map.wanted().parts;
         if wants.is_empty() {
             break;
         }
-        for range in wants {
-            map.deliver(range, archive.range(range.offset, range.len));
+        for part in wants {
+            if let Part::Range(range) = part {
+                map.deliver(part, archive.range(range.offset, range.len));
+            }
         }
     }
     check(map.reports())?;
@@ -223,10 +225,12 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                 }
             }
         }
-        let wants = map.wanted().ranges;
+        let wants = map.wanted().parts;
         let fetched = !wants.is_empty();
-        for range in wants {
-            map.deliver(range, archive.range(range.offset, range.len));
+        for part in wants {
+            if let Part::Range(range) = part {
+                map.deliver(part, archive.range(range.offset, range.len));
+            }
         }
         check(map.reports())?;
         if !answered && !fetched && !map.busy() {
