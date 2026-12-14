@@ -19,13 +19,14 @@ use crate::window::Window;
 
 #[derive(Default)]
 pub(crate) struct Alongs {
+    salt: u64,
     shard: u32,
     first: Vec<u32>,
     along: Vec<u32>,
 }
 
 impl Alongs {
-    fn of(shard: u32, view: &ShardView<'_>) -> Alongs {
+    fn of(salt: u64, shard: u32, view: &ShardView<'_>) -> Alongs {
         let rows = view.features().len();
         let mut first = Vec::with_capacity(rows + 1);
         let mut total = 0u32;
@@ -61,6 +62,7 @@ impl Alongs {
             }
         }
         Alongs {
+            salt,
             shard,
             first,
             along,
@@ -73,12 +75,13 @@ impl Alongs {
     }
 
     fn stroke(&self, row: u32) -> u64 {
-        mix64(u64::from(self.shard) << 32 | u64::from(row))
+        mix64(self.salt ^ (u64::from(self.shard) << 32 | u64::from(row)))
     }
 }
 
-// Before the first tile: the alongs of every shard a label layer from lines reads.
-pub(crate) fn find(rules: &mut BoundProfile<'_>) {
+// Before the first tile: the alongs of every shard a label layer from lines reads; `part` salts their stroke ids.
+pub(crate) fn find(rules: &mut BoundProfile<'_>, part: usize) {
+    let salt = mix64(part as u64);
     let anchored = |r: &Rule<'_>| r.label.is_some_and(|l| l.anchors.is_some());
     let mut wanted: Vec<(DatasetId, usize, ShardView<'_>)> = Vec::new();
     for rule in rules.zooms.iter().flatten().filter(|r| anchored(r)) {
@@ -94,7 +97,7 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>) {
     let built: HashMap<(DatasetId, usize), Arc<Alongs>> = wanted
         .into_par_iter()
         .enumerate()
-        .map(|(i, (ds, k, view))| ((ds, k), Arc::new(Alongs::of(i as u32, &view))))
+        .map(|(i, (ds, k, view))| ((ds, k), Arc::new(Alongs::of(salt, i as u32, &view))))
         .collect();
     for rule in rules.zooms.iter_mut().flatten().filter(|r| anchored(r)) {
         for src in &mut rule.sources {

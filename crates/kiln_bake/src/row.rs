@@ -7,6 +7,7 @@ use kiln_core::{
     tiebreak_scale,
 };
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
+use kiln_overture::LogicalSchema;
 use kiln_profile::{ClassSchema, ZoomSchema};
 use kiln_settings::AttrKind;
 use kiln_store::{Column, DatasetView, Value as Stored};
@@ -39,6 +40,8 @@ pub(crate) struct LayerSchema {
     names: Vec<Name>,
     facts: usize,
     used: Vec<Cell<bool>>,
+    // The layer's datasets the store lacks: a name only they have reads as null.
+    elsewhere: Vec<LogicalSchema>,
 }
 
 struct Name {
@@ -82,7 +85,11 @@ impl Name {
 }
 
 impl LayerSchema {
-    pub fn new(kind: GeomKind, datasets: &[(DatasetId, DatasetView<'_>)]) -> LayerSchema {
+    pub fn new(
+        kind: GeomKind,
+        datasets: &[(DatasetId, DatasetView<'_>)],
+        elsewhere: Vec<LogicalSchema>,
+    ) -> LayerSchema {
         let n = datasets.len();
         let mut names: Vec<Name> = Vec::new();
         let hold = |names: &mut Vec<Name>, start: usize, name: &str, d: usize, held: Held| {
@@ -134,6 +141,7 @@ impl LayerSchema {
             used: names.iter().map(|_| Cell::new(false)).collect(),
             names,
             facts,
+            elsewhere,
         }
     }
 
@@ -173,7 +181,10 @@ impl LayerSchema {
             CLIMATE => (CLIMATE_SLOT, Type::Str, ROW_LEVEL),
             ALTITUDE => (ALTITUDE_SLOT, Type::Int, ROW_LEVEL),
             _ => {
-                let i = self.names.iter().position(|n| n.name == name)?;
+                let Some(i) = self.names.iter().position(|n| n.name == name) else {
+                    let (_, ty, _) = self.elsewhere.iter().find_map(|s| s.slot(name))?;
+                    return Some((Slot::NULL, ty, Level(0)));
+                };
                 let held = self.names[i].held()?;
                 let ty = held.ty();
                 if at.is_some_and(|d| self.names[i].held[d].is_none()) {

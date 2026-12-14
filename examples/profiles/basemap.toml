@@ -309,7 +309,7 @@ class = "'built'"
 classes = ["built"]
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-# Below zoom 5 Natural Earth's lakes and reservoirs (rows with `min_zoom`); from 5 Overture's water.
+# To zoom 6 Natural Earth's lakes and reservoirs (rows with `min_zoom`); from 7 Overture's water.
 [[layer]]
 name = "water"
 from = ["water.polygon", "natural_earth.polygon"]
@@ -319,23 +319,23 @@ tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 merge = true
 where = "has(min_zoom) || has(water_class[subtype])"
-feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : 5"
-feature_max_zoom = "has(min_zoom) ? 4 : 15"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : 7"
+feature_max_zoom = "has(min_zoom) ? 6 : 15"
 class = "has(min_zoom) ? (class == 'reservoir' ? 'reservoir' : 'lake') : water_class[subtype]"
 classes = ["ocean", "river", "stream", "lake", "reservoir", "canal", "pond", "water"]
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-# Below zoom 5 Natural Earth's rivers; from 5 Overture's, canals from 10, streams from 12.
+# To zoom 6 Natural Earth's rivers; from 7 Overture's, canals from 10, streams from 12.
 [[layer]]
 name = "waterways"
 from = ["water.line", "natural_earth.line"]
 min_zoom = 0
 max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
-min_size_px = "zoom >= 15 ? 0.25 : zoom <= 4 ? 1.0 : class == 'river' && zoom <= 6 ? 8.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
-where = "has(min_zoom) ? class != 'canal' : class in ['river', 'canal', 'stream']"
-feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : class == 'river' ? 5 : class == 'canal' ? 10 : 12"
-feature_max_zoom = "has(min_zoom) ? 4 : 15"
+min_size_px = "zoom >= 15 ? 0.25 : zoom <= 6 ? 1.0 : class == 'river' && zoom <= 8 ? 4.0 : 1.0"
+where = "has(min_zoom) ? class != 'canal' : zoom >= 7 && class in ['river', 'canal', 'stream']"
+feature_min_zoom = "has(min_zoom) ? max(floor(min_zoom) - 1, 0) : class == 'river' ? 7 : class == 'canal' ? 10 : 12"
+feature_max_zoom = "has(min_zoom) ? 6 : 15"
 class = "has(min_zoom) ? 'river' : class"
 classes = ["stream", "canal", "river"]
 
@@ -370,7 +370,7 @@ classes = ["park", "cemetery", "recreation", "golf", "pedestrian", "protected"]
 [[layer]]
 name = "transport"
 from = "segment.line"
-min_zoom = 4
+min_zoom = 7
 max_zoom = 15
 tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
@@ -658,7 +658,7 @@ label_grid = { size_px = 64, limit = 8 }
   kind = "physical_class[class]"
 
 # Natural Earth 5.1.2, public domain (https://www.naturalearthdata.com/about/terms-of-use/)
-# Below zoom 5 Natural Earth's lake names; from 5 Overture's seas, bays, lakes and reservoirs of at least 20,000 m².
+# To zoom 6 Natural Earth's lake names; from 7 Overture's seas, bays, lakes and reservoirs of at least 20,000 m².
 [[layer]]
 name = "water_names"
 from = ["water.point", "water.polygon.label", "natural_earth.polygon.label"]
@@ -667,9 +667,9 @@ max_zoom = 15
 tolerance_px = 0.1
 min_size_px = 1.0
 labels = true
-where = "has(kind) && (kind in ['sea', 'bay'] || (area_m2 ?? 0.0) >= 20000.0)"
+where = "(has(min_zoom) || zoom >= 7) && has(kind) && (kind in ['sea', 'bay'] || (area_m2 ?? 0.0) >= 20000.0)"
 feature_min_zoom = "has(min_zoom) ? max(floor(min_label) - 1, 0) : kind == 'sea' ? 9 : kind == 'bay' ? 9 : area_m2 >= 3.0e7 ? 7 : area_m2 >= 5.0e6 ? 9 : area_m2 >= 1.0e6 ? 11 : area_m2 >= 1.0e5 ? 13 : 15"
-feature_max_zoom = "has(min_zoom) ? 4 : 15"
+feature_max_zoom = "has(min_zoom) ? 6 : 15"
 class = "kind"
 classes = ["sea", "bay", "lake", "reservoir", "water"]
 local_name = "squash_spaces(names.primary)"

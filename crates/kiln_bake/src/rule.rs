@@ -21,6 +21,7 @@ pub(crate) enum OutType {
 }
 
 // What a layer shows at every zoom.
+#[derive(Clone)]
 pub(crate) struct LayerOut {
     pub name: String,
     pub kind: GeomKind,
@@ -35,7 +36,7 @@ pub(crate) struct LayerOut {
     pub spacing_px: Option<u16>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct LayerViews {
     pub bases: usize,
     // By view code (0 plain, 1 disputed, 2 + i combo i), then base class; None where no range has the pair.

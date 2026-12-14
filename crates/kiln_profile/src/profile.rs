@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use kiln_core::{DataSource, DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM};
+use kiln_core::{DataSource, DataType, DatasetId, GeomKind, TERRARIUM_MAX_ZOOM, ZoomRange};
 use kiln_expr::{ExprError, Position, Registry, Transliteration, Type, Unit, Value, check_syntax};
 use kiln_overture::NE_PLACE;
 use tessera::Credit;
@@ -319,15 +319,23 @@ impl Profile {
         zoom_unit(&self.tables, &self.lets, translit, layer, true)
     }
 
-    // The stored names each dataset resolves against `keys`, unused lets included.
+    // The stored names each dataset resolves against `keys`, unused lets included, for the layers at `zooms`; a dataset the zoom alone hides there is left out.
     pub fn reads(
         &self,
         registry: &Registry,
         keys: &Keys,
+        zooms: ZoomRange,
     ) -> Result<BTreeMap<DatasetId, BTreeSet<String>>, ProfileError> {
         let mut reads: BTreeMap<DatasetId, BTreeSet<String>> = BTreeMap::new();
         let translit = self.transliteration.as_ref();
         for layer in &self.layers {
+            let (lo, hi) = (
+                layer.min_zoom.max(zooms.min),
+                layer.max_zoom.min(self.max_zoom).min(zooms.max),
+            );
+            if lo > hi {
+                continue;
+            }
             let compiled =
                 typed::compile(&self.tables, &self.lets, translit, layer, registry, keys).map_err(
                     |e| ProfileError::Invalid {
@@ -335,7 +343,10 @@ impl Profile {
                         message: format!("layer {:?}: {e}", layer.name),
                     },
                 )?;
-            for c in compiled {
+            for c in compiled
+                .into_iter()
+                .filter(|c| (lo..=hi).any(|z| c.shows_at(z)))
+            {
                 let names = reads.entry(c.dataset).or_default();
                 names.extend(c.reads.into_iter().map(str::to_owned));
                 if layer.views {
