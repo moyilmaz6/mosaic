@@ -459,6 +459,8 @@ public final class MapView: UIView {
             if let tag { withText(tag, deliver) } else { deliver(MosaicText(ptr: nil, len: 0)) }
         case .failed(let retry, let why):
             withText(why) { mosaic_fail(core, id, retry, $0) }
+        case .missing(let why):
+            withText(why) { mosaic_missing(core, id, $0) }
         case .whole:
             mosaic_whole(core, id)
         }
@@ -751,6 +753,7 @@ private final class Ticker: NSObject {
 private enum Outcome: Sendable {
     case bytes(Data, tag: String?)
     case failed(retry: Bool, why: String)
+    case missing(why: String)
     case whole
 }
 
@@ -868,6 +871,7 @@ private func refusal(_ status: Int, ranged: Bool) -> Outcome? {
     switch status {
     case 200 where ranged: .whole
     case 200..<300: nil
+    case 404: .missing(why: "status \(status)")
     case 408, 429: .failed(retry: true, why: "status \(status)")
     case 400..<500: .failed(retry: false, why: "status \(status)")
     default: .failed(retry: true, why: "status \(status)")
@@ -883,7 +887,7 @@ private func readFile(_ url: URL, _ range: (offset: UInt64, len: UInt64)?) -> Ou
         return .bytes(try file.read(upToCount: Int(clamping: range.len)) ?? Data(), tag: nil)
     } catch {
         let missing = [.fileNoSuchFile, .fileReadNoSuchFile].contains((error as? CocoaError)?.code)
-        return .failed(retry: !missing, why: error.localizedDescription)
+        return missing ? .missing(why: error.localizedDescription) : .failed(retry: true, why: error.localizedDescription)
     }
 }
 

@@ -291,6 +291,13 @@ pub unsafe extern "C" fn mosaic_fail(view: *mut MosaicView, id: u64, retry: bool
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_missing(view: *mut MosaicView, id: u64, why: MosaicText) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.missing(id, &unsafe { string(why) });
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_whole(view: *mut MosaicView, id: u64) {
     if let Some(view) = unsafe { view.as_mut() } {
         view.map.whole(id);

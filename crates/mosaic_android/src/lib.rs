@@ -465,6 +465,19 @@ extern "system" fn Java_mosaic_Native_fail(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_missing(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    id: jlong,
+    why: jbyteArray,
+) {
+    if let (Some(view), Ok(id)) = (view(handle), u64::try_from(id)) {
+        view.map.missing(id, &Env(env).text(why));
+    }
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_whole(
     _env: *mut JNIEnv,
     _class: jclass,

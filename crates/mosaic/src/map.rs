@@ -19,7 +19,7 @@ use crate::markers::{Marker, Markers};
 use crate::model::{self, Outline};
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
 use crate::relief;
-use crate::source::{Got, Lookup, Range, Source, Wanted};
+use crate::source::{Got, Lookup, Part, Source, Wanted};
 use crate::style::Style;
 use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, LookFile, Text};
 use crate::vec::Vec3;
@@ -168,7 +168,7 @@ impl Map {
         let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
         Map {
             gpu,
-            source: Source::new(),
+            source: Source::archive(),
             decoder: Decoder::default(),
             scratch: Tile::default(),
             manifest: None,
@@ -556,9 +556,18 @@ impl Map {
         self.pins.busy() || self.markers.busy() || (self.look.is_some() && self.labels.busy())
     }
 
-    // Forgets the archive; `wanted` starts again from its first bytes.
+    // Forgets the tiles; `wanted` starts again from the archive's first bytes.
     pub fn reset_archive(&mut self) {
-        self.source = Source::new();
+        self.reset(Source::archive());
+    }
+
+    // Forgets the tiles; `wanted` starts again from the tile set's manifest.
+    pub fn reset_tile_set(&mut self) {
+        self.reset(Source::tile_set());
+    }
+
+    fn reset(&mut self, source: Source) {
+        self.source = source;
         self.manifest = None;
         self.cache = Cache::default();
         self.planned = None;
@@ -569,13 +578,13 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // Ranges the view lacks, most important first: directories, the cover two zooms up, then centre out.
+    // Parts the view lacks, most important first: directories or manifest, the cover two zooms up, then centre out.
     pub fn wanted(&mut self) -> Wanted {
         let needs = self.source.needs();
         if !needs.is_empty() || self.manifest.is_none() {
             return Wanted {
                 structure: needs.len(),
-                ranges: needs,
+                parts: needs,
             };
         }
         self.replan();
@@ -589,16 +598,16 @@ impl Map {
                 }
             }
             match self.source.lookup(key) {
-                Lookup::Leaf(range, at) => {
-                    self.source.ask_leaf(range, at);
-                    if listed.insert(range) {
-                        leaves.push(range);
+                Lookup::Leaf(part, at) => {
+                    self.source.ask_leaf(part, at);
+                    if listed.insert(part) {
+                        leaves.push(part);
                     }
                 }
-                Lookup::Tile(range) => {
-                    self.source.ask_tile(range, key);
-                    if listed.insert(range) {
-                        tiles.push(range);
+                Lookup::Tile(part) => {
+                    self.source.ask_tile(part, key);
+                    if listed.insert(part) {
+                        tiles.push(part);
                     }
                 }
                 Lookup::Missing => {
@@ -611,22 +620,23 @@ impl Map {
         let structure = leaves.len();
         leaves.extend(tiles);
         Wanted {
-            ranges: leaves,
+            parts: leaves,
             structure,
         }
     }
 
-    // The bytes of a range `wanted` listed, now or before; fewer than asked means the archive ends early.
-    pub fn deliver(&mut self, range: Range, bytes: &[u8]) {
-        for got in self.source.deliver(range, bytes) {
+    // The bytes of a part `wanted` listed, now or before; a short range means the archive ends early, no bytes for a tile set's tile an empty tile.
+    pub fn deliver(&mut self, part: Part, bytes: &[u8]) {
+        for got in self.source.deliver(part, bytes) {
             match got {
                 Got::Manifest(manifest) => self.arrived(manifest),
-                Got::Tile(key, bytes)
-                    if !self.cache.tiles.contains_key(&key) || self.cache.stale.contains(&key) =>
-                {
-                    self.decode(key, bytes)
+                Got::Tile(key, _) | Got::Empty(key)
+                    if self.cache.tiles.contains_key(&key) && !self.cache.stale.contains(&key) => {}
+                Got::Tile(key, bytes) => self.decode(key, bytes),
+                Got::Empty(key) => {
+                    self.cache
+                        .insert(key, Slot::Ready(Vec::new()), None, self.frame)
                 }
-                Got::Tile(..) => {}
                 Got::Bad(message) => self.reports.push(Report::Archive(message)),
             }
         }
@@ -1041,11 +1051,11 @@ impl Map {
     }
 
     fn choose(&mut self, layers: &[usize]) -> Vec<Vec<Pick>> {
-        let (Some(manifest), Some(head)) = (&self.manifest, self.source.header()) else {
+        let (Some(manifest), Some(max_zoom)) = (&self.manifest, self.source.max_zoom()) else {
             return Vec::new();
         };
         self.cache
-            .choose(&self.plan, manifest, head.max_zoom, layers, self.frame)
+            .choose(&self.plan, manifest, max_zoom, layers, self.frame)
     }
 
     fn replan(&mut self) {
@@ -1054,8 +1064,7 @@ impl Map {
             return;
         }
         self.planned = Some(stamp);
-        let max_zoom = self.source.header().map(|h| h.max_zoom);
-        self.plan = plan(&self.view(), self.manifest.as_ref(), max_zoom);
+        self.plan = plan(&self.view(), self.manifest.as_ref(), self.source.max_zoom());
     }
 
     fn arrived(&mut self, manifest: Manifest) {

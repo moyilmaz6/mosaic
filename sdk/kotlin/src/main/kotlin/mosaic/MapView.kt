@@ -505,6 +505,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         when (answer) {
             is Answer.Bytes -> Native.deliver(handle, id, answer.bytes, answer.tag?.encodeToByteArray())
             is Answer.Failed -> Native.fail(handle, id, answer.retry, answer.why.encodeToByteArray())
+            is Answer.Missing -> Native.missing(handle, id, answer.why.encodeToByteArray())
             Answer.Whole -> Native.whole(handle, id)
         }
         request()

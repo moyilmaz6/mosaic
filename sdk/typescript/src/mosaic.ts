@@ -885,7 +885,8 @@ export class MapView {
           void res.body?.cancel();
           const lasting = res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429;
           const why = `${res.status} ${res.statusText}`.trim();
-          finish(() => core.fail(id, !lasting, why));
+          if (res.status === 404) finish(() => core.missing(id, why));
+          else finish(() => core.fail(id, !lasting, why));
         } else {
           const bytes = new Uint8Array(await res.arrayBuffer());
           const tag = res.headers.get("ETag");

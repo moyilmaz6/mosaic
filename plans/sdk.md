@@ -145,7 +145,7 @@ The map is `MapView`, a view the app places on screen.
 
 | The app sets | Meaning |
 | --- | --- |
-| `tiles` | Where the archive is. Setting it, even to the same place, starts the archive again. Its host sends a strong ETag; an archive replaced on the server starts again by itself |
+| `tiles` | Where the tiles are. Setting it, even to the same place, starts them again. A URL ending in `/` is a tile set: the map reads `manifest.json` (the archive's metadata with a top-level `max_zoom`) and each tile at `<z>/<x>/<y>` under it, and a tile the host answers 404 is empty. Any other URL is an archive; its host sends a strong ETag, and an archive replaced on the server starts again by itself |
 | `look` | The look folder. Setting it, even to the same place, loads it again |
 | `light` | 0 is night, 1 is day |
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
