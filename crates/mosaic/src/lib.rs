@@ -27,7 +27,7 @@ pub use labels::Stats;
 pub use map::{Accessed, Accessible, Map, Raised};
 pub use markers::{Marker, MarkerError, MarkerShape};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
-pub use source::{Range, Wanted};
+pub use source::{Part, Range, Wanted};
 pub use style::StyleError;
 pub use tessera::Credit;
 pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};

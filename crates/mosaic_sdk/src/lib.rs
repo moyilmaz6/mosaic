@@ -361,16 +361,21 @@ impl MapView {
         self.dirty = true;
     }
 
+    // The host has no such file (HTTP 404, or no local file): a tile set's tile is empty, anything else fails for good.
+    pub fn missing(&mut self, id: u64, why: &str) {
+        self.load.missing(&mut self.map, id, why);
+        self.dirty = true;
+    }
+
     // A ranged fetch answered with the whole file: a replaced archive starts again, else the server is refused.
     pub fn whole(&mut self, id: u64) {
         self.load.whole(&mut self.map, id);
         self.dirty = true;
     }
 
-    // The archive's absolute URL; setting it, even to the same one, starts the archive again.
+    // The archive's absolute URL, or a tile set's ending in "/"; setting it, even to the same one, starts it again.
     pub fn set_tiles(&mut self, url: Option<&str>) {
-        self.map.reset_archive();
-        self.load.set_tiles(url);
+        self.load.set_tiles(&mut self.map, url);
         self.dirty = true;
     }
 
