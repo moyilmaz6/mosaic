@@ -46,6 +46,8 @@ internal sealed interface Answer {
 
     class Failed(val retry: Boolean, val why: String) : Answer
 
+    class Missing(val why: String) : Answer
+
     data object Whole : Answer
 }
 
@@ -94,8 +96,10 @@ internal class Loading(val fetch: Fetch, private val context: Context, private v
         if (cancelled) return
         val answer = try {
             load()
+        } catch (e: FileNotFoundException) {
+            Answer.Missing(e.message ?: e.toString())
         } catch (e: IOException) {
-            Answer.Failed(e !is FileNotFoundException && e !is MalformedURLException, e.message ?: e.toString())
+            Answer.Failed(e !is MalformedURLException, e.message ?: e.toString())
         } catch (e: Exception) {
             Answer.Failed(false, e.message ?: e.toString())
         }
@@ -150,6 +154,7 @@ internal class Loading(val fetch: Fetch, private val context: Context, private v
                 return when {
                     range != null && code == HttpURLConnection.HTTP_OK -> Answer.Whole
                     code in 200..299 -> Answer.Bytes(c.inputStream.use { it.readBytes() }, c.getHeaderField("ETag"))
+                    code == HttpURLConnection.HTTP_NOT_FOUND -> Answer.Missing(status)
                     code in 400..499 && code != HttpURLConnection.HTTP_CLIENT_TIMEOUT && code != TOO_MANY_REQUESTS -> Answer.Failed(false, status)
                     else -> Answer.Failed(true, status)
                 }

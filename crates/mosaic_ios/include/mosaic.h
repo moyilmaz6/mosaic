@@ -69,6 +69,8 @@ uint64_t mosaic_cancelled(const MosaicView *view, size_t at);
 void mosaic_deliver(MosaicView *view, uint64_t id, const uint8_t *bytes, size_t len, MosaicText tag);
 // `retry`: the failure may pass.
 void mosaic_fail(MosaicView *view, uint64_t id, bool retry, MosaicText why);
+// The host has no such file: HTTP 404, or no local file.
+void mosaic_missing(MosaicView *view, uint64_t id, MosaicText why);
 // A ranged fetch was answered with the whole file.
 void mosaic_whole(MosaicView *view, uint64_t id);
 // An absolute URL; an empty one means none.

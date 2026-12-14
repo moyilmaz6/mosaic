@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use mosaic::{FontData, Image, LookFile, Map, Range, ReportKind, Wanted};
+use mosaic::{FontData, Image, LookFile, Map, Part, Range, ReportKind, Wanted};
 
 const IN_FLIGHT: usize = 8;
 const LONGEST_WAIT: f64 = 32.0;
@@ -17,7 +17,7 @@ pub struct Fetch {
     pub if_range: Option<String>,
 }
 
-// The archive's strong ETag, from the answer to its first range; a hosted archive without one is refused.
+// The archive's strong ETag, from the answer to its first range; a hosted archive without one is refused. A tile set has none.
 #[derive(Default)]
 enum Tag {
     #[default]
@@ -29,7 +29,7 @@ enum Tag {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Item {
-    Tile(Range),
+    Tile(Part),
     Look(File),
 }
 
@@ -75,7 +75,12 @@ impl Load {
         self.icon_scale = (mosaic::points(scale).round() as u32).clamp(1, 3);
     }
 
-    pub(crate) fn set_tiles(&mut self, url: Option<&str>) {
+    // A URL ending in "/" is a tile set, any other an archive.
+    pub(crate) fn set_tiles(&mut self, map: &mut Map, url: Option<&str>) {
+        match url.is_some_and(|url| url.ends_with('/')) {
+            true => map.reset_tile_set(),
+            false => map.reset_archive(),
+        }
         self.drop_where(|item| matches!(item, Item::Tile(_)));
         self.tiles = url.map(str::to_owned);
         self.tag = Tag::Unknown;
@@ -110,23 +115,23 @@ impl Load {
             (None, _) | (_, Tag::Refused) => Wanted::default(),
             (Some(_), _) => map.wanted(),
         };
-        let listed: HashSet<Range> = wanted.ranges.iter().copied().collect();
+        let listed: HashSet<Part> = wanted.parts.iter().copied().collect();
         let cancelled = &mut self.cancelled;
         self.flying.retain(|(id, item)| match item {
-            Item::Tile(range) if !listed.contains(range) => {
+            Item::Tile(part) if !listed.contains(part) => {
                 cancelled.push(*id);
                 false
             }
             _ => true,
         });
         self.waits
-            .retain(|item, _| !matches!(item, Item::Tile(range) if !listed.contains(range)));
+            .retain(|item, _| !matches!(item, Item::Tile(part) if !listed.contains(part)));
 
         let (mut structure, mut tiles) = (Vec::new(), Vec::new());
-        for (at, range) in wanted.ranges.into_iter().enumerate() {
-            let item = Item::Tile(range);
-            if range.len == 0 {
-                map.deliver(range, &[]);
+        for (at, part) in wanted.parts.into_iter().enumerate() {
+            let item = Item::Tile(part);
+            if matches!(part, Part::Range(Range { len: 0, .. })) {
+                map.deliver(part, &[]);
             } else if self.due(&item, now) && !self.flying.iter().any(|(_, i)| *i == item) {
                 match at < wanted.structure {
                     true => structure.push(item),
@@ -162,7 +167,7 @@ impl Load {
         let Some(item) = self.land(id) else {
             return;
         };
-        if let Item::Tile(_) = item {
+        if let Item::Tile(Part::Range(_)) = item {
             let tag = tag.filter(|t| !t.starts_with("W/"));
             let local = self
                 .tiles
@@ -186,9 +191,9 @@ impl Load {
         }
         self.waits.remove(&item);
         match item {
-            Item::Tile(range) => {
+            Item::Tile(part) => {
                 self.tiles_failing = false;
-                map.deliver(range, bytes);
+                map.deliver(part, bytes);
             }
             Item::Look(file) => {
                 self.look_failing = false;
@@ -203,12 +208,27 @@ impl Load {
         }
     }
 
+    // A tile set's tile the host does not have is empty; anything else missing fails for good.
+    pub(crate) fn missing(&mut self, map: &mut Map, id: u64, why: &str) {
+        let Some(item) = self.land(id) else {
+            return;
+        };
+        match item {
+            Item::Tile(part @ Part::Tile { .. }) => {
+                self.waits.remove(&item);
+                self.tiles_failing = false;
+                map.deliver(part, &[]);
+            }
+            _ => self.failed(map, item, false, why),
+        }
+    }
+
     pub(crate) fn whole(&mut self, map: &mut Map, id: u64) {
         let Some(item) = self.land(id) else {
             return;
         };
         match (&item, &self.tag) {
-            (Item::Tile(_), Tag::Held(_)) => self.restart(map),
+            (Item::Tile(Part::Range(_)), Tag::Held(_)) => self.restart(map),
             _ => self.failed(
                 map,
                 item,
@@ -225,8 +245,7 @@ impl Load {
             ReportKind::Tiles,
             format!("tiles {url}: the archive changed on the server, so it starts again"),
         ));
-        map.reset_archive();
-        self.set_tiles(tiles.as_deref());
+        self.set_tiles(map, tiles.as_deref());
     }
 
     fn failed(&mut self, map: &mut Map, item: Item, retry: bool, why: &str) {
@@ -332,12 +351,12 @@ impl Load {
             id: self.next,
             url: self.url(&item),
             range: match item {
-                Item::Tile(range) => Some(range),
-                Item::Look(_) => None,
+                Item::Tile(Part::Range(range)) => Some(range),
+                _ => None,
             },
             fresh: item == Item::Look(File::Style),
             if_range: match (&item, &self.tag) {
-                (Item::Tile(_), Tag::Held(tag)) => Some(tag.clone()),
+                (Item::Tile(Part::Range(_)), Tag::Held(tag)) => Some(tag.clone()),
                 _ => None,
             },
         };
@@ -351,9 +370,12 @@ impl Load {
     }
 
     fn url(&self, item: &Item) -> String {
+        let tiles = self.tiles.as_deref().unwrap_or_default();
         let look = self.look.as_deref().unwrap_or_default();
         match item {
-            Item::Tile(_) => self.tiles.clone().unwrap_or_default(),
+            Item::Tile(Part::Range(_)) => tiles.to_owned(),
+            Item::Tile(Part::Manifest { .. }) => format!("{tiles}manifest.json"),
+            Item::Tile(Part::Tile { key, .. }) => format!("{tiles}{}/{}/{}", key.z, key.x, key.y),
             Item::Look(File::Style) => format!("{look}style.toml"),
             Item::Look(File::Font(file)) => format!("{look}fonts/{}", segment(&file.name)),
             Item::Look(File::Model(file)) => format!("{look}models/{}", segment(&file.name)),
@@ -369,12 +391,13 @@ impl Load {
 
     fn place(&self, item: &Item) -> String {
         match item {
-            Item::Tile(range) => format!(
+            Item::Tile(Part::Range(range)) => format!(
                 "tiles {} bytes {}+{}",
                 self.url(item),
                 range.offset,
                 range.len
             ),
+            Item::Tile(_) => format!("tiles {}", self.url(item)),
             Item::Look(_) => format!("look {}", self.url(item)),
         }
     }
