@@ -207,7 +207,10 @@ A disputed border is an ordinary line whose class depends on who is looking.
 ## Zooms, gaps and poles
 
 - The manifest gives each layer its zoom range. Past the deepest zoom, Mosaic magnifies the deepest tiles.
-- A missing tile is empty, never "not ready".
+- One archive holds the whole world to a base zoom and chosen boxes deeper. The manifest lists each detail box and
+  its deepest zoom; outside every box, Mosaic keeps drawing the base zoom's tiles as the camera zooms in. MOY, 13
+  December 2026: "Yes, build both".
+- A missing tile is empty, never "not ready", wherever the bake reached.
 - Tiles stop near 85° north and south. Mosaic fills the polar caps from the style.
 
 ## Field widths
@@ -229,6 +232,11 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
   per layer its name, kind, zoom range and class list. A layer has at most 256 classes, a model layer any number.
   The credits: for each source the bake used, its credit text and link, from the bake config. Decided by MOY on
   30 November 2026 (#33).
+- Detail in the manifest: `base_zoom`, the deepest zoom outside every box, and `detail`, a list of `{ box, max_zoom }`.
+  `box` is the box as tiles of its first zoom, `zoom, x0, y0, x1, y1`, inclusive; `max_zoom` is the box's deepest
+  zoom. Kiln snaps a box out to the tile grid of its first zoom, so a deeper tile lies wholly inside or wholly outside
+  it. An archive with no detail boxes has an empty list and `base_zoom` its deepest zoom. Decided by MOY on 13
+  December 2026. The format version is 8.
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
 - Two bakes of the same data by the same Kiln give the same file, byte for byte. Until 9 December 2026 the tiles
   were identical but each sat wherever its worker finished. Told the cost (tile data written twice, the archive's

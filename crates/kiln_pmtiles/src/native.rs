@@ -20,7 +20,7 @@ pub struct ArchiveMeta {
     // The profile's [metadata] table, passed through as is.
     pub extra: serde_json::Map<String, serde_json::Value>,
     pub engine_build: [u8; 32],
-    pub store_root: u128,
+    pub store_roots: Vec<u128>,
 }
 
 // One task's tiles in TileID order and the bytes they point into; a fill is held once per task.

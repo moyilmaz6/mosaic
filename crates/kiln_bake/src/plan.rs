@@ -5,7 +5,7 @@ use kiln_core::{BASE_LEVEL, Bbox, DatasetId, GRID_SHIFT, Node, WorldRect, ZoomRa
 use kiln_store::{BLOCK, CellView, Extent, Store};
 use rayon::prelude::*;
 
-use crate::BakeOptions;
+use crate::BakePart;
 use crate::bind::BoundProfile;
 use crate::relief::RELIEF_SOURCES;
 use crate::rule::{Rule, ShardRule};
@@ -32,10 +32,12 @@ pub(crate) struct Task {
     pub pieces: u64,
 }
 
+// Every task's node lies under a tile of zoom `top`, so tasks of parts whose boxes are tile-aligned there never nest.
 pub(crate) fn plan(
     rules: &BoundProfile<'_>,
     zooms: ZoomRange,
     bound: Option<WorldRect>,
+    top: u8,
 ) -> Vec<Task> {
     let mut tasks = Vec::new();
     for zoom in zooms.min..=zooms.max {
@@ -43,7 +45,9 @@ pub(crate) fn plan(
         let relief = rules.relief_at(zoom).is_some();
         if !zr.is_empty() || relief {
             let index = PieceIndex::new(zr, zoom);
-            split(&index, bound, Node::root(), zoom, relief, &mut tasks);
+            for node in tiles_in(top.min(zoom), bound) {
+                split(&index, bound, node, zoom, relief, &mut tasks);
+            }
         }
     }
     tasks
@@ -87,7 +91,7 @@ pub(crate) fn run_order(tasks: &[Task]) -> Vec<Task> {
     heavy
 }
 
-fn curve(node: Node) -> u64 {
+pub(crate) fn curve(node: Node) -> u64 {
     node.hilbert() << (2 * (31 - u32::from(node.z)))
 }
 
@@ -216,9 +220,9 @@ fn gathered(rule: &Rule<'_>, shard: &ShardRule<'_>, cell: &CellView<'_>) -> u64 
     n as u64
 }
 
-// The bake's zooms: the option, else 0 up to the highest zoom any layer has a rule at, relief included.
-pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRange {
-    opts.zooms.unwrap_or_else(|| {
+// The part's zooms: the option, else 0 up to the highest zoom any layer has a rule at, relief included.
+pub(crate) fn zoom_range(part: &BakePart, rules: &BoundProfile<'_>) -> ZoomRange {
+    part.zooms.unwrap_or_else(|| {
         let rules_max = (0..rules.zooms.len())
             .rev()
             .find(|&z| !rules.zooms[z].is_empty())
@@ -230,11 +234,12 @@ pub(crate) fn zoom_range(opts: &BakeOptions, rules: &BoundProfile<'_>) -> ZoomRa
     })
 }
 
-// The world rectangle the bake covers: the option, else the store's extent; None = everything.
-pub(crate) fn bake_bound(opts: &BakeOptions, store: &Store) -> Option<WorldRect> {
-    bound_of(opts.bbox, &store.manifest().extent)
+// The world rectangle the part covers: its box, else the store's extent; None = everything.
+pub(crate) fn bake_bound(part: &BakePart, store: &Store) -> Option<WorldRect> {
+    bound_of(part.bbox, &store.manifest().extent)
 }
 
+// Half open, so a box on tile edges holds exactly its tiles; never empty.
 pub(crate) fn bound_of(bbox: Option<Bbox>, extent: &Extent) -> Option<WorldRect> {
     let bbox = bbox.or(match extent {
         Extent::Bbox(b) => Some(*b),
@@ -242,8 +247,8 @@ pub(crate) fn bound_of(bbox: Option<Bbox>, extent: &Extent) -> Option<WorldRect>
     })?;
     let r = world_box(bbox);
     Some(WorldRect {
-        max_x: r.max_x + 1,
-        max_y: r.max_y + (1 << GRID_SHIFT),
+        max_x: r.max_x.max(r.min_x + 1),
+        max_y: r.max_y.max(r.min_y + (1 << GRID_SHIFT)),
         ..r
     })
 }

@@ -851,6 +851,7 @@ dependencies = [
  "kiln_expr",
  "kiln_geom",
  "kiln_math",
+ "kiln_overture",
  "kiln_pmtiles",
  "kiln_png",
  "kiln_profile",
