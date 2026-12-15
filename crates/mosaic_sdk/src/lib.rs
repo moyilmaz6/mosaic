@@ -290,6 +290,7 @@ impl MapView {
         if self.gone {
             return false;
         }
+        self.dirty |= self.map.install();
         let mut drawn = false;
         if self.surface.is_some() {
             let stepped = self.motion.as_mut().map(|m| m.step(&mut self.map, now));
@@ -336,7 +337,12 @@ impl MapView {
                 settled: !moving,
             }));
         }
-        self.surface.is_some() && (drawn || self.dirty || self.motion.is_some() || self.map.busy())
+        self.surface.is_some()
+            && (drawn
+                || self.dirty
+                || self.motion.is_some()
+                || self.map.busy()
+                || self.map.decoding())
     }
 
     // The earliest time, on the clock of `frame`, at which the map wants a frame even with no input.
@@ -753,38 +759,48 @@ impl MapView {
         let Some(surface) = &self.surface else {
             return false;
         };
-        let frame = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Lost if self.surface_lost => {
+        let view_format = self.view_format;
+        let (mut frame, mut failed) = (None, None);
+        self.map
+            .render(now, || match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(t)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(t) => {
+                    let view = t.texture.create_view(&wgpu::TextureViewDescriptor {
+                        format: Some(view_format),
+                        ..Default::default()
+                    });
+                    frame = Some(t);
+                    Some(view)
+                }
+                other => {
+                    failed = Some(other);
+                    None
+                }
+            });
+        if let Some(frame) = frame {
+            self.queue.present(frame);
+            self.surface_lost = false;
+            return true;
+        }
+        match failed {
+            Some(wgpu::CurrentSurfaceTexture::Lost) if self.surface_lost => {
                 self.lose("the surface is lost".to_owned());
-                return false;
             }
-            wgpu::CurrentSurfaceTexture::Lost => {
+            Some(wgpu::CurrentSurfaceTexture::Lost) => {
                 surface.configure(&self.device, &self.config);
                 self.surface_lost = true;
                 self.dirty = true;
-                return false;
             }
-            wgpu::CurrentSurfaceTexture::Outdated => {
+            Some(wgpu::CurrentSurfaceTexture::Outdated) => {
                 surface.configure(&self.device, &self.config);
                 self.dirty = true;
-                return false;
             }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                self.dirty = true;
-                return false;
+            Some(wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded) => {
+                self.dirty = true
             }
-            wgpu::CurrentSurfaceTexture::Validation => return false,
-        };
-        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(self.view_format),
-            ..Default::default()
-        });
-        self.map.render(&view, now);
-        self.queue.present(frame);
-        self.surface_lost = false;
-        true
+            _ => {}
+        }
+        false
     }
 
     fn lose(&mut self, why: String) {
