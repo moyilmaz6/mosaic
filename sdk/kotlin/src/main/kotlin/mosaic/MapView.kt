@@ -60,6 +60,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private var destroyed = false
     private var stored: Camera? = null
     private var imageColumns: ImageColumns? = null
+    private var imagePixels: Map<String, ImagePixels> = emptyMap()
     private val losses = ArrayList<Double>()
     private var resting = false
     private var rebuilding = false
@@ -671,15 +672,20 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val sizes = IntArray(images.size * 2)
         val anchors = FloatArray(images.size * 2)
         val pixels = ByteArrayOutputStream()
+        val next = HashMap<String, ImagePixels>()
         for ((i, entry) in images.entries.withIndex()) {
             val (name, image) = entry
-            val bytes = pixelsOf(image.image) ?: return null.also { report(ReportKind.PINS, "images: $name cannot be read") }
-            pixels.write(bytes)
+            val held = imagePixels[name]?.takeIf { it.source === image.image && it.generation == image.image.generationId }
+                ?: pixelsOf(image.image)?.let { ImagePixels(image.image, image.image.generationId, it) }
+                ?: return null.also { report(ReportKind.PINS, "images: $name cannot be read") }
+            next[name] = held
+            pixels.write(held.bytes)
             sizes[2 * i] = image.image.width
             sizes[2 * i + 1] = image.image.height
             anchors[2 * i] = image.anchorX.toFloat()
             anchors[2 * i + 1] = image.anchorY.toFloat()
         }
+        imagePixels = next
         val (names, nameEnds) = strings(images.keys.toList())
         return ImageColumns(images.size, names, nameEnds, sizes, anchors, pixels.toByteArray())
     }
@@ -694,6 +700,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         main.post { report(ReportKind.MAP, "$call: called off the main thread, so it did nothing") }
         return true
     }
+
+    private class ImagePixels(val source: Bitmap, val generation: Int, val bytes: ByteArray)
 
     private class ImageColumns(
         val count: Int,
