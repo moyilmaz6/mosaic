@@ -315,7 +315,7 @@ impl Pins {
         &mut self,
         gpu: &mut Gpu,
         images: Vec<(String, Image)>,
-    ) -> Result<(), PinError> {
+    ) -> Result<bool, PinError> {
         let mut names = HashMap::with_capacity(images.len());
         for (i, (name, image)) in images.iter().enumerate() {
             check_image(name, image)?;
@@ -329,6 +329,9 @@ impl Pins {
                 return Err(PinError::SameImage(name.clone()));
             }
         }
+        if images == self.images {
+            return Ok(false);
+        }
         let rects = upload(gpu, &images, &self.icons)?;
         let (rects, icons) = rects.split_at(images.len());
         self.icon_rects = named_rects(&self.icons, icons);
@@ -341,13 +344,21 @@ impl Pins {
                 rect: *rect,
             })
             .collect();
+        let resized = self.images.iter().any(|(name, old)| {
+            names.get(name).is_some_and(|&i| {
+                let new = &images[usize::from(i)].1;
+                [new.width, new.height] != [old.width, old.height]
+            })
+        });
         self.images = images;
         self.names = names;
         self.named();
-        self.forget();
+        if resized || self.slot() != self.pictures.slot() {
+            self.forget();
+        }
         self.resolve_art();
         self.stale = true;
-        Ok(())
+        Ok(true)
     }
 
     // One icon by name, packed into the kind atlas beside the images; a refused icon keeps the one before.
@@ -1169,12 +1180,14 @@ impl Pins {
         self.hits.clear();
     }
 
+    fn slot(&self) -> [u32; 2] {
+        self.kinds.iter().fold([0, 0], |slot, kind| {
+            [slot[0].max(kind.size[0]), slot[1].max(kind.size[1])]
+        })
+    }
+
     fn forget(&mut self) {
-        let mut slot = [0, 0];
-        for kind in &self.kinds {
-            slot = [slot[0].max(kind.size[0]), slot[1].max(kind.size[1])];
-        }
-        self.pictures.reset(slot);
+        self.pictures.reset(self.slot());
     }
 
     fn resolve_art(&mut self) {

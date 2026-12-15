@@ -446,9 +446,10 @@ impl Map {
 
     // The whole set of kind pictures by name; a refused set is reported and keeps the one before.
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
-        self.labels.invalidate();
-        if let Err(e) = self.pins.set_images(&mut self.gpu, images) {
-            self.reports.push(Report::Pins(e));
+        match self.pins.set_images(&mut self.gpu, images) {
+            Ok(true) => self.labels.invalidate(),
+            Ok(false) => {}
+            Err(e) => self.reports.push(Report::Pins(e)),
         }
         self.markers.check(&self.pins);
     }
