@@ -574,9 +574,11 @@ extern "system" fn Java_mosaic_Native_setCamera(
     }
 }
 
+// `curve`: five numbers as the feel writes a curve, or null for the feel's move curve.
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
 extern "system" fn Java_mosaic_Native_flyTo(
-    _env: *mut JNIEnv,
+    env: *mut JNIEnv,
     _class: jclass,
     handle: jlong,
     lon: jdouble,
@@ -586,16 +588,40 @@ extern "system" fn Java_mosaic_Native_flyTo(
     tilt: jdouble,
     timed: jboolean,
     duration: jdouble,
+    curve: jdoubleArray,
 ) {
-    if let Some(view) = view(handle) {
-        let camera = Camera {
-            lon,
-            lat,
-            zoom,
-            bearing,
-            tilt,
-        };
-        view.map.fly_to(camera, (timed != 0).then_some(duration));
+    let Some(view) = view(handle) else { return };
+    let camera = Camera {
+        lon,
+        lat,
+        zoom,
+        bearing,
+        tilt,
+    };
+    let curve = match curve.is_null() {
+        true => Vec::new(),
+        false => Env(env).doubles(curve),
+    };
+    match mosaic_sdk::curve_from_numbers(&curve) {
+        Ok(curve) => view
+            .map
+            .fly_to(camera, (timed != 0).then_some(duration), curve),
+        Err(why) => view.map.report(ReportKind::Camera, why),
+    }
+}
+
+// The feel's numbers in its order.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setFeel(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    numbers: jdoubleArray,
+) {
+    let Some(view) = view(handle) else { return };
+    match mosaic_sdk::Feel::from_numbers(&Env(env).doubles(numbers)) {
+        Ok(feel) => view.map.set_feel(feel),
+        Err(why) => view.map.report(ReportKind::Map, why),
     }
 }
 
@@ -615,6 +641,7 @@ extern "system" fn Java_mosaic_Native_setLimits(
         min_zoom,
         max_zoom,
         bounds: bounds.as_deref().and_then(bounds_of),
+        ..Limits::default()
     });
 }
 
@@ -654,11 +681,12 @@ extern "system" fn Java_mosaic_Native_setTilts(
     }
 }
 
-// The view's own sight when `handle` is not 0, else `sight`: camera, zoom limits, bounds (NaN: none), size, scale.
+// The view's own sight when `handle` is not 0, else `sight`: camera, zoom limits, bounds (NaN: none), size, scale, then the feel's numbers.
 fn sight_of(env: Env, handle: jlong, sight: jdoubleArray) -> Option<Sight> {
     if let Some(view) = view(handle) {
         return Some(view.map.sight());
     }
+    let numbers = env.doubles(sight);
     let [
         lon,
         lat,
@@ -674,7 +702,7 @@ fn sight_of(env: Env, handle: jlong, sight: jdoubleArray) -> Option<Sight> {
         width,
         height,
         scale,
-    ] = <[f64; 14]>::try_from(env.doubles(sight)).ok()?;
+    ] = <[f64; 14]>::try_from(numbers.get(..14)?).ok()?;
     let camera = Camera {
         lon,
         lat,
@@ -691,6 +719,7 @@ fn sight_of(env: Env, handle: jlong, sight: jdoubleArray) -> Option<Sight> {
             east: e,
             north: n,
         }),
+        max_tilt: mosaic_sdk::max_tilt(&numbers[14..]),
     };
     let size = [width, height].map(|v| v as u32);
     Some(Sight::new(camera, limits, size, scale as f32))
@@ -829,6 +858,8 @@ extern "system" fn Java_mosaic_Native_setPins(
     titles: jbyteArray,
     title_ends: jintArray,
     importance: jfloatArray,
+    scales: jfloatArray,
+    groups: jbyteArray,
     labels: jbyteArray,
     label_ends: jintArray,
 ) {
@@ -847,6 +878,8 @@ extern "system" fn Java_mosaic_Native_setPins(
         &env.bytes(titles),
         &env.ints(title_ends),
         &env.floats(importance),
+        &env.floats(scales),
+        &env.bytes(groups),
         &env.bytes(labels),
         &env.ints(label_ends),
     );

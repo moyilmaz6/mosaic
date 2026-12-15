@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::camera::View;
+use crate::feel::Ease;
 use crate::globe::{EARTH_RADIUS_M, MAX_LAT, lon_lat, point, world_x, world_y};
 use crate::gpu::{
     CLASSES, DrawCall, DrawUniform, Geometry, Gpu, Mesh, ModelMesh, Palette, Pipe, Rows, Sprite,
@@ -8,7 +9,6 @@ use crate::gpu::{
 };
 use crate::model::{self, ModelData};
 use crate::pins::{Pins, sprite};
-use crate::smoothstep;
 use crate::vec::Vec3;
 
 const GLIDE: f64 = 1.0;
@@ -115,6 +115,9 @@ struct Model {
 }
 
 pub(crate) struct Markers {
+    glide: f64,
+    tap: f64,
+    ease: Ease,
     markers: Vec<Marker>,
     glides: HashMap<String, Glide>,
     models: HashMap<String, Model>,
@@ -131,6 +134,9 @@ pub(crate) struct Markers {
 impl Markers {
     pub(crate) fn new() -> Markers {
         Markers {
+            glide: GLIDE,
+            tap: TAP,
+            ease: Ease::default(),
             markers: Vec::new(),
             glides: HashMap::new(),
             models: HashMap::new(),
@@ -143,6 +149,13 @@ impl Markers {
             shown: Vec::new(),
             reports: Vec::new(),
         }
+    }
+
+    // Seconds a glide takes on `ease`, and the least tap target in points.
+    pub(crate) fn set_feel(&mut self, glide: f64, tap: f64, ease: Ease) {
+        self.glide = ease.time(glide);
+        self.tap = tap;
+        self.ease = ease;
     }
 
     // The whole set; a refused set keeps the one before. A marker named again at a new place glides if it says so.
@@ -302,7 +315,7 @@ impl Markers {
             .map(|m| self.placed_at(m, now))
             .collect();
         self.glides
-            .retain(|_, g| g.start.is_some_and(|start| now - start < GLIDE));
+            .retain(|_, g| g.start.is_some_and(|start| now - start < self.glide));
         let widened = !self.stale
             && self.circles.iter().any(|c| {
                 let width = outline_m(&self.markers[c.marker], placed[c.marker], view);
@@ -314,7 +327,7 @@ impl Markers {
         }
         let scale = view.scale();
         let bearing = view.camera().bearing;
-        let tap = TAP * scale;
+        let tap = self.tap * scale;
         let (mut sprites, mut rows) = (Vec::new(), Vec::new());
         self.hits.clear();
         self.blocks.clear();
@@ -546,7 +559,7 @@ impl Markers {
         else {
             return to;
         };
-        let t = smoothstep((now - start) / GLIDE);
+        let t = self.ease.progress(now - start, self.glide, 0.0);
         let turn = (to.heading - from.heading + 540.0).rem_euclid(360.0) - 180.0;
         Placed {
             place: slerp(from.place, to.place, t),

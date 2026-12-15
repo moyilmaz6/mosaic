@@ -7,6 +7,7 @@ use tessera::{Decoder, GRID, Layer, Manifest, SIZE_ONE, Tile, relief_side};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
+use crate::feel::{Ease, Feel, Tilts};
 use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
@@ -385,15 +386,36 @@ impl Map {
         self.camera = self.limits.clamp(camera);
     }
 
-    // Limits that are not valid are reported and ignored; the camera is clamped to new ones.
+    // Limits that are not valid are reported and ignored; the camera is clamped to new ones. The most tilt is the feel's.
     pub fn set_limits(&mut self, limits: Limits) {
         if !limits.is_valid() {
             return self.reports.push(Report::Camera(format!(
                 "limits: {limits:?} are not a zoom range within 0 to 22 and a box within ±180 and ±90"
             )));
         }
-        self.limits = limits;
-        self.camera = limits.clamp(self.camera);
+        self.limits = Limits {
+            max_tilt: self.limits.max_tilt,
+            ..limits
+        };
+        self.camera = self.limits.clamp(self.camera);
+    }
+
+    // A feel that is not valid is reported and ignored; true when taken.
+    pub fn set_feel(&mut self, feel: &Feel) -> bool {
+        if let Err(why) = feel.check() {
+            self.reports
+                .push(Report::Map(format!("{why}; the feel before is kept")));
+            return false;
+        }
+        self.limits.max_tilt = Tilts::of(&feel.max_tilt);
+        self.camera = self.limits.clamp(self.camera);
+        let transition = Ease::new(feel.transition_curve);
+        self.pins
+            .set_feel(feel, transition, Ease::new(feel.pin_curve));
+        self.markers
+            .set_feel(feel.marker_glide, feel.tap_target, transition);
+        self.labels.set_fade(feel.label_fade, transition);
+        true
     }
 
     pub fn limits(&self) -> Limits {

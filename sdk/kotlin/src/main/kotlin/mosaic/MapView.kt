@@ -221,6 +221,14 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             sendLimits()
         }
 
+    // Every gesture, inertia, camera-move and transition value, set whole; one that is not valid is reported and the one before kept.
+    var feel: Feel = Feel()
+        set(feel) {
+            if (offMain("feel")) return
+            field = feel
+            sendFeel()
+        }
+
     // Language tags, most preferred first; empty shows every label's local name.
     var languages: List<String> = emptyList()
         set(tags) {
@@ -254,13 +262,13 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         holder.addCallback(surfaceCallback)
     }
 
-    // `duration` in seconds, at most 4; 0 moves at once; null takes a time from the distance.
-    fun flyTo(camera: Camera, duration: Double? = null) {
+    // `duration` in seconds, at most the feel's longest move; 0 moves at once; null takes a time from the distance. `curve` for this move, null: the feel's move curve.
+    fun flyTo(camera: Camera, duration: Double? = null, curve: Curve? = null) {
         if (offMain("flyTo")) return
         if (handle == 0L) {
             stored = camera
         } else {
-            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt, duration != null, duration ?: 0.0)
+            Native.flyTo(handle, camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt, duration != null, duration ?: 0.0, curve?.numbers)
         }
         request()
     }
@@ -393,6 +401,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         Native.setInteractive(view, interactive)
         Native.setRotates(view, rotates)
         Native.setTilts(view, tilts)
+        sendFeel()
         sendLimits()
         stored?.let { Native.setCamera(view, it.lon, it.lat, it.zoom, it.bearing, it.tilt) }
         Native.setPinsFromZoom(view, pinsFromZoom)
@@ -445,7 +454,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             c.lon, c.lat, c.zoom, c.bearing, c.tilt, minZoom, maxZoom,
             b?.west ?: Double.NaN, b?.south ?: 0.0, b?.east ?: 0.0, b?.north ?: 0.0,
             width.toDouble(), height.toDouble(), resources.displayMetrics.density.toDouble(),
-        )
+        ) + feel.numbers
     }
 
     private fun free() {
@@ -550,6 +559,12 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         }
     }
 
+    private fun sendFeel() {
+        if (handle == 0L) return
+        Native.setFeel(handle, feel.numbers)
+        request()
+    }
+
     private fun sendLimits() {
         if (handle == 0L) return
         val b = cameraBounds
@@ -589,7 +604,9 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val lon = DoubleArray(pins.size) { pins[it].lon }
         val lat = DoubleArray(pins.size) { pins[it].lat }
         val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
-        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance, labels, labelEnds)
+        val scales = FloatArray(pins.size) { pins[it].scale.toFloat() }
+        val groups = ByteArray(pins.size) { if (pins[it].groups) 1 else 0 }
+        Native.setPins(handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds, importance, scales, groups, labels, labelEnds)
         request()
     }
 

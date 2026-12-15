@@ -1,19 +1,9 @@
 use std::f64::consts::{PI, TAU};
 
-use mosaic::{Camera, Map};
+use mosaic::{Camera, Feel, Map};
 
-const WHEEL_ZOOM: f64 = 1.0 / 450.0;
-const PINCH_ZOOM: f64 = 1.0 / 100.0;
 const TURN_MIN: f64 = 8.0;
-const TILT_SLOP: f64 = 8.0;
 const TILT_MIN: f64 = 4.0;
-const TILT_WAIT: f64 = 3.0 * TILT_SLOP;
-const TILT_RATE: f64 = 0.3;
-const TAP_TIME: f64 = 0.3;
-const TAP_SLOP: f64 = 8.0;
-const DOUBLE_TIME: f64 = 0.3;
-const DOUBLE_REACH: f64 = 24.0;
-const TRAIL: f64 = 0.1;
 
 #[derive(Default)]
 pub(crate) struct Input {
@@ -100,18 +90,19 @@ impl Input {
         to: [f64; 2],
         now: f64,
         scale: f64,
+        feel: &Feel,
     ) -> bool {
         let Some(at) = self.down.iter().position(|&(i, _)| i == pointer) else {
             return false;
         };
         let from = std::mem::replace(&mut self.down[at].1, to);
-        self.stray(pointer, to, scale);
+        self.stray(pointer, to, scale, feel);
         let panning = self.down.len() == 1 && !self.turning;
         if panning {
             if from != to {
                 map.set_camera(map.view().pan(from, to));
             }
-            self.trail.retain(|&(t, _, _)| t >= now - TRAIL);
+            self.trail.retain(|&(t, _, _)| t >= now - feel.fling_window);
             self.trail.push((now, to, map.view().camera()));
             return from != to;
         }
@@ -131,7 +122,10 @@ impl Input {
                     map.set_camera(view.rotate_about(centre, -swept.to_degrees()));
                 }
                 if !self.fixed_tilt {
-                    map.set_camera(map.view().tilt_by(-(to[1] - from[1]) / scale * TILT_RATE));
+                    map.set_camera(
+                        map.view()
+                            .tilt_by(-(to[1] - from[1]) / scale * feel.tilt_rate),
+                    );
                 }
             }
             (_, 0 | 1) => match self.pair {
@@ -140,14 +134,14 @@ impl Input {
                     let d = [sub(now_at[0], starts[0]), sub(now_at[1], starts[1])];
                     let moved = d.map(|d| d[0].hypot(d[1]));
                     let (lead, rest) = if moved[0] >= moved[1] { (0, 1) } else { (1, 0) };
-                    if moved[lead] < TILT_SLOP * scale {
+                    if moved[lead] < feel.tilt_slop * scale {
                         return false;
                     }
                     let upright = |d: [f64; 2]| d[1].abs() >= 2.0 * d[0].abs();
                     if !self.fixed_tilt
                         && upright(d[lead])
                         && moved[rest] < TILT_MIN * scale
-                        && moved[lead] < TILT_WAIT * scale
+                        && moved[lead] < feel.tilt_wait * scale
                     {
                         return false;
                     }
@@ -157,7 +151,7 @@ impl Input {
                             .all(|&d| d[1].abs() >= TILT_MIN * scale && upright(d));
                     if vertical {
                         self.pair = Pair::Tilt;
-                        let by = -(d[0][1] + d[1][1]) / scale * TILT_RATE / 2.0;
+                        let by = -(d[0][1] + d[1][1]) / scale * feel.tilt_rate / 2.0;
                         map.set_camera(map.view().tilt_by(by));
                     } else {
                         self.pair = Pair::Free;
@@ -167,7 +161,7 @@ impl Input {
                 Pair::Tilt => {
                     map.set_camera(
                         map.view()
-                            .tilt_by(-(to[1] - from[1]) / scale * TILT_RATE / 2.0),
+                            .tilt_by(-(to[1] - from[1]) / scale * feel.tilt_rate / 2.0),
                     );
                 }
                 Pair::Free => {
@@ -183,24 +177,31 @@ impl Input {
     }
 
     // Follows a pointer without moving the camera, so that a press that strays is no tap.
-    pub(crate) fn track(&mut self, pointer: u32, to: [f64; 2], scale: f64) {
+    pub(crate) fn track(&mut self, pointer: u32, to: [f64; 2], scale: f64, feel: &Feel) {
         if let Some(at) = self.down.iter().position(|&(i, _)| i == pointer) {
             self.down[at].1 = to;
-            self.stray(pointer, to, scale);
+            self.stray(pointer, to, scale, feel);
         }
     }
 
-    fn stray(&mut self, pointer: u32, to: [f64; 2], scale: f64) {
+    fn stray(&mut self, pointer: u32, to: [f64; 2], scale: f64, feel: &Feel) {
         if self
             .press
             .as_ref()
-            .is_some_and(|p| p.pointer == pointer && distance(p.at, to) >= TAP_SLOP * scale)
+            .is_some_and(|p| p.pointer == pointer && distance(p.at, to) >= feel.tap_slop * scale)
         {
             self.press = None;
         }
     }
 
-    pub(crate) fn release(&mut self, pointer: u32, at: [f64; 2], now: f64, scale: f64) -> Lift {
+    pub(crate) fn release(
+        &mut self,
+        pointer: u32,
+        at: [f64; 2],
+        now: f64,
+        scale: f64,
+        feel: &Feel,
+    ) -> Lift {
         let Some(i) = self.down.iter().position(|&(p, _)| p == pointer) else {
             return Lift::Rest;
         };
@@ -213,12 +214,12 @@ impl Input {
             Some(p) if p.pointer == pointer => self.press.take(),
             _ => None,
         }
-        .filter(|p| now - p.time <= TAP_TIME && distance(p.at, at) < TAP_SLOP * scale);
+        .filter(|p| now - p.time <= feel.tap_time && distance(p.at, at) < feel.tap_slop * scale);
         let trail = std::mem::take(&mut self.trail);
         if let Some(p) = tap {
             return Lift::Tap { pressed: p.time };
         }
-        let recent = &trail[trail.partition_point(|&(t, _, _)| t < now - TRAIL)..];
+        let recent = &trail[trail.partition_point(|&(t, _, _)| t < now - feel.fling_window)..];
         let (Some(&(t0, p0, _)), Some(&(t1, p1, _))) = (recent.first(), recent.last()) else {
             return Lift::Rest;
         };
@@ -251,10 +252,18 @@ impl Input {
         self.trail.clear();
     }
 
-    pub(crate) fn map_tap(&mut self, at: [f64; 2], pressed: f64, now: f64, scale: f64) -> bool {
+    pub(crate) fn map_tap(
+        &mut self,
+        at: [f64; 2],
+        pressed: f64,
+        now: f64,
+        scale: f64,
+        feel: &Feel,
+    ) -> bool {
         match self.map_tap.take() {
             Some((t, p))
-                if pressed - t <= DOUBLE_TIME && distance(p, at) <= DOUBLE_REACH * scale =>
+                if pressed - t <= feel.double_tap_time
+                    && distance(p, at) <= feel.double_tap_reach * scale =>
             {
                 true
             }
@@ -269,8 +278,13 @@ impl Input {
         self.map_tap = None;
     }
 
-    pub(crate) fn wheel(map: &mut Map, at: [f64; 2], by: f64, pinch: bool) -> bool {
-        let by = -by * if pinch { PINCH_ZOOM } else { WHEEL_ZOOM };
+    pub(crate) fn wheel(map: &mut Map, at: [f64; 2], by: f64, pinch: bool, feel: &Feel) -> bool {
+        let by = -by
+            * if pinch {
+                feel.trackpad_zoom_rate
+            } else {
+                feel.wheel_zoom_rate
+            };
         if by == 0.0 {
             return false;
         }

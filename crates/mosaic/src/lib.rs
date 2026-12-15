@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod camera;
+mod feel;
 mod globe;
 mod gpu;
 mod groups;
@@ -22,6 +23,7 @@ mod text;
 mod vec;
 
 pub use camera::{Bounds, Camera, Limits, Region, View, points};
+pub use feel::{Curve, Ease, Feel, TILT_STOPS, TiltStop, Tilts};
 pub use globe::TileKey;
 pub use labels::Stats;
 pub use map::{Accessed, Accessible, Map, Raised};
