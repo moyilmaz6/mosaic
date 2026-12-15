@@ -56,6 +56,7 @@ data class Feel(
     val tiltSlop: Double = 8.0,
     val tiltWait: Double = 24.0,
     val tiltRate: Double = 0.3,
+    val turnSlop: Double = 15.0,
     val maxTilt: List<TiltStop> = listOf(TiltStop(4.0, 0.0), TiltStop(10.0, 40.0), TiltStop(16.0, 60.0)),
     val wheelZoomRate: Double = 1.0 / 450.0,
     val trackpadZoomRate: Double = 1.0 / 100.0,
@@ -75,7 +76,8 @@ data class Feel(
     internal val numbers: DoubleArray
         get() = doubleArrayOf(
             tapTime, tapSlop, doubleTapTime, doubleTapReach, doubleTapZoom, doubleTapZoomTime, tapTarget,
-            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, maxTilt.size.toDouble(),
+            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, turnSlop,
+            maxTilt.size.toDouble(),
         ) + maxTilt.flatMap { listOf(it.zoom, it.degrees) }.toDoubleArray() +
             doubleArrayOf(wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove) +
             moveCurve.numbers +
