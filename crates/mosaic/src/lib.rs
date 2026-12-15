@@ -21,6 +21,7 @@ mod source;
 mod style;
 mod text;
 mod vec;
+mod work;
 
 pub use camera::{Bounds, Camera, Limits, Region, View, points};
 pub use feel::{Curve, Ease, Feel, TILT_STOPS, TiltStop, Tilts};
