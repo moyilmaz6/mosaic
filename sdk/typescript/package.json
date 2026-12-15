@@ -1,6 +1,6 @@
 {
   "name": "mosaic",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Mosaic, the map view: a canvas that draws a PMTiles archive in a look, with WebGPU or WebGL2.",
   "type": "module",
