@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::fmt::Display;
 
-use mosaic_sdk::{Accessed, Bounds, Camera, Event, Limits, MapView, ReportKind, Sight};
+use mosaic_sdk::{Accessed, Bounds, Camera, Event, HostWorker, Limits, MapView, ReportKind, Sight};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -18,7 +18,8 @@ fn start() {
 const CORE_TYPES: &str = "export interface CoreEvent { kind: number; text: string; detail: string; numbers: Float64Array; }
 export interface CoreAccessible { kind: number; id: string; label: string; rect: Float64Array; count: number; lon: number; lat: number; zoom: number; }
 export interface CoreCredit { text: string; link: string; }
-export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }";
+export interface CoreFetch { id: number; url: string; range: { offset: number; len: number } | null; fresh: boolean; ifRange: string | null; }
+export interface CoreJob { bytes: Uint8Array; all: boolean; }";
 
 #[wasm_bindgen]
 pub struct MapViewCore {
@@ -102,6 +103,24 @@ impl MapViewCore {
 
     pub fn fail(&mut self, id: f64, retry: bool, why: &str) {
         self.view.fail(id as u64, retry, why);
+    }
+
+    // Decoding jobs for the `DecodeWorker`s, in order: `all` goes to every worker, any other to one.
+    #[wasm_bindgen(unchecked_return_type = "CoreJob[]")]
+    pub fn jobs(&mut self) -> JsValue {
+        let out = js_sys::Array::new();
+        for job in self.view.jobs() {
+            out.push(&object([
+                ("bytes", js_sys::Uint8Array::from(&job.bytes[..]).into()),
+                ("all", job.all.into()),
+            ]));
+        }
+        out.into()
+    }
+
+    // A `DecodeWorker`'s result for one of `jobs`.
+    pub fn done(&mut self, bytes: &[u8]) {
+        self.view.done(bytes);
     }
 
     // The host has no such file: HTTP 404.
@@ -481,6 +500,24 @@ impl MapViewCore {
 
     pub fn backend(&self) -> String {
         self.view.backend().into()
+    }
+}
+
+// Decodes the jobs of a `MapViewCore`, in a Worker of its own.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct DecodeWorker(HostWorker);
+
+#[wasm_bindgen]
+impl DecodeWorker {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> DecodeWorker {
+        DecodeWorker::default()
+    }
+
+    // The result for `MapViewCore.done`; none for a job every worker takes.
+    pub fn run(&mut self, job: &[u8]) -> Option<Vec<u8>> {
+        self.0.run(job)
     }
 }
 
