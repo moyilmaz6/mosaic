@@ -279,6 +279,7 @@ export class MapView {
   #cameraBounds: Bounds | null = null;
   #feel: Feel = {};
   #images = new Map<string, PinImage>();
+  #imagePixels = new Map<string, { image: ImageBitmap; pixels: Uint8Array }>();
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
   #markers: Marker[] = [];
@@ -955,12 +956,15 @@ export class MapView {
     const anchors = new Float32Array(images.size * 2);
     const all: Uint8Array[] = [];
     let i = 0;
+    const next = new Map<string, { image: ImageBitmap; pixels: Uint8Array }>();
     for (const [name, { image, anchorX, anchorY }] of images) {
-      const pixels = this.#pixelsOf(image);
+      const held = this.#imagePixels.get(name);
+      const pixels = held?.image === image ? held.pixels : this.#pixelsOf(image);
       if (pixels === null) {
         this.#report("pins", `images: ${name} cannot be read`);
         return null;
       }
+      next.set(name, { image, pixels });
       all.push(pixels);
       sizes.set([image.width, image.height], i * 2);
       anchors.set([anchorX, anchorY], i * 2);
@@ -971,6 +975,7 @@ export class MapView {
       pixels.set(p, at);
       return at + p.length;
     }, 0);
+    this.#imagePixels = next;
     const [names, nameEnds] = strings([...images.keys()]);
     return { names, nameEnds, sizes, anchors, pixels };
   }
