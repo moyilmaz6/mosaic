@@ -1,5 +1,6 @@
 use std::f64::consts::{PI, TAU};
 
+use crate::feel::Tilts;
 use crate::globe::{
     EARTH_RADIUS_M, MAX_LAT, MAX_TILE_ZOOM, TileKey, lon_lat, mercator_of, point, tile_point,
     world_x, world_y,
@@ -41,7 +42,7 @@ impl Camera {
             lat: self.lat.clamp(-MAX_LAT, MAX_LAT),
             zoom,
             bearing: self.bearing.rem_euclid(360.0),
-            tilt: self.tilt.clamp(0.0, max_tilt(zoom)),
+            tilt: self.tilt.clamp(0.0, MAX_TILT),
         }
     }
 }
@@ -109,12 +110,13 @@ impl Bounds {
     }
 }
 
-// What the app lets the camera do: a zoom range, and a box the centre may not leave.
+// What the app lets the camera do: a zoom range, a box the centre may not leave, and the most tilt by zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub min_zoom: f64,
     pub max_zoom: f64,
     pub bounds: Option<Bounds>,
+    pub max_tilt: Tilts,
 }
 
 impl Default for Limits {
@@ -123,6 +125,7 @@ impl Default for Limits {
             min_zoom: 0.0,
             max_zoom: MAX_ZOOM,
             bounds: None,
+            max_tilt: Tilts::default(),
         }
     }
 }
@@ -146,7 +149,7 @@ impl Limits {
             lon,
             lat,
             zoom,
-            tilt: camera.tilt.min(max_tilt(zoom)),
+            tilt: camera.tilt.min(self.max_tilt.at(zoom)),
             ..camera
         }
     }
@@ -157,18 +160,6 @@ impl Limits {
 pub struct Region {
     pub bounds: Bounds,
     pub whole: bool,
-}
-
-pub fn max_tilt(zoom: f64) -> f64 {
-    if zoom >= 16.0 {
-        MAX_TILT
-    } else if zoom >= 10.0 {
-        40.0 + (zoom - 10.0) * (MAX_TILT - 40.0) / 6.0
-    } else if zoom > 4.0 {
-        (zoom - 4.0) * 40.0 / 6.0
-    } else {
-        0.0
-    }
 }
 
 // Sizes and screen positions in device pixels from the top left; `scale` device pixels per point.
@@ -248,6 +239,11 @@ impl View {
 
     pub fn camera(&self) -> Camera {
         self.camera
+    }
+
+    // The same view held by other limits.
+    pub fn within(&self, limits: Limits) -> View {
+        View::sized(self.camera, self.width, self.height, self.scale, limits)
     }
 
     pub(crate) fn centred(&self, lon: f64, lat: f64) -> View {

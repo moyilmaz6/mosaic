@@ -26,10 +26,14 @@ public struct Pin: Equatable, Sendable {
     public var title: String?
     public var importance: Double
     public var accessibilityLabel: String?
+    // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
+    public var scale: Double
+    // False keeps it out of bubbles: it is always drawn on its own.
+    public var groups: Bool
 
     public init(
         id: String, lon: Double, lat: Double, image: String, picture: String? = nil, title: String? = nil,
-        importance: Double, accessibilityLabel: String? = nil
+        importance: Double, accessibilityLabel: String? = nil, scale: Double = 1, groups: Bool = true
     ) {
         self.id = id
         self.lon = lon
@@ -39,6 +43,86 @@ public struct Pin: Equatable, Sendable {
         self.title = title
         self.importance = importance
         self.accessibilityLabel = accessibilityLabel
+        self.scale = scale
+        self.groups = groups
+    }
+}
+
+// A cubic Bezier from (0, 0) to (1, 1), or a spring of mass 1 that takes its own time and ignores a duration.
+public enum Curve: Equatable, Sendable {
+    case bezier(x1: Double, y1: Double, x2: Double, y2: Double)
+    case spring(stiffness: Double, damping: Double)
+
+    // Smoothstep, exactly.
+    public static let smooth = Curve.bezier(x1: 1.0 / 3.0, y1: 0, x2: 2.0 / 3.0, y2: 1)
+
+    var numbers: [Double] {
+        switch self {
+        case let .bezier(x1, y1, x2, y2): [0, x1, y1, x2, y2]
+        case let .spring(stiffness, damping): [1, stiffness, damping, 0, 0]
+        }
+    }
+}
+
+// The most tilt at a zoom; between stops it runs straight, and past the ends it holds.
+public struct TiltStop: Equatable, Sendable {
+    public var zoom: Double
+    public var degrees: Double
+
+    public init(zoom: Double, degrees: Double) {
+        self.zoom = zoom
+        self.degrees = degrees
+    }
+}
+
+// Every gesture, inertia, camera-move and transition value, set whole; points, seconds, degrees and zoom levels. 0 turns off what is new.
+public struct Feel: Equatable, Sendable {
+    public var tapTime: Double = 0.3
+    public var tapSlop: Double = 8
+    public var doubleTapTime: Double = 0.3
+    public var doubleTapReach: Double = 24
+    public var doubleTapZoom: Double = 1
+    public var doubleTapZoomTime: Double = 0.25
+    public var tapTarget: Double = 44
+    public var panDeceleration: Double = 0.998
+    public var flingFrom: Double = 100
+    public var flingTo: Double = 10
+    public var flingWindow: Double = 0.1
+    public var tiltSlop: Double = 8
+    public var tiltWait: Double = 24
+    public var tiltRate: Double = 0.3
+    public var maxTilt: [TiltStop] = [
+        TiltStop(zoom: 4, degrees: 0), TiltStop(zoom: 10, degrees: 40), TiltStop(zoom: 16, degrees: 60),
+    ]
+    public var wheelZoomRate: Double = 1.0 / 450.0
+    public var trackpadZoomRate: Double = 1.0 / 100.0
+    public var flySpeed: Double = 1.2
+    public var flyCurvature: Double = 2.0.squareRoot()
+    public var longestMove: Double = 4
+    public var moveCurve: Curve = .smooth
+    public var labelFade: Double = 0.25
+    public var bubbleSlide: Double = 0.25
+    public var bubbleHysteresis: Double = 0.6
+    public var markerGlide: Double = 1
+    public var pinGrow: Double = 0
+    public var transitionCurve: Curve = .smooth
+    public var pinCurve: Curve = .smooth
+
+    public init() {}
+
+    // In the order the core reads.
+    var numbers: [Double] {
+        var out = [
+            tapTime, tapSlop, doubleTapTime, doubleTapReach, doubleTapZoom, doubleTapZoomTime, tapTarget,
+            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, Double(maxTilt.count),
+        ]
+        out += maxTilt.flatMap { [$0.zoom, $0.degrees] }
+        out += [wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove]
+        out += moveCurve.numbers
+        out += [labelFade, bubbleSlide, bubbleHysteresis, markerGlide, pinGrow]
+        out += transitionCurve.numbers
+        out += pinCurve.numbers
+        return out
     }
 }
 
@@ -153,7 +237,7 @@ public enum MarkerUnit: Sendable {
     case points, metres
 }
 
-// `size`: width of an image or widest side of a model in `unit`, nil: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a one-second glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, nil: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
 public struct Marker: Equatable, Sendable {
     public var id: String
     public var lon: Double

@@ -1,10 +1,24 @@
-use mosaic::{Bubble, Image, Marker, MarkerShape, Pin};
+use mosaic::{Bubble, Curve, Image, Marker, MarkerShape, Pin};
 
 // Per marker in `numbers`: lon, lat, size (NaN: its own), heading, radius, outline width, fill, outline (0xRRGGBBAA), flags.
 pub const MARKER_NUMBERS: usize = 9;
 // Flags: the shape in the low two bits (0 image, 1 model, 2 circle), then 4 in metres, 8 glides.
 pub const MARKER_METRES: u32 = 4;
 pub const MARKER_GLIDES: u32 = 8;
+
+// A curve as `Feel` writes one, five numbers, or none for no numbers.
+pub fn curve_from_numbers(numbers: &[f64]) -> Result<Option<Curve>, String> {
+    match <[f64; 5]>::try_from(numbers) {
+        _ if numbers.is_empty() => Ok(None),
+        Ok(n) => Curve::from_numbers(n)
+            .map(Some)
+            .ok_or_else(|| format!("camera: the curve {n:?} is not a curve")),
+        Err(_) => Err(format!(
+            "camera: a curve is five numbers, not {}",
+            numbers.len()
+        )),
+    }
+}
 
 // Splits UTF-8 at its end offsets; every byte belongs to exactly one string.
 pub fn split(bytes: &[u8], ends: &[u32]) -> Result<Vec<String>, String> {
@@ -94,7 +108,7 @@ pub fn images_from_columns(
     }
 }
 
-// `count` pins as columns; an empty picture name, title or accessibility label means the pin has none.
+// `count` pins as columns; an empty picture name, title or accessibility label means the pin has none; `scales` 1 draws a picture at its size; `groups` 0 keeps a pin out of bubbles.
 #[allow(clippy::too_many_arguments)]
 pub fn pins_from_columns(
     count: usize,
@@ -109,6 +123,8 @@ pub fn pins_from_columns(
     titles: &[u8],
     title_ends: &[u32],
     importance: &[f32],
+    scales: &[f32],
+    groups: &[u8],
     labels: &[u8],
     label_ends: &[u32],
 ) -> Result<Vec<Pin>, String> {
@@ -128,11 +144,13 @@ pub fn pins_from_columns(
         pictures.len(),
         titles.len(),
         importance.len(),
+        scales.len(),
+        groups.len(),
         labels.len(),
     ];
     if lens.iter().any(|&len| len != count) {
         return Err(format!(
-            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles, importance and labels"
+            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles, importance, scales, groups and labels"
         ));
     }
     let control = |text: &String| text.chars().any(char::is_control);
@@ -151,17 +169,24 @@ pub fn pins_from_columns(
         .zip(pictures)
         .zip(titles)
         .zip(lon.iter().zip(lat))
-        .zip(importance.iter().zip(labels))
+        .zip(importance.iter().zip(scales).zip(groups).zip(labels))
         .map(
-            |(((((id, image), picture), title), (&lon, &lat)), (&importance, label))| Pin {
-                id,
-                lon,
-                lat,
-                image,
-                picture: Some(picture).filter(|p| !p.is_empty()),
-                title: Some(title).filter(|t| !t.is_empty()),
-                importance,
-                accessibility_label: Some(label).filter(|l| !l.is_empty()),
+            |(
+                ((((id, image), picture), title), (&lon, &lat)),
+                (((&importance, &scale), &groups), label),
+            )| {
+                Pin {
+                    id,
+                    lon,
+                    lat,
+                    image,
+                    picture: Some(picture).filter(|p| !p.is_empty()),
+                    title: Some(title).filter(|t| !t.is_empty()),
+                    importance,
+                    accessibility_label: Some(label).filter(|l| !l.is_empty()),
+                    scale,
+                    groups: groups != 0,
+                }
             },
         )
         .collect();
@@ -332,6 +357,8 @@ mod tests {
                 b"",
                 &[0, 0],
                 &[1.0; 2],
+                &[1.0; 2],
+                &[1; 2],
                 b"",
                 &[0, 0],
             )
@@ -352,6 +379,8 @@ mod tests {
                 b"",
                 &[0],
                 &[1.0],
+                &[1.0],
+                &[1],
                 b"",
                 &[0]
             )

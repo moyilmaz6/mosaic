@@ -9,22 +9,24 @@ mod sight;
 use std::sync::{Arc, Mutex};
 
 pub use columns::{
-    MARKER_GLIDES, MARKER_METRES, MARKER_NUMBERS, bubble_from_columns, images_from_columns,
-    markers_from_columns, models_from_columns, pins_from_columns, pixels_len, split, text_len,
+    MARKER_GLIDES, MARKER_METRES, MARKER_NUMBERS, bubble_from_columns, curve_from_numbers,
+    images_from_columns, markers_from_columns, models_from_columns, pins_from_columns, pixels_len,
+    split, text_len,
 };
 pub use load::Fetch;
 pub use mosaic::{
-    Accessed, Accessible, Bounds, Bubble, Camera, Credit, DeviceAsk, DeviceFont, FontData, Image,
-    Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind,
+    Accessed, Accessible, Bounds, Bubble, Camera, Credit, Curve, DeviceAsk, DeviceFont, Feel,
+    FontData, Image, Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind, TILT_STOPS,
+    TiltStop,
 };
-use mosaic::{Map, Picked, points};
-pub use sight::Sight;
+use mosaic::{Ease, Map, Picked, points};
+pub use sight::{Sight, max_tilt};
 
 use crate::input::{Input, Lift};
 use crate::load::{File, Load};
-use crate::motion::{Fling, Fly, Motion, Zoom};
+use crate::motion::{Fling, Fly, Motion, Zoom, moved};
 
-const FLY_MOST: f64 = 4.0;
+const RECENT: f64 = 0.1;
 
 // Who moved the camera: the person, with a gesture or a tap, or the app, by setting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +111,9 @@ pub struct MapView {
     fit: f64,
     input: Input,
     motion: Option<Motion>,
+    feel: Feel,
+    ease: Ease,
+    trace: [Option<(f64, Camera)>; 2],
     load: Load,
     now: f64,
     events: Vec<Event>,
@@ -201,6 +206,9 @@ impl MapView {
             fit,
             input: Input::default(),
             motion: None,
+            feel: Feel::default(),
+            ease: Ease::default(),
+            trace: [None; 2],
             load,
             now: 0.0,
             events: Vec::new(),
@@ -312,6 +320,9 @@ impl MapView {
                 .map(|(kind, message)| Event::Report { kind, message }),
         );
         let camera = self.map.camera();
+        if self.trace[1].is_none_or(|(_, c)| c != camera) {
+            self.trace = [self.trace[1], Some((now, camera))];
+        }
         let moving = self.motion.is_some() || self.input.active();
         let changed = drawn && self.shown.replace(camera) != Some(camera);
         if let Some(camera) = self.shown
@@ -415,10 +426,16 @@ impl MapView {
         self.dirty = true;
     }
 
-    // Animated move to `camera` clamped to the limits; `duration` in seconds, at most 4, 0 at once, `None` by distance.
-    pub fn fly_to(&mut self, camera: Camera, duration: Option<f64>) {
+    // Animated move to `camera` clamped to the limits; `duration` in seconds, at most the feel's longest move, 0 at once, `None` by distance; `curve` for this move, else the feel's.
+    pub fn fly_to(&mut self, camera: Camera, duration: Option<f64>, curve: Option<Curve>) {
         if !self.finite(camera) {
             return;
+        }
+        if let Some(c) = curve.filter(|c| !c.is_valid()) {
+            return self.report(
+                ReportKind::Camera,
+                format!("camera: the curve {c:?} is not a curve"),
+            );
         }
         match duration {
             Some(d) if d.is_nan() || d < 0.0 => self.report(
@@ -426,8 +443,24 @@ impl MapView {
                 format!("camera: the duration {d} is not a time"),
             ),
             Some(0.0) => self.set_camera(camera),
-            _ => self.fly(camera, duration.map(|d| d.min(FLY_MOST)), Cause::App),
+            _ => {
+                let ease = curve.map_or(self.ease, Ease::new);
+                self.fly(camera, duration, Cause::App, ease);
+            }
         }
+    }
+
+    // Every gesture, inertia, camera-move and transition value, set whole; one that is not valid is reported and ignored.
+    pub fn set_feel(&mut self, feel: Feel) {
+        if self.map.set_feel(&feel) {
+            self.ease = Ease::new(feel.move_curve);
+            self.feel = feel;
+        }
+        self.dirty = true;
+    }
+
+    pub fn feel(&self) -> &Feel {
+        &self.feel
     }
 
     // The zoom range and the box the camera's centre stays in; refused limits are reported.
@@ -455,9 +488,9 @@ impl MapView {
         self.input.fixed_tilt = !on;
     }
 
-    // Screen points to places and back, and fitting, with the camera the last frame drew.
+    // Screen points to places and back, and fitting, with the camera the last frame drew; fits keep to the limits.
     pub fn sight(&self) -> Sight {
-        Sight::of(self.map.view(), self.scale)
+        Sight::of(self.map.view(), self.map.limits(), self.scale)
     }
 
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
@@ -547,7 +580,7 @@ impl MapView {
             tilt,
         };
         if self.finite(to) {
-            self.fly(to, None, Cause::Person);
+            self.fly(to, None, Cause::Person, self.ease);
         }
     }
 
@@ -589,8 +622,11 @@ impl MapView {
     pub fn drag(&mut self, pointer: u32, at: [f64; 2], now: f64) {
         let at = self.at(at);
         if !self.interactive {
-            self.input.track(pointer, at, self.scale);
-        } else if self.input.drag(&mut self.map, pointer, at, now, self.scale) {
+            self.input.track(pointer, at, self.scale, &self.feel);
+        } else if self
+            .input
+            .drag(&mut self.map, pointer, at, now, self.scale, &self.feel)
+        {
             self.dirty = true;
         }
     }
@@ -598,10 +634,10 @@ impl MapView {
     pub fn release(&mut self, pointer: u32, at: [f64; 2], now: f64) {
         self.drag(pointer, at, now);
         let at = self.at(at);
-        match self.input.release(pointer, at, now, self.scale) {
+        match self.input.release(pointer, at, now, self.scale, &self.feel) {
             Lift::Tap { pressed } => self.tap(at, pressed, now),
             Lift::Fling { speed, glide } => {
-                self.motion = Fling::new(speed, glide, now).map(Motion::Fling);
+                self.motion = Fling::new(speed, glide, now, &self.feel).map(Motion::Fling);
             }
             Lift::Rest => {}
         }
@@ -618,7 +654,7 @@ impl MapView {
             return;
         }
         let at = self.at(at);
-        if Input::wheel(&mut self.map, at, by, pinch) {
+        if Input::wheel(&mut self.map, at, by, pinch, &self.feel) {
             self.cause = Cause::Person;
             self.motion = None;
             self.dirty = true;
@@ -675,10 +711,14 @@ impl MapView {
                     bearing,
                     tilt,
                 };
-                self.fly(to, None, Cause::Person);
+                self.fly(to, None, Cause::Person, self.ease);
             }
-            None if self.interactive && self.input.map_tap(at, pressed, now, self.scale) => {
-                self.motion = Some(Motion::Zoom(Zoom::new(self.map.camera(), at, now)));
+            None if self.interactive
+                && self.input.map_tap(at, pressed, now, self.scale, &self.feel) =>
+            {
+                let (by, time) = (self.feel.double_tap_zoom, self.feel.double_tap_zoom_time);
+                let zoom = Zoom::new(self.map.camera(), at, by, time, self.ease, now);
+                self.motion = Some(Motion::Zoom(zoom));
             }
             None => {
                 if let Some((lon, lat)) = self.map.view().unproject(at) {
@@ -688,11 +728,22 @@ impl MapView {
         }
     }
 
-    fn fly(&mut self, camera: Camera, duration: Option<f64>, cause: Cause) {
+    fn fly(&mut self, camera: Camera, duration: Option<f64>, cause: Cause, ease: Ease) {
         let span = f64::from(self.config.width.max(self.config.height)) / self.scale;
         let to = self.map.limits().clamp(camera);
+        let velocity = self.velocity();
         self.cause = cause;
-        self.motion = Some(Motion::Fly(Fly::new(self.map.camera(), to, span, duration)));
+        let fly = Fly::new(self.map.camera(), to, span, duration, &self.feel, ease);
+        self.motion = Some(Motion::Fly(fly.keeping(velocity)));
+    }
+
+    // The camera's velocity while a move is in flight, as `moved` measures it per second.
+    fn velocity(&self) -> Option<[f64; 3]> {
+        let [Some((t0, c0)), Some((t1, c1))] = self.trace else {
+            return None;
+        };
+        let fresh = self.motion.is_some() && self.now - t1 <= RECENT && t1 > t0;
+        fresh.then(|| moved(c0, c1).map(|d| d / (t1 - t0)))
     }
 
     fn draw(&mut self, now: f64) -> bool {

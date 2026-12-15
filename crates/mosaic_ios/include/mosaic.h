@@ -11,7 +11,7 @@ typedef struct { uint64_t offset, len; } MosaicRange;
 // Degrees; `west` past `east` crosses the date line.
 typedef struct { double west, south, east, north; } MosaicBounds;
 typedef struct { const uint8_t *ptr; size_t len; } MosaicText;
-// What a view shows with no map yet: camera, limits (`bounds` only when `bounded`), size in device pixels, scale per point.
+// What a view shows with no map yet: camera, limits (`bounds` only when `bounded`), size in device pixels, scale per point, and `feel_len` numbers of the feel as `mosaic_set_feel` takes them.
 typedef struct {
     MosaicCamera camera;
     double min_zoom, max_zoom;
@@ -19,6 +19,8 @@ typedef struct {
     bool bounded;
     uint32_t width, height;
     float scale;
+    const double *feel;
+    size_t feel_len;
 } MosaicSight;
 // `range` holds only when `ranged`; `fresh`: revalidate with the server; `if_range`: the If-Range header, or none.
 typedef struct { uint64_t id; MosaicText url; MosaicRange range; bool ranged; bool fresh; MosaicText if_range; } MosaicFetch;
@@ -82,8 +84,10 @@ void mosaic_set_border_view(MosaicView *view, MosaicText country);
 void mosaic_set_light(MosaicView *view, float light);
 MosaicCamera mosaic_camera(const MosaicView *view);
 void mosaic_set_camera(MosaicView *view, MosaicCamera camera);
-// `duration` in seconds, NULL: a time from the distance.
-void mosaic_fly_to(MosaicView *view, MosaicCamera camera, const double *duration);
+// `duration` in seconds, NULL: a time from the distance; `curve` five numbers as the feel writes one, NULL: the feel's move curve.
+void mosaic_fly_to(MosaicView *view, MosaicCamera camera, const double *duration, const double *curve);
+// `len` numbers in the feel's order, a curve as five and the most tilt as a count then zoom and degree pairs.
+void mosaic_set_feel(MosaicView *view, const double *numbers, size_t len);
 // `bounds` NULL: none.
 void mosaic_set_limits(MosaicView *view, double min_zoom, double max_zoom, const MosaicBounds *bounds);
 void mosaic_set_interactive(MosaicView *view, bool on);
@@ -103,12 +107,12 @@ bool mosaic_camera_for(const MosaicView *view, const MosaicSight *sight, size_t 
 // `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `names` up to the last end, `pixels` the sum of width * height * 4.
 void mosaic_set_images(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                        const uint32_t *sizes, const float *anchors, const uint8_t *pixels);
-// Every `_ends`, `lon`, `lat` and `importance` has `count` items, each string column up to its last end; an empty picture, title or label is none.
+// Every `_ends`, `lon`, `lat`, `importance`, `scales` and `groups` has `count` items, each string column up to its last end; an empty picture, title or label is none; `groups` 0 keeps a pin out of bubbles.
 void mosaic_set_pins(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
                      const double *lon, const double *lat, const uint8_t *images, const uint32_t *image_ends,
                      const uint8_t *pictures, const uint32_t *picture_ends, const uint8_t *titles,
-                     const uint32_t *title_ends, const float *importance, const uint8_t *labels,
-                     const uint32_t *label_ends);
+                     const uint32_t *title_ends, const float *importance, const float *scales,
+                     const uint8_t *groups, const uint8_t *labels, const uint32_t *label_ends);
 // `digit_ends` has `count` items, ten for 0 to 9; an empty image is no bubble; `label` replaces `{count}` with the count, empty: none.
 void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const uint8_t *digits,
                        const uint32_t *digit_ends, MosaicText label);
