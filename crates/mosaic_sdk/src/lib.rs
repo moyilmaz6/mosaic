@@ -97,6 +97,12 @@ impl Event {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<MapView>();
+};
+
 pub struct MapView {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -104,6 +110,7 @@ pub struct MapView {
     queue: wgpu::Queue,
     surface: Option<wgpu::Surface<'static>>,
     config: wgpu::SurfaceConfiguration,
+    configured: bool,
     view_format: wgpu::TextureFormat,
     backend: &'static str,
     map: Map,
@@ -183,7 +190,6 @@ impl MapView {
         let mut map = Map::new(&device, &queue, view_format);
         map.resize(fitted[0], fitted[1]);
         map.set_scale(scale as f32);
-        surface.configure(&device, &config);
         let backend = backend_name(adapter.get_info().backend);
         let device_lost = Arc::new(Mutex::new(None));
         let slot = Arc::clone(&device_lost);
@@ -199,6 +205,7 @@ impl MapView {
             queue,
             surface: Some(surface),
             config,
+            configured: false,
             view_format,
             backend,
             map,
@@ -246,6 +253,7 @@ impl MapView {
         });
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
+            self.configured = true;
             self.dirty = true;
         }
         self.surface_lost = false;
@@ -270,6 +278,7 @@ impl MapView {
             self.map.resize(size[0], size[1]);
             if let Some(surface) = &self.surface {
                 surface.configure(&self.device, &self.config);
+                self.configured = true;
             }
             self.dirty = true;
         }
@@ -759,6 +768,10 @@ impl MapView {
         let Some(surface) = &self.surface else {
             return false;
         };
+        if !self.configured {
+            surface.configure(&self.device, &self.config);
+            self.configured = true;
+        }
         let view_format = self.view_format;
         let (mut frame, mut failed) = (None, None);
         self.map

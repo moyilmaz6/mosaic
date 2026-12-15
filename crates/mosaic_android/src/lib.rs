@@ -34,7 +34,15 @@ impl Drop for View {
     }
 }
 
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<View>();
+};
+
 struct Window(NonNull<ndk_sys::ANativeWindow>);
+
+// SAFETY: an ANativeWindow is reference counted and safe to use and release from any thread.
+unsafe impl Send for Window {}
 
 impl Window {
     fn new(env: Env, surface: jobject) -> Option<Window> {
@@ -269,7 +277,7 @@ impl Env {
 }
 
 fn view<'a>(handle: jlong) -> Option<&'a mut View> {
-    // SAFETY: a nonzero handle is a View from create that destroy has not freed, used on the main thread only.
+    // SAFETY: a nonzero handle is a View from create that destroy has not freed, created on any thread, then used from one thread.
     unsafe { (handle as *mut View).as_mut() }
 }
 
