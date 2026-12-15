@@ -13,6 +13,8 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.accessibility.AccessibilityNodeProvider
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import kotlin.math.ceil
 import kotlin.math.pow
 
@@ -26,6 +28,8 @@ private const val MARKER_TAP = 7
 private const val REASON_BYTES = 1024
 private const val LOSS_WINDOW = 60.0
 private const val MOST_LOSSES = 3
+
+private val creator = Executors.newSingleThreadExecutor { Thread(it, "mosaic-create").apply { isDaemon = true } }
 
 class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : SurfaceView(context, attrs) {
     var onPinTap: ((String) -> Unit)? = null
@@ -52,6 +56,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private val flying = HashMap<Long, Loading>()
     private val access = Access(this, ::activate)
     private var handle = 0L
+    private var creating: FutureTask<Long>? = null
     private var device = ""
     private var posted = false
     private var shown = false
@@ -255,6 +260,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
+            dropCreation()
             if (handle != 0L) Native.setSurface(handle, null)
         }
     }
@@ -378,7 +384,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     }
 
     private fun start(surface: Surface) {
-        if (destroyed || blank || resting) return
+        if (destroyed || blank || resting || creating != null) return
         Native.missing?.let {
             blank = true
             return report(ReportKind.MAP, "map: the native library cannot be loaded: $it")
@@ -387,13 +393,31 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val size = frame.width() to frame.height()
         if (size == failedSize) return
         val reason = ByteArray(REASON_BYTES)
-        val view = Native.create(surface, size.first, size.second, resources.displayMetrics.density, reason)
+        val density = resources.displayMetrics.density
+        val task = FutureTask { Native.create(surface, size.first, size.second, density, reason) }
+        creating = task
+        creator.execute {
+            task.run()
+            main.post { created(task, size, reason) }
+        }
+    }
+
+    private fun created(task: FutureTask<Long>, size: Pair<Int, Int>, reason: ByteArray) {
+        if (creating !== task) return
+        creating = null
+        val view = task.get()
+        val frame = holder.surfaceFrame
         if (view == 0L) {
             failedSize = size
-            return report(ReportKind.GPU, "map: " + reason.decodeToString().trimEnd('\u0000'))
+            report(ReportKind.GPU, "map: " + reason.decodeToString().trimEnd('\u0000'))
+            if ((frame.width() to frame.height()) != size) holder.surface.takeIf { it.isValid }?.let(::start)
+            return
         }
         failedSize = null
         handle = view
+        if (frame.width() > 0 && frame.height() > 0) {
+            Native.resize(view, frame.width(), frame.height(), resources.displayMetrics.density)
+        }
         device = Native.backend(view).decodeToString()
         Native.setTiles(view, tiles?.encodeToByteArray())
         Native.setLook(view, look?.encodeToByteArray())
@@ -459,6 +483,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     }
 
     private fun free() {
+        dropCreation()
         for (loading in flying.values) loading.cancel()
         flying.clear()
         access.update(emptyList())
@@ -470,6 +495,12 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             handle = 0L
             device = ""
         }
+    }
+
+    private fun dropCreation() {
+        val task = creating ?: return
+        creating = null
+        task.get().takeIf { it != 0L }?.let(Native::destroy)
     }
 
     private fun pause() {
