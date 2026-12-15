@@ -6,7 +6,7 @@ use std::pin::pin;
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
 use std::task::{Context, Poll, Waker};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
@@ -161,6 +161,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     }
     map.set_languages(&shot.languages);
     loop {
+        settle(&mut map);
         let wants = map.wanted().parts;
         if wants.is_empty() {
             break;
@@ -178,7 +179,8 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let (mut pictures, mut held, mut refused) = (0, 0, 0);
     let mut frames = 0;
     for frame in 0..FRAMES {
-        map.render(&target, f64::from(frame));
+        settle(&mut map);
+        map.render(f64::from(frame), || Some(target.clone()));
         frames = frame + 1;
         let asks = map.asks();
         let answered = !asks.is_empty();
@@ -259,7 +261,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let mut times = Vec::with_capacity(TIMED_FRAMES as usize);
     for frame in 0..TIMED_FRAMES {
         let start = Instant::now();
-        map.render(&target, f64::from(frames + frame));
+        map.render(f64::from(frames + frame), || Some(target.clone()));
         device.poll(wgpu::PollType::Wait {
             submission_index: None,
             timeout: None,
@@ -502,6 +504,15 @@ fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {
         return Err(format!("the GPU reported {gpu} errors; no image written").into());
     }
     Ok(())
+}
+
+// Installs every decode in flight, so a shot draws what was asked for before its next frame.
+fn settle(map: &mut Map) {
+    while map.decoding() {
+        if !map.install() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {

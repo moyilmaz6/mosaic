@@ -2,8 +2,9 @@ use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
-use tessera::{Decoder, GRID, Layer, Manifest, SIZE_ONE, Tile, relief_side};
+use tessera::{GRID, Layer, Manifest, SIZE_ONE};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
@@ -17,13 +18,13 @@ use crate::labels::{self, Labels, Landmark, Scene, Stats, TileLabels};
 use crate::landmarks::{self, Footprint, LANDMARK_ASK_REACH_M};
 use crate::look::{LayerLook, Look, ModelPaint};
 use crate::markers::{Marker, Markers};
-use crate::model::{self, Outline};
+use crate::model::{ModelError, Outline};
 use crate::pins::{Bubble, Image, Picked, Pin, Pins};
-use crate::relief;
 use crate::source::{Got, Lookup, Part, Source, Wanted};
 use crate::style::Style;
 use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, LookFile, Text};
 use crate::vec::Vec3;
+use crate::work::{Decoded, Done, Job, Read, Work};
 
 const HELD: usize = 768;
 const RELIEF_HELD: u64 = 32 << 20;
@@ -70,9 +71,10 @@ pub enum Accessed {
 pub struct Map {
     gpu: Gpu,
     source: Source,
-    decoder: Decoder,
-    scratch: Tile,
-    manifest: Option<Manifest>,
+    source_generation: u64,
+    work: Work,
+    flight: HashSet<TileKey>,
+    manifest: Option<Arc<Manifest>>,
     look: Option<Look>,
     generation: u64,
     view: Option<String>,
@@ -170,8 +172,9 @@ impl Map {
         Map {
             gpu,
             source: Source::archive(),
-            decoder: Decoder::default(),
-            scratch: Tile::default(),
+            source_generation: crate::generation(),
+            work: Work::new(),
+            flight: HashSet::new(),
             manifest: None,
             look: None,
             generation: crate::generation(),
@@ -301,36 +304,21 @@ impl Map {
         {
             return;
         }
-        let slot = match bytes.map(|b| model::read(b, self.gpu.format().is_srgb())) {
-            Some(Ok(data)) => {
-                if let Some(look) = &self.look
-                    && look.landmarks().iter().any(|l| l.file == name)
-                {
-                    let plan = model::plan(&data);
-                    for (entry, l) in look.landmarks().iter().enumerate() {
-                        if l.file == name {
-                            let footprint = Footprint::new(entry, l, &plan);
-                            let reach = footprint.reach_m();
-                            if reach > LANDMARK_ASK_REACH_M {
-                                self.reports.push(Report::Model(format!(
-                                    "{name}: reaches {reach:.0} m from its at, past the {LANDMARK_ASK_REACH_M:.0} m within which a landmark is asked"
-                                )));
-                            }
-                            self.cache.mark_stale(&footprint);
-                            let at = self.footprints.partition_point(|f| f.entry < entry);
-                            self.footprints.insert(at, footprint);
-                        }
-                    }
-                }
-                ModelSlot::Ready(self.gpu.model(&data), model::outline(&data))
-            }
-            Some(Err(why)) => {
-                self.reports.push(Report::Model(format!("{name}: {why}")));
-                ModelSlot::Refused
-            }
-            None => ModelSlot::Refused,
+        let Some(bytes) = bytes else {
+            self.models.insert(name.to_owned(), ModelSlot::Refused);
+            return;
         };
-        self.models.insert(name.to_owned(), slot);
+        let landmark = self
+            .look
+            .as_ref()
+            .is_some_and(|look| look.landmarks().iter().any(|l| l.file == name));
+        self.work.submit(Job::Model {
+            name: name.to_owned(),
+            bytes: bytes.to_vec(),
+            srgb: self.gpu.format().is_srgb(),
+            landmark,
+            generation: self.generation,
+        });
     }
 
     pub fn raised(&self) -> Raised {
@@ -579,6 +567,11 @@ impl Map {
         self.pins.busy() || self.markers.busy() || (self.look.is_some() && self.labels.busy())
     }
 
+    // A tile or model is being decoded: keep calling `install` until this is false.
+    pub fn decoding(&self) -> bool {
+        self.work.pending()
+    }
+
     // Forgets the tiles; `wanted` starts again from the archive's first bytes.
     pub fn reset_archive(&mut self) {
         self.reset(Source::archive());
@@ -591,6 +584,8 @@ impl Map {
 
     fn reset(&mut self, source: Source) {
         self.source = source;
+        self.source_generation = crate::generation();
+        self.flight.clear();
         self.manifest = None;
         self.cache = Cache::default();
         self.planned = None;
@@ -619,6 +614,9 @@ impl Map {
                 if !self.cache.stale.contains(&key) {
                     continue;
                 }
+            }
+            if self.flight.contains(&key) {
+                continue;
             }
             match self.source.lookup(key) {
                 Lookup::Leaf(part, at) => {
@@ -654,7 +652,9 @@ impl Map {
             match got {
                 Got::Manifest(manifest) => self.arrived(manifest),
                 Got::Tile(key, _) | Got::Empty(key)
-                    if self.cache.tiles.contains_key(&key) && !self.cache.stale.contains(&key) => {}
+                    if self.flight.contains(&key)
+                        || self.cache.tiles.contains_key(&key)
+                            && !self.cache.stale.contains(&key) => {}
                 Got::Tile(key, bytes) => self.decode(key, bytes),
                 Got::Empty(key) => {
                     self.cache
@@ -678,8 +678,8 @@ impl Map {
         std::mem::take(&mut self.reports)
     }
 
-    // `target` is the size given to `resize`; `now` is in seconds on the host's monotonic clock.
-    pub fn render(&mut self, target: &wgpu::TextureView, now: f64) {
+    // `now` in seconds on the host's clock; `target`, sized by `resize`, is taken after the CPU work; `None` draws nothing.
+    pub fn render(&mut self, now: f64, target: impl FnOnce() -> Option<wgpu::TextureView>) {
         self.frame += 1;
         let view = self.view();
         let mut globals = view.globals();
@@ -696,9 +696,11 @@ impl Map {
             let lighting = Lighting::default();
             let mut calls = Vec::new();
             self.markers.circles(&mut calls);
-            self.gpu.draw(
-                target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
-            );
+            if let Some(target) = target() {
+                self.gpu.draw(
+                    &target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
+                );
+            }
             return;
         };
         let drawn: Vec<usize> = look.layers.iter().map(|l| l.layer).collect();
@@ -984,9 +986,11 @@ impl Map {
             icons: below,
             text: Some(&self.text),
         };
-        self.gpu.draw(
-            target, self.size, space, &globals, &lighting, &calls, overlay,
-        );
+        if let Some(target) = target() {
+            self.gpu.draw(
+                &target, self.size, space, &globals, &lighting, &calls, overlay,
+            );
+        }
         self.cache.evict(self.frame);
         self.shown = shown;
         self.drawn_keys = drawn_keys;
@@ -1087,7 +1091,11 @@ impl Map {
             return;
         }
         self.planned = Some(stamp);
-        self.plan = plan(&self.view(), self.manifest.as_ref(), self.source.max_zoom());
+        self.plan = plan(
+            &self.view(),
+            self.manifest.as_deref(),
+            self.source.max_zoom(),
+        );
     }
 
     fn arrived(&mut self, manifest: Manifest) {
@@ -1100,7 +1108,7 @@ impl Map {
             self.cache.stale.clear();
             self.reports.push(Report::Style(e));
         }
-        self.manifest = Some(manifest);
+        self.manifest = Some(Arc::new(manifest));
         self.planned = None;
         self.match_languages();
         self.labels.invalidate();
@@ -1110,44 +1118,82 @@ impl Map {
         let Some(manifest) = &self.manifest else {
             return;
         };
-        let cells = |layer: u16| manifest.layers[usize::from(layer)].cells;
+        let sent = self.work.submit(Job::Tile {
+            key,
+            bytes: bytes.to_vec(),
+            manifest: Arc::clone(manifest),
+            generation: self.source_generation,
+        });
+        if sent {
+            self.flight.insert(key);
+        }
+    }
+
+    // Takes in what the workers decoded; true when anything changed, so a frame is wanted.
+    pub fn install(&mut self) -> bool {
+        let mut installed = false;
+        for done in self.work.finished() {
+            match done {
+                Done::Tile {
+                    key,
+                    generation,
+                    layers,
+                } if generation == self.source_generation => {
+                    self.flight.remove(&key);
+                    self.install_tile(key, layers);
+                    installed = true;
+                }
+                Done::Model {
+                    name,
+                    generation,
+                    read,
+                } if generation == self.generation => {
+                    self.install_model(name, read);
+                    installed = true;
+                }
+                Done::Tile { .. } | Done::Model { .. } => {}
+            }
+        }
+        installed
+    }
+
+    fn install_tile(&mut self, key: TileKey, layers: Result<Vec<Decoded>, tessera::Error>) {
         let mut seen = None;
-        let slot = match self.decoder.decode(bytes, manifest, &mut self.scratch) {
-            Ok(()) => Slot::Ready(
-                self.scratch
-                    .layers
-                    .iter_mut()
+        let slot = match layers {
+            Ok(layers) => Slot::Ready(
+                layers
+                    .into_iter()
                     .filter_map(|layer| match layer {
-                        Layer::Shapes(l) if !l.indices.is_empty() => Some((
+                        Decoded::Layer(Layer::Shapes(l)) if !l.indices.is_empty() => Some((
                             l.layer,
                             Drawn::Shapes(self.gpu.mesh(&l.corners, &l.classes, &l.indices)),
                         )),
-                        Layer::Lines(l) if !l.points.is_empty() => {
+                        Decoded::Layer(Layer::Lines(mut l)) if !l.points.is_empty() => {
                             let (stretches, met) =
-                                landmarks::clip(l, key, &self.footprints, &mut self.split);
+                                landmarks::clip(&mut l, key, &self.footprints, &mut self.split);
                             seen = Some(met);
                             Some((l.layer, Drawn::Lines(self.gpu.lines(&l.points, stretches))))
                         }
-                        Layer::Labels(l) if !l.candidates.is_empty() => Some((
-                            l.layer,
-                            Drawn::Labels(TileLabels::new(key, std::mem::take(l))),
-                        )),
-                        Layer::Volumes(l) if !l.corners.is_empty() => {
+                        Decoded::Layer(Layer::Labels(l)) if !l.candidates.is_empty() => {
+                            Some((l.layer, Drawn::Labels(TileLabels::new(key, l))))
+                        }
+                        Decoded::Layer(Layer::Volumes(mut l)) if !l.corners.is_empty() => {
                             let (groups, met) =
-                                landmarks::split(l, key, &self.footprints, &mut self.split);
+                                landmarks::split(&mut l, key, &self.footprints, &mut self.split);
                             seen = Some(met);
                             let volumes = self.gpu.volumes(&l.corners, &l.indices, groups);
                             Some((l.layer, Drawn::Volumes(volumes)))
                         }
-                        Layer::Models(l) if !l.rows.is_empty() => {
+                        Decoded::Layer(Layer::Models(l)) if !l.rows.is_empty() => {
                             Some((l.layer, Drawn::Models(self.gpu.rows(&l.rows))))
                         }
-                        Layer::Relief(l) => cells(l.layer).map(|cells| {
-                            let (texels, base) = relief::texels(&l.heights);
-                            let side = relief_side(cells) as u32;
-                            (l.layer, Drawn::Relief(self.gpu.relief(&texels, side, base)))
-                        }),
-                        _ => None,
+                        Decoded::Relief {
+                            layer,
+                            texels,
+                            side,
+                            base,
+                        } => Some((layer, Drawn::Relief(self.gpu.relief(&texels, side, base)))),
+                        Decoded::Layer(_) => None,
                     })
                     .collect(),
             ),
@@ -1157,6 +1203,38 @@ impl Map {
             }
         };
         self.cache.insert(key, slot, seen, self.frame);
+    }
+
+    fn install_model(&mut self, name: String, read: Result<Read, ModelError>) {
+        if !matches!(self.models.get(&name), Some(ModelSlot::Asked)) {
+            return;
+        }
+        let slot = match read {
+            Ok(read) => {
+                if let (Some(look), Some(plan)) = (&self.look, &read.plan) {
+                    for (entry, l) in look.landmarks().iter().enumerate() {
+                        if l.file == name {
+                            let footprint = Footprint::new(entry, l, plan);
+                            let reach = footprint.reach_m();
+                            if reach > LANDMARK_ASK_REACH_M {
+                                self.reports.push(Report::Model(format!(
+                                    "{name}: reaches {reach:.0} m from its at, past the {LANDMARK_ASK_REACH_M:.0} m within which a landmark is asked"
+                                )));
+                            }
+                            self.cache.mark_stale(&footprint);
+                            let at = self.footprints.partition_point(|f| f.entry < entry);
+                            self.footprints.insert(at, footprint);
+                        }
+                    }
+                }
+                ModelSlot::Ready(self.gpu.model(&read.data), read.outline)
+            }
+            Err(why) => {
+                self.reports.push(Report::Model(format!("{name}: {why}")));
+                ModelSlot::Refused
+            }
+        };
+        self.models.insert(name, slot);
     }
 }
 
@@ -1655,5 +1733,69 @@ mod tests {
         cache.insert(TILE, ready(), Some(vec![landmark.key]), 2);
         cache.mark_stale(&landmark);
         assert!(cache.stale.is_empty());
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let mut future = std::pin::pin!(future);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+                return out;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    // Guards against a tile decoded off the map's thread that is installed but never drawn, the host having stopped ticking.
+    #[test]
+    fn a_decoded_tile_keeps_the_host_ticking_until_it_is_drawn() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = block_on(instance.request_adapter(&Default::default())).expect("a GPU");
+        let (device, queue) =
+            block_on(adapter.request_device(&crate::device_descriptor(&adapter.limits())))
+                .expect("a device");
+        let mut map = Map::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb);
+        map.resize(64, 64);
+        map.reset_tile_set();
+
+        let layer = tessera::LayerInfo {
+            name: "earth".to_owned(),
+            kind: tessera::Kind::Shapes,
+            min_zoom: 0,
+            max_zoom: 0,
+            classes: vec!["land".to_owned()],
+            disputed: Default::default(),
+            spacing_px: None,
+            cells: None,
+        };
+        let manifest = Manifest::new(1, vec![layer]);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&manifest.to_json().unwrap()).unwrap();
+        json["max_zoom"] = 0.into();
+        let mut tile = Vec::new();
+        tessera::encode(&manifest, &tessera::Tile::default(), &mut tile).unwrap();
+
+        let structure = map.wanted().parts;
+        assert_eq!(structure.len(), 1);
+        map.deliver(structure[0], &serde_json::to_vec(&json).unwrap());
+        let tiles = map.wanted().parts;
+        assert!(!tiles.is_empty());
+        for part in tiles {
+            map.deliver(part, &tile);
+        }
+        assert!(map.decoding());
+
+        let (mut ticks, mut drawn) = (0, 0);
+        while map.decoding() {
+            if map.install() {
+                map.render(f64::from(ticks), || None);
+                drawn += 1;
+            }
+            assert!(map.wanted().parts.is_empty());
+            ticks += 1;
+            std::thread::yield_now();
+        }
+        assert!(drawn > 0);
+        assert!(!map.install());
     }
 }
