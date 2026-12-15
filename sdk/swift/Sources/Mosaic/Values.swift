@@ -91,6 +91,7 @@ public struct Feel: Equatable, Sendable {
     public var tiltSlop: Double = 8
     public var tiltWait: Double = 24
     public var tiltRate: Double = 0.3
+    public var turnSlop: Double = 15
     public var maxTilt: [TiltStop] = [
         TiltStop(zoom: 4, degrees: 0), TiltStop(zoom: 10, degrees: 40), TiltStop(zoom: 16, degrees: 60),
     ]
@@ -114,7 +115,8 @@ public struct Feel: Equatable, Sendable {
     var numbers: [Double] {
         var out = [
             tapTime, tapSlop, doubleTapTime, doubleTapReach, doubleTapZoom, doubleTapZoomTime, tapTarget,
-            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, Double(maxTilt.count),
+            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, turnSlop,
+            Double(maxTilt.count),
         ]
         out += maxTilt.flatMap { [$0.zoom, $0.degrees] }
         out += [wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove]

@@ -271,6 +271,7 @@ pub struct Feel {
     pub tilt_slop: f64,
     pub tilt_wait: f64,
     pub tilt_rate: f64,
+    pub turn_slop: f64,
     pub max_tilt: Vec<TiltStop>,
     pub wheel_zoom_rate: f64,
     pub trackpad_zoom_rate: f64,
@@ -304,6 +305,7 @@ impl Default for Feel {
             tilt_slop: 8.0,
             tilt_wait: 24.0,
             tilt_rate: 0.3,
+            turn_slop: 15.0,
             max_tilt: vec![
                 TiltStop {
                     zoom: 4.0,
@@ -357,6 +359,7 @@ impl Feel {
             tilt_slop: r.next()?,
             tilt_wait: r.next()?,
             tilt_rate: r.next()?,
+            turn_slop: r.next()?,
             ..Feel::default()
         };
         let count = r.next()?;
@@ -410,6 +413,7 @@ impl Feel {
             self.tilt_slop,
             self.tilt_wait,
             self.tilt_rate,
+            self.turn_slop,
             self.max_tilt.len() as f64,
         ];
         out.extend(self.max_tilt.iter().flat_map(|s| [s.zoom, s.degrees]));
@@ -475,6 +479,11 @@ impl Feel {
             ("tilt slop", self.tilt_slop, self.tilt_slop >= 0.0),
             ("tilt wait", self.tilt_wait, self.tilt_wait >= 0.0),
             ("tilt rate", self.tilt_rate, self.tilt_rate >= 0.0),
+            (
+                "turn slop",
+                self.turn_slop,
+                (0.0..=180.0).contains(&self.turn_slop),
+            ),
             (
                 "wheel zoom rate",
                 self.wheel_zoom_rate,
@@ -554,5 +563,18 @@ impl Reader<'_> {
             self.next()?,
         ];
         Curve::from_numbers(n).ok_or_else(|| format!("feel: {name} {n:?} is not a curve"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Every SDK sends the feel as this flat list, so its order and length are a contract with all three.
+    #[test]
+    fn the_flat_numbers_read_back_and_one_short_is_refused() {
+        let numbers = Feel::default().numbers();
+        assert_eq!(Feel::from_numbers(&numbers), Ok(Feel::default()));
+        assert!(Feel::from_numbers(&numbers[..numbers.len() - 1]).is_err());
     }
 }

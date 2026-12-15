@@ -670,7 +670,10 @@ impl MapView {
 
     pub fn gesture(&mut self, at: [f64; 2], scale: f64, rotation: f64) {
         let at = self.at(at);
-        if self.input.gesture(&mut self.map, at, scale, rotation) {
+        if self
+            .input
+            .gesture(&mut self.map, at, scale, rotation, &self.feel)
+        {
             self.cause = Cause::Person;
             self.motion = None;
             self.dirty = true;
