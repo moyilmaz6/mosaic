@@ -126,6 +126,8 @@ public final class MapView: UIView {
     private var imagePixels: [String: ImagePixels] = [:]
     private var asleep = false
     private var destroyed = false
+    private var creating = false
+    private var starts: UInt64 = 0
     private var losses: [Double] = []
     private var resting = false
     private var rebuild: Task<Void, Never>?
@@ -314,14 +316,44 @@ public final class MapView: UIView {
     }
 
     private func start(_ width: UInt32, _ height: UInt32, _ scale: Float) {
-        var reason = [UInt8](repeating: 0, count: 512)
-        let layer = Unmanaged.passUnretained(self.layer).toOpaque()
-        guard let made = mosaic_create(layer, width, height, scale, &reason, reason.count) else {
+        guard !creating else { return }
+        creating = true
+        let token = starts
+        let creation = Creation(layer: layer)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var made = creation
+            var reason = [UInt8](repeating: 0, count: 512)
+            let layer = Unmanaged.passUnretained(made.layer).toOpaque()
+            made.core = mosaic_create(layer, width, height, scale, &reason, reason.count)
+            made.reason = String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self)
+            DispatchQueue.main.async { [made] in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        if let core = made.core { mosaic_destroy(core) }
+                        return
+                    }
+                    self.created(made, token, width, height)
+                }
+            }
+        }
+    }
+
+    private func created(_ creation: Creation, _ token: UInt64, _ width: UInt32, _ height: UInt32) {
+        guard token == starts else {
+            if let core = creation.core { mosaic_destroy(core) }
+            return
+        }
+        creating = false
+        guard let made = creation.core else {
             failedSize = (width, height)
-            return report(.gpu, "map: " + String(decoding: reason.prefix { $0 != 0 }, as: UTF8.self))
+            setNeedsLayout()
+            return report(.gpu, "map: " + creation.reason)
         }
         failedSize = nil
         core = made
+        if let (width, height) = pixelSize() {
+            mosaic_resize(made, width, height, Float(traitCollection.displayScale))
+        }
         applyTiles()
         applyLook()
         applyBorderView()
@@ -343,6 +375,8 @@ public final class MapView: UIView {
     }
 
     private func stop() {
+        starts &+= 1
+        creating = false
         loader.cancelAll()
         timer?.cancel()
         timer = nil
@@ -769,6 +803,12 @@ private final class Ticker: NSObject {
     @objc func tick(_ link: CADisplayLink) {
         view?.tick(link)
     }
+}
+
+private struct Creation: @unchecked Sendable {
+    let layer: CALayer
+    var core: OpaquePointer?
+    var reason = ""
 }
 
 private enum Outcome: Sendable {
