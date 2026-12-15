@@ -153,8 +153,9 @@ impl MapViewCore {
         });
     }
 
-    // `duration` in seconds; none takes a time from the distance.
+    // `duration` in seconds, none takes a time from the distance; `curve` five numbers as the feel writes one, or empty for the feel's.
     #[wasm_bindgen(js_name = flyTo)]
+    #[allow(clippy::too_many_arguments)]
     pub fn fly_to(
         &mut self,
         lon: f64,
@@ -163,6 +164,7 @@ impl MapViewCore {
         bearing: f64,
         tilt: f64,
         duration: Option<f64>,
+        curve: &[f64],
     ) {
         let camera = Camera {
             lon,
@@ -171,7 +173,19 @@ impl MapViewCore {
             bearing,
             tilt,
         };
-        self.view.fly_to(camera, duration);
+        match mosaic_sdk::curve_from_numbers(curve) {
+            Ok(curve) => self.view.fly_to(camera, duration, curve),
+            Err(why) => self.view.report(ReportKind::Camera, why),
+        }
+    }
+
+    // The feel's numbers in its order.
+    #[wasm_bindgen(js_name = setFeel)]
+    pub fn set_feel(&mut self, numbers: &[f64]) {
+        match mosaic_sdk::Feel::from_numbers(numbers) {
+            Ok(feel) => self.view.set_feel(feel),
+            Err(why) => self.view.report(ReportKind::Map, why),
+        }
     }
 
     // `bounds`: west, south, east and north, or empty for none.
@@ -181,6 +195,7 @@ impl MapViewCore {
             min_zoom,
             max_zoom,
             bounds: bounds_of(bounds),
+            ..Limits::default()
         });
     }
 
@@ -241,7 +256,7 @@ impl MapViewCore {
         }
     }
 
-    // An empty entry in `pictures`, `titles` or `labels` means the pin has none.
+    // An empty entry in `pictures`, `titles` or `labels` means the pin has none; a 0 in `groups` keeps a pin out of bubbles.
     #[wasm_bindgen(js_name = setPins)]
     #[allow(clippy::too_many_arguments)]
     pub fn set_pins(
@@ -257,6 +272,8 @@ impl MapViewCore {
         titles: &[u8],
         title_ends: &[u32],
         importance: &[f32],
+        scales: &[f32],
+        groups: &[u8],
         labels: &[u8],
         label_ends: &[u32],
     ) {
@@ -273,6 +290,8 @@ impl MapViewCore {
             titles,
             title_ends,
             importance,
+            scales,
+            groups,
             labels,
             label_ends,
         );
@@ -465,7 +484,7 @@ impl MapViewCore {
     }
 }
 
-// Before the map is ready: lon, lat, zoom, bearing, tilt, min zoom, max zoom, west, south, east, north (NaN: none), width, height, scale.
+// Before the map is ready: lon, lat, zoom, bearing, tilt, min zoom, max zoom, west, south, east, north (NaN: none), width, height, scale, then the feel's numbers.
 #[wasm_bindgen(js_name = placeAtSight)]
 pub fn place_at_sight(sight: &[f64], x: f64, y: f64) -> Option<Vec<f64>> {
     place_at(sight_of(sight)?, x, y)
@@ -504,7 +523,7 @@ fn sight_of(values: &[f64]) -> Option<Sight> {
         width,
         height,
         scale,
-    ] = <[f64; 14]>::try_from(values).ok()?;
+    ] = <[f64; 14]>::try_from(values.get(..14)?).ok()?;
     let camera = Camera {
         lon,
         lat,
@@ -516,6 +535,7 @@ fn sight_of(values: &[f64]) -> Option<Sight> {
         min_zoom,
         max_zoom,
         bounds: bounds_of(&[w, s, e, n]).filter(|_| !w.is_nan()),
+        max_tilt: mosaic_sdk::max_tilt(&values[14..]),
     };
     let size = [width, height].map(|v| v as u32);
     Some(Sight::new(camera, limits, size, scale as f32))

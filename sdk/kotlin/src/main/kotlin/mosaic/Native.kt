@@ -47,7 +47,9 @@ internal object Native {
 
     @JvmStatic external fun setCamera(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)
 
-    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double, timed: Boolean, duration: Double)
+    @JvmStatic external fun flyTo(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double, timed: Boolean, duration: Double, curve: DoubleArray?)
+
+    @JvmStatic external fun setFeel(view: Long, numbers: DoubleArray)
 
     @JvmStatic external fun setLimits(view: Long, minZoom: Double, maxZoom: Double, bounds: DoubleArray?)
 
@@ -87,6 +89,8 @@ internal object Native {
         titles: ByteArray,
         titleEnds: IntArray,
         importance: FloatArray,
+        scales: FloatArray,
+        groups: ByteArray,
         labels: ByteArray,
         labelEnds: IntArray,
     )

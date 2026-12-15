@@ -6,7 +6,6 @@ use crate::camera::points_per_radian;
 use crate::vec::Vec3;
 
 pub(crate) const TOP: u8 = 21;
-pub(crate) const HYSTERESIS: f64 = 0.6;
 const CELL_SHIFT: u32 = 26;
 
 type Cell = (i64, i64, i64);
@@ -63,8 +62,12 @@ pub(crate) struct Sizes {
     pub pins: Vec<u32>,
     // Each pin picture's centre from its place, in device pixels, y down.
     pub offsets: Vec<[f64; 2]>,
+    // Pins that never join a bubble.
+    pub alone: Vec<bool>,
     pub bubble: Option<BubbleSize>,
     pub scale: f64,
+    // Zoom levels the camera moves past a level before bubbles regroup.
+    pub hysteresis: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -163,7 +166,7 @@ impl Groups {
         for z in (0..TOP).rev() {
             let above = &groups.levels.last().expect("pushed above").groups;
             let per_pixel =
-                HYSTERESIS.exp2() / (2.0 * sizes.scale * points_per_radian(f64::from(z)));
+                sizes.hysteresis.exp2() / (2.0 * sizes.scale * points_per_radian(f64::from(z)));
             if let Some((level, parent)) = group(above, &by_rank, places, sizes, per_pixel, z + 1) {
                 by_rank = groups.push(level, cells, rank);
                 let above = groups.levels.len() - 2;
@@ -270,6 +273,7 @@ fn group(
     let scaled = |v: f64| (v / width).clamp(-1e9, 1e9).floor() as i64;
     let key = |p: Vec3| (scaled(p.x), scaled(p.y), scaled(p.z));
     let at = |i: usize| places[items[i].pin as usize];
+    let alone = |i: usize| sizes.alone.get(items[i].pin as usize) == Some(&true);
     let mut sorted: Vec<(Cell, u32)> = (0..items.len()).map(|i| (key(at(i)), i as u32)).collect();
     sorted.sort_unstable();
     let mut grid: HashMap<Cell, (usize, usize), BuildHasherDefault<Mix>> = HashMap::default();
@@ -301,6 +305,9 @@ fn group(
         members.push(1);
         alias.push(g);
         parent[seed] = g;
+        if alone(seed) {
+            continue;
+        }
         loop {
             let i = g as usize;
             let p = at(seeds[i]);
@@ -318,6 +325,9 @@ fn group(
                         for &(_, j) in &sorted[a..b] {
                             let j = j as usize;
                             let d = at(j) - p;
+                            if alone(j) {
+                                continue;
+                            }
                             if parent[j] == u32::MAX {
                                 if d.dot(d) <= limit[own.apart(&form[j])] {
                                     parent[j] = g;
@@ -430,6 +440,7 @@ mod tests {
         let sizes = Sizes {
             pins: vec![40; venues.len()],
             offsets: vec![[0.0; 2]; venues.len()],
+            alone: Vec::new(),
             bubble: Some(BubbleSize {
                 width: 30,
                 height: 30,
@@ -438,6 +449,7 @@ mod tests {
                 gap: 0,
             }),
             scale: 2.0,
+            hysteresis: 0.6,
         };
         Groups::build(&places, &cells, &rank, &sizes)
     }

@@ -25,6 +25,58 @@ export interface Pin {
   title?: string;
   importance: number;
   accessibilityLabel?: string;
+  // Drawn this many times its picture's size, about its anchor, 1 when absent; a change animates on the feel's pin curve.
+  scale?: number;
+  // False keeps it out of bubbles: it is always drawn on its own; true when absent.
+  groups?: boolean;
+}
+
+// A cubic Bezier from (0, 0) to (1, 1), or a spring of mass 1 that takes its own time and ignores a duration.
+export type Curve =
+  | { kind: "bezier"; x1: number; y1: number; x2: number; y2: number }
+  | { kind: "spring"; stiffness: number; damping: number };
+
+export const Curve = {
+  // Smoothstep, exactly.
+  smooth: { kind: "bezier", x1: 1 / 3, y1: 0, x2: 2 / 3, y2: 1 } as Curve,
+};
+
+// The most tilt at a zoom; between stops it runs straight, and past the ends it holds.
+export interface TiltStop {
+  zoom: number;
+  degrees: number;
+}
+
+// Every gesture, inertia, camera-move and transition value, set whole; points, seconds, degrees and zoom levels. An absent field keeps its default; 0 turns off what is new.
+export interface Feel {
+  tapTime?: number;
+  tapSlop?: number;
+  doubleTapTime?: number;
+  doubleTapReach?: number;
+  doubleTapZoom?: number;
+  doubleTapZoomTime?: number;
+  tapTarget?: number;
+  panDeceleration?: number;
+  flingFrom?: number;
+  flingTo?: number;
+  flingWindow?: number;
+  tiltSlop?: number;
+  tiltWait?: number;
+  tiltRate?: number;
+  maxTilt?: TiltStop[];
+  wheelZoomRate?: number;
+  trackpadZoomRate?: number;
+  flySpeed?: number;
+  flyCurvature?: number;
+  longestMove?: number;
+  moveCurve?: Curve;
+  labelFade?: number;
+  bubbleSlide?: number;
+  bubbleHysteresis?: number;
+  markerGlide?: number;
+  pinGrow?: number;
+  transitionCurve?: Curve;
+  pinCurve?: Curve;
 }
 
 export interface PinImage {
@@ -88,7 +140,7 @@ export type MarkerShape =
 
 export type MarkerUnit = "points" | "metres";
 
-// `size`: width of an image or widest side of a model in `unit`, absent: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a one-second glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, absent: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
 export interface Marker {
   id: string;
   lon: number;
@@ -133,6 +185,40 @@ const LOST = 6;
 const MARKER_TAP = 7;
 const LINE_POINTS = 16;
 const MARKER_NUMBERS = 9;
+const FEEL: Required<Feel> = {
+  tapTime: 0.3,
+  tapSlop: 8,
+  doubleTapTime: 0.3,
+  doubleTapReach: 24,
+  doubleTapZoom: 1,
+  doubleTapZoomTime: 0.25,
+  tapTarget: 44,
+  panDeceleration: 0.998,
+  flingFrom: 100,
+  flingTo: 10,
+  flingWindow: 0.1,
+  tiltSlop: 8,
+  tiltWait: 24,
+  tiltRate: 0.3,
+  maxTilt: [
+    { zoom: 4, degrees: 0 },
+    { zoom: 10, degrees: 40 },
+    { zoom: 16, degrees: 60 },
+  ],
+  wheelZoomRate: 1 / 450,
+  trackpadZoomRate: 1 / 100,
+  flySpeed: 1.2,
+  flyCurvature: Math.SQRT2,
+  longestMove: 4,
+  moveCurve: Curve.smooth,
+  labelFade: 0.25,
+  bubbleSlide: 0.25,
+  bubbleHysteresis: 0.6,
+  markerGlide: 1,
+  pinGrow: 0,
+  transitionCurve: Curve.smooth,
+  pinCurve: Curve.smooth,
+};
 const LOSS_WINDOW = 60;
 const MOST_LOSSES = 3;
 
@@ -189,6 +275,7 @@ export class MapView {
   #minZoom = 0;
   #maxZoom = 22;
   #cameraBounds: Bounds | null = null;
+  #feel: Feel = {};
   #images = new Map<string, PinImage>();
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
@@ -277,12 +364,23 @@ export class MapView {
     this.#request();
   }
 
-  // `duration` in seconds, at most 4; 0 moves at once; none takes a time from the distance.
-  flyTo(camera: Camera, duration?: number): void {
+  // `duration` in seconds, at most the feel's longest move; 0 moves at once; none takes a time from the distance. `curve` for this move, none: the feel's move curve.
+  flyTo(camera: Camera, duration?: number, curve?: Curve): void {
     const core = this.#core;
+    const shape = new Float64Array(curve === undefined ? [] : curveNumbers(curve));
     if (core === null) this.#camera = { ...camera };
-    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0, duration);
+    else core.flyTo(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0, duration, shape);
     this.#request();
+  }
+
+  // Every gesture, inertia, camera-move and transition value, set whole; one that is not valid is reported and the one before kept.
+  get feel(): Feel {
+    return { ...this.#feel };
+  }
+
+  set feel(feel: Feel) {
+    this.#feel = { ...feel };
+    this.#sendFeel();
   }
 
   get interactive(): boolean {
@@ -542,6 +640,7 @@ export class MapView {
     core.setInteractive(this.#interactive);
     core.setRotates(this.#rotates);
     core.setTilts(this.#tilts);
+    this.#sendFeel();
     this.#sendLimits();
     const camera = this.#camera;
     if (camera !== null) core.setCamera(camera.lon, camera.lat, camera.zoom, camera.bearing, camera.tilt ?? 0);
@@ -672,6 +771,7 @@ export class MapView {
       width,
       height,
       scale,
+      ...this.#feelNumbers(),
     ]);
   }
 
@@ -682,6 +782,49 @@ export class MapView {
     const bounds = b === null ? new Float64Array(0) : new Float64Array([b.west, b.south, b.east, b.north]);
     core.setLimits(this.#minZoom, this.#maxZoom, bounds);
     this.#request();
+  }
+
+  #sendFeel(): void {
+    const core = this.#core;
+    if (core === null) return;
+    core.setFeel(new Float64Array(this.#feelNumbers()));
+    this.#request();
+  }
+
+  // The feel in the order the core reads.
+  #feelNumbers(): number[] {
+    const f: Required<Feel> = { ...FEEL, ...this.#feel };
+    return [
+      f.tapTime,
+      f.tapSlop,
+      f.doubleTapTime,
+      f.doubleTapReach,
+      f.doubleTapZoom,
+      f.doubleTapZoomTime,
+      f.tapTarget,
+      f.panDeceleration,
+      f.flingFrom,
+      f.flingTo,
+      f.flingWindow,
+      f.tiltSlop,
+      f.tiltWait,
+      f.tiltRate,
+      f.maxTilt.length,
+      ...f.maxTilt.flatMap((s) => [s.zoom, s.degrees]),
+      f.wheelZoomRate,
+      f.trackpadZoomRate,
+      f.flySpeed,
+      f.flyCurvature,
+      f.longestMove,
+      ...curveNumbers(f.moveCurve),
+      f.labelFade,
+      f.bubbleSlide,
+      f.bubbleHysteresis,
+      f.markerGlide,
+      f.pinGrow,
+      ...curveNumbers(f.transitionCurve),
+      ...curveNumbers(f.pinCurve),
+    ];
   }
 
   #sendRaisedTriangleLimit(): void {
@@ -717,10 +860,14 @@ export class MapView {
     const lon = new Float64Array(pins.length);
     const lat = new Float64Array(pins.length);
     const importance = new Float32Array(pins.length);
+    const scales = new Float32Array(pins.length);
+    const groups = new Uint8Array(pins.length);
     pins.forEach((pin, i) => {
       lon[i] = pin.lon;
       lat[i] = pin.lat;
       importance[i] = pin.importance;
+      scales[i] = pin.scale ?? 1;
+      groups[i] = pin.groups === false ? 0 : 1;
     });
     const [ids, idEnds] = strings(pins.map((p) => p.id));
     const [images, imageEnds] = strings(pins.map((p) => p.image));
@@ -739,6 +886,8 @@ export class MapView {
       titles,
       titleEnds,
       importance,
+      scales,
+      groups,
       labels,
       labelEnds,
     );
@@ -1180,4 +1329,9 @@ function strings(list: readonly string[]): [Uint8Array, Uint32Array] {
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+// A curve's five numbers in the order the core reads.
+function curveNumbers(c: Curve): number[] {
+  return c.kind === "bezier" ? [0, c.x1, c.y1, c.x2, c.y2] : [1, c.stiffness, c.damping, 0, 0];
 }

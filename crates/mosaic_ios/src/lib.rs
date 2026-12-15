@@ -50,6 +50,8 @@ pub struct MosaicSight {
     width: u32,
     height: u32,
     scale: f32,
+    feel: *const f64,
+    feel_len: usize,
 }
 
 #[repr(C)]
@@ -353,10 +355,28 @@ pub unsafe extern "C" fn mosaic_fly_to(
     view: *mut MosaicView,
     camera: MosaicCamera,
     duration: *const f64,
+    curve: *const f64,
 ) {
-    if let Some(view) = unsafe { view.as_mut() } {
-        view.map
-            .fly_to(camera.into(), unsafe { duration.as_ref() }.copied());
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    match mosaic_sdk::curve_from_numbers(unsafe { slice(curve, 5) }) {
+        Ok(curve) => {
+            let duration = unsafe { duration.as_ref() }.copied();
+            view.map.fly_to(camera.into(), duration, curve);
+        }
+        Err(why) => view.map.report(ReportKind::Camera, why),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_feel(view: *mut MosaicView, numbers: *const f64, len: usize) {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    match mosaic_sdk::Feel::from_numbers(unsafe { slice(numbers, len) }) {
+        Ok(feel) => view.map.set_feel(feel),
+        Err(why) => view.map.report(ReportKind::Map, why),
     }
 }
 
@@ -372,6 +392,7 @@ pub unsafe extern "C" fn mosaic_set_limits(
             min_zoom,
             max_zoom,
             bounds: unsafe { bounds.as_ref() }.map(|&b| b.into()),
+            ..Limits::default()
         });
     }
 }
@@ -482,6 +503,7 @@ unsafe fn sight_of(view: *const MosaicView, sight: *const MosaicSight) -> Option
         min_zoom: s.min_zoom,
         max_zoom: s.max_zoom,
         bounds: s.bounded.then(|| s.bounds.into()),
+        max_tilt: mosaic_sdk::max_tilt(unsafe { slice(s.feel, s.feel_len) }),
     };
     Some(Sight::new(
         s.camera.into(),
@@ -539,13 +561,15 @@ pub unsafe extern "C" fn mosaic_set_pins(
     titles: *const u8,
     title_ends: *const u32,
     importance: *const f32,
+    scales: *const f32,
+    groups: *const u8,
     labels: *const u8,
     label_ends: *const u32,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    let (id_ends, lon, lat, image_ends, picture_ends, title_ends, importance, label_ends) = unsafe {
+    let (id_ends, lon, lat, image_ends, picture_ends, title_ends) = unsafe {
         (
             slice(id_ends, count),
             slice(lon, count),
@@ -553,7 +577,13 @@ pub unsafe extern "C" fn mosaic_set_pins(
             slice(image_ends, count),
             slice(picture_ends, count),
             slice(title_ends, count),
+        )
+    };
+    let (importance, scales, groups, label_ends) = unsafe {
+        (
             slice(importance, count),
+            slice(scales, count),
+            slice(groups, count),
             slice(label_ends, count),
         )
     };
@@ -580,6 +610,8 @@ pub unsafe extern "C" fn mosaic_set_pins(
         titles,
         title_ends,
         importance,
+        scales,
+        groups,
         labels,
         label_ends,
     );

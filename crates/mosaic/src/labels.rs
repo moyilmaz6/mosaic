@@ -9,12 +9,12 @@ use std::sync::Arc;
 use tessera::{GRID, LabelLayer, NO_LANGUAGE, anchor_every};
 
 use crate::camera::{Camera, View};
+use crate::feel::Ease;
 use crate::globe::{EARTH_RADIUS_M, Pick, TileKey, tile_point};
 use crate::gpu::{Gpu, Sprite};
 use crate::look::LabelLook;
 use crate::model;
 use crate::pins::{Pins, Shown, widened};
-use crate::smoothstep;
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
 use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Spacing, Text};
 use crate::vec::{Vec3, hull};
@@ -441,18 +441,37 @@ struct State {
     draw: Draw,
 }
 
+// How long a label takes to fade in or out, and on which curve.
+#[derive(Clone, Copy)]
+struct Fade {
+    time: f64,
+    ease: Ease,
+}
+
+impl Default for Fade {
+    fn default() -> Fade {
+        Fade {
+            time: FADE,
+            ease: Ease::default(),
+        }
+    }
+}
+
 impl State {
-    fn level(&self, now: f64) -> f64 {
-        let t = ((now - self.since) / FADE).max(0.0);
+    fn level(&self, now: f64, time: f64) -> f64 {
+        let t = match time > 0.0 {
+            true => ((now - self.since) / time).max(0.0),
+            false => 1.0,
+        };
         match self.shown {
             true => (self.from + t).min(1.0),
             false => (self.from - t).max(0.0),
         }
     }
 
-    fn turn(&mut self, shown: bool, now: f64) {
+    fn turn(&mut self, shown: bool, now: f64, time: f64) {
         if self.shown != shown {
-            self.from = self.level(now);
+            self.from = self.level(now, time);
             self.since = now;
             self.shown = shown;
         }
@@ -514,6 +533,7 @@ struct Paint {
 
 #[derive(Default)]
 pub(crate) struct Labels {
+    fade: Fade,
     states: HashMap<Key, State>,
     key: Option<u64>,
     camera: Option<Camera>,
@@ -534,6 +554,14 @@ pub(crate) struct Labels {
 }
 
 impl Labels {
+    // Seconds a label takes to fade in or out, on `ease`.
+    pub(crate) fn set_fade(&mut self, time: f64, ease: Ease) {
+        self.fade = Fade {
+            time: ease.time(time),
+            ease,
+        };
+    }
+
     // Something placement reads changed: the next frame places again.
     pub(crate) fn invalidate(&mut self) {
         self.due = true;
@@ -897,9 +925,10 @@ impl Labels {
 
         self.stats.candidates = candidates;
         self.stats.shown = placed.len();
+        let time = self.fade.time;
         for (key, state) in &mut self.states {
             if !placed.contains_key(key) {
-                state.turn(false, now);
+                state.turn(false, now, time);
             }
         }
         for (key, draw) in placed {
@@ -907,7 +936,7 @@ impl Labels {
                 Entry::Occupied(mut e) => {
                     let state = e.get_mut();
                     state.draw = draw;
-                    state.turn(true, now);
+                    state.turn(true, now, time);
                 }
                 Entry::Vacant(e) => {
                     e.insert(State {
@@ -1124,7 +1153,9 @@ impl Labels {
         let scale = view.scale();
         let queue = gpu.queue();
         let start = clock();
-        self.states.retain(|_, s| s.shown || s.level(now) > 0.0);
+        let Fade { time, ease } = self.fade;
+        self.states
+            .retain(|_, s| s.shown || s.level(now, time) > 0.0);
         let Labels {
             states,
             taps,
@@ -1147,9 +1178,9 @@ impl Labels {
                 _ => None,
             };
             if laid.as_ref().is_some_and(|(_, fits)| !fits) {
-                state.turn(false, now);
+                state.turn(false, now, time);
             }
-            let level = state.level(now);
+            let level = state.level(now, time);
             *fading |= match state.shown {
                 true => level < 1.0,
                 false => level > 0.0,
@@ -1173,7 +1204,7 @@ impl Labels {
                 fill: gpu.colour(s.colour().at(zoom, scene.light)),
                 halo,
                 halo_width,
-                opacity: smoothstep(level) as f32,
+                opacity: ease.at(level).clamp(0.0, 1.0) as f32,
             };
             let (first, first_icon) = (out.len(), icons.len());
             let whole = match &d.form {

@@ -2,18 +2,19 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use crate::camera::{MAX_ZOOM, View};
+use crate::feel::{Ease, Feel};
 use crate::globe::{point, world_x, world_y};
 use crate::gpu::{Gpu, Sprite};
-use crate::groups::{BubbleSize, Group, Groups, HYSTERESIS, Sizes, TOP, cell};
+use crate::groups::{BubbleSize, Group, Groups, Sizes, TOP, cell};
 use crate::labels::place::{Grid, grow};
 use crate::pictures::{Pictures, Taken};
-use crate::smoothstep;
 use crate::vec::Vec3;
 
 const ATLAS_SIDES: [u32; 3] = [512, 1024, 2048];
 const GAP: u32 = 1;
 const SLIDE: f64 = 0.25;
 const TAP: f64 = 44.0;
+const HYSTERESIS: f64 = 0.6;
 const MARGIN: f64 = 0.25;
 const CELL_ZOOM: u8 = 6;
 const CELLS: u32 = 1 << CELL_ZOOM;
@@ -32,6 +33,10 @@ pub struct Pin {
     pub importance: f32,
     // What assistive technology reads for it, in place of the title.
     pub accessibility_label: Option<String>,
+    // Drawn this many times its picture's size, about its anchor; a change animates on the pin curve.
+    pub scale: f32,
+    // False keeps it out of bubbles: it is always drawn on its own.
+    pub groups: bool,
 }
 
 // RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left.
@@ -64,6 +69,8 @@ pub enum PinError {
     SameId(String),
     #[error("pin {0:?}: the place is not a finite longitude and a latitude within ±90")]
     Place(String),
+    #[error("pin {0:?}: the scale is not a finite number of at least 0")]
+    Scale(String),
     #[error("two images have the name {0:?}")]
     SameImage(String),
     #[error("image {0:?} has no pixels")]
@@ -188,7 +195,52 @@ struct Hit {
     tap: Tap,
 }
 
+// The feel's values for pins: times in seconds on their curves, the tap target in points.
+#[derive(Clone, Copy)]
+struct PinFeel {
+    slide: f64,
+    hysteresis: f64,
+    tap: f64,
+    ease: Ease,
+    pin: Ease,
+    grow: f64,
+}
+
+impl Default for PinFeel {
+    fn default() -> PinFeel {
+        PinFeel {
+            slide: SLIDE,
+            hysteresis: HYSTERESIS,
+            tap: TAP,
+            ease: Ease::default(),
+            pin: Ease::default(),
+            grow: 0.0,
+        }
+    }
+}
+
+// A value running from `from` to `to` over a change; the start is the first frame after it was set.
+#[derive(Clone, Copy)]
+struct Change {
+    from: f64,
+    to: f64,
+    start: Option<f64>,
+}
+
+impl Change {
+    fn value(&self, now: f64, ease: Ease, time: f64) -> f64 {
+        let k = self
+            .start
+            .map_or(0.0, |start| ease.progress(now - start, time, 0.0));
+        self.from + (self.to - self.from) * k
+    }
+}
+
 pub(crate) struct Pins {
+    feel: PinFeel,
+    grows: HashMap<String, Change>,
+    now: f64,
+    animating: bool,
     scale: f64,
     names: HashMap<String, u16>,
     kinds: Vec<Kind>,
@@ -223,6 +275,10 @@ pub(crate) struct Pins {
 impl Pins {
     pub(crate) fn new() -> Pins {
         Pins {
+            feel: PinFeel::default(),
+            grows: HashMap::new(),
+            now: 0.0,
+            animating: false,
             scale: 1.0,
             names: HashMap::new(),
             kinds: Vec::new(),
@@ -335,16 +391,35 @@ impl Pins {
         self.icon_rects.get(name).copied()
     }
 
+    // The bubble slide on `transition`, and scale changes on `pin`, from the feel.
+    pub(crate) fn set_feel(&mut self, feel: &Feel, transition: Ease, pin: Ease) {
+        if feel.bubble_hysteresis != self.feel.hysteresis {
+            self.stale = true;
+        }
+        self.feel = PinFeel {
+            slide: transition.time(feel.bubble_slide),
+            hysteresis: feel.bubble_hysteresis,
+            tap: feel.tap_target,
+            ease: transition,
+            pin,
+            grow: pin.time(feel.pin_grow),
+        };
+    }
+
     pub(crate) fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
         let mut ids = HashSet::with_capacity(pins.len());
         for pin in &pins {
             if !(pin.lon.is_finite() && pin.lat.is_finite() && pin.lat.abs() <= 90.0) {
                 return Err(PinError::Place(pin.id.clone()));
             }
+            if !(pin.scale.is_finite() && pin.scale >= 0.0) {
+                return Err(PinError::Scale(pin.id.clone()));
+            }
             if !ids.insert(pin.id.as_str()) {
                 return Err(PinError::SameId(pin.id.clone()));
             }
         }
+        self.looked(&pins);
         let mut order: Vec<u32> = (0..pins.len() as u32).collect();
         order.sort_unstable_by(|&a, &b| {
             let (a, b) = (&pins[a as usize], &pins[b as usize]);
@@ -440,7 +515,7 @@ impl Pins {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        self.slide.is_some() || self.fade.is_some() || !self.moves.is_empty()
+        self.slide.is_some() || self.fade.is_some() || !self.moves.is_empty() || self.animating
     }
 
     pub(crate) fn reports(&mut self) -> Vec<PinError> {
@@ -463,14 +538,19 @@ impl Pins {
             self.rebuild();
         }
         self.frame += 1;
+        self.now = now;
+        self.animating = false;
         self.hits.clear();
         self.drawn.clear();
-        self.moves.retain(|m| now - m.start < SLIDE);
+        let slide = self.feel.slide;
+        self.moves.retain(|m| now - m.start < slide);
         let zoom = view.camera().zoom;
         let nearest = zoom.round().clamp(0.0, f64::from(TOP)) as u8;
         match self.shown {
             None => self.shown = Some(nearest),
-            Some(shown) if nearest != shown && (zoom - f64::from(shown)).abs() >= HYSTERESIS => {
+            Some(shown)
+                if nearest != shown && (zoom - f64::from(shown)).abs() >= self.feel.hysteresis =>
+            {
                 self.slide = Some(Slide {
                     from: shown,
                     to: nearest,
@@ -483,9 +563,9 @@ impl Pins {
         let shown = self.shown.unwrap_or(nearest);
         let mut eased = 1.0;
         if let Some(slide) = self.slide {
-            let t = (now - slide.start) / SLIDE;
+            let t = self.along(slide.start, now);
             if t < 1.0 {
-                eased = smoothstep(t);
+                eased = self.feel.ease.at(t);
             } else {
                 self.slide = None;
             }
@@ -525,13 +605,21 @@ impl Pins {
         sprites
     }
 
+    // The fraction of a slide `start` began, 1 once it is over.
+    fn along(&self, start: f64, now: f64) -> f64 {
+        match self.feel.slide > 0.0 {
+            true => (now - start) / self.feel.slide,
+            false => 1.0,
+        }
+    }
+
     fn level(&mut self, on: bool, now: f64) -> f64 {
         match self.showing {
             Some(was) if was != on => {
                 let done = self
                     .fade
-                    .map_or(1.0, |start| ((now - start) / SLIDE).clamp(0.0, 1.0));
-                self.fade = Some(now - (1.0 - done) * SLIDE);
+                    .map_or(1.0, |start| self.along(start, now).clamp(0.0, 1.0));
+                self.fade = Some(now - (1.0 - done) * self.feel.slide);
             }
             _ => {}
         }
@@ -539,11 +627,11 @@ impl Pins {
         let Some(start) = self.fade else {
             return if on { 1.0 } else { 0.0 };
         };
-        let t = (now - start) / SLIDE;
+        let t = self.along(start, now);
         if t >= 1.0 {
             self.fade = None;
         }
-        let k = smoothstep(t);
+        let k = self.feel.ease.at(t).clamp(0.0, 1.0);
         if on { k } else { 1.0 - k }
     }
 
@@ -612,9 +700,10 @@ impl Pins {
                 }
                 fading.insert(a);
                 let bubble = self.places[whole.pin as usize];
+                let shade = eased.clamp(0.0, 1.0);
                 let (place, opacity) = match splitting {
-                    true => (slerp(bubble, own, eased), eased),
-                    false => (slerp(own, bubble, eased), 1.0 - eased),
+                    true => (slerp(bubble, own, eased), shade),
+                    false => (slerp(own, bubble, eased), 1.0 - shade),
                 };
                 if let Some(at) = view.project_point(place) {
                     items.push(Item {
@@ -631,7 +720,8 @@ impl Pins {
         for a in fading {
             let group = self.groups.get(coarse, a);
             if let Some(at) = view.project_point(self.places[group.pin as usize]) {
-                let opacity = if splitting { 1.0 - eased } else { eased };
+                let shade = eased.clamp(0.0, 1.0);
+                let opacity = if splitting { 1.0 - shade } else { shade };
                 items.push(Item {
                     group,
                     at,
@@ -695,12 +785,13 @@ impl Pins {
             self.clusters.extend(landing);
             let mut fading = HashSet::new();
             for m in &self.moves {
-                let e = smoothstep((now - m.start) / SLIDE);
+                let e = self.feel.ease.at(self.along(m.start, now));
                 let place = |g: &Group| self.places[g.pin as usize];
                 let (fine, coarse) = (place(&m.fine.0), place(&m.coarse.0));
+                let shade = e.clamp(0.0, 1.0);
                 let (at, opacity) = match m.splitting {
-                    true => (slerp(coarse, fine, e), e),
-                    false => (slerp(fine, coarse, e), 1.0 - e),
+                    true => (slerp(coarse, fine, e), shade),
+                    false => (slerp(fine, coarse, e), 1.0 - shade),
                 };
                 let mut push = |(group, fly): (Group, Fly), place: Vec3, opacity: f64| {
                     if let Some(at) = view.project_point(place) {
@@ -753,6 +844,9 @@ impl Pins {
             let mut changed = false;
             for i in 1..found.len() {
                 let Some(a) = &found[i] else { continue };
+                if !self.pins[a.group.pin as usize].groups {
+                    continue;
+                }
                 let ra = boxes[i];
                 let fresh = |j: usize| grew[j] + 1 >= pass;
                 let keeper = grid
@@ -762,6 +856,9 @@ impl Pins {
                     .filter(|&j| {
                         found[j].as_ref().is_some_and(|b| {
                             let rb = boxes[j];
+                            if !self.pins[b.group.pin as usize].groups {
+                                return false;
+                            }
                             let together = was[i].is_some() && was[i] == was[j];
                             overlap(ra, rb)
                                 > match together {
@@ -922,35 +1019,42 @@ impl Pins {
 
     fn sprites(&mut self, view: &View, items: Vec<Item>, level: f32) -> Vec<Sprite> {
         let [w, h] = view.size();
-        let tap = TAP * view.scale();
+        let tap = self.feel.tap * view.scale();
+        let now = self.now;
         let mut sprites = Vec::with_capacity(items.len());
         for item in items {
             let g = item.group;
             let (at, size, tap_of) = if g.count == 1 {
                 let p = g.pin as usize;
                 let Some(k) = self.kind_of[p] else { continue };
-                let kind = &self.kinds[usize::from(k)];
-                let at = top_left(item.at, kind.anchor, kind.size);
-                if !on_screen(at, kind.size, [w, h]) {
-                    continue;
-                }
+                let &Kind {
+                    size: own,
+                    anchor,
+                    rect: kind_rect,
+                } = &self.kinds[usize::from(k)];
                 let held = self.pins[p]
                     .picture
                     .as_deref()
                     .and_then(|n| self.pictures.held(n, self.frame))
-                    .filter(|&(_, size)| size == kind.size);
+                    .filter(|&(_, size)| size == own);
                 let (rect, texture) = match held {
                     Some((rect, _)) => (rect, 1),
-                    None => (kind.rect, 0),
+                    None => (kind_rect, 0),
                 };
-                sprites.push(sprite(at, kind.size, rect, item.opacity * level, texture));
-                (at, kind.size, Tap::Pin(g.pin))
+                let grow = self.grow(p, now);
+                let size = own.map(|v| f64::from(v) * grow);
+                let at = top_left(item.at, anchor, size);
+                if !on_screen(at, size, [w, h]) {
+                    continue;
+                }
+                sprites.push(sized(at, size, rect, item.opacity * level, texture));
+                (at, size, Tap::Pin(g.pin))
             } else {
                 let Some(art) = &self.art else { continue };
                 let b = &self.kinds[usize::from(art.bubble)];
                 let size = [art.size.wide(g.count), b.size[1]];
-                let at = top_left(item.at, b.anchor, size);
-                if !on_screen(at, size, [w, h]) {
+                let at = top_left(item.at, b.anchor, size.map(f64::from));
+                if !on_screen(at, size.map(f64::from), [w, h]) {
                     continue;
                 }
                 let o = item.opacity * level;
@@ -965,15 +1069,15 @@ impl Pins {
                     sprites.push(sprite([x - left as f32, y], d.size, d.rect, o, 0));
                     x += (ink + art.size.gap) as f32;
                 }
-                (at, size, Tap::Bubble(item.fly))
+                (at, size.map(f64::from), Tap::Bubble(item.fly))
             };
             let corner = [f64::from(at[0]), f64::from(at[1])];
             self.drawn.push(Shown {
                 rect: [
                     corner[0],
                     corner[1],
-                    corner[0] + f64::from(size[0]),
-                    corner[1] + f64::from(size[1]),
+                    corner[0] + size[0],
+                    corner[1] + size[1],
                 ],
                 at: item.at,
                 pin: g.pin,
@@ -981,14 +1085,8 @@ impl Pins {
                 settled: item.settled && g.count == 1,
                 split: [item.fly.lon, item.fly.lat, item.fly.zoom],
             });
-            let centre = [
-                corner[0] + f64::from(size[0]) / 2.0,
-                corner[1] + f64::from(size[1]) / 2.0,
-            ];
-            let half = [
-                f64::from(size[0]).max(tap) / 2.0,
-                f64::from(size[1]).max(tap) / 2.0,
-            ];
+            let centre = [corner[0] + size[0] / 2.0, corner[1] + size[1] / 2.0];
+            let half = [size[0].max(tap) / 2.0, size[1].max(tap) / 2.0];
             self.hits.push(Hit {
                 rect: [
                     centre[0] - half[0],
@@ -1000,6 +1098,50 @@ impl Pins {
             });
         }
         sprites
+    }
+
+    // Marks the scales the app changed, which animate.
+    fn looked(&mut self, pins: &[Pin]) {
+        let now = self.now;
+        let feel = self.feel;
+        let old: HashMap<&str, f32> = self.pins.iter().map(|p| (p.id.as_str(), p.scale)).collect();
+        let ids: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();
+        self.grows.retain(|id, _| ids.contains(id.as_str()));
+        for pin in pins {
+            let Some(&was) = old.get(pin.id.as_str()).filter(|&&was| was != pin.scale) else {
+                continue;
+            };
+            if feel.grow <= 0.0 {
+                self.grows.remove(&pin.id);
+                continue;
+            }
+            let from = self
+                .grows
+                .get(&pin.id)
+                .map_or(f64::from(was), |c| c.value(now, feel.pin, feel.grow));
+            let to = f64::from(pin.scale);
+            let change = Change {
+                from,
+                to,
+                start: None,
+            };
+            self.grows.insert(pin.id.clone(), change);
+        }
+    }
+
+    // A drawn pin's scale, stepped to `now`.
+    fn grow(&mut self, p: usize, now: f64) -> f64 {
+        let pin = &self.pins[p];
+        let Some(change) = self.grows.get_mut(&pin.id) else {
+            return f64::from(pin.scale);
+        };
+        let start = *change.start.get_or_insert(now);
+        if now - start < self.feel.grow {
+            self.animating = true;
+            return change.value(now, self.feel.pin, self.feel.grow);
+        }
+        self.grows.remove(&pin.id);
+        f64::from(pin.scale)
     }
 
     fn named(&mut self) {
@@ -1104,8 +1246,10 @@ impl Pins {
                     })
                 })
                 .collect(),
+            alone: self.pins.iter().map(|p| !p.groups).collect(),
             bubble: self.art.as_ref().map(|art| art.size),
             scale: self.scale,
+            hysteresis: self.feel.hysteresis,
         };
         self.groups = Groups::build(&self.places, &self.cells, &self.rank, &sizes);
         self.shown = None;
@@ -1233,15 +1377,22 @@ fn same(a: &[Cluster], b: &[Cluster]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| pins(a) == pins(b))
 }
 
-fn top_left(at: [f64; 2], anchor: [f32; 2], size: [u32; 2]) -> [f32; 2] {
-    [0, 1].map(|i| (at[i] - f64::from(anchor[i]) * f64::from(size[i])).round() as f32)
+fn top_left(at: [f64; 2], anchor: [f32; 2], size: [f64; 2]) -> [f32; 2] {
+    [0, 1].map(|i| (at[i] - f64::from(anchor[i]) * size[i]).round() as f32)
 }
 
-fn on_screen(at: [f32; 2], size: [u32; 2], screen: [f64; 2]) -> bool {
+fn on_screen(at: [f32; 2], size: [f64; 2], screen: [f64; 2]) -> bool {
     (0..2).all(|i| {
         let a = f64::from(at[i]);
-        a < screen[i] && a + f64::from(size[i]) > 0.0
+        a < screen[i] && a + size[i] > 0.0
     })
+}
+
+fn sized(at: [f32; 2], size: [f64; 2], rect: [u16; 4], opacity: f32, texture: u32) -> Sprite {
+    Sprite {
+        size: size.map(|v| v as f32),
+        ..sprite(at, [0, 0], rect, opacity, texture)
+    }
 }
 
 // A kind atlas picture drawn `width` device pixels wide from `at` by repeating its middle column.

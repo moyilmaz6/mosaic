@@ -40,6 +40,7 @@ Mosaic groups pins that crowd together into count bubbles.
 - Bubbles split and merge smoothly as the camera zooms.
 - The app sends its pins once. It supplies each pin's importance, the bubble's image and the ten digit images its
   count is drawn with.
+- A pin with `groups` off never joins a bubble: it is always drawn on its own, such as the venue the person chose.
 - It is one behaviour, built once in Mosaic, the same on every platform.
 
 ## Markers
@@ -59,9 +60,9 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
     It draws above the ground and below pins and labels, and follows tilt and the globe.
 - Size: a circle is always in metres. An image or a model is in points, the same size on screen at every zoom, or
   in metres, true to scale; points unless the app says otherwise. MOY: "Both as you proposed".
-- Movement: when the app states a marker in a new place, the marker either glides there in a short time on one
-  curve fixed in Mosaic, or jumps there at once. The app chooses per marker. MOY: "we should support glide and jump
-  both!"
+- Movement: when the app states a marker in a new place, the marker either glides there in the feel's
+  `markerGlide` on its `transitionCurve`, or jumps there at once. The app chooses per marker. MOY: "we should support
+  glide and jump both!"
 - A marker has a heading, in degrees clockwise from north, that turns its image or model. It glides or jumps as the
   place does.
 - The app hears a marker tapped, with its id.
@@ -85,8 +86,8 @@ carries them"). Their exact calls are signed off as built, like the table below.
   camera. Defaults are today's behaviour.
 - **Camera limits (#27).** A least and a most zoom, and a lon/lat box the camera's centre may not leave. A camera set
   beyond them is clamped and the app hears the clamped camera.
-- **Timed moves (#31).** The animated move takes a duration, at most 4 seconds; 0 moves at once and stops any glide or
-  move in flight. Pins have no entrance animation.
+- **Timed moves (#31).** The animated move takes a duration, at most the feel's `longestMove` (4 seconds to start); 0
+  moves at once and stops any glide or move in flight. Pins have no entrance animation.
 - **Fit a box (#32).** A call with no side effect returns the camera that shows a lon/lat box or a set of points
   inside the view, with padding in points. It keeps the current bearing and tilt unless the app gives others.
 - **Accessibility (#30).** Every SDK exposes each pin, bubble and marker on screen as an accessible element: a label
@@ -123,7 +124,7 @@ The questions the stacked PRs #40 to #46 raised. MOY: "handle all of this with y
 - An image or model marker sized in metres lies on the ground and tilts with it; one in points faces the screen.
 - A circle's colours are the platform's colour type: `UIColor` in Swift, a colour `Int` in Kotlin, a CSS colour
   string in TypeScript. Outlines keep their alpha, as fills do.
-- Markers jump unless they glide; a glide lasts one second.
+- Markers jump unless they glide; a glide lasts the feel's `markerGlide`, one second to start.
 - Model markers draw once a look has loaded. Circles do not push labels away; image and model markers do.
 - Accessibility: tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important
   pin. A bubble reads the app's `accessibilityLabel` on `bubble`, with `{count}` replaced by its count, else the
@@ -133,6 +134,43 @@ The questions the stacked PRs #40 to #46 raised. MOY: "handle all of this with y
   sources Terrain Tiles asks to be named; Natural Earth's is "Made with Natural Earth". A credit for a source the
   profile never reads is refused, and so is a credit link that is not https. A bake credits only the datasets its
   store holds, and Kiln writes the manifest only through its checked path.
+
+## Feel
+
+Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "Go with yours".
+
+- Every gesture, inertia, camera-move and transition value is a field of one `Feel`, which the app sets whole (rule 2).
+  Its fields default to the behaviour before it, so an app that does not set it sees no change. Units are points,
+  seconds, degrees and zoom levels; the names are the same in all three languages.
+- Rendering and performance values are not feel: label placement cadence, fetch concurrency, the tile cache, text
+  shaping budgets, field of view and present mode stay in Mosaic.
+- A `Curve` is a cubic Bezier `(x1, y1, x2, y2)` or a spring `(stiffness, damping)` of mass 1. A spring takes its own
+  time and ignores a duration; a spring move that interrupts another keeps the camera's velocity. Smoothstep is
+  exactly the Bezier `(1/3, 0, 2/3, 1)`, the curve every move and transition starts with.
+- Across the FFI the core owns the order: each SDK passes a flat array of doubles, a curve as five numbers (its kind,
+  then four) and `maxTilt` as a count followed by zoom and degree pairs. The SDKs expose the typed values only.
+- A change of a pin's `scale` runs over `pinGrow` on `pinCurve`, the only pin motion on that curve.
+- A time of 0 turns off what it times, whichever the curve.
+
+| Field, in the FFI's order | Starts at | Meaning |
+| --- | --- | --- |
+| `tapTime`, `tapSlop` | 0.3 s, 8 pt | The longest press and the farthest stray that still tap |
+| `doubleTapTime`, `doubleTapReach` | 0.3 s, 24 pt | How soon and how near a second tap makes a double tap |
+| `doubleTapZoom`, `doubleTapZoomTime` | 1 level, 0.25 s | A double tap's zoom in, and its time |
+| `tapTarget` | 44 pt | The least hit size of pins, bubbles and markers |
+| `panDeceleration` | 0.998 | What a fling keeps of its speed each millisecond |
+| `flingFrom`, `flingTo` | 100, 10 pt/s | The speed a fling needs, and the speed it stops at |
+| `flingWindow` | 0.1 s | How far back the speed at lift is read |
+| `tiltSlop`, `tiltWait`, `tiltRate` | 8 pt, 24 pt, 0.3 deg/pt | How far two fingers move before they tell a tilt, how long they may wait, and degrees per point |
+| `maxTilt` | (4, 0), (10, 40), (16, 60) | `TiltStop(zoom, degrees)`: the most tilt, straight between stops, within 0 to 60 degrees, at most 8 stops |
+| `wheelZoomRate`, `trackpadZoomRate` | 1/450, 1/100 | Levels per point of a wheel and of a trackpad pinch |
+| `flySpeed`, `flyCurvature`, `longestMove` | 1.2, √2, 4 s | `flyTo` with no duration: its speed and how far it zooms out on the way, and the longest move |
+| `moveCurve` | smoothstep | The curve of every camera move |
+| `labelFade` | 0.25 s | A label fading in or out |
+| `bubbleSlide`, `bubbleHysteresis` | 0.25 s, 0.6 levels | Bubbles splitting and merging, and how far zoom moves before they regroup |
+| `markerGlide` | 1 s | A gliding marker's move |
+| `pinGrow` | 0 s | A pin's scale change; 0 at once |
+| `transitionCurve`, `pinCurve` | smoothstep | The curves of labels, bubbles and markers, and of pin scale changes |
 
 ## Exact calls
 
@@ -151,7 +189,8 @@ The map is `MapView`, a view the app places on screen.
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
 | `languages` | The language order, most preferred first, as the platform's language tags. It starts empty: every label shows its local name |
 | `camera` | Read it; setting it moves at once |
-| `flyTo(camera, duration)` | The animated move to a place. `duration` in seconds, at most 4; 0 moves at once and stops any move; none takes a time from the distance |
+| `flyTo(camera, duration, curve)` | The animated move to a place. `duration` in seconds, at most the feel's `longestMove`; 0 moves at once and stops any move; none takes a time from the distance. `curve` for this move, none: the feel's `moveCurve` |
+| `feel` | Every gesture, inertia, camera-move and transition value, a `Feel`, set whole; one that is not valid is reported (kind `map`) and the one before kept |
 | `interactive`, `rotates`, `tilts` | Gestures on or off; turning by gesture; tilting by gesture. All start on. With `interactive` off the camera ignores the person; taps on pins, bubbles, markers and the map still reach the app |
 | `minZoom`, `maxZoom`, `cameraBounds` | The least and most zoom (0 and 22 to start), and a `Bounds` the camera's centre may not leave, or none. A camera beyond them is clamped |
 | `placeAt(x, y)` | The `Place` at a point on screen, in points from the top left, or none off the globe. It answers once the view has a size, GPU or not |
@@ -183,10 +222,10 @@ The map is `MapView`, a view the app places on screen.
 | Value | Holds |
 | --- | --- |
 | `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
-| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance`, `accessibilityLabel` (optional) |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance`, `accessibilityLabel` (optional), `scale` (times its picture's size about its anchor, 1 to start; a change animates on the feel's `pinCurve`), `groups` (off keeps it out of bubbles; on to start) |
 | `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9, and `accessibilityLabel` (optional, `{count}` is its count) |
-| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a one-second glide, or at once; at once to start), `accessibilityLabel` (optional) |
+| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a glide of the feel's `markerGlide`, or at once; at once to start), `accessibilityLabel` (optional) |
 | `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as the platform's colour, alpha kept: `UIColor`, a colour `Int`, a CSS colour string; `outlineWidth` in points) |
 | `MarkerUnit` | `points` (an image or model faces the screen) or `metres` (it lies on the ground and tilts with it); in Kotlin in capitals |
 | `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |
@@ -197,16 +236,19 @@ The map is `MapView`, a view the app places on screen.
 | `ScreenPoint` | `x`, `y` in points |
 | `Padding` | `top`, `left`, `bottom`, `right` in points |
 | `Credit` | `text` and `link` (https) |
+| `Feel` | The fields in the table under Feel, each with its start value: a Swift `struct`, a Kotlin `data class`, a TypeScript `interface` whose every field is optional |
+| `Curve` | `bezier(x1, y1, x2, y2)` or `spring(stiffness, damping)`; `Curve.smooth` is smoothstep. A Swift `enum`, a Kotlin sealed interface, a TypeScript union with `kind` |
+| `TiltStop` | `zoom` and `degrees` |
 | `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `markers`, `gpu` or `map` (in Kotlin in capitals) |
 
 - No call throws. Everything that goes wrong arrives through `onReport`.
 - Tapping a bubble flies the camera to where it splits. The app hears only that the camera moved.
 - One finger pans, two fingers pan, pinch and turn, a quick drag keeps the map gliding, and a double tap zooms in
-  by one.
+  by the feel's `doubleTapZoom`.
 - Two fingers dragged up or down together tilt. On the web a drag with the right button, or with a modifier key held, turns and tilts.
   Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"), with `tilt`.
-- The most tilt grows with zoom: none up to zoom 4, 40 degrees at zoom 10, 60 from zoom 16. A camera set beyond
-  it is clamped, and the app hears the clamped camera. The curve is the main session's choice, shown to MOY.
+- The most tilt grows with zoom along the feel's `maxTilt`: none up to zoom 4, 40 degrees at zoom 10, 60 from zoom 16
+  to start. A camera set beyond it is clamped, and the app hears the clamped camera.
 - A size the app or the style gives is in points, the same on every screen.
 - The SDKs are built for iOS 18 and Android 10 and newer.
 - The SDK fetches the look's fonts, icons and models and reads the device's fonts itself, when the map asks. The app

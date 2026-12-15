@@ -1,15 +1,10 @@
-use std::f64::consts::{LN_2, SQRT_2, TAU};
+use std::f64::consts::{LN_2, TAU};
 
-use mosaic::{Camera, Map, smoothstep};
+use mosaic::{Camera, Ease, Feel, Map};
 
 const TILE: f64 = 512.0;
-const RHO: f64 = SQRT_2;
-const FLY_SPEED: f64 = 1.2;
-const FLY_MOST: f64 = 4.0;
-const ZOOM_TIME: f64 = 0.25;
-const FRICTION: f64 = 0.998;
-const FLING_START: f64 = 100.0;
-const FLING_END: f64 = 10.0;
+const PROBE: f64 = 1e-4;
+const LEVEL_POINTS: f64 = 256.0;
 
 pub(crate) enum Motion {
     Fly(Fly),
@@ -34,7 +29,11 @@ pub(crate) struct Fly {
     toward: [f64; 3],
     turn: f64,
     path: Path,
+    rho: f64,
     length: f64,
+    ease: Ease,
+    given: f64,
+    velocity: f64,
     time: f64,
     start: Option<f64>,
 }
@@ -45,8 +44,16 @@ enum Path {
 }
 
 impl Fly {
-    // `duration` in seconds, at most 4; `None` takes a time from the path's length.
-    pub(crate) fn new(from: Camera, to: Camera, span: f64, duration: Option<f64>) -> Fly {
+    // `duration` in seconds, at most the feel's longest move; `None` takes a time from the path's length; a spring takes its own.
+    pub(crate) fn new(
+        from: Camera,
+        to: Camera,
+        span: f64,
+        duration: Option<f64>,
+        feel: &Feel,
+        ease: Ease,
+    ) -> Fly {
+        let rho = feel.fly_curvature;
         let to = to.normalised();
         let origin = unit(from.lon, from.lat);
         let target = unit(to.lon, to.lat);
@@ -62,18 +69,21 @@ impl Fly {
         };
         let w0 = span * TAU / (TILE * from.zoom.exp2());
         let w1 = w0 * (from.zoom - to.zoom).exp2();
-        let rho2 = RHO * RHO;
+        let rho2 = rho * rho;
         let b = |w: f64, sign: f64| {
             (w1 * w1 - w0 * w0 + sign * rho2 * rho2 * u1 * u1) / (2.0 * w * rho2 * u1)
         };
         let (r0, r1) = (-b(w0, 1.0).asinh(), -b(w1, -1.0).asinh());
-        let curve = (r1 - r0) / RHO;
+        let curve = (r1 - r0) / rho;
         let (path, length) = if u1 > 1e-9 * w0.min(w1) && curve.is_finite() {
             (Path::Curve { w0, r0 }, curve)
         } else {
-            let rate = if w1 < w0 { -RHO } else { RHO };
-            (Path::Zoom { u1, rate }, (w1 / w0).ln().abs() / RHO)
+            let rate = if w1 < w0 { -rho } else { rho };
+            (Path::Zoom { u1, rate }, (w1 / w0).ln().abs() / rho)
         };
+        let given = duration
+            .unwrap_or(length / feel.fly_speed)
+            .min(feel.longest_move);
         Fly {
             from,
             to,
@@ -81,28 +91,51 @@ impl Fly {
             toward,
             turn: (to.bearing - from.bearing + 180.0).rem_euclid(360.0) - 180.0,
             path,
+            rho,
             length,
-            time: duration.unwrap_or(length / FLY_SPEED).min(FLY_MOST),
+            ease,
+            given,
+            velocity: 0.0,
+            time: ease.time(given),
             start: None,
         }
     }
 
+    // A spring move keeps `velocity`, the camera's as `moved` measures it per second, along its own path; a Bezier move starts still.
+    pub(crate) fn keeping(mut self, velocity: Option<[f64; 3]>) -> Fly {
+        let (Some(v), mosaic::Curve::Spring { .. }) = (velocity, self.ease.curve()) else {
+            return self;
+        };
+        if self.time <= 0.0 {
+            return self;
+        }
+        let d = moved(self.camera_at(0.0), self.camera_at(PROBE)).map(|d| d / PROBE);
+        let along = dot(d, d);
+        if along > 0.0 {
+            self.velocity = dot(v, d) / along;
+            self.time = self.ease.time_from(self.given, self.velocity);
+        }
+        self
+    }
+
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let start = *self.start.get_or_insert(now);
-        let t = match self.time > 0.0 {
-            true => (now - start).max(0.0) / self.time,
-            false => 1.0,
-        };
-        if t >= 1.0 {
+        if now - start >= self.time {
             map.set_camera(self.to);
             return false;
         }
-        let k = smoothstep(t);
+        let k = self.ease.progress(now - start, self.time, self.velocity);
+        map.set_camera(self.camera_at(k));
+        true
+    }
+
+    fn camera_at(&self, k: f64) -> Camera {
+        let rho = self.rho;
         let s = k * self.length;
         let (zoom, angle) = match self.path {
             Path::Curve { w0, r0 } => {
-                let w = w0 * r0.cosh() / (RHO * s + r0).cosh();
-                let u = w0 * (r0.cosh() * (RHO * s + r0).tanh() - r0.sinh()) / (RHO * RHO);
+                let w = w0 * r0.cosh() / (rho * s + r0).cosh();
+                let u = w0 * (r0.cosh() * (rho * s + r0).tanh() - r0.sinh()) / (rho * rho);
                 ((w0 / w).log2(), u)
             }
             Path::Zoom { u1, rate } => (-rate * s / LN_2, u1 * k),
@@ -111,37 +144,51 @@ impl Fly {
             scaled(self.origin, angle.cos()),
             scaled(self.toward, angle.sin()),
         );
-        map.set_camera(Camera {
+        Camera {
             lon: p[1].atan2(p[0]).to_degrees(),
             lat: p[2].clamp(-1.0, 1.0).asin().to_degrees(),
             zoom: self.from.zoom + zoom,
             bearing: self.from.bearing + self.turn * k,
             tilt: self.from.tilt + (self.to.tilt - self.from.tilt) * k,
-        });
-        true
+        }
     }
+}
+
+// The change from `a` to `b`: points east and north at `a`'s zoom, and zoom levels counted as points.
+pub(crate) fn moved(a: Camera, b: Camera) -> [f64; 3] {
+    let per_degree = TILE * a.zoom.exp2() / 360.0;
+    let east = (b.lon - a.lon + 540.0).rem_euclid(360.0) - 180.0;
+    [
+        east * a.lat.to_radians().cos() * per_degree,
+        (b.lat - a.lat) * per_degree,
+        (b.zoom - a.zoom) * LEVEL_POINTS,
+    ]
 }
 
 pub(crate) struct Fling {
     glide: [f64; 2],
+    decay: f64,
     start: f64,
     end: f64,
     moved: [f64; 2],
 }
 
 impl Fling {
-    pub(crate) fn new(speed: f64, glide: [f64; 2], now: f64) -> Option<Fling> {
-        (speed >= FLING_START && glide != [0.0; 2]).then(|| Fling {
+    // `speed` in points per second at lift; `glide` in degrees east and north per second.
+    pub(crate) fn new(speed: f64, glide: [f64; 2], now: f64, feel: &Feel) -> Option<Fling> {
+        let decay = decay(feel.pan_deceleration);
+        (speed >= feel.fling_from && speed > 0.0 && glide != [0.0; 2]).then(|| Fling {
             glide,
+            decay,
             start: now,
-            end: (speed / FLING_END).ln() / decay(),
+            end: (speed / feel.fling_to).ln() / decay,
             moved: [0.0; 2],
         })
     }
 
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
         let t = (now - self.start).clamp(0.0, self.end);
-        let gone = (1.0 - (-decay() * t).exp()) / decay();
+        let gone = (1.0 - (-self.decay * t).exp()) / self.decay;
         let d = self.glide.map(|v| v * gone);
         map.set_camera(map.view().glide(d[0] - self.moved[0], d[1] - self.moved[1]));
         self.moved = d;
@@ -152,28 +199,42 @@ impl Fling {
 pub(crate) struct Zoom {
     from: Camera,
     at: [f64; 2],
+    by: f64,
+    time: f64,
+    ease: Ease,
     start: f64,
 }
 
 impl Zoom {
-    pub(crate) fn new(from: Camera, at: [f64; 2], now: f64) -> Zoom {
+    // `by` zoom levels about `at` over `time` seconds on `ease`.
+    pub(crate) fn new(
+        from: Camera,
+        at: [f64; 2],
+        by: f64,
+        time: f64,
+        ease: Ease,
+        now: f64,
+    ) -> Zoom {
         Zoom {
             from,
             at,
+            by,
+            time: ease.time(time),
+            ease,
             start: now,
         }
     }
 
     fn step(&mut self, map: &mut Map, now: f64) -> bool {
-        let t = ((now - self.start) / ZOOM_TIME).clamp(0.0, 1.0);
+        let k = self.ease.progress(now - self.start, self.time, 0.0);
         map.set_camera(self.from);
-        map.set_camera(map.view().zoom_about(self.at, smoothstep(t)));
-        t < 1.0
+        map.set_camera(map.view().zoom_about(self.at, self.by * k));
+        now - self.start < self.time
     }
 }
 
-fn decay() -> f64 {
-    -1000.0 * FRICTION.ln()
+fn decay(deceleration: f64) -> f64 {
+    -1000.0 * deceleration.ln()
 }
 
 fn unit(lon: f64, lat: f64) -> [f64; 3] {

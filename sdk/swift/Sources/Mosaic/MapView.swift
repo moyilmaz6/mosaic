@@ -96,6 +96,11 @@ public final class MapView: UIView {
         didSet { applyLimits() }
     }
 
+    // Every gesture, inertia, camera-move and transition value, set whole; one that is not valid is reported and the one before kept.
+    public var feel = Feel() {
+        didSet { applyFeel() }
+    }
+
     public var onPinTap: ((String) -> Void)?
     public var onMarkerTap: ((String) -> Void)?
     public var onMapTap: ((Double, Double) -> Void)?
@@ -148,11 +153,15 @@ public final class MapView: UIView {
         destroy()
     }
 
-    // `duration` in seconds, at most 4; 0 moves at once; nil takes a time from the distance.
-    public func flyTo(_ camera: Camera, duration: Double? = nil) {
+    // `duration` in seconds, at most the feel's longest move; 0 moves at once; nil takes a time from the distance. `curve` for this move, nil: the feel's move curve.
+    public func flyTo(_ camera: Camera, duration: Double? = nil, curve: Curve? = nil) {
         held = camera
         if let core {
-            if var duration { mosaic_fly_to(core, camera.core, &duration) } else { mosaic_fly_to(core, camera.core, nil) }
+            let numbers = curve?.numbers ?? []
+            numbers.withUnsafeBufferPointer { c in
+                let c = curve == nil ? nil : c.baseAddress
+                if var duration { mosaic_fly_to(core, camera.core, &duration, c) } else { mosaic_fly_to(core, camera.core, nil, c) }
+            }
         }
         wake()
     }
@@ -318,6 +327,7 @@ public final class MapView: UIView {
         applyLight()
         applyLanguages()
         applySwitches()
+        applyFeel()
         applyLimits()
         mosaic_set_camera(made, held.core)
         applyPinsFromZoom()
@@ -376,11 +386,14 @@ public final class MapView: UIView {
     private func withSight<T>(_ body: (UnsafePointer<MosaicSight>?) -> T) -> T {
         guard let (width, height) = pixelSize() else { return body(nil) }
         let b = cameraBounds ?? Bounds(west: 0, south: 0, east: 0, north: 0)
-        var sight = MosaicSight(
-            camera: held.core, min_zoom: minZoom, max_zoom: maxZoom,
-            bounds: MosaicBounds(west: b.west, south: b.south, east: b.east, north: b.north), bounded: cameraBounds != nil,
-            width: width, height: height, scale: Float(traitCollection.displayScale))
-        return withUnsafePointer(to: &sight) { body($0) }
+        return feel.numbers.withUnsafeBufferPointer { numbers in
+            var sight = MosaicSight(
+                camera: held.core, min_zoom: minZoom, max_zoom: maxZoom,
+                bounds: MosaicBounds(west: b.west, south: b.south, east: b.east, north: b.north),
+                bounded: cameraBounds != nil, width: width, height: height,
+                scale: Float(traitCollection.displayScale), feel: numbers.baseAddress, feel_len: numbers.count)
+            return withUnsafePointer(to: &sight) { body($0) }
+        }
     }
 
     private func wake() {
@@ -550,8 +563,8 @@ public final class MapView: UIView {
         }
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
-            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) }, labels.bytes,
-            labels.ends)
+            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) },
+            pins.map { Float($0.scale) }, pins.map { UInt8($0.groups ? 1 : 0) }, labels.bytes, labels.ends)
         wake()
     }
 
@@ -647,6 +660,13 @@ public final class MapView: UIView {
         mosaic_set_interactive(core, interactive)
         mosaic_set_rotates(core, rotates)
         mosaic_set_tilts(core, tilts)
+    }
+
+    private func applyFeel() {
+        guard let core else { return }
+        let numbers = feel.numbers
+        mosaic_set_feel(core, numbers, numbers.count)
+        wake()
     }
 
     private func applyLimits() {

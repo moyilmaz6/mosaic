@@ -1,9 +1,10 @@
-use mosaic::{Camera, Limits, View, points};
+use mosaic::{Camera, Feel, Limits, Tilts, View, points};
 
 // What a view shows from a camera, with or without a GPU: screen points to places and back, and fitting.
 #[derive(Clone, Copy, Debug)]
 pub struct Sight {
     view: View,
+    limits: Limits,
     scale: f64,
 }
 
@@ -17,12 +18,18 @@ impl Sight {
         let scale = points(scale);
         Sight {
             view: View::new(camera, size[0], size[1], scale, limits),
+            limits,
             scale: f64::from(scale),
         }
     }
 
-    pub(crate) fn of(view: View, scale: f64) -> Sight {
-        Sight { view, scale }
+    // The view as drawn; only what `camera_for` finds is held to `limits`.
+    pub(crate) fn of(view: View, limits: Limits, scale: f64) -> Sight {
+        Sight {
+            view,
+            limits,
+            scale,
+        }
     }
 
     // In points from the top left; `None` off the globe.
@@ -48,11 +55,16 @@ impl Sight {
             return None;
         }
         let now = self.view.camera();
-        self.view.fit(
+        self.view.within(self.limits).fit(
             places,
             padding.map(|v| v * self.scale),
             bearing.unwrap_or(now.bearing),
             tilt.unwrap_or(now.tilt),
         )
     }
+}
+
+// The most tilt by zoom of a feel written as `Feel` writes one; the default feel's when the numbers are refused.
+pub fn max_tilt(feel: &[f64]) -> Tilts {
+    Tilts::of(&Feel::from_numbers(feel).unwrap_or_default().max_tilt)
 }

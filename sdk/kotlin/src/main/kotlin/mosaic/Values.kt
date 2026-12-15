@@ -13,7 +13,76 @@ data class Pin(
     val title: String? = null,
     val importance: Double,
     val accessibilityLabel: String? = null,
+    // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
+    val scale: Double = 1.0,
+    // False keeps it out of bubbles: it is always drawn on its own.
+    val groups: Boolean = true,
 )
+
+// A cubic Bezier from (0, 0) to (1, 1), or a spring of mass 1 that takes its own time and ignores a duration.
+sealed interface Curve {
+    data class Bezier(val x1: Double, val y1: Double, val x2: Double, val y2: Double) : Curve
+
+    data class Spring(val stiffness: Double, val damping: Double) : Curve
+
+    companion object {
+        // Smoothstep, exactly.
+        val smooth: Curve = Bezier(1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0)
+    }
+}
+
+internal val Curve.numbers: DoubleArray
+    get() = when (this) {
+        is Curve.Bezier -> doubleArrayOf(0.0, x1, y1, x2, y2)
+        is Curve.Spring -> doubleArrayOf(1.0, stiffness, damping, 0.0, 0.0)
+    }
+
+// The most tilt at a zoom; between stops it runs straight, and past the ends it holds.
+data class TiltStop(val zoom: Double, val degrees: Double)
+
+// Every gesture, inertia, camera-move and transition value, set whole; points, seconds, degrees and zoom levels. 0 turns off what is new.
+data class Feel(
+    val tapTime: Double = 0.3,
+    val tapSlop: Double = 8.0,
+    val doubleTapTime: Double = 0.3,
+    val doubleTapReach: Double = 24.0,
+    val doubleTapZoom: Double = 1.0,
+    val doubleTapZoomTime: Double = 0.25,
+    val tapTarget: Double = 44.0,
+    val panDeceleration: Double = 0.998,
+    val flingFrom: Double = 100.0,
+    val flingTo: Double = 10.0,
+    val flingWindow: Double = 0.1,
+    val tiltSlop: Double = 8.0,
+    val tiltWait: Double = 24.0,
+    val tiltRate: Double = 0.3,
+    val maxTilt: List<TiltStop> = listOf(TiltStop(4.0, 0.0), TiltStop(10.0, 40.0), TiltStop(16.0, 60.0)),
+    val wheelZoomRate: Double = 1.0 / 450.0,
+    val trackpadZoomRate: Double = 1.0 / 100.0,
+    val flySpeed: Double = 1.2,
+    val flyCurvature: Double = kotlin.math.sqrt(2.0),
+    val longestMove: Double = 4.0,
+    val moveCurve: Curve = Curve.smooth,
+    val labelFade: Double = 0.25,
+    val bubbleSlide: Double = 0.25,
+    val bubbleHysteresis: Double = 0.6,
+    val markerGlide: Double = 1.0,
+    val pinGrow: Double = 0.0,
+    val transitionCurve: Curve = Curve.smooth,
+    val pinCurve: Curve = Curve.smooth,
+) {
+    // In the order the core reads.
+    internal val numbers: DoubleArray
+        get() = doubleArrayOf(
+            tapTime, tapSlop, doubleTapTime, doubleTapReach, doubleTapZoom, doubleTapZoomTime, tapTarget,
+            panDeceleration, flingFrom, flingTo, flingWindow, tiltSlop, tiltWait, tiltRate, maxTilt.size.toDouble(),
+        ) + maxTilt.flatMap { listOf(it.zoom, it.degrees) }.toDoubleArray() +
+            doubleArrayOf(wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove) +
+            moveCurve.numbers +
+            doubleArrayOf(labelFade, bubbleSlide, bubbleHysteresis, markerGlide, pinGrow) +
+            transitionCurve.numbers +
+            pinCurve.numbers
+}
 
 class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
 
@@ -49,7 +118,7 @@ sealed interface MarkerShape {
 
 enum class MarkerUnit { POINTS, METRES }
 
-// `size`: width of an image or widest side of a model in `unit`, null: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a one-second glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, null: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
 data class Marker(
     val id: String,
     val lon: Double,

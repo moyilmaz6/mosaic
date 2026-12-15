@@ -395,6 +395,8 @@ impl Venues {
                     title: text("title"),
                     importance: number("importance")? as f32,
                     accessibility_label: None,
+                    scale: number("scale").unwrap_or(1.0) as f32,
+                    groups: p.get("groups").and_then(Value::as_bool).unwrap_or(true),
                 })
             })();
             pins.push(pin.ok_or_else(|| bad(&format!("pin {i} is not a pin")))?);
