@@ -51,7 +51,7 @@ typedef struct { MosaicText text; MosaicText link; } MosaicCredit;
 // Called once with its `keep` when the core no longer needs the bytes, on any thread.
 typedef void (*MosaicRelease)(void *keep);
 
-// Every `view` is live from mosaic_create, or NULL, used from one thread; a MosaicText has `len` readable bytes at `ptr` or a NULL `ptr`; other pointers may be NULL.
+// Every `view` is live from mosaic_create, or NULL; mosaic_create may run on any thread, and the view is then used from one thread; a MosaicText has `len` readable bytes at `ptr` or a NULL `ptr`; other pointers may be NULL.
 
 // `metal_layer` is a live CAMetalLayer; `reason` has `reason_cap` writable bytes. NULL and a reason when no GPU.
 MosaicView *mosaic_create(void *metal_layer, uint32_t width, uint32_t height, float scale,

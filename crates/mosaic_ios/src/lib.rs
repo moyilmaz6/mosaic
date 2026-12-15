@@ -20,6 +20,11 @@ pub struct MosaicView {
     credits: Vec<Credit>,
 }
 
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<MosaicView>();
+};
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct MosaicCamera {
