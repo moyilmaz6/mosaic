@@ -6,6 +6,7 @@ import init, {
   type CoreAccessible,
   type CoreEvent,
   type CoreFetch,
+  type CoreJob,
 } from "./mosaic_web.js";
 
 export interface Camera {
@@ -170,6 +171,12 @@ interface ImageColumns {
   pixels: Uint8Array;
 }
 
+// A Worker that decodes tiles and models, and the cores of its jobs still to be answered, oldest first.
+interface Decoder {
+  worker: Worker;
+  cores: MapViewCore[];
+}
+
 interface GestureLike {
   clientX: number;
   clientY: number;
@@ -223,7 +230,9 @@ const FEEL: Required<Feel> = {
 };
 const LOSS_WINDOW = 60;
 const MOST_LOSSES = 3;
+const WORKERS = 2;
 
+let compiled: Promise<WebAssembly.Module> | undefined;
 let loaded: Promise<unknown> | undefined;
 let ready = false;
 const encoder = new TextEncoder();
@@ -263,6 +272,8 @@ export class MapView {
   #resized = true;
   #size: [number, number, number] = [0, 0, 0];
   #scratch: OffscreenCanvasRenderingContext2D | null = null;
+  #decoders: Decoder[] = [];
+  #decoding: AbortController | null = null;
 
   #tiles: string | null = null;
   #tilesUrl: string | null = null;
@@ -604,6 +615,7 @@ export class MapView {
     this.#stop.abort();
     this.#resizes.disconnect();
     this.#drop();
+    this.#stopDecoders();
     this.#canvas.style.touchAction = this.#touchAction;
     this.#overlay.remove();
   }
@@ -616,20 +628,27 @@ export class MapView {
     let core: MapViewCore;
     let kind: ReportKind = "map";
     try {
-      await (loaded ??= init().then(() => {
-        ready = true;
-      }));
+      const module = await (compiled ??= compile());
+      if (this.#destroyed) throw new Error("the view is destroyed");
+      await Promise.all([
+        (loaded ??= init({ module_or_path: module }).then(() => {
+          ready = true;
+        })),
+        this.#startDecoders(module),
+      ]);
+      if (this.#destroyed) throw new Error("the view is destroyed");
       kind = "gpu";
       core = await MapViewCore.create(this.#canvas);
     } catch (e) {
+      if (kind === "map") this.#stopDecoders();
       this.#starting = false;
       this.#failedSize = size;
-      if (!this.#destroyed) this.#report(kind, `map: ${message(e)}`);
+      if (!this.#destroyed && !this.#resting) this.#report(kind, `map: ${message(e)}`);
       return;
     }
     this.#starting = false;
     this.#failedSize = null;
-    if (this.#destroyed || this.#contextLost) {
+    if (this.#destroyed || this.#contextLost || this.#resting || this.#decoders.length === 0) {
       core.free();
       return;
     }
@@ -657,6 +676,81 @@ export class MapView {
     this.#sendModels();
     this.#sendMarkers();
     this.#sized();
+  }
+
+  // Resolves once every Worker has its module; rejects when one cannot start.
+  #startDecoders(module: WebAssembly.Module): Promise<unknown> {
+    if (this.#decoders.length > 0) return Promise.resolve();
+    this.#stopDecoders();
+    const decoding = new AbortController();
+    this.#decoding = decoding;
+    const { signal } = decoding;
+    for (let i = 0; i < WORKERS; i++) {
+      this.#decoders.push({ worker: new Worker(new URL("./decode.js", import.meta.url), { type: "module" }), cores: [] });
+    }
+    return Promise.all(
+      this.#decoders.map(
+        (d) =>
+          new Promise<void>((resolve, reject) => {
+            let started = false;
+            signal.addEventListener("abort", () => reject(new Error("the decoding workers are stopped")), { once: true });
+            d.worker.addEventListener(
+              "message",
+              (e: MessageEvent<Uint8Array | null>) => {
+                if (e.data !== null) this.#decoded(d, e.data);
+                else {
+                  started = true;
+                  resolve();
+                }
+              },
+              { signal },
+            );
+            d.worker.addEventListener(
+              "error",
+              (e) => {
+                e.preventDefault();
+                const why = e instanceof ErrorEvent ? e.message : "its script cannot load";
+                if (started) this.#decoderFailed(why);
+                else reject(new Error(`a decoding worker cannot start: ${why}`));
+              },
+              { signal },
+            );
+            d.worker.addEventListener("messageerror", () => this.#decoderFailed("its answer cannot be read"), { signal });
+            d.worker.postMessage(module);
+          }),
+      ),
+    );
+  }
+
+  #stopDecoders(): void {
+    this.#decoding?.abort();
+    this.#decoding = null;
+    for (const d of this.#decoders) d.worker.terminate();
+    this.#decoders = [];
+  }
+
+  #decoderFailed(why: string): void {
+    this.#stopDecoders();
+    this.#report("map", `map: a decoding worker failed: ${why}`);
+    this.#lost();
+  }
+
+  #post(core: MapViewCore, { bytes, all }: CoreJob): void {
+    if (all) {
+      for (const d of this.#decoders) d.worker.postMessage(bytes);
+      return;
+    }
+    const d = this.#decoders.reduce<Decoder | undefined>((a, b) => (a === undefined || b.cores.length < a.cores.length ? b : a), undefined);
+    if (d === undefined) return;
+    d.cores.push(core);
+    d.worker.postMessage(bytes, [bytes.buffer]);
+  }
+
+  #decoded(d: Decoder, bytes: Uint8Array): void {
+    const core = d.cores.shift();
+    if (core === undefined || core !== this.#core) return;
+    core.done(bytes);
+    this.#request();
   }
 
   #drop(): void {
@@ -1080,6 +1174,7 @@ export class MapView {
       }
     }
     if (core.frame(time / 1000)) this.#request();
+    for (const job of core.jobs()) this.#post(core, job);
     for (const f of core.fetches()) this.#run(core, f);
     for (const id of core.cancels()) {
       this.#fetching.get(id)?.abort();
@@ -1322,6 +1417,15 @@ export class MapView {
     document.addEventListener("visibilitychange", () => this.#pauseOrResume(), { signal: this.#stop.signal });
     addEventListener("resize", () => this.#sized(), { signal: this.#stop.signal });
   }
+}
+
+// Compiled once, for the page's module and every decoding Worker.
+async function compile(): Promise<WebAssembly.Module> {
+  const res = await fetch(new URL("mosaic_web_bg.wasm", import.meta.url));
+  if (!res.ok) throw new Error(`the wasm module: ${res.status} ${res.statusText}`.trim());
+  return res.headers.get("Content-Type") === "application/wasm"
+    ? WebAssembly.compileStreaming(res)
+    : WebAssembly.compile(await res.arrayBuffer());
 }
 
 function strings(list: readonly string[]): [Uint8Array, Uint32Array] {
