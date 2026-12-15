@@ -20,6 +20,8 @@ pub use mosaic::{
     TiltStop,
 };
 use mosaic::{Ease, Map, Picked, points};
+#[cfg(target_arch = "wasm32")]
+pub use mosaic::{HostJob, HostWorker};
 pub use sight::{Sight, max_tilt};
 
 use crate::input::{Input, Lift};
@@ -379,6 +381,18 @@ impl MapView {
     pub fn deliver(&mut self, id: u64, bytes: &[u8], tag: Option<&str>) {
         self.load.deliver(&mut self.map, id, bytes, tag);
         self.dirty = true;
+    }
+
+    // The decoding jobs for the host's workers since the last call, in order.
+    #[cfg(target_arch = "wasm32")]
+    pub fn jobs(&mut self) -> Vec<HostJob> {
+        self.map.jobs()
+    }
+
+    // A host worker's result for one of `jobs`; the next frame takes it in.
+    #[cfg(target_arch = "wasm32")]
+    pub fn done(&mut self, bytes: &[u8]) {
+        self.map.done(bytes);
     }
 
     // `retry`: asked again later; otherwise not until `tiles` or `look` is set again.
