@@ -22,7 +22,7 @@ pub struct ModelData {
 // The reason a file is refused; the caller prefixes the file's name.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct ModelError(String);
+pub struct ModelError(pub(crate) String);
 
 type Result<T> = std::result::Result<T, ModelError>;
 
@@ -189,7 +189,7 @@ pub struct Plan {
     pub min: [f32; 2],
     pub max: [f32; 2],
     pub cell: f32,
-    bits: Vec<u64>,
+    pub(crate) bits: Vec<u64>,
 }
 
 impl Plan {

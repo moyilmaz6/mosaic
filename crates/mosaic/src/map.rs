@@ -24,6 +24,8 @@ use crate::source::{Got, Lookup, Part, Source, Wanted};
 use crate::style::Style;
 use crate::text::{Ask, DeviceFont, FontData, GlyphInstance, LookFile, Text};
 use crate::vec::Vec3;
+#[cfg(target_arch = "wasm32")]
+use crate::work::HostJob;
 use crate::work::{Decoded, Done, Job, Read, Work};
 
 const HELD: usize = 768;
@@ -312,13 +314,15 @@ impl Map {
             .look
             .as_ref()
             .is_some_and(|look| look.landmarks().iter().any(|l| l.file == name));
-        self.work.submit(Job::Model {
-            name: name.to_owned(),
-            bytes: bytes.to_vec(),
-            srgb: self.gpu.format().is_srgb(),
-            landmark,
-            generation: self.generation,
-        });
+        self.work.submit(
+            Job::Model {
+                name: name.to_owned(),
+                srgb: self.gpu.format().is_srgb(),
+                landmark,
+                generation: self.generation,
+            },
+            bytes,
+        );
     }
 
     pub fn raised(&self) -> Raised {
@@ -570,6 +574,23 @@ impl Map {
     // A tile or model is being decoded: keep calling `install` until this is false.
     pub fn decoding(&self) -> bool {
         self.work.pending()
+    }
+
+    // The jobs for the host's workers since the last call, in order.
+    #[cfg(target_arch = "wasm32")]
+    pub fn jobs(&mut self) -> Vec<HostJob> {
+        self.work.jobs()
+    }
+
+    // A host worker's result for one of `jobs`; `install` takes it in.
+    #[cfg(target_arch = "wasm32")]
+    pub fn done(&mut self, bytes: &[u8]) {
+        if !self.work.done(bytes) {
+            self.reports.push(Report::Map(
+                "a decoding worker's reply cannot be read, so its tile or model is dropped"
+                    .to_owned(),
+            ));
+        }
     }
 
     // Forgets the tiles; `wanted` starts again from the archive's first bytes.
@@ -1118,12 +1139,14 @@ impl Map {
         let Some(manifest) = &self.manifest else {
             return;
         };
-        let sent = self.work.submit(Job::Tile {
-            key,
-            bytes: bytes.to_vec(),
-            manifest: Arc::clone(manifest),
-            generation: self.source_generation,
-        });
+        let sent = self.work.submit(
+            Job::Tile {
+                key,
+                manifest: Arc::clone(manifest),
+                generation: self.source_generation,
+            },
+            bytes,
+        );
         if sent {
             self.flight.insert(key);
         }
@@ -1157,7 +1180,7 @@ impl Map {
         installed
     }
 
-    fn install_tile(&mut self, key: TileKey, layers: Result<Vec<Decoded>, tessera::Error>) {
+    fn install_tile(&mut self, key: TileKey, layers: Result<Vec<Decoded>, String>) {
         let mut seen = None;
         let slot = match layers {
             Ok(layers) => Slot::Ready(

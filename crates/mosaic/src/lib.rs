@@ -21,6 +21,8 @@ mod source;
 mod style;
 mod text;
 mod vec;
+#[cfg(target_arch = "wasm32")]
+mod wire;
 mod work;
 
 pub use camera::{Bounds, Camera, Limits, Region, View, points};
@@ -34,6 +36,8 @@ pub use source::{Part, Range, Wanted};
 pub use style::StyleError;
 pub use tessera::Credit;
 pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};
+#[cfg(target_arch = "wasm32")]
+pub use work::{HostJob, HostWorker};
 
 // What a report is about, so an app tells a tile failure from a bad pin without reading text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,7 +78,7 @@ pub enum Report {
     #[error("view {0}: the tileset has no table for it, so no view is drawn")]
     View(String),
     #[error("tile {}/{}/{}: {error}", key.z, key.x, key.y)]
-    Tile { key: TileKey, error: tessera::Error },
+    Tile { key: TileKey, error: String },
     #[error("gpu: {0}")]
     Gpu(String),
     #[error("pins: {0}")]
