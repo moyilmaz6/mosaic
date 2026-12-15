@@ -79,6 +79,10 @@ impl Pictures {
         self.free.clear();
     }
 
+    pub(crate) fn slot(&self) -> [u32; 2] {
+        self.slot
+    }
+
     pub(crate) fn budget(&self) -> usize {
         self.slots as usize
     }

@@ -35,7 +35,7 @@ public final class MapView: UIView {
 
     public var images: [String: PinImage] = [:] {
         didSet {
-            guard let columns = ImageColumns(images, refused: { self.report(.pins, $0) }) else { return }
+            guard let columns = ImageColumns(images, kept: &imagePixels, refused: { self.report(.pins, $0) }) else { return }
             imageColumns = columns
             applyImages()
         }
@@ -123,6 +123,7 @@ public final class MapView: UIView {
     private var held = Camera(lon: 0, lat: 0, zoom: 0, bearing: 0, tilt: 0)
     private var failedSize: (UInt32, UInt32)?
     private var imageColumns = ImageColumns()
+    private var imagePixels: [String: ImagePixels] = [:]
     private var asleep = false
     private var destroyed = false
     private var losses: [Double] = []
@@ -921,6 +922,13 @@ private struct Strings {
     }
 }
 
+private struct ImagePixels {
+    let source: UIImage
+    let width: UInt32
+    let height: UInt32
+    let pixels: [UInt8]
+}
+
 private struct ImageColumns {
     var names = Strings()
     var sizes: [UInt32] = []
@@ -929,17 +937,25 @@ private struct ImageColumns {
 
     init() {}
 
-    init?(_ images: [String: PinImage], refused: (String) -> Void) {
+    init?(_ images: [String: PinImage], kept: inout [String: ImagePixels], refused: (String) -> Void) {
+        var next: [String: ImagePixels] = [:]
         for (name, image) in images.sorted(by: { $0.key < $1.key }) {
-            guard let (width, height, straight) = straightPixels(image.image) else {
+            let held: ImagePixels
+            if let same = kept[name], same.source === image.image {
+                held = same
+            } else if let (width, height, straight) = straightPixels(image.image) {
+                held = ImagePixels(source: image.image, width: width, height: height, pixels: straight)
+            } else {
                 refused("images: \(name) cannot be read")
                 return nil
             }
+            next[name] = held
             names.append(name)
-            sizes += [width, height]
+            sizes += [held.width, held.height]
             anchors += [Float(image.anchorX), Float(image.anchorY)]
-            pixels += straight
+            pixels += held.pixels
         }
+        kept = next
     }
 }
 
