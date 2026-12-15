@@ -11,5 +11,5 @@ if [ "$have" != "$want" ]; then
 fi
 cargo build --release --target wasm32-unknown-unknown -p mosaic_web
 rm -rf sdk/typescript/dist
-wasm-bindgen --target web --out-dir sdk/typescript/dist target/wasm32-unknown-unknown/release/mosaic_web.wasm
+wasm-bindgen --target web --remove-name-section --remove-producers-section --out-dir sdk/typescript/dist target/wasm32-unknown-unknown/release/mosaic_web.wasm
 tsc -p sdk/typescript
