@@ -151,6 +151,8 @@ Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "G
   then four) and `maxTilt` as a count followed by zoom and degree pairs. The SDKs expose the typed values only.
 - A change of a pin's `scale` runs over `pinGrow` on `pinCurve`, the only pin motion on that curve.
 - A time of 0 turns off what it times, whichever the curve.
+- Decided by MOY on 14 December 2026, from issues #57 and #58: "Yes, go ahead". Two fingers turn the map only once
+  they have twisted by `turnSlop`; 0 turns at once.
 
 | Field, in the FFI's order | Starts at | Meaning |
 | --- | --- | --- |
@@ -162,6 +164,7 @@ Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "G
 | `flingFrom`, `flingTo` | 100, 10 pt/s | The speed a fling needs, and the speed it stops at |
 | `flingWindow` | 0.1 s | How far back the speed at lift is read |
 | `tiltSlop`, `tiltWait`, `tiltRate` | 8 pt, 24 pt, 0.3 deg/pt | How far two fingers move before they tell a tilt, how long they may wait, and degrees per point |
+| `turnSlop` | 15 deg | How far two fingers twist before the map turns |
 | `maxTilt` | (4, 0), (10, 40), (16, 60) | `TiltStop(zoom, degrees)`: the most tilt, straight between stops, within 0 to 60 degrees, at most 8 stops |
 | `wheelZoomRate`, `trackpadZoomRate` | 1/450, 1/100 | Levels per point of a wheel and of a trackpad pinch |
 | `flySpeed`, `flyCurvature`, `longestMove` | 1.2, √2, 4 s | `flyTo` with no duration: its speed and how far it zooms out on the way, and the longest move |

@@ -63,6 +63,7 @@ export interface Feel {
   tiltSlop?: number;
   tiltWait?: number;
   tiltRate?: number;
+  turnSlop?: number;
   maxTilt?: TiltStop[];
   wheelZoomRate?: number;
   trackpadZoomRate?: number;
@@ -200,6 +201,7 @@ const FEEL: Required<Feel> = {
   tiltSlop: 8,
   tiltWait: 24,
   tiltRate: 0.3,
+  turnSlop: 15,
   maxTilt: [
     { zoom: 4, degrees: 0 },
     { zoom: 10, degrees: 40 },
@@ -809,6 +811,7 @@ export class MapView {
       f.tiltSlop,
       f.tiltWait,
       f.tiltRate,
+      f.turnSlop,
       f.maxTilt.length,
       ...f.maxTilt.flatMap((s) => [s.zoom, s.degrees]),
       f.wheelZoomRate,
