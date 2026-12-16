@@ -17,6 +17,7 @@ How Kiln and Mosaic reach the people who use them. Decided with MOY on 7 Decembe
 | What | How |
 | --- | --- |
 | Kiln, the CLI | `brew install moyilmaz6/tap/kiln`, from `moyilmaz6/homebrew-tap`, which each release updates |
+| Mosaic, the CLI | `brew install moyilmaz6/tap/mosaic`, the same way. `mosaic check` checks a look before it is published |
 | Kiln, the crate | `kiln = { git = "https://github.com/moyilmaz6/mosaic", tag = "vX.Y.Z" }` |
 | Swift | The repository's URL in Xcode; SwiftPM fetches the framework from the Release |
 | TypeScript | `npm install` the tarball's URL on the Release |
