@@ -1092,6 +1092,7 @@ dependencies = [
  "kiln_png",
  "mosaic",
  "serde_json",
+ "tessera",
  "wgpu",
 ]
 

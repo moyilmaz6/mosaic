@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -64,6 +64,45 @@ pub enum StyleError {
         "layer {layer}: class {class} is a view class; the style names its base and _disputed classes"
     )]
     ViewClass { layer: String, class: String },
+}
+
+// The files a look's style names: in fonts/, models/ and icons/, each icon as <name>@<n>x.png for n from 1 to 3.
+#[derive(Debug, Default)]
+pub struct LookFiles {
+    pub fonts: Vec<String>,
+    pub models: Vec<String>,
+    pub icons: Vec<String>,
+}
+
+// A style as the map takes it, bound to `manifest` when given, and the files it names.
+pub fn look_files(text: &str, manifest: Option<&Manifest>) -> Result<LookFiles, StyleError> {
+    let style = Style::parse(text)?;
+    if let Some(manifest) = manifest {
+        style.bind(manifest)?;
+    }
+    let (mut fonts, mut models, mut icons) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    for face in &style.faces {
+        for (_, chain) in &face.scripts {
+            fonts.extend(chain.iter().cloned());
+        }
+    }
+    for layer in &style.layers {
+        match &layer.paint {
+            Paint::Model(looks) => models.extend(looks.iter().map(|m| m.file.clone())),
+            Paint::Label(entries) => icons.extend(
+                entries
+                    .iter()
+                    .filter_map(|e| Some(e.icon.as_ref()?.name.clone())),
+            ),
+            _ => {}
+        }
+    }
+    models.extend(style.landmarks.iter().map(|l| l.file.clone()));
+    Ok(LookFiles {
+        fonts: fonts.into_iter().collect(),
+        models: models.into_iter().collect(),
+        icons: icons.into_iter().collect(),
+    })
 }
 
 pub(crate) type Rgb = [f32; 3];
