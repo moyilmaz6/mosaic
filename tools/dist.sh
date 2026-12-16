@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds every release file into dist/: Kiln binaries, the three SDKs and SHA256SUMS.
+# Builds every release file into dist/: Kiln and Mosaic binaries, the three SDKs and SHA256SUMS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,8 +17,9 @@ mkdir -p dist
 for target in "${TARGETS[@]}"; do
   spec=$target
   [[ $target == *-linux-gnu ]] && spec=$target.$GLIBC
-  cargo zigbuild --release --locked -p kiln --target "$spec"
+  cargo zigbuild --release --locked -p kiln -p mosaic_cli --target "$spec"
   cp "target/$target/release/kiln" "dist/kiln-$version-$target"
+  cp "target/$target/release/mosaic" "dist/mosaic-$version-$target"
 done
 
 sdk/swift/build.sh
