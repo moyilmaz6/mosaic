@@ -31,9 +31,10 @@ pub use globe::TileKey;
 pub use labels::Stats;
 pub use map::{Accessed, Accessible, Map, Raised};
 pub use markers::{Marker, MarkerError, MarkerShape};
+pub use model::{ModelError, check_model};
 pub use pins::{Bubble, Image, Picked, Pin, PinError};
 pub use source::{Part, Range, Wanted};
-pub use style::StyleError;
+pub use style::{LookFiles, StyleError, look_files};
 pub use tessera::Credit;
 pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers, faces};
 #[cfg(target_arch = "wasm32")]
