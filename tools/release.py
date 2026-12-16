@@ -15,8 +15,11 @@ API = "https://api.github.com"
 BOT = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 BRANCH = "release"
-KILN_ABOUT = "Bakes Overture releases into PMTiles of Tessera tiles"
-KILN_TARGETS = {
+TOOLS = {
+    "kiln": "Bakes Overture releases into PMTiles of Tessera tiles",
+    "mosaic": "Checks a Mosaic look and renders map views from Tessera tiles",
+}
+TARGETS = {
     ("macos", "arm"): "aarch64-apple-darwin",
     ("macos", "intel"): "x86_64-apple-darwin",
     ("linux", "arm"): "aarch64-unknown-linux-gnu",
@@ -157,7 +160,7 @@ def plan():
 
 def dist_files(version):
     return [
-        *(f"kiln-{version}-{target}" for target in KILN_TARGETS.values()),
+        *(f"{tool}-{version}-{target}" for tool in TOOLS for target in TARGETS.values()),
         f"MosaicCore-{version}.xcframework.zip",
         f"mosaic-{version}.tgz",
         f"mosaic-{version}.aar",
@@ -175,11 +178,11 @@ def rewrite_package_swift(version, url, checksum):
     file.write_text(text)
 
 
-def formula(version, sums):
+def formula(tool, version, sums):
     base = f"https://github.com/{repo()}/releases/download/v{version}"
 
     def block(os_name, arch):
-        asset = f"kiln-{version}-{KILN_TARGETS[(os_name, arch)]}"
+        asset = f"{tool}-{version}-{TARGETS[(os_name, arch)]}"
         return (
             f"    on_{arch} do\n"
             f'      url "{base}/{asset}"\n'
@@ -191,13 +194,13 @@ def formula(version, sums):
         return f"  on_{os_name} do\n{block(os_name, 'arm')}{block(os_name, 'intel')}  end\n"
 
     return (
-        "class Kiln < Formula\n"
-        f'  desc "{KILN_ABOUT}"\n'
+        f"class {tool.capitalize()} < Formula\n"
+        f'  desc "{TOOLS[tool]}"\n'
         f'  homepage "https://github.com/{repo()}"\n'
         f'  version "{version}"\n\n'
         f"{section('macos')}\n{section('linux')}\n"
         "  def install\n"
-        '    bin.install Dir["kiln-*"].first => "kiln"\n'
+        f'    bin.install Dir["{tool}-*"].first => "{tool}"\n'
         "  end\n"
         "end\n"
     )
@@ -243,10 +246,10 @@ def publish():
     for line in (dist / "SHA256SUMS").read_text().splitlines():
         digest, name = line.split(maxsplit=1)
         sums[name.strip().lstrip("*")] = digest
-    push_formula(version, formula(version, sums))
+    push_formulas(version, {tool: formula(tool, version, sums) for tool in TOOLS})
 
 
-def push_formula(version, text):
+def push_formulas(version, formulas):
     owner = repo().split("/")[0]
     with tempfile.TemporaryDirectory() as tmp:
         key = Path(tmp) / "key"
@@ -263,11 +266,12 @@ def push_formula(version, text):
         try:
             run("clone", f"git@github.com:{owner}/homebrew-tap.git", str(tap), cwd=tmp)
             (tap / "Formula").mkdir(exist_ok=True)
-            (tap / "Formula" / "kiln.rb").write_text(text)
-            run("add", "Formula/kiln.rb")
+            for tool, text in formulas.items():
+                (tap / "Formula" / f"{tool}.rb").write_text(text)
+                run("add", f"Formula/{tool}.rb")
             if not run("status", "--porcelain").stdout.strip():
                 return
-            run("-c", f"user.name={BOT}", "-c", f"user.email={BOT_EMAIL}", "commit", "-m", f"kiln {version}")
+            run("-c", f"user.name={BOT}", "-c", f"user.email={BOT_EMAIL}", "commit", "-m", f"{' and '.join(formulas)} {version}")
             run("push", "origin", "HEAD")
         except subprocess.CalledProcessError as error:
             sys.exit(f"tap push failed: {error.stderr}")
