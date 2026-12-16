@@ -39,6 +39,11 @@ const UNSIGNED_BYTE: u64 = 5121;
 const UNSIGNED_SHORT: u64 = 5123;
 const UNSIGNED_INT: u64 = 5125;
 
+// Whether the map reads a look's model file; the error says why not.
+pub fn check_model(bytes: &[u8]) -> Result<()> {
+    read(bytes, true).map(|_| ())
+}
+
 pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
     let (json, bin) = chunks(bytes)?;
     let root: Value = serde_json::from_slice(json)

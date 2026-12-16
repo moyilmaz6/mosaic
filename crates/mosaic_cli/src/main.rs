@@ -26,7 +26,18 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Render one view of an archive with a style to a PNG, with no window.
-    Shot(Shot),
+    Shot(Box<Shot>),
+    /// Check a look as Mosaic takes it: the style, its fit to a tileset, and every file it names.
+    Check(Check),
+}
+
+#[derive(Args)]
+struct Check {
+    /// The look folder: style.toml, fonts/, models/ and icons/.
+    look: PathBuf,
+    /// An archive the style must cover, every layer and class.
+    #[arg(long)]
+    tiles: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -90,8 +101,11 @@ struct Size {
 }
 
 fn main() -> ExitCode {
-    let Command::Shot(shot) = Cli::parse().command;
-    match run(&shot) {
+    let done = match Cli::parse().command {
+        Command::Shot(shot) => run(&shot),
+        Command::Check(check) => check_look(&check),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mosaic: {e}");
@@ -480,6 +494,72 @@ impl DeviceFonts {
         }
         println!("device font for {} {:?}: none", ask.script, ask.sample);
         None
+    }
+}
+
+fn check_look(c: &Check) -> Result<(), Box<dyn Error>> {
+    let path = c.look.join("style.toml");
+    let style = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let manifest = match &c.tiles {
+        Some(tiles) => {
+            let archive = Archive::open(tiles)?;
+            let json = serde_json::to_vec(archive.metadata())?;
+            let manifest = tessera::Manifest::from_json(&json)
+                .map_err(|e| format!("{}: manifest: {e}", tiles.display()))?;
+            Some(manifest)
+        }
+        None => None,
+    };
+    let files = mosaic::look_files(&style, manifest.as_ref())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let read = |dir: &str, name: &str| {
+        let path = c.look.join(dir).join(name);
+        fs::read(&path)
+            .map(|bytes| (bytes, path.clone()))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut problems = Vec::new();
+    for name in &files.fonts {
+        match read("fonts", name) {
+            Ok((bytes, path)) if mosaic::faces(&bytes).is_empty() => {
+                problems.push(format!("{}: not a font Mosaic reads", path.display()));
+            }
+            Ok(_) => {}
+            Err(e) => problems.push(e),
+        }
+    }
+    for name in &files.models {
+        match read("models", name) {
+            Ok((bytes, path)) => {
+                if let Err(e) = mosaic::check_model(&bytes) {
+                    problems.push(format!("{}: {e}", path.display()));
+                }
+            }
+            Err(e) => problems.push(e),
+        }
+    }
+    for name in &files.icons {
+        for n in 1..=3 {
+            if let Err(e) = read_png(&c.look.join("icons").join(format!("{name}@{n}x.png"))) {
+                problems.push(e);
+            }
+        }
+    }
+    for problem in &problems {
+        eprintln!("mosaic: {problem}");
+    }
+    match problems.len() {
+        0 => {
+            println!(
+                "{}: {} fonts, {} models and {} icons read",
+                c.look.display(),
+                files.fonts.len(),
+                files.models.len(),
+                files.icons.len()
+            );
+            Ok(())
+        }
+        n => Err(format!("{n} files of the look cannot be read").into()),
     }
 }
 
