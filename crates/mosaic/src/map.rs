@@ -559,11 +559,11 @@ impl Map {
 
     // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
     pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
-        self.markers
-            .pick(&self.view(), at)
-            .map(Picked::Marker)
+        let circle = || self.markers.pick_circle(&self.view(), at);
+        (self.markers.pick(at).map(Picked::Marker))
             .or_else(|| self.pins.pick(at))
             .or_else(|| self.labels.pick(at).map(Picked::Pin))
+            .or_else(|| circle().map(Picked::Marker))
     }
 
     // A slide, a fade or a placement is running, so another frame is wanted.

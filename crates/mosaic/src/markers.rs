@@ -7,6 +7,7 @@ use crate::gpu::{
     CLASSES, DrawCall, DrawUniform, Geometry, Gpu, Mesh, ModelMesh, Palette, Pipe, Rows, Sprite,
     Table, TableKind,
 };
+use crate::labels::place::contains;
 use crate::model::{self, ModelData};
 use crate::pins::{Pins, sprite};
 use crate::vec::Vec3;
@@ -104,9 +105,11 @@ struct Circle {
     outline_m: f64,
 }
 
-enum Hit {
-    Rect([f64; 4]),
-    Ground { place: Vec3, radius: f64 },
+// A circle the last frame drew: its centre, and its radius as an angle from the Earth's centre.
+struct Disc {
+    place: Vec3,
+    radius: f64,
+    marker: usize,
 }
 
 struct Model {
@@ -125,7 +128,8 @@ pub(crate) struct Markers {
     rows: Option<(Rows, Vec<(DrawUniform, String)>)>,
     fills: Option<Table>,
     stale: bool,
-    hits: Vec<(Hit, usize)>,
+    hits: Vec<([f64; 4], usize)>,
+    discs: Vec<Disc>,
     blocks: Vec<[f64; 4]>,
     shown: Vec<(usize, [f64; 4])>,
     reports: Vec<MarkerError>,
@@ -145,6 +149,7 @@ impl Markers {
             fills: None,
             stale: false,
             hits: Vec::new(),
+            discs: Vec::new(),
             blocks: Vec::new(),
             shown: Vec::new(),
             reports: Vec::new(),
@@ -284,23 +289,24 @@ impl Markers {
         self.shown.iter().map(|&(i, rect)| (&self.markers[i], rect))
     }
 
-    // Topmost first; a circle is hit inside its radius on the ground.
-    pub(crate) fn pick(&self, view: &View, at: [f64; 2]) -> Option<String> {
-        let ground = view
-            .unproject(at)
-            .map(|(lon, lat)| point(lon.to_radians(), lat.to_radians()));
+    // The topmost image or model marker.
+    pub(crate) fn pick(&self, at: [f64; 2]) -> Option<String> {
         self.hits
             .iter()
             .rev()
-            .find(|(hit, _)| match *hit {
-                Hit::Rect([x0, y0, x1, y1]) => {
-                    (x0..=x1).contains(&at[0]) && (y0..=y1).contains(&at[1])
-                }
-                Hit::Ground { place, radius } => {
-                    ground.is_some_and(|g| g.dot(place).clamp(-1.0, 1.0).acos() <= radius)
-                }
-            })
+            .find(|(rect, _)| contains(*rect, at))
             .map(|&(_, i)| self.markers[i].id.clone())
+    }
+
+    // The topmost circle, hit inside its radius on the ground.
+    pub(crate) fn pick_circle(&self, view: &View, at: [f64; 2]) -> Option<String> {
+        let (lon, lat) = view.unproject(at)?;
+        let ground = point(lon.to_radians(), lat.to_radians());
+        self.discs
+            .iter()
+            .rev()
+            .find(|d| ground.dot(d.place).clamp(-1.0, 1.0).acos() <= d.radius)
+            .map(|d| self.markers[d.marker].id.clone())
     }
 
     // Steps the glides, rebuilds what changed, and returns the image sprites, drawn over the pins.
@@ -330,6 +336,7 @@ impl Markers {
         let tap = self.tap * scale;
         let (mut sprites, mut rows) = (Vec::new(), Vec::new());
         self.hits.clear();
+        self.discs.clear();
         self.blocks.clear();
         self.shown.clear();
         let [w, h] = view.size();
@@ -343,13 +350,11 @@ impl Markers {
                     let r = radius * metre_pixels(view, lon, lat);
                     self.shown
                         .push((i, [at[0] - r, at[1] - r, at[0] + r, at[1] + r]));
-                    self.hits.push((
-                        Hit::Ground {
-                            place: p.place,
-                            radius: radius / EARTH_RADIUS_M,
-                        },
-                        i,
-                    ));
+                    self.discs.push(Disc {
+                        place: p.place,
+                        radius: radius / EARTH_RADIUS_M,
+                        marker: i,
+                    });
                 }
                 MarkerShape::Image(name) => {
                     let Some((size, anchor, rect)) = pins.image(name) else {
@@ -419,12 +424,12 @@ impl Markers {
                     self.blocks.push(bounds);
                     self.shown.push((i, bounds));
                     self.hits.push((
-                        Hit::Rect([
+                        [
                             mid[0] - half[0],
                             mid[1] - half[1],
                             mid[0] + half[0],
                             mid[1] + half[1],
-                        ]),
+                        ],
                         i,
                     ));
                 }
@@ -442,7 +447,7 @@ impl Markers {
                     let rect = [at[0] - half, at[1] - 2.0 * half, at[0] + half, at[1]];
                     self.blocks.push(rect);
                     self.shown.push((i, rect));
-                    self.hits.push((Hit::Rect(rect), i));
+                    self.hits.push((rect, i));
                     let turn = (p.heading.rem_euclid(360.0) / 360.0 * 65_536.0) as u32 as u16;
                     let row = tessera::ModelRow {
                         at: [0, 0],
