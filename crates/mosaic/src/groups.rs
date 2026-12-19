@@ -3,6 +3,8 @@ use std::f64::consts::PI;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::camera::points_per_radian;
+use crate::labels::place::Rect;
+use crate::pins::body;
 use crate::vec::Vec3;
 
 pub(crate) const TOP: u8 = 21;
@@ -60,7 +62,7 @@ impl Default for Groups {
 #[derive(Default)]
 pub(crate) struct Sizes {
     pub pins: Vec<u32>,
-    // Each pin picture's centre from its place, in device pixels, y down.
+    // Each pin body's centre from its place, in device pixels, y down.
     pub offsets: Vec<[f64; 2]>,
     // Pins that never join a bubble.
     pub alone: Vec<bool>,
@@ -75,6 +77,7 @@ pub(crate) struct BubbleSize {
     pub width: u32,
     pub height: u32,
     pub anchor: [f32; 2],
+    pub margin: [f32; 4],
     // Each digit picture's inked columns: the first, and how many.
     pub inks: [[u32; 2]; 10],
     // The space between two digits' inks.
@@ -101,21 +104,29 @@ impl BubbleSize {
         self.inks.iter().map(|ink| ink[1]).max().unwrap_or(0)
     }
 
-    fn of(&self, count: u32) -> u32 {
-        self.wide(count).max(self.height)
-    }
-
+    // A width no bubble of up to `count` pins passes.
     fn bound(&self, count: u32) -> u32 {
-        (self.width + count.ilog10() * (self.widest() + self.gap)).max(self.height)
+        self.width + count.ilog10() * (self.widest() + self.gap)
     }
 
-    fn offset(&self, width: u32) -> [f64; 2] {
-        let [ax, ay] = self.anchor.map(f64::from);
-        [
-            (0.5 - ax) * f64::from(width),
-            (0.5 - ay) * f64::from(self.height),
-        ]
+    fn form(&self, width: u32, scale: f64) -> Form {
+        let size = [width, self.height];
+        let body = body(size, self.margin, scale);
+        Form {
+            size: longest(body),
+            offset: offset(body, size, self.anchor),
+        }
     }
+}
+
+// The longer side of a body, in whole pixels.
+pub(crate) fn longest(body: Rect) -> u32 {
+    (body[2] - body[0]).max(body[3] - body[1]).ceil() as u32
+}
+
+// A body's centre from the place its picture stands for.
+pub(crate) fn offset(body: Rect, size: [u32; 2], anchor: [f32; 2]) -> [f64; 2] {
+    [0, 1].map(|i| (body[i] + body[i + 2]) / 2.0 - f64::from(anchor[i]) * f64::from(size[i]))
 }
 
 #[derive(Clone, Copy)]
@@ -127,10 +138,7 @@ struct Form {
 impl Sizes {
     fn form(&self, g: &Group) -> Form {
         match self.bubble {
-            Some(b) if g.count > 1 => Form {
-                size: b.of(g.count),
-                offset: b.offset(b.wide(g.count)),
-            },
+            Some(b) if g.count > 1 => b.form(b.wide(g.count), self.scale),
             _ => Form {
                 size: self.pins[g.pin as usize],
                 offset: self.offsets[g.pin as usize],
@@ -251,8 +259,9 @@ fn group(
     let form: Vec<Form> = items.iter().map(|g| sizes.form(g)).collect();
     let largest = form.iter().map(|f| f.size).max().unwrap_or(0);
     let total: u32 = items.iter().map(|g| g.count).sum();
-    let grown = match sizes.bubble {
-        Some(b) if total > 1 => largest.max(b.bound(total)),
+    let bound = (sizes.bubble).map(|b| b.form(b.bound(total.max(1)), sizes.scale));
+    let grown = match &bound {
+        Some(b) if total > 1 => largest.max(b.size),
         _ => largest,
     };
     if grown == 0 || !per_pixel.is_finite() || per_pixel <= 0.0 {
@@ -260,8 +269,9 @@ fn group(
     }
     let furthest = form
         .iter()
+        .chain(&bound)
         .map(|f| f.offset)
-        .chain(sizes.bubble.map(|b| b.offset(b.bound(total))))
+        .chain(sizes.bubble.map(|b| b.form(b.width, sizes.scale).offset))
         .map(|[x, y]| x.hypot(y))
         .fold(0.0, f64::max);
     let shift = (4.0 * furthest).ceil() as usize;
@@ -445,6 +455,7 @@ mod tests {
                 width: 30,
                 height: 30,
                 anchor: [0.5; 2],
+                margin: [0.0; 4],
                 inks: [[0, 9]; 10],
                 gap: 0,
             }),

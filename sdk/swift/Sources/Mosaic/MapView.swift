@@ -578,7 +578,8 @@ public final class MapView: UIView {
     private func applyImages() {
         guard let core else { return }
         let c = imageColumns
-        mosaic_set_images(core, c.names.ends.count, c.names.bytes, c.names.ends, c.sizes, c.anchors, c.pixels)
+        mosaic_set_images(
+            core, c.names.ends.count, c.names.bytes, c.names.ends, c.sizes, c.anchors, c.margins, c.pixels)
         wake()
     }
 
@@ -588,18 +589,23 @@ public final class MapView: UIView {
         var kinds = Strings()
         var pictures = Strings()
         var titles = Strings()
+        var details = Strings()
         var labels = Strings()
+        var smaller = Strings()
         for pin in pins {
             ids.append(pin.id)
             kinds.append(pin.image)
             pictures.append(pin.picture ?? "")
             titles.append(pin.title ?? "")
+            details.append(pin.detail ?? "")
             labels.append(pin.accessibilityLabel ?? "")
+            pin.smaller.forEach { smaller.append($0) }
         }
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
-            pictures.bytes, pictures.ends, titles.bytes, titles.ends, pins.map { Float($0.importance) },
-            pins.map { Float($0.scale) }, pins.map { UInt8($0.groups ? 1 : 0) }, labels.bytes, labels.ends)
+            pictures.bytes, pictures.ends, titles.bytes, titles.ends, details.bytes, details.ends,
+            pins.map { Float($0.importance) }, pins.map { Float($0.scale) }, pins.map { UInt8($0.groups ? 1 : 0) },
+            labels.bytes, labels.ends, smaller.bytes, smaller.ends, pins.map { UInt32($0.smaller.count) })
         wake()
     }
 
@@ -973,6 +979,7 @@ private struct ImageColumns {
     var names = Strings()
     var sizes: [UInt32] = []
     var anchors: [Float] = []
+    var margins: [Float] = []
     var pixels: [UInt8] = []
 
     init() {}
@@ -993,6 +1000,8 @@ private struct ImageColumns {
             names.append(name)
             sizes += [held.width, held.height]
             anchors += [Float(image.anchorX), Float(image.anchorY)]
+            let m = image.margin
+            margins += [Float(m.top), Float(m.left), Float(m.bottom), Float(m.right)]
             pixels += held.pixels
         }
         kept = next

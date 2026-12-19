@@ -72,6 +72,7 @@ internal object Native {
         nameEnds: IntArray,
         sizes: IntArray,
         anchors: FloatArray,
+        margins: FloatArray,
         pixels: ByteArray,
     )
 
@@ -88,11 +89,16 @@ internal object Native {
         pictureEnds: IntArray,
         titles: ByteArray,
         titleEnds: IntArray,
+        details: ByteArray,
+        detailEnds: IntArray,
         importance: FloatArray,
         scales: FloatArray,
         groups: ByteArray,
         labels: ByteArray,
         labelEnds: IntArray,
+        smaller: ByteArray,
+        smallerEnds: IntArray,
+        smallerCounts: IntArray,
     )
 
     @JvmStatic external fun setMarkers(

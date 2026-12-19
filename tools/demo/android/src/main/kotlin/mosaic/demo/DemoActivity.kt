@@ -182,7 +182,7 @@ class DemoActivity : Activity() {
                 p.getString("image"),
                 p.optString("picture").ifEmpty { null },
                 p.optString("title").ifEmpty { null },
-                p.getDouble("importance"),
+                importance = p.getDouble("importance"),
             )
         }
         main.post {

@@ -526,17 +526,19 @@ pub unsafe extern "C" fn mosaic_set_images(
     name_ends: *const u32,
     sizes: *const u32,
     anchors: *const f32,
+    margins: *const f32,
     pixels: *const u8,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
     let pairs = count.saturating_mul(2);
-    let (name_ends, sizes, anchors) = unsafe {
+    let (name_ends, sizes, anchors, margins) = unsafe {
         (
             slice(name_ends, count),
             slice(sizes, pairs),
             slice(anchors, pairs),
+            slice(margins, pairs.saturating_mul(2)),
         )
     };
     let total = match mosaic_sdk::pixels_len(sizes) {
@@ -545,7 +547,8 @@ pub unsafe extern "C" fn mosaic_set_images(
     };
     let names_len = mosaic_sdk::text_len(name_ends);
     let (names, pixels) = unsafe { (slice(names, names_len), slice(pixels, total)) };
-    match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
+    match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, margins, pixels)
+    {
         Ok(images) => view.map.set_images(images),
         Err(why) => view.map.report(ReportKind::Pins, why),
     }
@@ -565,16 +568,21 @@ pub unsafe extern "C" fn mosaic_set_pins(
     picture_ends: *const u32,
     titles: *const u8,
     title_ends: *const u32,
+    details: *const u8,
+    detail_ends: *const u32,
     importance: *const f32,
     scales: *const f32,
     groups: *const u8,
     labels: *const u8,
     label_ends: *const u32,
+    smaller: *const u8,
+    smaller_ends: *const u32,
+    smaller_counts: *const u32,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
-    let (id_ends, lon, lat, image_ends, picture_ends, title_ends) = unsafe {
+    let (id_ends, lon, lat, image_ends, picture_ends, title_ends, detail_ends) = unsafe {
         (
             slice(id_ends, count),
             slice(lon, count),
@@ -582,24 +590,30 @@ pub unsafe extern "C" fn mosaic_set_pins(
             slice(image_ends, count),
             slice(picture_ends, count),
             slice(title_ends, count),
+            slice(detail_ends, count),
         )
     };
-    let (importance, scales, groups, label_ends) = unsafe {
+    let (importance, scales, groups, label_ends, smaller_counts) = unsafe {
         (
             slice(importance, count),
             slice(scales, count),
             slice(groups, count),
             slice(label_ends, count),
+            slice(smaller_counts, count),
         )
     };
+    let named = smaller_counts.iter().map(|&n| n as usize).sum();
+    let smaller_ends = unsafe { slice(smaller_ends, named) };
     let len = mosaic_sdk::text_len;
-    let (ids, images, pictures, titles, labels) = unsafe {
+    let (ids, images, pictures, titles, details, labels, smaller) = unsafe {
         (
             slice(ids, len(id_ends)),
             slice(images, len(image_ends)),
             slice(pictures, len(picture_ends)),
             slice(titles, len(title_ends)),
+            slice(details, len(detail_ends)),
             slice(labels, len(label_ends)),
+            slice(smaller, len(smaller_ends)),
         )
     };
     let pins = mosaic_sdk::pins_from_columns(
@@ -614,11 +628,16 @@ pub unsafe extern "C" fn mosaic_set_pins(
         picture_ends,
         titles,
         title_ends,
+        details,
+        detail_ends,
         importance,
         scales,
         groups,
         labels,
         label_ends,
+        smaller,
+        smaller_ends,
+        smaller_counts,
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),

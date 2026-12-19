@@ -829,6 +829,7 @@ extern "system" fn Java_mosaic_Native_setImages(
     name_ends: jintArray,
     sizes: jintArray,
     anchors: jfloatArray,
+    margins: jfloatArray,
     pixels: jbyteArray,
 ) {
     let Some(view) = view(handle) else { return };
@@ -839,6 +840,7 @@ extern "system" fn Java_mosaic_Native_setImages(
         &env.ints(name_ends),
         &env.ints(sizes),
         &env.floats(anchors),
+        &env.floats(margins),
         &env.bytes(pixels),
     );
     match images {
@@ -847,7 +849,7 @@ extern "system" fn Java_mosaic_Native_setImages(
     }
 }
 
-// An empty entry in `pictures` or `titles` means the pin has none.
+// Strings as UTF-8 with their end offsets; the columns as `mosaic_sdk::pins_from_columns` reads them.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 extern "system" fn Java_mosaic_Native_setPins(
@@ -865,11 +867,16 @@ extern "system" fn Java_mosaic_Native_setPins(
     picture_ends: jintArray,
     titles: jbyteArray,
     title_ends: jintArray,
+    details: jbyteArray,
+    detail_ends: jintArray,
     importance: jfloatArray,
     scales: jfloatArray,
     groups: jbyteArray,
     labels: jbyteArray,
     label_ends: jintArray,
+    smaller: jbyteArray,
+    smaller_ends: jintArray,
+    smaller_counts: jintArray,
 ) {
     let Some(view) = view(handle) else { return };
     let env = Env(env);
@@ -885,11 +892,16 @@ extern "system" fn Java_mosaic_Native_setPins(
         &env.ints(picture_ends),
         &env.bytes(titles),
         &env.ints(title_ends),
+        &env.bytes(details),
+        &env.ints(detail_ends),
         &env.floats(importance),
         &env.floats(scales),
         &env.bytes(groups),
         &env.bytes(labels),
         &env.ints(label_ends),
+        &env.bytes(smaller),
+        &env.ints(smaller_ends),
+        &env.ints(smaller_counts),
     );
     match pins {
         Ok(pins) => view.map.set_pins(pins),

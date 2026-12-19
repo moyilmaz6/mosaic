@@ -1,12 +1,15 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::iter::once;
 
 use crate::camera::{MAX_ZOOM, View};
+use crate::change::Changes;
+use crate::crowd::{Candidate, Showing, Step, choose};
 use crate::feel::{Ease, Feel};
 use crate::globe::{point, world_x, world_y};
 use crate::gpu::{Gpu, Sprite};
-use crate::groups::{BubbleSize, Group, Groups, Sizes, TOP, cell};
-use crate::labels::place::{Grid, grow};
+use crate::groups::{BubbleSize, Group, Groups, Sizes, TOP, cell, longest, offset};
+use crate::labels::place::{Grid, NO_OWNER, Rect, grow, side};
 use crate::pictures::{Pictures, Taken};
 use crate::vec::Vec3;
 
@@ -30,22 +33,42 @@ pub struct Pin {
     pub picture: Option<String>,
     // The venue's name, drawn under its pin.
     pub title: Option<String>,
+    // A second text right under the title; none is drawn without a title.
+    pub detail: Option<String>,
     pub importance: f32,
-    // What assistive technology reads for it, in place of the title.
+    // What assistive technology reads for it, in place of the title and the detail.
     pub accessibility_label: Option<String>,
     // Drawn this many times its picture's size, about its anchor; a change animates on the pin curve.
     pub scale: f32,
-    // False keeps it out of bubbles: it is always drawn on its own.
+    // False keeps it out of bubbles and crowding: it is always drawn on its own, with `image`.
     pub groups: bool,
+    // Smaller pictures of the image set, largest first, for when there are no bubbles and `image` has no room.
+    pub smaller: Vec<String>,
 }
 
-// RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left.
+impl Pin {
+    // The texts drawn under it: its title, then its detail.
+    pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
+        let title = self.title.as_deref().filter(|t| !t.is_empty());
+        let detail = self.detail.as_deref().filter(|d| !d.is_empty());
+        title.into_iter().chain(title.and(detail))
+    }
+
+    // Its texts as assistive technology reads them, or none.
+    pub(crate) fn read(&self) -> Option<String> {
+        let texts: Vec<&str> = self.texts().collect();
+        (!texts.is_empty()).then(|| texts.join(", "))
+    }
+}
+
+// RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left; `margin` is drawn but takes no room: top, left, bottom, right in points.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
     pub anchor: [f32; 2],
+    pub margin: [f32; 4],
 }
 
 // Image-set names of the bubble and digits 0 to 9; `label` is read aloud, `{count}` replaced, else the count alone.
@@ -84,12 +107,22 @@ pub enum PinError {
     },
     #[error("image {0:?}: the anchor is not finite")]
     Anchor(String),
+    #[error("image {0:?}: the margin is not four finite numbers of at least 0")]
+    Margin(String),
     #[error("image {0:?} does not fit in a 2048 by 2048 atlas with the images before it")]
     Fit(String),
     #[error(
         "pin {id:?} names image {image:?}, which is not in the images; {count} pins like it count in bubbles but are not drawn"
     )]
     NoImage {
+        id: String,
+        image: String,
+        count: usize,
+    },
+    #[error(
+        "pin {id:?} names smaller image {image:?}, which is not in the images; {count} pins have such a name, which is skipped"
+    )]
+    NoSmaller {
         id: String,
         image: String,
         count: usize,
@@ -109,10 +142,23 @@ pub enum PinError {
     },
 }
 
-struct Kind {
-    size: [u32; 2],
-    anchor: [f32; 2],
-    rect: [u16; 4],
+#[derive(Clone, Copy)]
+pub(crate) struct Kind {
+    pub size: [u32; 2],
+    pub anchor: [f32; 2],
+    margin: [f32; 4],
+    pub rect: [u16; 4],
+}
+
+impl Kind {
+    pub(crate) fn body(&self, scale: f64) -> Rect {
+        body(self.size, self.margin, scale)
+    }
+
+    // The picture's corner on screen, drawn `k` times its size for a place at `at`.
+    fn corner(&self, at: [f64; 2], k: f64) -> [f64; 2] {
+        corner(at, self.anchor, self.size.map(|v| f64::from(v) * k))
+    }
 }
 
 struct Art {
@@ -181,6 +227,8 @@ pub(crate) struct Shown {
     pub count: u32,
     // A single pin drawn at its own place, not sliding.
     pub settled: bool,
+    // Which of a pin's pictures it is, 0 the largest.
+    pub step: usize,
     // Where a tap on it flies: longitude, latitude and zoom.
     pub split: [f64; 3],
 }
@@ -202,8 +250,6 @@ struct PinFeel {
     hysteresis: f64,
     tap: f64,
     ease: Ease,
-    pin: Ease,
-    grow: f64,
 }
 
 impl Default for PinFeel {
@@ -213,32 +259,13 @@ impl Default for PinFeel {
             hysteresis: HYSTERESIS,
             tap: TAP,
             ease: Ease::default(),
-            pin: Ease::default(),
-            grow: 0.0,
         }
-    }
-}
-
-// A value running from `from` to `to` over a change; the start is the first frame after it was set.
-#[derive(Clone, Copy)]
-struct Change {
-    from: f64,
-    to: f64,
-    start: Option<f64>,
-}
-
-impl Change {
-    fn value(&self, now: f64, ease: Ease, time: f64) -> f64 {
-        let k = self
-            .start
-            .map_or(0.0, |start| ease.progress(now - start, time, 0.0));
-        self.from + (self.to - self.from) * k
     }
 }
 
 pub(crate) struct Pins {
     feel: PinFeel,
-    grows: HashMap<String, Change>,
+    grows: Changes,
     now: f64,
     animating: bool,
     scale: f64,
@@ -252,6 +279,10 @@ pub(crate) struct Pins {
     cells: Vec<u32>,
     rank: Vec<u32>,
     kind_of: Vec<Option<u16>>,
+    // Per pin, its pictures that are in the image set, largest first; none without its own kind's.
+    steps: Vec<Vec<u16>>,
+    // The pins drawn or nearly so in the last frame without bubbles.
+    showing: HashMap<u32, Showing>,
     best: HashMap<String, u32>,
     bubble: Option<Bubble>,
     art: Option<Art>,
@@ -263,7 +294,7 @@ pub(crate) struct Pins {
     clusters: Vec<Cluster>,
     moves: Vec<Move>,
     from: f64,
-    showing: Option<bool>,
+    on: Option<bool>,
     fade: Option<f64>,
     pictures: Pictures,
     hits: Vec<Hit>,
@@ -276,7 +307,7 @@ impl Pins {
     pub(crate) fn new() -> Pins {
         Pins {
             feel: PinFeel::default(),
-            grows: HashMap::new(),
+            grows: Changes::default(),
             now: 0.0,
             animating: false,
             scale: 1.0,
@@ -290,6 +321,8 @@ impl Pins {
             cells: Vec::new(),
             rank: Vec::new(),
             kind_of: Vec::new(),
+            steps: Vec::new(),
+            showing: HashMap::new(),
             best: HashMap::new(),
             bubble: None,
             art: None,
@@ -301,7 +334,7 @@ impl Pins {
             clusters: Vec::new(),
             moves: Vec::new(),
             from: 0.0,
-            showing: None,
+            on: None,
             fade: None,
             pictures: Pictures::default(),
             hits: Vec::new(),
@@ -322,6 +355,9 @@ impl Pins {
             if !image.anchor.iter().all(|a| a.is_finite()) {
                 return Err(PinError::Anchor(name.clone()));
             }
+            if !image.margin.iter().all(|m| m.is_finite() && *m >= 0.0) {
+                return Err(PinError::Margin(name.clone()));
+            }
             let Ok(index) = u16::try_from(i) else {
                 return Err(PinError::Fit(name.clone()));
             };
@@ -341,6 +377,7 @@ impl Pins {
             .map(|((_, image), rect)| Kind {
                 size: [image.width, image.height],
                 anchor: image.anchor,
+                margin: image.margin,
                 rect: *rect,
             })
             .collect();
@@ -352,6 +389,7 @@ impl Pins {
         });
         self.images = images;
         self.names = names;
+        self.showing.clear();
         self.named();
         if resized || self.slot() != self.pictures.slot() {
             self.forget();
@@ -391,10 +429,8 @@ impl Pins {
         self.icon_rects.clear();
     }
 
-    // An image of the set by name: its size, its anchor and its rect in the kind atlas.
-    pub(crate) fn image(&self, name: &str) -> Option<([u32; 2], [f32; 2], [u16; 4])> {
-        let kind = &self.kinds[usize::from(*self.names.get(name)?)];
-        Some((kind.size, kind.anchor, kind.rect))
+    pub(crate) fn image(&self, name: &str) -> Option<&Kind> {
+        Some(&self.kinds[usize::from(*self.names.get(name)?)])
     }
 
     // An icon's rect in the kind atlas; its size is the rect's.
@@ -412,9 +448,8 @@ impl Pins {
             hysteresis: feel.bubble_hysteresis,
             tap: feel.tap_target,
             ease: transition,
-            pin,
-            grow: pin.time(feel.pin_grow),
         };
+        self.grows.set_feel(feel.pin_grow, pin);
     }
 
     pub(crate) fn set_pins(&mut self, pins: Vec<Pin>) -> Result<(), PinError> {
@@ -430,7 +465,7 @@ impl Pins {
                 return Err(PinError::SameId(pin.id.clone()));
             }
         }
-        self.looked(&pins);
+        self.restate(&pins, &ids);
         let mut order: Vec<u32> = (0..pins.len() as u32).collect();
         order.sort_unstable_by(|&a, &b| {
             let (a, b) = (&pins[a as usize], &pins[b as usize]);
@@ -544,7 +579,8 @@ impl Pins {
         })
     }
 
-    pub(crate) fn frame(&mut self, view: &View, now: f64) -> Vec<Sprite> {
+    // `blocks` are the boxes of markers, which pins give way to when there are no bubbles.
+    pub(crate) fn frame(&mut self, view: &View, now: f64, blocks: &[Rect]) -> Vec<Sprite> {
         if self.stale {
             self.rebuild();
         }
@@ -584,6 +620,7 @@ impl Pins {
         let on = zoom >= self.from;
         let level = self.level(on, now);
         if self.pins.is_empty() || level <= 0.0 {
+            self.showing.clear();
             return Vec::new();
         }
         let grown = view.grown(MARGIN);
@@ -603,12 +640,17 @@ impl Pins {
         }
         cells.sort_unstable();
         cells.dedup();
-        if on {
-            self.ask(view, shown, &cells);
-        }
-        let items = self.items(view, shown, &cells, eased);
-        let items = self.gather(view, items, now);
-        let sprites = self.sprites(view, items, level as f32);
+        let sprites = if self.art.is_some() {
+            self.showing.clear();
+            if on {
+                self.ask(view, shown, &cells);
+            }
+            let items = self.items(view, shown, &cells, eased);
+            let items = self.gather(view, items, now);
+            self.sprites(view, items, level as f32)
+        } else {
+            self.crowd(view, &cells, blocks, on, level as f32)
+        };
         if !on {
             self.hits.clear();
             self.drawn.iter_mut().for_each(|d| d.settled = false);
@@ -625,7 +667,7 @@ impl Pins {
     }
 
     fn level(&mut self, on: bool, now: f64) -> f64 {
-        match self.showing {
+        match self.on {
             Some(was) if was != on => {
                 let done = self
                     .fade
@@ -634,7 +676,7 @@ impl Pins {
             }
             _ => {}
         }
-        self.showing = Some(on);
+        self.on = Some(on);
         let Some(start) = self.fade else {
             return if on { 1.0 } else { 0.0 };
         };
@@ -671,6 +713,11 @@ impl Pins {
                 }
             }
         }
+        self.want(found);
+    }
+
+    // Asks for the own pictures of these pins, each with its rank, as many as fit.
+    fn want(&mut self, mut found: Vec<(u32, u32)>) {
         found.sort_unstable();
         found.dedup();
         let mut seen = HashSet::new();
@@ -678,7 +725,7 @@ impl Pins {
             .iter()
             .filter_map(|&(_, p)| self.pins[p as usize].picture.as_deref())
             .filter(|n| seen.insert(*n))
-            .take(budget);
+            .take(self.pictures.budget());
         self.pictures.want(self.frame, names);
     }
 
@@ -748,83 +795,79 @@ impl Pins {
     }
 
     fn gather(&mut self, view: &View, items: Vec<Item>, now: f64) -> Vec<Item> {
-        let mut out = items;
-        if self.art.is_some() {
-            let [w, h] = view.size();
-            let (mut taking, rest): (Vec<Item>, Vec<Item>) = out.into_iter().partition(|i| {
-                i.settled
-                    && self
-                        .picture(i.group, i.at)
-                        .is_some_and(|r| r[0] < w && r[2] > 0.0 && r[1] < h && r[3] > 0.0)
-            });
-            out = rest;
-            let landing: Vec<Cluster> = out.iter().filter(|i| i.landing).map(Cluster::of).collect();
-            taking.sort_unstable_by_key(|i| self.rank[i.group.pin as usize]);
-            let mut clusters = self.clusters(view, &taking);
-            let drawn = clusters.len();
-            clusters.extend(
-                out.iter()
-                    .filter(|i| !i.settled && !i.landing)
-                    .map(Cluster::of),
-            );
-            if !same(&clusters, &self.clusters) {
-                self.regroup(&clusters, now);
+        let [w, h] = view.size();
+        let (mut taking, mut out): (Vec<Item>, Vec<Item>) = items.into_iter().partition(|i| {
+            i.settled
+                && self
+                    .boxes(i.group, i.at)
+                    .is_some_and(|[r, _]| r[0] < w && r[2] > 0.0 && r[1] < h && r[3] > 0.0)
+        });
+        let landing: Vec<Cluster> = out.iter().filter(|i| i.landing).map(Cluster::of).collect();
+        taking.sort_unstable_by_key(|i| self.rank[i.group.pin as usize]);
+        let mut clusters = self.clusters(view, &taking);
+        let drawn = clusters.len();
+        clusters.extend(
+            out.iter()
+                .filter(|i| !i.settled && !i.landing)
+                .map(Cluster::of),
+        );
+        if !same(&clusters, &self.clusters) {
+            self.regroup(&clusters, now);
+        }
+        self.clusters = clusters;
+        let key = |g: &Group| (g.pin, g.count);
+        let leaving: HashSet<(u32, u32)> = self.clusters[drawn..]
+            .iter()
+            .map(|c| key(&c.group))
+            .collect();
+        let standing: HashSet<(u32, u32)> = self
+            .moves
+            .iter()
+            .map(|m| key(if m.splitting { &m.fine.0 } else { &m.coarse.0 }))
+            .collect();
+        for c in &self.clusters[..drawn] {
+            if !standing.contains(&key(&c.group)) {
+                out.push(Item {
+                    group: c.group,
+                    at: c.at,
+                    opacity: 1.0,
+                    settled: true,
+                    landing: false,
+                    fly: c.fly,
+                });
             }
-            self.clusters = clusters;
-            let key = |g: &Group| (g.pin, g.count);
-            let leaving: HashSet<(u32, u32)> = self.clusters[drawn..]
-                .iter()
-                .map(|c| key(&c.group))
-                .collect();
-            let standing: HashSet<(u32, u32)> = self
-                .moves
-                .iter()
-                .map(|m| key(if m.splitting { &m.fine.0 } else { &m.coarse.0 }))
-                .collect();
-            for c in &self.clusters[..drawn] {
-                if !standing.contains(&key(&c.group)) {
+        }
+        self.clusters.extend(landing);
+        let mut fading = HashSet::new();
+        for m in &self.moves {
+            let e = self.feel.ease.at(self.along(m.start, now));
+            let place = |g: &Group| self.places[g.pin as usize];
+            let (fine, coarse) = (place(&m.fine.0), place(&m.coarse.0));
+            let shade = e.clamp(0.0, 1.0);
+            let (at, opacity) = match m.splitting {
+                true => (slerp(coarse, fine, e), shade),
+                false => (slerp(fine, coarse, e), 1.0 - shade),
+            };
+            let mut push = |(group, fly): (Group, Fly), place: Vec3, opacity: f64| {
+                if let Some(at) = view.project_point(place) {
                     out.push(Item {
-                        group: c.group,
-                        at: c.at,
-                        opacity: 1.0,
-                        settled: true,
+                        group,
+                        at,
+                        opacity: opacity as f32,
+                        settled: false,
                         landing: false,
-                        fly: c.fly,
+                        fly,
                     });
                 }
+            };
+            if !leaving.contains(&key(&m.fine.0)) {
+                push(m.fine, at, opacity);
             }
-            self.clusters.extend(landing);
-            let mut fading = HashSet::new();
-            for m in &self.moves {
-                let e = self.feel.ease.at(self.along(m.start, now));
-                let place = |g: &Group| self.places[g.pin as usize];
-                let (fine, coarse) = (place(&m.fine.0), place(&m.coarse.0));
-                let shade = e.clamp(0.0, 1.0);
-                let (at, opacity) = match m.splitting {
-                    true => (slerp(coarse, fine, e), shade),
-                    false => (slerp(fine, coarse, e), 1.0 - shade),
-                };
-                let mut push = |(group, fly): (Group, Fly), place: Vec3, opacity: f64| {
-                    if let Some(at) = view.project_point(place) {
-                        out.push(Item {
-                            group,
-                            at,
-                            opacity: opacity as f32,
-                            settled: false,
-                            landing: false,
-                            fly,
-                        });
-                    }
-                };
-                if !leaving.contains(&key(&m.fine.0)) {
-                    push(m.fine, at, opacity);
-                }
-                if fading.insert(key(&m.coarse.0)) {
-                    push(m.coarse, coarse, 1.0 - opacity);
-                }
+            if fading.insert(key(&m.coarse.0)) {
+                push(m.coarse, coarse, 1.0 - opacity);
             }
-            out.retain(|item| item.opacity > 0.0);
         }
+        out.retain(|item| item.opacity > 0.0);
         out.sort_unstable_by_key(|item| {
             (
                 Reverse(self.rank[item.group.pin as usize]),
@@ -1015,51 +1058,48 @@ impl Pins {
         }
     }
 
-    fn picture(&self, g: Group, at: [f64; 2]) -> Option<[f64; 4]> {
-        let (anchor, size) = if g.count == 1 {
+    // The box of the whole picture drawn for a pin or bubble, and its body's, in device pixels.
+    fn boxes(&self, g: Group, at: [f64; 2]) -> Option<[Rect; 2]> {
+        let (kind, width) = if g.count == 1 {
             let kind = &self.kinds[usize::from(self.kind_of[g.pin as usize]?)];
-            (kind.anchor, kind.size)
+            (kind, kind.size[0])
         } else {
             let art = self.art.as_ref()?;
-            let b = &self.kinds[usize::from(art.bubble)];
-            (b.anchor, [art.size.wide(g.count), b.size[1]])
+            let kind = &self.kinds[usize::from(art.bubble)];
+            (kind, art.size.wide(g.count))
         };
-        let [x, y] = [0, 1].map(|i| at[i] - f64::from(anchor[i]) * f64::from(size[i]));
-        Some([x, y, x + f64::from(size[0]), y + f64::from(size[1])])
+        let size = [width, kind.size[1]];
+        let [w, h] = size.map(f64::from);
+        let corner = corner(at, kind.anchor, [w, h]);
+        Some([
+            placed(corner, [0.0, 0.0, w, h], 1.0),
+            placed(corner, body(size, kind.margin, self.scale), 1.0),
+        ])
+    }
+
+    fn picture(&self, g: Group, at: [f64; 2]) -> Option<Rect> {
+        self.boxes(g, at).map(|[_, body]| body)
     }
 
     fn sprites(&mut self, view: &View, items: Vec<Item>, level: f32) -> Vec<Sprite> {
         let [w, h] = view.size();
-        let tap = self.feel.tap * view.scale();
-        let now = self.now;
         let mut sprites = Vec::with_capacity(items.len());
         for item in items {
             let g = item.group;
-            let (at, size, tap_of) = if g.count == 1 {
+            let (rect, tap) = if g.count == 1 {
                 let p = g.pin as usize;
                 let Some(k) = self.kind_of[p] else { continue };
-                let &Kind {
-                    size: own,
-                    anchor,
-                    rect: kind_rect,
-                } = &self.kinds[usize::from(k)];
-                let held = self.pins[p]
-                    .picture
-                    .as_deref()
-                    .and_then(|n| self.pictures.held(n, self.frame))
-                    .filter(|&(_, size)| size == own);
-                let (rect, texture) = match held {
-                    Some((rect, _)) => (rect, 1),
-                    None => (kind_rect, 0),
-                };
-                let grow = self.grow(p, now);
-                let size = own.map(|v| f64::from(v) * grow);
-                let at = top_left(item.at, anchor, size);
+                let kind = self.kinds[usize::from(k)];
+                let grow = self.grow(p);
+                let size = kind.size.map(|v| f64::from(v) * grow);
+                let at = top_left(item.at, kind.anchor, size);
                 if !on_screen(at, size, [w, h]) {
                     continue;
                 }
+                let (rect, texture) = self.texture(p, &kind);
                 sprites.push(sized(at, size, rect, item.opacity * level, texture));
-                (at, size, Tap::Pin(g.pin))
+                let body = placed(at.map(f64::from), kind.body(self.scale), grow);
+                (body, Tap::Pin(g.pin))
             } else {
                 let Some(art) = &self.art else { continue };
                 let b = &self.kinds[usize::from(art.bubble)];
@@ -1070,89 +1110,208 @@ impl Pins {
                 }
                 let o = item.opacity * level;
                 widened(&mut sprites, at, b.rect, size[0], o, [0.0; 4]);
-                let number = art.size.number(g.count);
-                let mut x = at[0] + ((f64::from(size[0]) - f64::from(number)) / 2.0).floor() as f32;
+                let body = body(size, b.margin, self.scale);
+                let start = |i: usize, long: u32| {
+                    at[i] + ((body[i] + body[i + 2] - f64::from(long)) / 2.0).floor() as f32
+                };
+                let mut x = start(0, art.size.number(g.count));
                 for digit in g.count.to_string().bytes().map(|d| usize::from(d - b'0')) {
                     let d = &self.kinds[usize::from(art.digits[digit])];
                     let [left, ink] = art.size.inks[digit];
-                    let y =
-                        at[1] + ((f64::from(size[1]) - f64::from(d.size[1])) / 2.0).floor() as f32;
+                    let y = start(1, d.size[1]);
                     sprites.push(sprite([x - left as f32, y], d.size, d.rect, o, 0));
                     x += (ink + art.size.gap) as f32;
                 }
-                (at, size.map(f64::from), Tap::Bubble(item.fly))
+                (placed(at.map(f64::from), body, 1.0), Tap::Bubble(item.fly))
             };
-            let corner = [f64::from(at[0]), f64::from(at[1])];
-            self.drawn.push(Shown {
-                rect: [
-                    corner[0],
-                    corner[1],
-                    corner[0] + size[0],
-                    corner[1] + size[1],
-                ],
+            let shown = Shown {
+                rect,
                 at: item.at,
                 pin: g.pin,
                 count: g.count,
                 settled: item.settled && g.count == 1,
+                step: 0,
                 split: [item.fly.lon, item.fly.lat, item.fly.zoom],
-            });
-            let centre = [corner[0] + size[0] / 2.0, corner[1] + size[1] / 2.0];
-            let half = [size[0].max(tap) / 2.0, size[1].max(tap) / 2.0];
-            self.hits.push(Hit {
-                rect: [
-                    centre[0] - half[0],
-                    centre[1] - half[1],
-                    centre[0] + half[0],
-                    centre[1] + half[1],
-                ],
-                tap: tap_of,
-            });
+            };
+            self.record(shown, tap);
         }
         sprites
     }
 
-    // Marks the scales the app changed, which animate.
-    fn looked(&mut self, pins: &[Pin]) {
-        let now = self.now;
-        let feel = self.feel;
-        let old: HashMap<&str, f32> = self.pins.iter().map(|p| (p.id.as_str(), p.scale)).collect();
-        let ids: HashSet<&str> = pins.iter().map(|p| p.id.as_str()).collect();
-        self.grows.retain(|id, _| ids.contains(id.as_str()));
-        for pin in pins {
-            let Some(&was) = old.get(pin.id.as_str()).filter(|&&was| was != pin.scale) else {
-                continue;
-            };
-            if feel.grow <= 0.0 {
-                self.grows.remove(&pin.id);
-                continue;
-            }
-            let from = self
-                .grows
-                .get(&pin.id)
-                .map_or(f64::from(was), |c| c.value(now, feel.pin, feel.grow));
-            let to = f64::from(pin.scale);
-            let change = Change {
-                from,
-                to,
-                start: None,
-            };
-            self.grows.insert(pin.id.clone(), change);
+    // Every pin near the screen with its largest picture that has room: markers come first, then pins out of crowding, then the rest by rank.
+    fn crowd(
+        &mut self,
+        view: &View,
+        cells: &[u32],
+        blocks: &[Rect],
+        on: bool,
+        level: f32,
+    ) -> Vec<Sprite> {
+        let [w, h] = view.size();
+        let (mx, my) = (w * MARGIN, h * MARGIN);
+        let area = [-mx, -my, w + mx, h + my];
+        let near = self.near(view, cells, area);
+        let steps = self.room(&near, area, blocks);
+        let mut pins: Vec<((Group, [f64; 2]), Step)> = near.into_iter().zip(steps).collect();
+        if on {
+            let full = pins.iter().filter(|(_, step)| *step == Some(0));
+            let own = full
+                .map(|((g, _), _)| (self.rank[g.pin as usize], g.pin))
+                .filter(|&(_, p)| self.pins[p as usize].picture.is_some())
+                .collect();
+            self.want(own);
         }
+        pins.sort_unstable_by_key(|((g, _), _)| Reverse(self.rank[g.pin as usize]));
+        let before = std::mem::take(&mut self.showing);
+        let mut sprites = Vec::with_capacity(pins.len());
+        for ((g, at), step) in pins {
+            let mut showing = before.get(&g.pin).copied().unwrap_or(Showing::at(step));
+            let along = showing.turn(step, self.now, self.feel.slide);
+            self.animating |= along.is_some();
+            self.showing.insert(g.pin, showing);
+            let p = g.pin as usize;
+            let grow = self.grow(p);
+            let side = |kind: Option<Kind>| {
+                kind.map_or(0.0, |kind| f64::from(longest(kind.body(self.scale))))
+            };
+            let (from, to) = (self.kind_at(p, showing.from), self.kind_at(p, showing.to));
+            let e = along.map_or(1.0, |t| self.feel.ease.at(t));
+            let size = (side(from) + (side(to) - side(from)) * e).max(0.0);
+            let fades = [(showing.from, from, 1.0 - e), (showing.to, to, e)]
+                .map(|(step, kind, shade)| (step, kind, size / side(kind), shade));
+            for (step, kind, k, shade) in fades {
+                let Some(kind) = kind.filter(|_| shade > 0.0) else {
+                    continue;
+                };
+                let size = kind.size.map(|v| f64::from(v) * k * grow);
+                let at = top_left(at, kind.anchor, size);
+                if !on_screen(at, size, [w, h]) {
+                    continue;
+                }
+                let (rect, texture) = match step {
+                    Some(0) => self.texture(p, &kind),
+                    _ => (kind.rect, 0),
+                };
+                let opacity = shade.min(1.0) as f32 * level;
+                sprites.push(sized(at, size, rect, opacity, texture));
+            }
+            let (Some(step), Some(kind)) = (step, self.kind_at(p, step)) else {
+                continue;
+            };
+            let size = kind.size.map(|v| f64::from(v) * grow);
+            let corner = top_left(at, kind.anchor, size);
+            if on_screen(corner, size, [w, h]) {
+                let fly = self.split(g);
+                let shown = Shown {
+                    rect: placed(corner.map(f64::from), kind.body(self.scale), grow),
+                    at,
+                    pin: g.pin,
+                    count: 1,
+                    settled: step == 0,
+                    step,
+                    split: [fly.lon, fly.lat, fly.zoom],
+                };
+                self.record(shown, Tap::Pin(g.pin));
+            }
+        }
+        sprites
+    }
+
+    // The pins whose largest picture meets `area`, in the order they take room.
+    fn near(&self, view: &View, cells: &[u32], area: Rect) -> Vec<(Group, [f64; 2])> {
+        let mut near: Vec<(Group, [f64; 2])> = cells
+            .iter()
+            .flat_map(|&c| self.groups.in_cell(TOP, c))
+            .filter_map(|i| {
+                let g = self.groups.get(TOP, i);
+                let p = g.pin as usize;
+                let kind = self.kind_at(p, Some(0))?;
+                let at = view.project_point(self.places[p])?;
+                let k = f64::from(self.pins[p].scale);
+                let [w, h] = kind.size.map(f64::from);
+                let whole = placed(kind.corner(at, k), [0.0, 0.0, w, h], k);
+                (overlap(whole, area) >= 0.0).then_some((g, at))
+            })
+            .collect();
+        near.sort_unstable_by_key(|(g, _)| {
+            let p = g.pin as usize;
+            (self.pins[p].groups, self.rank[p])
+        });
+        near
+    }
+
+    // The step each pin has room for beside the markers' `blocks` and the pins before it.
+    fn room(&self, near: &[(Group, [f64; 2])], area: Rect, blocks: &[Rect]) -> Vec<Step> {
+        let mut boxes = Vec::with_capacity(near.len());
+        let mut candidates = Vec::with_capacity(near.len());
+        for &(g, at) in near {
+            let pin = &self.pins[g.pin as usize];
+            let (first, k) = (boxes.len(), f64::from(pin.scale));
+            boxes.extend(self.steps[g.pin as usize].iter().map(|&i| {
+                let kind = &self.kinds[usize::from(i)];
+                placed(kind.corner(at, k), kind.body(self.scale), k)
+            }));
+            candidates.push(Candidate {
+                boxes: first..boxes.len(),
+                last: self.showing.get(&g.pin).map_or(Some(0), |s| s.step),
+                forced: !pin.groups,
+            });
+        }
+        let mut taken = Grid::new(area, GRID * self.scale);
+        for &r in blocks {
+            taken.insert(r, NO_OWNER);
+        }
+        choose(&candidates, &boxes, &mut taken)
+    }
+
+    fn kind_at(&self, p: usize, step: Step) -> Option<Kind> {
+        let kind = *self.steps[p].get(step?)?;
+        Some(self.kinds[usize::from(kind)])
+    }
+
+    fn record(&mut self, shown: Shown, tap: Tap) {
+        let rect = around(shown.rect, self.feel.tap * self.scale);
+        self.hits.push(Hit { rect, tap });
+        self.drawn.push(shown);
+    }
+
+    // A pin's own picture once it is held, else its kind's: its rect and texture.
+    fn texture(&mut self, p: usize, kind: &Kind) -> ([u16; 4], u32) {
+        self.pins[p]
+            .picture
+            .as_deref()
+            .and_then(|n| self.pictures.held(n, self.frame))
+            .filter(|&(_, size)| size == kind.size)
+            .map_or((kind.rect, 0), |(rect, _)| (rect, 1))
+    }
+
+    // Starts the scale changes, and hands what each pin shows on to the pin with its id.
+    fn restate(&mut self, pins: &[Pin], ids: &HashSet<&str>) {
+        let old: HashMap<&str, u32> = self.pins.iter().map(|p| p.id.as_str()).zip(0..).collect();
+        let mut showing = HashMap::with_capacity(self.showing.len());
+        self.grows.keep(ids);
+        for (pin, p) in pins.iter().zip(0..) {
+            let Some(&was) = old.get(pin.id.as_str()) else {
+                continue;
+            };
+            let scales = [self.pins[was as usize].scale, pin.scale].map(f64::from);
+            self.grows.set(&pin.id, scales[0], scales[1], self.now);
+            let same = self.pins[was as usize].smaller == pin.smaller;
+            if let Some(s) = self.showing.remove(&was).filter(|_| same) {
+                showing.insert(p, s);
+            }
+        }
+        self.showing = showing;
     }
 
     // A drawn pin's scale, stepped to `now`.
-    fn grow(&mut self, p: usize, now: f64) -> f64 {
+    fn grow(&mut self, p: usize) -> f64 {
         let pin = &self.pins[p];
-        let Some(change) = self.grows.get_mut(&pin.id) else {
+        let Some(scale) = self.grows.at(&pin.id, self.now) else {
             return f64::from(pin.scale);
         };
-        let start = *change.start.get_or_insert(now);
-        if now - start < self.feel.grow {
-            self.animating = true;
-            return change.value(now, self.feel.pin, self.feel.grow);
-        }
-        self.grows.remove(&pin.id);
-        f64::from(pin.scale)
+        self.animating = true;
+        scale
     }
 
     fn named(&mut self) {
@@ -1160,6 +1319,14 @@ impl Pins {
             .pins
             .iter()
             .map(|p| self.names.get(&p.image).copied())
+            .collect();
+        self.steps = (self.pins.iter().zip(&self.kind_of))
+            .map(|(p, kind)| {
+                let smaller = p.smaller.iter().filter_map(|n| self.names.get(n));
+                kind.map_or_else(Vec::new, |kind| {
+                    once(kind).chain(smaller.copied()).collect()
+                })
+            })
             .collect();
         let mut order: Vec<u32> = (0..self.pins.len() as u32).collect();
         order.sort_unstable_by_key(|&p| self.rank[p as usize]);
@@ -1218,6 +1385,7 @@ impl Pins {
                     width: b.width,
                     height: b.height,
                     anchor: b.anchor,
+                    margin: b.margin,
                     inks,
                     gap,
                 },
@@ -1239,23 +1407,36 @@ impl Pins {
                 count: missing,
             });
         }
+        let mut lacking = (self.pins.iter())
+            .filter_map(|p| Some((p, p.smaller.iter().find(|n| !self.names.contains_key(*n))?)));
+        if let Some((pin, image)) = lacking.next() {
+            self.reports.push(PinError::NoSmaller {
+                id: pin.id.clone(),
+                image: image.clone(),
+                count: 1 + lacking.count(),
+            });
+        }
         if let Some(name) = &self.missing_art {
             self.reports.push(PinError::NoBubble(name.clone()));
         }
-        let size = |k: u16| self.kinds[usize::from(k)].size;
+        let bodies: Vec<Option<(&Kind, Rect)>> = self
+            .kind_of
+            .iter()
+            .map(|k| {
+                let kind = &self.kinds[usize::from((*k)?)];
+                Some((kind, kind.body(self.scale)))
+            })
+            .collect();
         let sizes = Sizes {
-            pins: self
-                .kind_of
+            pins: bodies
                 .iter()
-                .map(|k| k.map_or(0, |k| size(k)[0].max(size(k)[1])))
+                .map(|b| b.map_or(0, |(_, body)| longest(body)))
                 .collect(),
-            offsets: self
-                .kind_of
+            offsets: bodies
                 .iter()
-                .map(|k| {
-                    k.map_or([0.0; 2], |k| {
-                        let kind = &self.kinds[usize::from(k)];
-                        [0, 1].map(|i| (0.5 - f64::from(kind.anchor[i])) * f64::from(kind.size[i]))
+                .map(|b| {
+                    b.map_or([0.0; 2], |(kind, body)| {
+                        offset(body, kind.size, kind.anchor)
                     })
                 })
                 .collect(),
@@ -1271,6 +1452,19 @@ impl Pins {
         self.moves.clear();
         self.hits.clear();
     }
+}
+
+// A picture less its margin in points, never below 1 px a side: a box in its own pixels.
+pub(crate) fn body(size: [u32; 2], margin: [f32; 4], scale: f64) -> Rect {
+    let [top, left, bottom, right] = margin.map(|m| f64::from(m) * scale);
+    let span = |size: u32, before: f64, after: f64| {
+        let size = f64::from(size);
+        let start = before.min(size - 1.0);
+        (start, (size - after).max(start + 1.0))
+    };
+    let (x0, x1) = span(size[0], left, right);
+    let (y0, y1) = span(size[1], top, bottom);
+    [x0, y0, x1, y1]
 }
 
 fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
@@ -1362,10 +1556,6 @@ fn overlap(a: [f64; 4], b: [f64; 4]) -> f64 {
     (a[2].min(b[2]) - a[0].max(b[0])).min(a[3].min(b[3]) - a[1].max(b[1]))
 }
 
-fn side(r: [f64; 4]) -> f64 {
-    (r[2] - r[0]).min(r[3] - r[1])
-}
-
 fn clearing(zoom: f64, (a, pa): ([f64; 4], [f64; 2]), (b, pb): ([f64; 4], [f64; 2])) -> f64 {
     let margin = side(a).min(side(b)) / 10.0;
     let axis = |n: usize| {
@@ -1390,8 +1580,33 @@ fn same(a: &[Cluster], b: &[Cluster]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| pins(a) == pins(b))
 }
 
+// A box in a picture's own pixels, drawn `k` times its size with its corner at `corner`.
+fn placed(corner: [f64; 2], r: Rect, k: f64) -> Rect {
+    let [x, y] = corner;
+    [x + r[0] * k, y + r[1] * k, x + r[2] * k, y + r[3] * k]
+}
+
+// The tap target about a box, at least `least` a side.
+pub(crate) fn around(r: Rect, least: f64) -> Rect {
+    let centre = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    let half = [
+        (r[2] - r[0]).max(least) / 2.0,
+        (r[3] - r[1]).max(least) / 2.0,
+    ];
+    [
+        centre[0] - half[0],
+        centre[1] - half[1],
+        centre[0] + half[0],
+        centre[1] + half[1],
+    ]
+}
+
+fn corner(at: [f64; 2], anchor: [f32; 2], size: [f64; 2]) -> [f64; 2] {
+    [0, 1].map(|i| at[i] - f64::from(anchor[i]) * size[i])
+}
+
 fn top_left(at: [f64; 2], anchor: [f32; 2], size: [f64; 2]) -> [f32; 2] {
-    [0, 1].map(|i| (at[i] - f64::from(anchor[i]) * size[i]).round() as f32)
+    corner(at, anchor, size).map(|v| v.round() as f32)
 }
 
 fn on_screen(at: [f32; 2], size: [f64; 2], screen: [f64; 2]) -> bool {
