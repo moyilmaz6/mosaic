@@ -404,8 +404,7 @@ impl Map {
         let transition = Ease::new(feel.transition_curve);
         self.pins
             .set_feel(feel, transition, Ease::new(feel.pin_curve));
-        self.markers
-            .set_feel(feel.marker_glide, feel.tap_target, transition);
+        self.markers.set_feel(feel, transition);
         self.labels.set_fade(feel.label_fade, transition);
         true
     }
@@ -448,7 +447,6 @@ impl Map {
 
     // The whole set of markers; a refused set is reported and keeps the one before.
     pub fn set_markers(&mut self, markers: Vec<Marker>) {
-        self.labels.invalidate();
         if let Err(e) = self.markers.set_markers(markers, &self.pins) {
             self.reports.push(Report::Markers(e));
         }
@@ -537,7 +535,7 @@ impl Map {
                     label: pin
                         .accessibility_label
                         .clone()
-                        .or_else(|| pin.title.clone())
+                        .or_else(|| pin.read())
                         .unwrap_or_else(|| pin.image.clone()),
                     rect: d.rect,
                 },
@@ -704,8 +702,9 @@ impl Map {
         self.frame += 1;
         let view = self.view();
         let mut globals = view.globals();
-        let mut sprites = self.pins.frame(&view, now);
-        sprites.extend(self.markers.frame(&self.gpu, &self.pins, &view, now));
+        let markers = self.markers.frame(&self.gpu, &self.pins, &view, now);
+        let mut sprites = self.pins.frame(&view, now, self.markers.blocks());
+        sprites.extend(markers);
         self.text.begin();
         self.raised = Raised::default();
         let Some(look) = &self.look else {
@@ -1050,7 +1049,7 @@ impl Map {
             columns: &self.columns,
             pins: &self.pins,
             blocks: self.markers.blocks(),
-            title: look.title(),
+            titles: look.titles(),
             light: self.light,
             landmarks: landmarks(look, &self.footprints, shown, &self.models),
         };

@@ -14,12 +14,14 @@ use crate::globe::{EARTH_RADIUS_M, Pick, TileKey, tile_point};
 use crate::gpu::{Gpu, Sprite};
 use crate::look::LabelLook;
 use crate::model;
-use crate::pins::{Pins, Shown, widened};
+use crate::pins::{Pin, Pins, Shown, widened};
 use crate::style::{IconLook, LabelStyle, Outline, Part, Stops, Title, Tone};
 use crate::text::{GlyphInstance, LINE, Shape, Shaped, ShapedGlyph, ShapedLine, Spacing, Text};
 use crate::vec::{Vec3, hull};
 use path::Laid;
-use place::{Grid, MOVED, NO_OWNER, Rect, bounds, contains, grow, overlaps_convex, spread, widen};
+use place::{
+    Grid, MOVED, NO_OWNER, Rect, bounds, contains, grow, join, overlaps_convex, spread, widen,
+};
 
 const FADE: f64 = 0.25;
 const EVERY: f64 = 0.25;
@@ -175,7 +177,7 @@ pub(crate) struct Scene<'a> {
     pub pins: &'a Pins,
     // Screen boxes of markers, which labels give way to.
     pub blocks: &'a [[f64; 4]],
-    pub title: Option<&'a Arc<Title>>,
+    pub titles: &'a [Arc<Title>],
     pub light: f32,
     pub landmarks: Vec<Landmark<'a>>,
 }
@@ -239,12 +241,12 @@ impl<'a> Scene<'a> {
             }
         }
         for d in self.pins.drawn() {
-            (d.pin, d.count, d.settled).hash(&mut h);
+            (d.pin, d.count, d.settled, d.step).hash(&mut h);
         }
         for b in self.blocks {
             b.map(f64::to_bits).hash(&mut h);
         }
-        self.title.is_some().hash(&mut h);
+        self.titles.len().hash(&mut h);
         for l in &self.landmarks {
             [l.anchor.x, l.anchor.y, l.anchor.z, l.turn, l.scale]
                 .map(f64::to_bits)
@@ -276,7 +278,6 @@ enum Key {
     Venue(String),
 }
 
-#[derive(Clone)]
 enum Styled {
     Label(Arc<LabelStyle>),
     Title(Arc<Title>),
@@ -338,6 +339,7 @@ enum Align {
     End,
 }
 
+#[derive(Clone)]
 struct Block {
     parts: Vec<Arc<Shaped>>,
     width: f32,
@@ -359,6 +361,13 @@ impl Block {
     fn size(&self, px: f64) -> [f64; 2] {
         [f64::from(self.width) * px, f64::from(self.height) * px]
     }
+}
+
+// A pin's title or its detail, in its look.
+#[derive(Clone)]
+struct Caption {
+    block: Block,
+    look: Arc<Title>,
 }
 
 struct Badge {
@@ -417,7 +426,7 @@ enum Form {
         side: Side,
     },
     Under {
-        block: Block,
+        captions: Vec<Caption>,
         under: [f64; 2],
     },
     Path {
@@ -691,53 +700,61 @@ impl Labels {
             .flat_map(|l| l.silhouettes(view))
             .collect();
 
-        if let Some(title) = scene.title.filter(|t| t.size.at(zoom) > 0.0) {
-            let px = f64::from(title.size.at(zoom)) * scale;
+        if let Some(title) = scene.titles.first().filter(|t| t.size.at(zoom) > 0.0) {
             let pad = f64::from(title.padding.at(zoom)) * scale;
             let mut venues: Vec<&Shown> = scene
                 .pins
                 .drawn()
                 .iter()
-                .filter(|d| d.settled && titled(scene.pins, d.pin).is_some())
+                .filter(|d| d.settled && scene.pins.pin(d.pin).texts().next().is_some())
                 .collect();
             venues.sort_unstable_by_key(|d| scene.pins.rank(d.pin));
             for d in venues {
-                let Some(name) = titled(scene.pins, d.pin) else {
-                    continue;
+                let pin = scene.pins.pin(d.pin);
+                let key = Key::Venue(pin.id.clone());
+                let under = [(d.rect[0] + d.rect[2]) / 2.0, d.rect[3]];
+                let free = |captions: &[Caption], grid: &Grid| {
+                    let text_box = stack(captions, zoom, scale, under)
+                        .map(|(_, _, r)| r)
+                        .reduce(join)?;
+                    let r = grow(text_box, pad);
+                    (view.on_globe(text_box) && !grid.hits(r, d.pin)).then_some(r)
                 };
-                let shaped = match self.shape(text, name, None, title.face, VENUE_SPACING, false) {
-                    Shape::Ready(s) => s,
-                    Shape::Later => {
-                        later = true;
-                        continue;
+                let mut captions = match self.captions(text, scene.titles, pin, zoom) {
+                    Ok(captions) => captions,
+                    Err(Shape::Missing) => continue,
+                    Err(wait) => {
+                        later |= matches!(wait, Shape::Later);
+                        let Some(before) = self.before(&key) else {
+                            continue;
+                        };
+                        before
                     }
-                    Shape::Waiting | Shape::Missing => continue,
                 };
-                let block = Block::new(vec![shaped]);
-                let [bw, bh] = block.size(px);
-                let cx = (d.rect[0] + d.rect[2]) / 2.0;
-                let top = d.rect[3] + pad;
-                let text_box = [cx - bw / 2.0, top, cx + bw / 2.0, top + bh];
-                let r = grow(text_box, pad);
-                if !view.on_globe(text_box) || grid.hits(r, d.pin) {
+                let Some(mut r) = free(&captions, &grid) else {
                     continue;
+                };
+                let glyphs = captions.iter().flat_map(|c| &c.block.parts);
+                if !self.ready(text, queue, glyphs.flat_map(|p| glyphs_of(p))) {
+                    later = true;
+                    let before = self.before(&key).and_then(|c| Some((free(&c, &grid)?, c)));
+                    let Some(before) = before else {
+                        grid.insert(r, NO_OWNER);
+                        continue;
+                    };
+                    (r, captions) = before;
                 }
                 grid.insert(r, NO_OWNER);
-                if !self.ready(text, queue, glyphs_of(&block.parts[0])) {
-                    later = true;
-                    continue;
-                }
-                let id = scene.pins.pin(d.pin).id.clone();
                 placed.insert(
-                    Key::Venue(id.clone()),
+                    key,
                     Draw {
                         place: scene.pins.place(d.pin),
                         form: Form::Under {
-                            block,
-                            under: [cx - d.at[0], d.rect[3] - d.at[1]],
+                            captions,
+                            under: [under[0] - d.at[0], under[1] - d.at[1]],
                         },
                         styled: Styled::Title(Arc::clone(title)),
-                        pin: Some(id),
+                        pin: Some(pin.id.clone()),
                     },
                 );
             }
@@ -1193,42 +1210,50 @@ impl Labels {
                 continue;
             };
             let s = &d.styled;
-            let (halo, halo_width) = match s.outline() {
-                Some(o) => (
-                    gpu.colour(o.colour.at(zoom, scene.light)),
-                    o.width.at(zoom) * scale as f32,
-                ),
-                None => ([0.0; 4], 0.0),
+            let opacity = ease.at(level).clamp(0.0, 1.0) as f32;
+            let painted = |colour: &Tone, outline: Option<&Outline>| {
+                let (halo, halo_width) = match outline {
+                    Some(o) => (
+                        gpu.colour(o.colour.at(zoom, scene.light)),
+                        o.width.at(zoom) * scale as f32,
+                    ),
+                    None => ([0.0; 4], 0.0),
+                };
+                Paint {
+                    fill: gpu.colour(colour.at(zoom, scene.light)),
+                    halo,
+                    halo_width,
+                    opacity,
+                }
             };
-            let paint = Paint {
-                fill: gpu.colour(s.colour().at(zoom, scene.light)),
-                halo,
-                halo_width,
-                opacity: ease.at(level).clamp(0.0, 1.0) as f32,
-            };
+            let paint = painted(s.colour(), s.outline());
             let (first, first_icon) = (out.len(), icons.len());
             let whole = match &d.form {
-                Form::Under { block, under } => {
-                    let [bw, bh] = block.size(px);
-                    let pad = f64::from(s.padding().at(zoom)) * scale;
-                    let left = (at[0] + under[0] - bw / 2.0).round();
-                    let top = (at[1] + under[1] + pad).round();
-                    let whole = upright(
-                        &mut out,
-                        text,
-                        queue,
-                        &block.parts,
-                        [left, top],
-                        bw,
-                        Align::Centre,
-                        px,
-                        &paint,
-                    );
+                Form::Under { captions, under } => {
+                    let under = [at[0] + under[0], at[1] + under[1]];
+                    let (mut whole, mut tap) = (true, None);
+                    for (c, px, r) in stack(captions, zoom, scale, under) {
+                        let [left, top] = [r[0].round(), r[1].round()];
+                        let (w, h) = (r[2] - r[0], r[3] - r[1]);
+                        whole &= upright(
+                            &mut out,
+                            text,
+                            queue,
+                            &c.block.parts,
+                            [left, top],
+                            w,
+                            Align::Centre,
+                            px,
+                            &painted(&c.look.colour, c.look.outline.as_ref()),
+                        );
+                        let own = [left, top, left + w, top + h];
+                        tap = Some(tap.map_or(own, |tap| join(tap, own)));
+                    }
                     if whole
                         && state.shown
-                        && let Some(pin) = &d.pin
+                        && let (Some(pin), Some(tap)) = (&d.pin, tap)
                     {
-                        taps.push(([left, top, left + bw, top + bh], pin.clone()));
+                        taps.push((tap, pin.clone()));
                     }
                     whole
                 }
@@ -1332,6 +1357,47 @@ impl Labels {
         let shape = text.shape(s, language, face, spacing, upper);
         self.stats.shaping_ms += (clock() - start) * 1000.0;
         shape
+    }
+
+    // A pin's title and detail in their looks; a detail no font draws is left out.
+    fn captions(
+        &mut self,
+        text: &mut Text,
+        looks: &[Arc<Title>],
+        pin: &Pin,
+        zoom: f32,
+    ) -> Result<Vec<Caption>, Shape> {
+        let mut captions = Vec::with_capacity(looks.len());
+        for (look, s) in looks.iter().zip(pin.texts()) {
+            if look.size.at(zoom) <= 0.0 {
+                continue;
+            }
+            match self.shape(text, s, None, look.face, VENUE_SPACING, false) {
+                Shape::Ready(shaped) => captions.push(Caption {
+                    block: Block::new(vec![shaped]),
+                    look: Arc::clone(look),
+                }),
+                Shape::Missing if !captions.is_empty() => {}
+                not_ready => return Err(not_ready),
+            }
+        }
+        Ok(captions)
+    }
+
+    // What a label still showing drew last.
+    fn before(&self, key: &Key) -> Option<Vec<Caption>> {
+        match self.states.get(key)? {
+            State {
+                shown: true,
+                draw:
+                    Draw {
+                        form: Form::Under { captions, .. },
+                        ..
+                    },
+                ..
+            } => Some(captions.clone()),
+            _ => None,
+        }
     }
 
     fn ready<'g>(
@@ -1505,8 +1571,25 @@ fn along(
     true
 }
 
-fn titled(pins: &Pins, p: u32) -> Option<&str> {
-    pins.pin(p).title.as_deref().filter(|t| !t.is_empty())
+// Each caption shown at this zoom, its em in device pixels and its box, down from the point `under` a pin.
+fn stack(
+    captions: &[Caption],
+    zoom: f32,
+    scale: f64,
+    under: [f64; 2],
+) -> impl Iterator<Item = (&Caption, f64, Rect)> {
+    let [x, mut top] = under;
+    captions.iter().filter_map(move |c| {
+        let px = f64::from(c.look.size.at(zoom)) * scale;
+        if px <= 0.0 {
+            return None;
+        }
+        let [w, h] = c.block.size(px);
+        top += f64::from(c.look.padding.at(zoom)) * scale;
+        let r = [x - w / 2.0, top, x + w / 2.0, top + h];
+        top += h;
+        Some((c, px, r))
+    })
 }
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]

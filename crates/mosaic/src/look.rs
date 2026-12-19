@@ -162,8 +162,8 @@ impl Look {
         &self.style.faces
     }
 
-    pub(crate) fn title(&self) -> Option<&Arc<Title>> {
-        self.style.title.as_ref()
+    pub(crate) fn titles(&self) -> &[Arc<Title>] {
+        &self.style.titles
     }
 
     // The light at the camera's zoom, its tints blended by `light`, the day and night number.

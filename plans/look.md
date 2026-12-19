@@ -184,6 +184,10 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
   a zoom means not shown there, so its stops set the zoom venue names show from.
 - A venue name sits centred under its pin's picture, for a pin drawn on its own and not inside a bubble. The more
   important pin's name wins, and a tap on the name is a tap on its pin.
+- `[pins.detail]`, optional, with the same fields: the second line under a venue name, a pin's `detail`. Without it no
+  detail is drawn, and it is refused without `[pins.title]`. Its `padding` is the space between the two. Name and
+  detail are one label and show together; where its `size` is 0 the name shows alone. MOY on 19 December 2026, from
+  issue #74: "Approve the triage".
 
 ### Volumes, models and light
 

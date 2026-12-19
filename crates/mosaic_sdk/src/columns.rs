@@ -54,34 +54,39 @@ pub fn pixels_len(sizes: &[u32]) -> Result<usize, String> {
         .ok_or_else(|| "images: their sizes overflow".to_owned())
 }
 
-// `count` images: names with their ends, sizes, anchors, then every image's pixels in turn.
+// `count` images: names with their ends, sizes, anchors, margins (top, left, bottom, right in points), then every image's pixels in turn.
 pub fn images_from_columns(
     count: usize,
     names: &[u8],
     name_ends: &[u32],
     sizes: &[u32],
     anchors: &[f32],
+    margins: &[f32],
     pixels: &[u8],
 ) -> Result<Vec<(String, Image)>, String> {
     let names = split(names, name_ends).map_err(|e| format!("images: {e}"))?;
     let pairs = count.checked_mul(2);
-    if names.len() != count || Some(sizes.len()) != pairs || Some(anchors.len()) != pairs {
+    if names.len() != count
+        || Some(sizes.len()) != pairs
+        || Some(anchors.len()) != pairs
+        || Some(margins.len()) != count.checked_mul(4)
+    {
         return Err(format!(
-            "images: {count} images, but {} names, {} sizes and {} anchors",
+            "images: {count} images, but {} names, {} sizes, {} anchors and {} margins",
             names.len(),
             sizes.len() / 2,
-            anchors.len() / 2
+            anchors.len() / 2,
+            margins.len() / 4
         ));
     }
     let mut start = 0usize;
     let mut images = Vec::with_capacity(count);
-    for (name, (&[width, height], &anchor)) in names.into_iter().zip(
-        sizes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .zip(anchors.as_chunks::<2>().0),
-    ) {
+    for (((name, &[width, height]), &anchor), &margin) in names
+        .into_iter()
+        .zip(sizes.as_chunks::<2>().0)
+        .zip(anchors.as_chunks::<2>().0)
+        .zip(margins.as_chunks::<4>().0)
+    {
         let Some(end) = bytes_of(width, height).and_then(|len| start.checked_add(len)) else {
             return Err(format!("images: {name:?}: {width} by {height} overflows"));
         };
@@ -98,6 +103,7 @@ pub fn images_from_columns(
                 height,
                 pixels: own.to_vec(),
                 anchor,
+                margin,
             },
         ));
         start = end;
@@ -108,7 +114,7 @@ pub fn images_from_columns(
     }
 }
 
-// `count` pins as columns; an empty picture name, title or accessibility label means the pin has none; `scales` 1 draws a picture at its size; `groups` 0 keeps a pin out of bubbles.
+// `count` pins as columns; an empty picture name, title, detail or accessibility label means the pin has none; `scales` 1 draws a picture at its size; `groups` 0 keeps a pin out of bubbles; `smaller` holds every pin's names in turn, `smaller_counts` of them each.
 #[allow(clippy::too_many_arguments)]
 pub fn pins_from_columns(
     count: usize,
@@ -122,19 +128,26 @@ pub fn pins_from_columns(
     picture_ends: &[u32],
     titles: &[u8],
     title_ends: &[u32],
+    details: &[u8],
+    detail_ends: &[u32],
     importance: &[f32],
     scales: &[f32],
     groups: &[u8],
     labels: &[u8],
     label_ends: &[u32],
+    smaller: &[u8],
+    smaller_ends: &[u32],
+    smaller_counts: &[u32],
 ) -> Result<Vec<Pin>, String> {
     let text = |bytes, ends| split(bytes, ends).map_err(|e| format!("pins: {e}"));
-    let (ids, images, pictures, titles, labels) = (
+    let (ids, images, pictures, titles, details, labels, smaller) = (
         text(ids, id_ends)?,
         text(images, image_ends)?,
         text(pictures, picture_ends)?,
         text(titles, title_ends)?,
+        text(details, detail_ends)?,
         text(labels, label_ends)?,
+        text(smaller, smaller_ends)?,
     );
     let lens = [
         ids.len(),
@@ -143,37 +156,53 @@ pub fn pins_from_columns(
         images.len(),
         pictures.len(),
         titles.len(),
+        details.len(),
         importance.len(),
         scales.len(),
         groups.len(),
         labels.len(),
+        smaller_counts.len(),
     ];
     if lens.iter().any(|&len| len != count) {
         return Err(format!(
-            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles, importance, scales, groups and labels"
+            "pins: {count} pins, but columns of {lens:?} for ids, lon, lat, images, pictures, titles, details, importance, scales, groups, labels and smaller counts"
+        ));
+    }
+    let named: usize = smaller_counts.iter().map(|&n| n as usize).sum();
+    if named != smaller.len() {
+        return Err(format!(
+            "pins: the counts add to {named} smaller images, but {} are named",
+            smaller.len()
         ));
     }
     let control = |text: &String| text.chars().any(char::is_control);
     if let Some(id) = ids.iter().find(|id| control(id)) {
         return Err(format!("pins: the id {id:?} has a control character"));
     }
-    if let Some((i, _)) = titles.iter().enumerate().find(|(_, t)| control(t)) {
-        return Err(format!(
-            "pins: the title of pin {:?} has a control character",
-            ids[i]
-        ));
+    for (what, texts) in [("title", &titles), ("detail", &details)] {
+        if let Some(i) = texts.iter().position(control) {
+            return Err(format!(
+                "pins: the {what} of pin {:?} has a control character",
+                ids[i]
+            ));
+        }
     }
+    let mut smaller = smaller.into_iter();
     let pins = ids
         .into_iter()
         .zip(images)
         .zip(pictures)
-        .zip(titles)
+        .zip(titles.into_iter().zip(details))
         .zip(lon.iter().zip(lat))
         .zip(importance.iter().zip(scales).zip(groups).zip(labels))
+        .zip(smaller_counts)
         .map(
             |(
-                ((((id, image), picture), title), (&lon, &lat)),
-                (((&importance, &scale), &groups), label),
+                (
+                    ((((id, image), picture), (title, detail)), (&lon, &lat)),
+                    (((&importance, &scale), &groups), label),
+                ),
+                &count,
             )| {
                 Pin {
                     id,
@@ -182,10 +211,12 @@ pub fn pins_from_columns(
                     image,
                     picture: Some(picture).filter(|p| !p.is_empty()),
                     title: Some(title).filter(|t| !t.is_empty()),
+                    detail: Some(detail).filter(|d| !d.is_empty()),
                     importance,
                     accessibility_label: Some(label).filter(|l| !l.is_empty()),
                     scale,
                     groups: groups != 0,
+                    smaller: smaller.by_ref().take(count as usize).collect(),
                 }
             },
         )
@@ -327,17 +358,30 @@ mod tests {
 
         let one = [1u8; 4];
         assert!(
-            images_from_columns(1, b"a", &[1], &[u32::MAX, u32::MAX], &[0.5; 2], &one).is_err()
+            images_from_columns(
+                1,
+                b"a",
+                &[1],
+                &[u32::MAX, u32::MAX],
+                &[0.5; 2],
+                &[0.0; 4],
+                &one
+            )
+            .is_err()
         );
         assert!(pixels_len(&[u32::MAX, u32::MAX, 1, 1]).is_err());
-        assert!(images_from_columns(1, b"a", &[1], &[2, 2], &[0.5; 2], &one).is_err());
-        assert!(images_from_columns(1, b"a", &[1], &[1, 1], &[0.5; 2], &[1; 8]).is_err());
-        assert!(images_from_columns(2, b"a", &[1], &[1, 1], &[0.5; 2], &one).is_err());
-        assert!(images_from_columns(1, b"a", &[1], &[1, 1, 1, 1], &[0.5; 2], &one).is_err());
-        assert!(images_from_columns(1, b"a", &[1], &[1, 1], &[0.5], &one).is_err());
-        assert!(images_from_columns(usize::MAX, b"", &[], &[], &[], &[]).is_err());
+        assert!(images_from_columns(1, b"a", &[1], &[2, 2], &[0.5; 2], &[0.0; 4], &one).is_err());
+        assert!(
+            images_from_columns(1, b"a", &[1], &[1, 1], &[0.5; 2], &[0.0; 4], &[1; 8]).is_err()
+        );
+        assert!(images_from_columns(2, b"a", &[1], &[1, 1], &[0.5; 2], &[0.0; 4], &one).is_err());
+        assert!(
+            images_from_columns(1, b"a", &[1], &[1, 1, 1, 1], &[0.5; 2], &[0.0; 4], &one).is_err()
+        );
+        assert!(images_from_columns(1, b"a", &[1], &[1, 1], &[0.5], &[0.0; 4], &one).is_err());
+        assert!(images_from_columns(usize::MAX, b"", &[], &[], &[], &[], &[]).is_err());
         assert_eq!(
-            images_from_columns(1, b"a", &[1], &[1, 1], &[0.5; 2], &one)
+            images_from_columns(1, b"a", &[1], &[1, 1], &[0.5; 2], &[0.0; 4], &one)
                 .unwrap()
                 .len(),
             1
@@ -356,10 +400,15 @@ mod tests {
                 &[0, 0],
                 b"",
                 &[0, 0],
+                b"",
+                &[0, 0],
                 &[1.0; 2],
                 &[1.0; 2],
                 &[1; 2],
                 b"",
+                &[0, 0],
+                b"",
+                &[],
                 &[0, 0],
             )
         };
@@ -378,10 +427,15 @@ mod tests {
                 &[0],
                 b"",
                 &[0],
+                b"",
+                &[0],
                 &[1.0],
                 &[1.0],
                 &[1],
                 b"",
+                &[0],
+                b"",
+                &[],
                 &[0]
             )
             .is_err()

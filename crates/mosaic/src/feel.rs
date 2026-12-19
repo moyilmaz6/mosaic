@@ -283,6 +283,7 @@ pub struct Feel {
     pub bubble_slide: f64,
     pub bubble_hysteresis: f64,
     pub marker_glide: f64,
+    pub marker_grow: f64,
     pub pin_grow: f64,
     pub transition_curve: Curve,
     pub pin_curve: Curve,
@@ -330,6 +331,7 @@ impl Default for Feel {
             bubble_slide: 0.25,
             bubble_hysteresis: 0.6,
             marker_glide: 1.0,
+            marker_grow: 0.0,
             pin_grow: 0.0,
             transition_curve: Curve::SMOOTH,
             pin_curve: Curve::SMOOTH,
@@ -386,6 +388,7 @@ impl Feel {
         feel.bubble_slide = r.next()?;
         feel.bubble_hysteresis = r.next()?;
         feel.marker_glide = r.next()?;
+        feel.marker_grow = r.next()?;
         feel.pin_grow = r.next()?;
         feel.transition_curve = r.curve("transition curve")?;
         feel.pin_curve = r.curve("pin curve")?;
@@ -430,6 +433,7 @@ impl Feel {
             self.bubble_slide,
             self.bubble_hysteresis,
             self.marker_glide,
+            self.marker_grow,
             self.pin_grow,
         ]);
         out.extend(self.transition_curve.numbers());
@@ -509,6 +513,7 @@ impl Feel {
                 (0.0..=1.0).contains(&self.bubble_hysteresis),
             ),
             ("marker glide", self.marker_glide, self.marker_glide >= 0.0),
+            ("marker grow", self.marker_grow, self.marker_grow >= 0.0),
             ("pin grow", self.pin_grow, self.pin_grow >= 0.0),
         ];
         if let Some((name, v, _)) = ranged.iter().find(|(_, v, ok)| !v.is_finite() || !ok) {

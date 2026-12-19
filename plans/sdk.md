@@ -26,6 +26,10 @@ It is display only: no search, no routing, and nothing about what is under a poi
 
 - The app supplies every pin: where it is, its image and its importance.
 - A pin may carry its venue's name. The map draws it under the pin from the zoom the look sets.
+- A pin may carry a detail, a second text under its name, drawn as one label with it. Decided by MOY on 19 December
+  2026, from issue #74: "Approve the triage".
+- An image may carry a margin, for a shadow or a glow: drawn, but not counted in crowding, taps or where the name
+  goes. Decided by MOY on 19 December 2026, from issue #76: "Approve the triage".
 - Pin images come from the app at runtime. They are not part of the look.
 - A pin's image is the picture of its kind, such as a cafe or a bar. A venue may also name its own picture. The map
   asks the app for it when that venue is about to show as its own pin, and draws the kind's picture until it
@@ -42,6 +46,18 @@ Mosaic groups pins that crowd together into count bubbles.
   count is drawn with.
 - A pin with `groups` off never joins a bubble: it is always drawn on its own, such as the venue the person chose.
 - It is one behaviour, built once in Mosaic, the same on every platform.
+
+With no bubble set, pins give way to each other instead. Decided by MOY on 19 December 2026, from issue #73, told
+that it adds no mode and that a pin with no room is hidden and no longer counted: "Approve the triage".
+
+- A pin may name smaller pictures next to its `image`, largest first. The more important pin takes its room first.
+  Each pin shows its largest picture that has room; when none has, it hides until there is room.
+- A pin with `groups` off always shows its `image` and takes its room before the others. Pins give way to image and
+  model markers.
+- Only a pin that shows its `image` carries its title, where the title has room. A large pin may show without one.
+- A pin grows, shrinks, hides and returns over the feel's `bubbleSlide` on its `transitionCurve`. A larger picture
+  needs a little more room than one already shown, so nothing flickers while the camera drifts.
+- Refused: a zoom per pin from which it or its title shows. Importance and the look's title sizes decide it.
 
 ## Markers
 
@@ -70,6 +86,10 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
 - Lines and polygons are out: routes are routing.
 - Model markers have no cap. Decided by MOY on 8 December 2026, asked whether to lift the cap of 256 on the app's
   model markers: "yes, we can raise the limit on it too".
+- A change of a marker's size, or of a circle's radius, runs over the feel's `markerGrow` on its `transitionCurve`.
+  Decided by MOY on 19 December 2026, from issue #75: "Approve the triage". Refused with it: picture sequences and
+  their end event, circles that fade, colours that blend and a model's own animation. The app plays a sequence by
+  stating the marker with another image name on its own clock.
 
 ## Decided on 30 November 2026
 
@@ -170,8 +190,9 @@ Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "G
 | `flySpeed`, `flyCurvature`, `longestMove` | 1.2, √2, 4 s | `flyTo` with no duration: its speed and how far it zooms out on the way, and the longest move |
 | `moveCurve` | smoothstep | The curve of every camera move |
 | `labelFade` | 0.25 s | A label fading in or out |
-| `bubbleSlide`, `bubbleHysteresis` | 0.25 s, 0.6 levels | Bubbles splitting and merging, and how far zoom moves before they regroup |
+| `bubbleSlide`, `bubbleHysteresis` | 0.25 s, 0.6 levels | Bubbles splitting and merging, or a pin changing to another of its pictures, and how far zoom moves before bubbles regroup |
 | `markerGlide` | 1 s | A gliding marker's move |
+| `markerGrow` | 0 s | A marker's change of size or radius; 0 at once |
 | `pinGrow` | 0 s | A pin's scale change; 0 at once |
 | `transitionCurve`, `pinCurve` | smoothstep | The curves of labels, bubbles and markers, and of pin scale changes |
 
@@ -201,19 +222,19 @@ The map is `MapView`, a view the app places on screen.
 | `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given, even when tilt makes the fit lopsided. It moves nothing, and answers once the view has a size, GPU or not |
 | `pins` | All pins, each a `Pin` |
 | `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
-| `bubble` | The bubble's image and the ten digit images, by name, or none: then nothing groups |
+| `bubble` | The bubble's image and the ten digit images, by name, or none: then pins give way to each other |
 | `markers` | All markers, each a `Marker` |
 | `models` | The markers' binary glTF files, by name |
 | `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
 | `placedShadowsFrom` | The zoom, as seen at a placed model (a tree), from which it casts its shadow and soft shade; unset, the look's `shadows_from`. 0: always; 24: never. A value outside 0 to 24 is reported (kind `map`) and the one before kept |
 | `raisedTriangleLimit` | The most triangles a frame draws of the tiles' raised layers; over it, far trees drop first. It starts at 2,000,000 |
-| `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title`, else its kind's image name (a circle: its `id`); a bubble reads `bubble`'s `accessibilityLabel` with `{count}` replaced by its count, else the count. Tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important pin (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. Markers come first, then pins and bubbles by importance. On the web they are real buttons, reachable by keyboard |
+| `accessibilityLabel` | What assistive technology reads for the map as a whole. Each pin, bubble and marker on screen is an accessible button: it reads its `accessibilityLabel`, else a pin's `title` and `detail`, else its kind's image name (a circle: its `id`); a bubble reads `bubble`'s `accessibilityLabel` with `{count}` replaced by its count, else the count. Tests find a pin or marker by its `id`, and a bubble by `bubble-` and the `id` of its most important pin (`accessibilityIdentifier` on iOS, the view id on Android, `data-testid` on the web); activating it taps it. Markers come first, then pins and bubbles by importance. On the web they are real buttons, reachable by keyboard |
 | `setPicture(name, image)` | Hands over one venue's own picture, when the map asked for it |
 
 | The app hears | When |
 | --- | --- |
 | `onPinTap(id)` | A pin was tapped |
-| `onMarkerTap(id)` | A marker was tapped |
+| `onMarkerTap(id)` | A marker was tapped. Image and model markers come before pins and bubbles, circles after them |
 | `onMapTap(lon, lat)` | The map was tapped at a place, not on a pin, a bubble or a marker |
 | `onCameraMove(move)` | After a frame that shows a new camera, and once more when the move settles; `move` is a `CameraMove` |
 | `onPictureWanted(name)` | The map wants a venue's own picture |
@@ -225,8 +246,8 @@ The map is `MapView`, a view the app places on screen.
 | Value | Holds |
 | --- | --- |
 | `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
-| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `importance`, `accessibilityLabel` (optional), `scale` (times its picture's size about its anchor, 1 to start; a change animates on the feel's `pinCurve`), `groups` (off keeps it out of bubbles; on to start) |
-| `PinImage` | The platform's image and its anchor, `anchorX` and `anchorY` |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `detail` (a second text under the title, optional), `smaller` (names in `images` for when it has no room, largest first; none to start), `importance`, `accessibilityLabel` (optional), `scale` (times its picture's size about its anchor, 1 to start; a change animates on the feel's `pinCurve`), `groups` (off keeps it out of bubbles; on to start) |
+| `PinImage` | The platform's image, its anchor, `anchorX` and `anchorY`, as fractions of the whole picture, and its `margin`, a `Padding` in points that is drawn but takes no room (0 to start) |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9, and `accessibilityLabel` (optional, `{count}` is its count) |
 | `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a glide of the feel's `markerGlide`, or at once; at once to start), `accessibilityLabel` (optional) |
 | `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as the platform's colour, alpha kept: `UIColor`, a colour `Int`, a CSS colour string; `outlineWidth` in points) |

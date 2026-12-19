@@ -11,12 +11,16 @@ data class Pin(
     val image: String,
     val picture: String? = null,
     val title: String? = null,
+    // A second text right under the title; none is drawn without a title.
+    val detail: String? = null,
     val importance: Double,
     val accessibilityLabel: String? = null,
     // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
     val scale: Double = 1.0,
-    // False keeps it out of bubbles: it is always drawn on its own.
+    // False keeps it out of bubbles and crowding: it is always drawn on its own, with `image`.
     val groups: Boolean = true,
+    // Names of smaller images, largest first, for when there are no bubbles and `image` has no room; with none of them free the pin hides.
+    val smaller: List<String> = emptyList(),
 )
 
 // A cubic Bezier from (0, 0) to (1, 1), or a spring of mass 1 that takes its own time and ignores a duration.
@@ -68,6 +72,7 @@ data class Feel(
     val bubbleSlide: Double = 0.25,
     val bubbleHysteresis: Double = 0.6,
     val markerGlide: Double = 1.0,
+    val markerGrow: Double = 0.0,
     val pinGrow: Double = 0.0,
     val transitionCurve: Curve = Curve.smooth,
     val pinCurve: Curve = Curve.smooth,
@@ -81,12 +86,13 @@ data class Feel(
         ) + maxTilt.flatMap { listOf(it.zoom, it.degrees) }.toDoubleArray() +
             doubleArrayOf(wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove) +
             moveCurve.numbers +
-            doubleArrayOf(labelFade, bubbleSlide, bubbleHysteresis, markerGlide, pinGrow) +
+            doubleArrayOf(labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow) +
             transitionCurve.numbers +
             pinCurve.numbers
 }
 
-class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double)
+// `margin` is drawn, as a shadow or a glow, but takes no room.
+class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double, val margin: Padding = Padding())
 
 // `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; null: the count.
 data class Bubble(val image: String, val digits: List<String>, val accessibilityLabel: String? = null)

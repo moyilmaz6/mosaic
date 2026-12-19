@@ -24,16 +24,21 @@ public struct Pin: Equatable, Sendable {
     public var image: String
     public var picture: String?
     public var title: String?
+    // A second text right under the title; none is drawn without a title.
+    public var detail: String?
     public var importance: Double
     public var accessibilityLabel: String?
     // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
     public var scale: Double
-    // False keeps it out of bubbles: it is always drawn on its own.
+    // False keeps it out of bubbles and crowding: it is always drawn on its own, with `image`.
     public var groups: Bool
+    // Names of smaller images, largest first, for when there are no bubbles and `image` has no room; with none of them free the pin hides.
+    public var smaller: [String]
 
     public init(
         id: String, lon: Double, lat: Double, image: String, picture: String? = nil, title: String? = nil,
-        importance: Double, accessibilityLabel: String? = nil, scale: Double = 1, groups: Bool = true
+        detail: String? = nil, importance: Double, accessibilityLabel: String? = nil, scale: Double = 1,
+        groups: Bool = true, smaller: [String] = []
     ) {
         self.id = id
         self.lon = lon
@@ -41,10 +46,12 @@ public struct Pin: Equatable, Sendable {
         self.image = image
         self.picture = picture
         self.title = title
+        self.detail = detail
         self.importance = importance
         self.accessibilityLabel = accessibilityLabel
         self.scale = scale
         self.groups = groups
+        self.smaller = smaller
     }
 }
 
@@ -105,6 +112,7 @@ public struct Feel: Equatable, Sendable {
     public var bubbleSlide: Double = 0.25
     public var bubbleHysteresis: Double = 0.6
     public var markerGlide: Double = 1
+    public var markerGrow: Double = 0
     public var pinGrow: Double = 0
     public var transitionCurve: Curve = .smooth
     public var pinCurve: Curve = .smooth
@@ -121,7 +129,7 @@ public struct Feel: Equatable, Sendable {
         out += maxTilt.flatMap { [$0.zoom, $0.degrees] }
         out += [wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove]
         out += moveCurve.numbers
-        out += [labelFade, bubbleSlide, bubbleHysteresis, markerGlide, pinGrow]
+        out += [labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow]
         out += transitionCurve.numbers
         out += pinCurve.numbers
         return out
@@ -132,11 +140,14 @@ public struct PinImage {
     public var image: UIImage
     public var anchorX: Double
     public var anchorY: Double
+    // Drawn, as a shadow or a glow, but takes no room.
+    public var margin: Padding
 
-    public init(image: UIImage, anchorX: Double, anchorY: Double) {
+    public init(image: UIImage, anchorX: Double, anchorY: Double, margin: Padding = Padding()) {
         self.image = image
         self.anchorX = anchorX
         self.anchorY = anchorY
+        self.margin = margin
     }
 }
 

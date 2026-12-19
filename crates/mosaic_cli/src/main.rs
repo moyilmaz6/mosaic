@@ -231,6 +231,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                         height,
                         pixels,
                         anchor: [0.5, 0.5],
+                        margin: [0.0; 4],
                     });
                     map.set_icon(&file, image);
                 }
@@ -363,6 +364,18 @@ impl Venues {
                     _ => None,
                 })
                 .ok_or_else(|| bad(&format!("image {name:?} has no anchor [x, y]")))?;
+            let margin = match entry.get("margin") {
+                None => [0.0; 4],
+                Some(m) => m
+                    .as_array()
+                    .and_then(|m| m.iter().map(|v| Some(v.as_f64()? as f32)).collect())
+                    .and_then(|m: Vec<f32>| <[f32; 4]>::try_from(m).ok())
+                    .ok_or_else(|| {
+                        bad(&format!(
+                            "image {name:?}: its margin is not [top, left, bottom, right]"
+                        ))
+                    })?,
+            };
             let (width, height, pixels) =
                 read_png(&dir.join("images").join(format!("{name}@{n}x.png")))?;
             images.push((
@@ -372,6 +385,7 @@ impl Venues {
                     height,
                     pixels,
                     anchor,
+                    margin,
                 },
             ));
         }
@@ -404,6 +418,12 @@ impl Venues {
         {
             let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned);
             let number = |key: &str| p.get(key).and_then(Value::as_f64);
+            let smaller = match p.get("smaller") {
+                None => Some(Vec::new()),
+                Some(names) => names
+                    .as_array()
+                    .and_then(|n| n.iter().map(|n| n.as_str().map(str::to_owned)).collect()),
+            };
             let pin = (|| {
                 Some(Pin {
                     id: text("id")?,
@@ -412,10 +432,12 @@ impl Venues {
                     image: text("image")?,
                     picture: text("picture"),
                     title: text("title"),
+                    detail: text("detail"),
                     importance: number("importance")? as f32,
                     accessibility_label: None,
                     scale: number("scale").unwrap_or(1.0) as f32,
                     groups: p.get("groups").and_then(Value::as_bool).unwrap_or(true),
+                    smaller: smaller?,
                 })
             })();
             pins.push(pin.ok_or_else(|| bad(&format!("pin {i} is not a pin")))?);

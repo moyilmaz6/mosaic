@@ -104,15 +104,17 @@ bool mosaic_point_of(const MosaicView *view, const MosaicSight *sight, double lo
 bool mosaic_camera_for(const MosaicView *view, const MosaicSight *sight, size_t count, const double *lon,
                        const double *lat, const MosaicBounds *bounds, const double *padding,
                        const double *bearing, const double *tilt, MosaicCamera *out);
-// `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `names` up to the last end, `pixels` the sum of width * height * 4.
+// `name_ends` has `count` items, `sizes` and `anchors` 2 * `count`, `margins` 4 * `count` (top, left, bottom, right in points), `names` up to the last end, `pixels` the sum of width * height * 4.
 void mosaic_set_images(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
-                       const uint32_t *sizes, const float *anchors, const uint8_t *pixels);
-// Every `_ends`, `lon`, `lat`, `importance`, `scales` and `groups` has `count` items, each string column up to its last end; an empty picture, title or label is none; `groups` 0 keeps a pin out of bubbles.
+                       const uint32_t *sizes, const float *anchors, const float *margins, const uint8_t *pixels);
+// Every `_ends`, `lon`, `lat`, `importance`, `scales`, `groups` and `smaller_counts` has `count` items but `smaller_ends`, which has the counts' sum, each string column up to its last end; an empty picture, title, detail or label is none; `groups` 0 keeps a pin out of bubbles.
 void mosaic_set_pins(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
                      const double *lon, const double *lat, const uint8_t *images, const uint32_t *image_ends,
                      const uint8_t *pictures, const uint32_t *picture_ends, const uint8_t *titles,
-                     const uint32_t *title_ends, const float *importance, const float *scales,
-                     const uint8_t *groups, const uint8_t *labels, const uint32_t *label_ends);
+                     const uint32_t *title_ends, const uint8_t *details, const uint32_t *detail_ends,
+                     const float *importance, const float *scales, const uint8_t *groups, const uint8_t *labels,
+                     const uint32_t *label_ends, const uint8_t *smaller, const uint32_t *smaller_ends,
+                     const uint32_t *smaller_counts);
 // `digit_ends` has `count` items, ten for 0 to 9; an empty image is no bubble; `label` replaces `{count}` with the count, empty: none.
 void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const uint8_t *digits,
                        const uint32_t *digit_ends, MosaicText label);

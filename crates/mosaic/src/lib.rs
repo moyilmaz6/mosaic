@@ -3,6 +3,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod camera;
+mod change;
+mod crowd;
 mod feel;
 mod globe;
 mod gpu;

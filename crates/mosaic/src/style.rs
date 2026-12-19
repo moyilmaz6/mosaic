@@ -272,7 +272,8 @@ pub(crate) struct Style {
     pub layers: Vec<StyleLayer>,
     pub landmarks: Vec<LandmarkLook>,
     pub faces: Vec<FaceSpec>,
-    pub title: Option<Arc<Title>>,
+    // The look of a pin's title, then of its detail; none when the style has no title.
+    pub titles: Vec<Arc<Title>>,
     pub light: LightLook,
 }
 
@@ -381,10 +382,11 @@ struct LandmarkFile {
     size: Option<f64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PinsFile {
     title: Option<TitleFile>,
+    detail: Option<TitleFile>,
 }
 
 #[derive(Deserialize)]
@@ -684,15 +686,19 @@ impl Style {
             Hideable::Hidden => None,
             Hideable::Shown(named) => Some(names.stops(&|| "stars".to_owned(), named)?),
         };
-        let title = match file.pins.and_then(|p| p.title) {
-            Some(t) => Some(Arc::new(Title::new(
-                &|| "[pins.title]".to_owned(),
-                t,
-                &names,
-                &faces,
-            )?)),
-            None => None,
-        };
+        let pins = file.pins.unwrap_or_default();
+        if pins.detail.is_some() && pins.title.is_none() {
+            return Err(StyleError::Value {
+                at: "[pins.detail]".to_owned(),
+                rule: "a detail draws under a title, so it needs [pins.title]",
+            });
+        }
+        let titles = [("[pins.title]", pins.title), ("[pins.detail]", pins.detail)]
+            .into_iter()
+            .filter_map(|(at, file)| {
+                Some(Title::new(&|| at.to_owned(), file?, &names, &faces).map(Arc::new))
+            })
+            .collect::<Result<_, _>>()?;
         let top = |field: &'static str| move || field.to_owned();
         Ok(Style {
             space: names.stops(&top("space"), file.space)?,
@@ -708,7 +714,7 @@ impl Style {
             layers,
             landmarks,
             faces,
-            title,
+            titles,
             light,
         })
     }

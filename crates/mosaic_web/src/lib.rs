@@ -258,7 +258,7 @@ impl MapViewCore {
         camera_for(self.view.sight(), places, bounds, padding, bearing, tilt)
     }
 
-    // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs; `pixels` the images one after another.
+    // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs, `margins` in fours; `pixels` the images one after another.
     #[wasm_bindgen(js_name = setImages)]
     pub fn set_images(
         &mut self,
@@ -266,16 +266,19 @@ impl MapViewCore {
         name_ends: &[u32],
         sizes: &[u32],
         anchors: &[f32],
+        margins: &[f32],
         pixels: &[u8],
     ) {
         let count = name_ends.len();
-        match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, pixels) {
+        match mosaic_sdk::images_from_columns(
+            count, names, name_ends, sizes, anchors, margins, pixels,
+        ) {
             Ok(images) => self.view.set_images(images),
             Err(why) => self.view.report(ReportKind::Pins, why),
         }
     }
 
-    // An empty entry in `pictures`, `titles` or `labels` means the pin has none; a 0 in `groups` keeps a pin out of bubbles.
+    // Strings as UTF-8 with their end offsets; the columns as `mosaic_sdk::pins_from_columns` reads them.
     #[wasm_bindgen(js_name = setPins)]
     #[allow(clippy::too_many_arguments)]
     pub fn set_pins(
@@ -290,11 +293,16 @@ impl MapViewCore {
         picture_ends: &[u32],
         titles: &[u8],
         title_ends: &[u32],
+        details: &[u8],
+        detail_ends: &[u32],
         importance: &[f32],
         scales: &[f32],
         groups: &[u8],
         labels: &[u8],
         label_ends: &[u32],
+        smaller: &[u8],
+        smaller_ends: &[u32],
+        smaller_counts: &[u32],
     ) {
         let pins = mosaic_sdk::pins_from_columns(
             id_ends.len(),
@@ -308,11 +316,16 @@ impl MapViewCore {
             picture_ends,
             titles,
             title_ends,
+            details,
+            detail_ends,
             importance,
             scales,
             groups,
             labels,
             label_ends,
+            smaller,
+            smaller_ends,
+            smaller_counts,
         );
         match pins {
             Ok(pins) => self.view.set_pins(pins),
