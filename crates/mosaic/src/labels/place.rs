@@ -23,6 +23,20 @@ pub(crate) fn widen(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1], r[2] + by, r[3]]
 }
 
+// A box's shorter side.
+pub(crate) fn side(r: Rect) -> f64 {
+    (r[2] - r[0]).min(r[3] - r[1])
+}
+
+pub(crate) fn join(a: Rect, b: Rect) -> Rect {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
 pub(crate) fn contains(r: Rect, at: [f64; 2]) -> bool {
     (r[0]..=r[2]).contains(&at[0]) && (r[1]..=r[3]).contains(&at[1])
 }

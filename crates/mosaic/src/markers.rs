@@ -1,15 +1,16 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::camera::View;
-use crate::feel::Ease;
+use crate::change::Changes;
+use crate::feel::{Ease, Feel};
 use crate::globe::{EARTH_RADIUS_M, MAX_LAT, lon_lat, point, world_x, world_y};
 use crate::gpu::{
     CLASSES, DrawCall, DrawUniform, Geometry, Gpu, Mesh, ModelMesh, Palette, Pipe, Rows, Sprite,
     Table, TableKind,
 };
-use crate::labels::place::contains;
+use crate::labels::place::{bounds, contains};
 use crate::model::{self, ModelData};
-use crate::pins::{Pins, sprite};
+use crate::pins::{Pins, around, sprite};
 use crate::vec::Vec3;
 
 const GLIDE: f64 = 1.0;
@@ -36,6 +37,25 @@ pub struct Marker {
     pub glides: bool,
     // What assistive technology reads for it.
     pub accessibility_label: Option<String>,
+}
+
+impl Marker {
+    fn extent(&self) -> Option<f64> {
+        match self.shape {
+            MarkerShape::Circle { radius, .. } => Some(radius),
+            _ => self.size,
+        }
+    }
+
+    // The two extents are of the same kind of shape in the same unit.
+    fn measures_as(&self, other: &Marker) -> bool {
+        match (&self.shape, &other.shape) {
+            (MarkerShape::Circle { .. }, MarkerShape::Circle { .. }) => true,
+            (MarkerShape::Image(_), MarkerShape::Image(_))
+            | (MarkerShape::Model(_), MarkerShape::Model(_)) => self.metres == other.metres,
+            _ => false,
+        }
+    }
 }
 
 // Colours are sRGB with straight alpha.
@@ -90,6 +110,8 @@ pub enum MarkerError {
 struct Placed {
     place: Vec3,
     heading: f64,
+    // A circle's radius, else the size when it is given.
+    extent: Option<f64>,
 }
 
 struct Glide {
@@ -123,6 +145,8 @@ pub(crate) struct Markers {
     ease: Ease,
     markers: Vec<Marker>,
     glides: HashMap<String, Glide>,
+    grows: Changes,
+    now: f64,
     models: HashMap<String, Model>,
     circles: Vec<Circle>,
     rows: Option<(Rows, Vec<(DrawUniform, String)>)>,
@@ -143,6 +167,8 @@ impl Markers {
             ease: Ease::default(),
             markers: Vec::new(),
             glides: HashMap::new(),
+            grows: Changes::default(),
+            now: 0.0,
             models: HashMap::new(),
             circles: Vec::new(),
             rows: None,
@@ -156,14 +182,15 @@ impl Markers {
         }
     }
 
-    // Seconds a glide takes on `ease`, and the least tap target in points.
-    pub(crate) fn set_feel(&mut self, glide: f64, tap: f64, ease: Ease) {
-        self.glide = ease.time(glide);
-        self.tap = tap;
-        self.ease = ease;
+    // Glides and size changes run on `transition`.
+    pub(crate) fn set_feel(&mut self, feel: &Feel, transition: Ease) {
+        self.glide = transition.time(feel.marker_glide);
+        self.tap = feel.tap_target;
+        self.ease = transition;
+        self.grows.set_feel(feel.marker_grow, transition);
     }
 
-    // The whole set; a refused set keeps the one before. A marker named again at a new place glides if it says so.
+    // The whole set; a refused set keeps the one before. A marker named again at a new place glides if it says so, and grows to a new size.
     pub(crate) fn set_markers(
         &mut self,
         markers: Vec<Marker>,
@@ -199,17 +226,21 @@ impl Markers {
         if circles > MOST_CIRCLES {
             return Err(MarkerError::TooMany);
         }
-        let old: HashMap<&str, Placed> = self
-            .markers
-            .iter()
-            .map(|m| (m.id.as_str(), self.placed(m)))
-            .collect();
+        let old: HashMap<&str, &Marker> = self.markers.iter().map(|m| (m.id.as_str(), m)).collect();
         let mut glides = HashMap::new();
-        for m in markers.iter().filter(|m| m.glides) {
-            let Some(&from) = old.get(m.id.as_str()) else {
+        self.grows.keep(&ids);
+        for m in &markers {
+            let Some(&was) = old.get(m.id.as_str()) else {
                 continue;
             };
-            if from.place != place_of(m) || from.heading != m.heading {
+            let (from, to) = (placed(was), placed(m));
+            match (from.extent, to.extent) {
+                (Some(from), Some(to)) if was.measures_as(m) => {
+                    self.grows.set(&m.id, from, to, self.now);
+                }
+                _ => self.grows.jump(&m.id),
+            }
+            if m.glides && (from.place != to.place || from.heading != to.heading) {
                 glides.insert(m.id.clone(), Glide { from, start: None });
             }
         }
@@ -276,7 +307,7 @@ impl Markers {
     }
 
     pub(crate) fn busy(&self) -> bool {
-        !self.glides.is_empty()
+        !self.glides.is_empty() || self.grows.busy()
     }
 
     // Screen boxes of image and model markers the last frame drew, for labels to give way.
@@ -309,17 +340,21 @@ impl Markers {
             .map(|d| self.markers[d.marker].id.clone())
     }
 
-    // Steps the glides, rebuilds what changed, and returns the image sprites, drawn over the pins.
+    // Steps the glides and the size changes, rebuilds what changed, and returns the image sprites, drawn over the pins.
     pub(crate) fn frame(&mut self, gpu: &Gpu, pins: &Pins, view: &View, now: f64) -> Vec<Sprite> {
-        let gliding = !self.glides.is_empty();
+        self.now = now;
+        let changing = self.busy();
         for glide in self.glides.values_mut() {
             glide.start.get_or_insert(now);
         }
-        let placed: Vec<Placed> = self
+        let mut placed: Vec<Placed> = self
             .markers
             .iter()
             .map(|m| self.placed_at(m, now))
             .collect();
+        for (p, m) in placed.iter_mut().zip(&self.markers) {
+            p.extent = self.grows.at(&m.id, now).or(p.extent);
+        }
         self.glides
             .retain(|_, g| g.start.is_some_and(|start| now - start < self.glide));
         let widened = !self.stale
@@ -327,7 +362,7 @@ impl Markers {
                 let width = outline_m(&self.markers[c.marker], placed[c.marker], view);
                 (width - c.outline_m).abs() > REBUILD * width.max(c.outline_m)
             });
-        if self.stale || gliding || widened {
+        if self.stale || changing || widened {
             self.build(gpu, &placed, view);
             self.stale = false;
         }
@@ -347,6 +382,7 @@ impl Markers {
             };
             match &m.shape {
                 MarkerShape::Circle { radius, .. } => {
+                    let radius = p.extent.unwrap_or(*radius);
                     let r = radius * metre_pixels(view, lon, lat);
                     self.shown
                         .push((i, [at[0] - r, at[1] - r, at[0] + r, at[1] + r]));
@@ -357,12 +393,13 @@ impl Markers {
                     });
                 }
                 MarkerShape::Image(name) => {
-                    let Some((size, anchor, rect)) = pins.image(name) else {
+                    let Some(image) = pins.image(name) else {
                         continue;
                     };
+                    let size = image.size;
                     let wide = f64::from(size[0].max(1));
                     let (sin, cos) = p.heading.to_radians().sin_cos();
-                    let axes = match m.size {
+                    let axes = match p.extent {
                         Some(s) if m.metres => {
                             let Some((east, north)) = ground_axes(view, lon, lat) else {
                                 continue;
@@ -379,7 +416,7 @@ impl Markers {
                         }
                     };
                     let wh = size.map(f64::from);
-                    let pivot = [0, 1].map(|n| f64::from(anchor[n]) * wh[n]);
+                    let pivot = [0, 1].map(|n| f64::from(image.anchor[n]) * wh[n]);
                     let on_screen = |[x, y]: [f64; 2]| {
                         let d = [x - pivot[0], y - pivot[1]];
                         [
@@ -387,23 +424,9 @@ impl Markers {
                             at[1] + axes[1] * d[0] + axes[3] * d[1],
                         ]
                     };
-                    let corners = [[0.0, 0.0], [wh[0], 0.0], [0.0, wh[1]], wh].map(on_screen);
-                    let bounds = corners.iter().fold(
-                        [
-                            f64::INFINITY,
-                            f64::INFINITY,
-                            f64::NEG_INFINITY,
-                            f64::NEG_INFINITY,
-                        ],
-                        |r, c| {
-                            [
-                                r[0].min(c[0]),
-                                r[1].min(c[1]),
-                                r[2].max(c[0]),
-                                r[3].max(c[1]),
-                            ]
-                        },
-                    );
+                    let [x0, y0, x1, y1] = image.body(scale);
+                    let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(on_screen);
+                    let body = bounds(&corners);
                     sprites.push(Sprite {
                         size: wh.map(|v| v as f32),
                         axes: axes.map(|v| v as f32),
@@ -411,34 +434,21 @@ impl Markers {
                         ..sprite(
                             [at[0] - pivot[0], at[1] - pivot[1]].map(|v| v as f32),
                             [0, 0],
-                            rect,
+                            image.rect,
                             1.0,
                             0,
                         )
                     });
-                    let mid = [(bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0];
-                    let half = [
-                        (bounds[2] - bounds[0]).max(tap) / 2.0,
-                        (bounds[3] - bounds[1]).max(tap) / 2.0,
-                    ];
-                    self.blocks.push(bounds);
-                    self.shown.push((i, bounds));
-                    self.hits.push((
-                        [
-                            mid[0] - half[0],
-                            mid[1] - half[1],
-                            mid[0] + half[0],
-                            mid[1] + half[1],
-                        ],
-                        i,
-                    ));
+                    self.blocks.push(body);
+                    self.shown.push((i, body));
+                    self.hits.push((around(body, tap), i));
                 }
                 MarkerShape::Model(name) => {
                     let Some(model) = self.models.get(name) else {
                         continue;
                     };
                     let per_metre = metre_pixels(view, lon, lat);
-                    let metres = match m.size {
+                    let metres = match p.extent {
                         None => model.width,
                         Some(s) if m.metres => s,
                         Some(s) => s * scale / per_metre,
@@ -534,7 +544,10 @@ impl Markers {
             };
             let class = 2 * circles.len();
             let width = outline_m(m, p, view);
-            let rings = [radius / EARTH_RADIUS_M, width / EARTH_RADIUS_M];
+            let rings = [
+                p.extent.unwrap_or(*radius) / EARTH_RADIUS_M,
+                width / EARTH_RADIUS_M,
+            ];
             match circle(gpu, i, p.place, rings, class as u32, width) {
                 Some(c) => {
                     colours[class] = gpu.colour_bytes(*fill);
@@ -548,15 +561,8 @@ impl Markers {
         self.circles = circles;
     }
 
-    fn placed(&self, m: &Marker) -> Placed {
-        Placed {
-            place: place_of(m),
-            heading: m.heading,
-        }
-    }
-
     fn placed_at(&self, m: &Marker, now: f64) -> Placed {
-        let to = self.placed(m);
+        let to = placed(m);
         let Some(Glide {
             from,
             start: Some(start),
@@ -569,15 +575,20 @@ impl Markers {
         Placed {
             place: slerp(from.place, to.place, t),
             heading: from.heading + turn * t,
+            ..to
         }
     }
 }
 
-fn place_of(m: &Marker) -> Vec3 {
-    point(
-        m.lon.to_radians(),
-        m.lat.clamp(-MAX_LAT, MAX_LAT).to_radians(),
-    )
+fn placed(m: &Marker) -> Placed {
+    Placed {
+        place: point(
+            m.lon.to_radians(),
+            m.lat.clamp(-MAX_LAT, MAX_LAT).to_radians(),
+        ),
+        heading: m.heading,
+        extent: m.extent(),
+    }
 }
 
 // Device pixels per metre on the ground at a place, along east, or along north near a pole.
