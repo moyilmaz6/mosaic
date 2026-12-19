@@ -36,8 +36,11 @@ struct Check {
     /// The look folder: style.toml, fonts/, models/ and icons/.
     look: PathBuf,
     /// An archive the style must cover, every layer and class.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "manifest")]
     tiles: Option<PathBuf>,
+    /// The archive's metadata as a JSON file, or a tile set's manifest.json, in place of the archive.
+    #[arg(long)]
+    manifest: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -500,16 +503,23 @@ impl DeviceFonts {
 fn check_look(c: &Check) -> Result<(), Box<dyn Error>> {
     let path = c.look.join("style.toml");
     let style = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let manifest = match &c.tiles {
-        Some(tiles) => {
+    let json = match (&c.tiles, &c.manifest) {
+        (Some(tiles), _) => {
             let archive = Archive::open(tiles)?;
-            let json = serde_json::to_vec(archive.metadata())?;
-            let manifest = tessera::Manifest::from_json(&json)
-                .map_err(|e| format!("{}: manifest: {e}", tiles.display()))?;
-            Some(manifest)
+            Some((tiles, serde_json::to_vec(archive.metadata())?))
         }
-        None => None,
+        (None, Some(file)) => {
+            let json = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            Some((file, json))
+        }
+        (None, None) => None,
     };
+    let manifest = json
+        .map(|(from, json)| {
+            tessera::Manifest::from_json(&json)
+                .map_err(|e| format!("{}: manifest: {e}", from.display()))
+        })
+        .transpose()?;
     let files = mosaic::look_files(&style, manifest.as_ref())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let read = |dir: &str, name: &str| {
