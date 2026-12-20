@@ -817,7 +817,17 @@ export class MapView {
       button.remove();
       this.#buttons.delete(key);
     }
-    if (ordered.some((b, i) => overlay.children[i] !== b)) overlay.replaceChildren(...ordered);
+    if (ordered.every((b, i) => overlay.children[i] === b)) return;
+    // A button that is moved loses the focus, so the others are placed around the focused one.
+    const { activeElement } = overlay.getRootNode() as Document | ShadowRoot;
+    const at = ordered.findIndex((b) => b === activeElement);
+    const focused = ordered[at];
+    if (focused === undefined) {
+      overlay.replaceChildren(...ordered);
+      return;
+    }
+    focused.before(...ordered.slice(0, at));
+    focused.after(...ordered.slice(at + 1));
   }
 
   #activate(a: CoreAccessible): void {
