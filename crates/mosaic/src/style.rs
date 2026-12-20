@@ -173,6 +173,8 @@ pub(crate) struct Title {
     pub face: usize,
     pub size: Stops<f32>,
     pub colour: Tone,
+    // For a pin that is quiet; none: `colour`.
+    quiet: Option<Tone>,
     pub outline: Option<Outline>,
     pub padding: Stops<f32>,
 }
@@ -395,6 +397,7 @@ struct TitleFile {
     font: String,
     size: Num,
     colour: Named,
+    quiet: Option<Named>,
     outline: Option<EdgeFile>,
     padding: Num,
 }
@@ -1102,9 +1105,17 @@ impl Title {
             face: face_index(at, faces, file.font)?,
             size: never_below_zero(at, file.size, "a size is never below 0")?,
             colour: names.tone(at, file.colour)?,
+            quiet: file.quiet.map(|q| names.tone(at, q)).transpose()?,
             outline: names.outline(at, file.outline)?,
             padding: never_below_zero(at, file.padding, "padding is never below 0")?,
         })
+    }
+
+    pub(crate) fn tone(&self, quiet: bool) -> &Tone {
+        self.quiet
+            .as_ref()
+            .filter(|_| quiet)
+            .unwrap_or(&self.colour)
     }
 }
 

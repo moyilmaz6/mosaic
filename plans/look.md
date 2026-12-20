@@ -188,6 +188,8 @@ Android emulators. This covers "Fonts and icons" and "Venue names" below too.
   detail is drawn, and it is refused without `[pins.title]`. Its `padding` is the space between the two. Name and
   detail are one label and show together; where its `size` is 0 the name shows alone. MOY on 19 December 2026, from
   issue #74: "Approve the triage".
+- `quiet`, optional in both: the colour for a pin that is `quiet`, by day and by night as any colour. Without it a
+  quiet pin's text takes `colour`. MOY on 19 December 2026, from issue #79: "Approve the triage".
 
 ### Volumes, models and light
 

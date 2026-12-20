@@ -258,8 +258,9 @@ impl MapViewCore {
         camera_for(self.view.sight(), places, bounds, padding, bearing, tilt)
     }
 
-    // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs, `margins` in fours; `pixels` the images one after another.
+    // Names as UTF-8 with their end offsets; `sizes` and `anchors` in pairs, `margins` in fours, `widths` in points (NaN: its own pixels); `pixels` the images one after another.
     #[wasm_bindgen(js_name = setImages)]
+    #[allow(clippy::too_many_arguments)]
     pub fn set_images(
         &mut self,
         names: &[u8],
@@ -267,11 +268,12 @@ impl MapViewCore {
         sizes: &[u32],
         anchors: &[f32],
         margins: &[f32],
+        widths: &[f32],
         pixels: &[u8],
     ) {
         let count = name_ends.len();
         match mosaic_sdk::images_from_columns(
-            count, names, name_ends, sizes, anchors, margins, pixels,
+            count, names, name_ends, sizes, anchors, margins, widths, pixels,
         ) {
             Ok(images) => self.view.set_images(images),
             Err(why) => self.view.report(ReportKind::Pins, why),
@@ -297,7 +299,7 @@ impl MapViewCore {
         detail_ends: &[u32],
         importance: &[f32],
         scales: &[f32],
-        groups: &[u8],
+        flags: &[u8],
         labels: &[u8],
         label_ends: &[u32],
         smaller: &[u8],
@@ -320,7 +322,7 @@ impl MapViewCore {
             detail_ends,
             importance,
             scales,
-            groups,
+            flags,
             labels,
             label_ends,
             smaller,

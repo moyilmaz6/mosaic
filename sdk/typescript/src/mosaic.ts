@@ -26,6 +26,8 @@ export interface Pin {
   title?: string;
   // A second text right under the title; none is drawn without a title.
   detail?: string;
+  // Draws the title and the detail in the look's quiet colours.
+  quiet?: boolean;
   importance: number;
   accessibilityLabel?: string;
   // Drawn this many times its picture's size, about its anchor, 1 when absent; a change animates on the feel's pin curve.
@@ -92,6 +94,8 @@ export interface PinImage {
   anchorY: number;
   // Drawn, as a shadow or a glow, but takes no room; none when absent.
   margin?: Padding;
+  // Its width in points, drawn from however many pixels it holds; absent: a screen pixel for each.
+  size?: number;
 }
 
 // `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; none: the count.
@@ -149,7 +153,7 @@ export type MarkerShape =
 
 export type MarkerUnit = "points" | "metres";
 
-// `size`: width of an image or widest side of a model in `unit`, absent: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, absent: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north, absent: it turns with the camera, so an image in points stays upright; `glides`: a glide of the feel's marker glide to a new place.
 export interface Marker {
   id: string;
   lon: number;
@@ -176,6 +180,7 @@ interface ImageColumns {
   sizes: Uint32Array;
   anchors: Float32Array;
   margins: Float32Array;
+  widths: Float32Array;
   pixels: Uint8Array;
 }
 
@@ -957,7 +962,7 @@ export class MapView {
     const core = this.#core;
     const c = this.#imageColumns;
     if (core === null || c === null) return;
-    core.setImages(c.names, c.nameEnds, c.sizes, c.anchors, c.margins, c.pixels);
+    core.setImages(c.names, c.nameEnds, c.sizes, c.anchors, c.margins, c.widths, c.pixels);
     this.#request();
   }
 
@@ -969,13 +974,13 @@ export class MapView {
     const lat = new Float64Array(pins.length);
     const importance = new Float32Array(pins.length);
     const scales = new Float32Array(pins.length);
-    const groups = new Uint8Array(pins.length);
+    const flags = new Uint8Array(pins.length);
     pins.forEach((pin, i) => {
       lon[i] = pin.lon;
       lat[i] = pin.lat;
       importance[i] = pin.importance;
       scales[i] = pin.scale ?? 1;
-      groups[i] = pin.groups === false ? 0 : 1;
+      flags[i] = (pin.groups === false ? 0 : 1) | (pin.quiet === true ? 2 : 0);
     });
     const [ids, idEnds] = strings(pins.map((p) => p.id));
     const [images, imageEnds] = strings(pins.map((p) => p.image));
@@ -1000,7 +1005,7 @@ export class MapView {
       detailEnds,
       importance,
       scales,
-      groups,
+      flags,
       labels,
       labelEnds,
       smaller,
@@ -1029,7 +1034,7 @@ export class MapView {
         }
         circle = [s.radius, s.outlineWidth, fill, outline];
       }
-      numbers.set([m.lon, m.lat, m.size ?? NaN, m.heading ?? 0, ...circle, flags], i * MARKER_NUMBERS);
+      numbers.set([m.lon, m.lat, m.size ?? NaN, m.heading ?? NaN, ...circle, flags], i * MARKER_NUMBERS);
     }
     const [ids, idEnds] = strings(markers.map((m) => m.id));
     const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
@@ -1067,10 +1072,11 @@ export class MapView {
     const sizes = new Uint32Array(images.size * 2);
     const anchors = new Float32Array(images.size * 2);
     const margins = new Float32Array(images.size * 4);
+    const widths = new Float32Array(images.size).fill(NaN);
     const all: Uint8Array[] = [];
     let i = 0;
     const next = new Map<string, { image: ImageBitmap; pixels: Uint8Array }>();
-    for (const [name, { image, anchorX, anchorY, margin }] of images) {
+    for (const [name, { image, anchorX, anchorY, margin, size }] of images) {
       const held = this.#imagePixels.get(name);
       const pixels = held?.image === image ? held.pixels : this.#pixelsOf(image);
       if (pixels === null) {
@@ -1082,6 +1088,7 @@ export class MapView {
       sizes.set([image.width, image.height], i * 2);
       anchors.set([anchorX, anchorY], i * 2);
       if (margin !== undefined) margins.set([margin.top, margin.left, margin.bottom, margin.right], i * 4);
+      if (size !== undefined) widths[i] = size;
       i += 1;
     }
     const pixels = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
@@ -1091,7 +1098,7 @@ export class MapView {
     }, 0);
     this.#imagePixels = next;
     const [names, nameEnds] = strings([...images.keys()]);
-    return { names, nameEnds, sizes, anchors, margins, pixels };
+    return { names, nameEnds, sizes, anchors, margins, widths, pixels };
   }
 
   #rgba(colour: string): number | null {

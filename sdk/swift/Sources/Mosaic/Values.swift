@@ -26,6 +26,8 @@ public struct Pin: Equatable, Sendable {
     public var title: String?
     // A second text right under the title; none is drawn without a title.
     public var detail: String?
+    // Draws the title and the detail in the look's quiet colours.
+    public var quiet: Bool
     public var importance: Double
     public var accessibilityLabel: String?
     // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
@@ -37,8 +39,8 @@ public struct Pin: Equatable, Sendable {
 
     public init(
         id: String, lon: Double, lat: Double, image: String, picture: String? = nil, title: String? = nil,
-        detail: String? = nil, importance: Double, accessibilityLabel: String? = nil, scale: Double = 1,
-        groups: Bool = true, smaller: [String] = []
+        detail: String? = nil, quiet: Bool = false, importance: Double, accessibilityLabel: String? = nil,
+        scale: Double = 1, groups: Bool = true, smaller: [String] = []
     ) {
         self.id = id
         self.lon = lon
@@ -47,6 +49,7 @@ public struct Pin: Equatable, Sendable {
         self.picture = picture
         self.title = title
         self.detail = detail
+        self.quiet = quiet
         self.importance = importance
         self.accessibilityLabel = accessibilityLabel
         self.scale = scale
@@ -142,12 +145,15 @@ public struct PinImage {
     public var anchorY: Double
     // Drawn, as a shadow or a glow, but takes no room.
     public var margin: Padding
+    // Its width in points, drawn from however many pixels it holds; nil: a screen pixel for each.
+    public var size: Double?
 
-    public init(image: UIImage, anchorX: Double, anchorY: Double, margin: Padding = Padding()) {
+    public init(image: UIImage, anchorX: Double, anchorY: Double, margin: Padding = Padding(), size: Double? = nil) {
         self.image = image
         self.anchorX = anchorX
         self.anchorY = anchorY
         self.margin = margin
+        self.size = size
     }
 }
 
@@ -250,7 +256,7 @@ public enum MarkerUnit: Sendable {
     case points, metres
 }
 
-// `size`: width of an image or widest side of a model in `unit`, nil: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, nil: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north, nil: it turns with the camera, so an image in points stays upright; `glides`: a glide of the feel's marker glide to a new place.
 public struct Marker: Equatable, Sendable {
     public var id: String
     public var lon: Double
@@ -258,13 +264,13 @@ public struct Marker: Equatable, Sendable {
     public var shape: MarkerShape
     public var size: Double?
     public var unit: MarkerUnit
-    public var heading: Double
+    public var heading: Double?
     public var glides: Bool
     public var accessibilityLabel: String?
 
     public init(
         id: String, lon: Double, lat: Double, shape: MarkerShape, size: Double? = nil, unit: MarkerUnit = .points,
-        heading: Double = 0, glides: Bool = false, accessibilityLabel: String? = nil
+        heading: Double? = nil, glides: Bool = false, accessibilityLabel: String? = nil
     ) {
         self.id = id
         self.lon = lon

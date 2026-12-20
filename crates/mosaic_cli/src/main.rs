@@ -232,6 +232,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
                         pixels,
                         anchor: [0.5, 0.5],
                         margin: [0.0; 4],
+                        size: None,
                     });
                     map.set_icon(&file, image);
                 }
@@ -376,6 +377,14 @@ impl Venues {
                         ))
                     })?,
             };
+            let size = match entry.get("size") {
+                None => None,
+                Some(s) => Some(s.as_f64().ok_or_else(|| {
+                    bad(&format!(
+                        "image {name:?}: its size is not a number of points"
+                    ))
+                })? as f32),
+            };
             let (width, height, pixels) =
                 read_png(&dir.join("images").join(format!("{name}@{n}x.png")))?;
             images.push((
@@ -386,6 +395,7 @@ impl Venues {
                     pixels,
                     anchor,
                     margin,
+                    size,
                 },
             ));
         }
@@ -433,6 +443,7 @@ impl Venues {
                     picture: text("picture"),
                     title: text("title"),
                     detail: text("detail"),
+                    quiet: p.get("quiet").and_then(Value::as_bool).unwrap_or(false),
                     importance: number("importance")? as f32,
                     accessibility_label: None,
                     scale: number("scale").unwrap_or(1.0) as f32,

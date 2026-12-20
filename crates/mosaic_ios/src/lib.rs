@@ -527,18 +527,20 @@ pub unsafe extern "C" fn mosaic_set_images(
     sizes: *const u32,
     anchors: *const f32,
     margins: *const f32,
+    widths: *const f32,
     pixels: *const u8,
 ) {
     let Some(view) = (unsafe { view.as_mut() }) else {
         return;
     };
     let pairs = count.saturating_mul(2);
-    let (name_ends, sizes, anchors, margins) = unsafe {
+    let (name_ends, sizes, anchors, margins, widths) = unsafe {
         (
             slice(name_ends, count),
             slice(sizes, pairs),
             slice(anchors, pairs),
             slice(margins, pairs.saturating_mul(2)),
+            slice(widths, count),
         )
     };
     let total = match mosaic_sdk::pixels_len(sizes) {
@@ -547,8 +549,9 @@ pub unsafe extern "C" fn mosaic_set_images(
     };
     let names_len = mosaic_sdk::text_len(name_ends);
     let (names, pixels) = unsafe { (slice(names, names_len), slice(pixels, total)) };
-    match mosaic_sdk::images_from_columns(count, names, name_ends, sizes, anchors, margins, pixels)
-    {
+    match mosaic_sdk::images_from_columns(
+        count, names, name_ends, sizes, anchors, margins, widths, pixels,
+    ) {
         Ok(images) => view.map.set_images(images),
         Err(why) => view.map.report(ReportKind::Pins, why),
     }
@@ -572,7 +575,7 @@ pub unsafe extern "C" fn mosaic_set_pins(
     detail_ends: *const u32,
     importance: *const f32,
     scales: *const f32,
-    groups: *const u8,
+    flags: *const u8,
     labels: *const u8,
     label_ends: *const u32,
     smaller: *const u8,
@@ -593,11 +596,11 @@ pub unsafe extern "C" fn mosaic_set_pins(
             slice(detail_ends, count),
         )
     };
-    let (importance, scales, groups, label_ends, smaller_counts) = unsafe {
+    let (importance, scales, flags, label_ends, smaller_counts) = unsafe {
         (
             slice(importance, count),
             slice(scales, count),
-            slice(groups, count),
+            slice(flags, count),
             slice(label_ends, count),
             slice(smaller_counts, count),
         )
@@ -632,7 +635,7 @@ pub unsafe extern "C" fn mosaic_set_pins(
         detail_ends,
         importance,
         scales,
-        groups,
+        flags,
         labels,
         label_ends,
         smaller,

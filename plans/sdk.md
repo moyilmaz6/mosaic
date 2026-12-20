@@ -30,6 +30,14 @@ It is display only: no search, no routing, and nothing about what is under a poi
   2026, from issue #74: "Approve the triage".
 - An image may carry a margin, for a shadow or a glow: drawn, but not counted in crowding, taps or where the name
   goes. Decided by MOY on 19 December 2026, from issue #76: "Approve the triage".
+- An image may say its size, its width in points, and hold more pixels than that size needs, so that it is sharp when
+  a pin's `scale` enlarges it. Without a size it is drawn a device pixel for each of its own. Pictures are sampled
+  smoothly, at up to about two of their pixels to a device pixel. A venue's own picture has as many pixels as its
+  kind's and is drawn at its size. Decided by MOY on 19 December 2026, from issue #78, told that larger pictures leave
+  room for fewer venues' own pictures: "Approve the triage".
+- A pin may be quiet: its name and detail take the look's quiet colours (`plans/look.md`). What quiet means is the
+  app's, and its picture is the app's to change. Decided by MOY on 19 December 2026, from issue #79: "Approve the
+  triage".
 - Pin images come from the app at runtime. They are not part of the look.
 - A pin's image is the picture of its kind, such as a cafe or a bar. A venue may also name its own picture. The map
   asks the app for it when that venue is about to show as its own pin, and draws the kind's picture until it
@@ -79,8 +87,10 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
 - Movement: when the app states a marker in a new place, the marker either glides there in the feel's
   `markerGlide` on its `transitionCurve`, or jumps there at once. The app chooses per marker. MOY: "we should support
   glide and jump both!"
-- A marker has a heading, in degrees clockwise from north, that turns its image or model. It glides or jumps as the
-  place does.
+- A marker may have a heading, in degrees clockwise from north, that turns its image or model. It glides or jumps as
+  the place does. With no heading it turns with the camera and keeps the same side to the person: an image in points
+  stays upright. One rule for images and models. Decided by MOY on 19 December 2026, from issue #80, told that a
+  marker that gave no heading faced north before: "Approve the triage".
 - The app hears a marker tapped, with its id.
 - Labels under a marker give way, as they do under a pin.
 - Lines and polygons are out: routes are routing.
@@ -246,10 +256,10 @@ The map is `MapView`, a view the app places on screen.
 | Value | Holds |
 | --- | --- |
 | `Camera` | `lon`, `lat`, `zoom`, `bearing`, `tilt` (degrees from straight down, 0 when not given) |
-| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `detail` (a second text under the title, optional), `smaller` (names in `images` for when it has no room, largest first; none to start), `importance`, `accessibilityLabel` (optional), `scale` (times its picture's size about its anchor, 1 to start; a change animates on the feel's `pinCurve`), `groups` (off keeps it out of bubbles; on to start) |
-| `PinImage` | The platform's image, its anchor, `anchorX` and `anchorY`, as fractions of the whole picture, and its `margin`, a `Padding` in points that is drawn but takes no room (0 to start) |
+| `Pin` | `id`, `lon`, `lat`, `image` (its kind's picture), `picture` (its own, optional), `title` (the venue's name, optional), `detail` (a second text under the title, optional), `quiet` (title and detail in the look's quiet colours; off to start), `smaller` (names in `images` for when it has no room, largest first; none to start), `importance`, `accessibilityLabel` (optional), `scale` (times its picture's size about its anchor, 1 to start; a change animates on the feel's `pinCurve`), `groups` (off keeps it out of bubbles; on to start) |
+| `PinImage` | The platform's image, its anchor, `anchorX` and `anchorY`, as fractions of the whole picture, and its `margin`, a `Padding` in points that is drawn but takes no room (0 to start), and its `size`, its width in points (none: a device pixel for each of its own) |
 | `Bubble` | `image` and `digits`, ten names for 0 to 9, and `accessibilityLabel` (optional, `{count}` is its count) |
-| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north, 0 to start), `glides` (a new place is reached in a glide of the feel's `markerGlide`, or at once; at once to start), `accessibilityLabel` (optional) |
+| `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north; none, to start: it turns with the camera), `glides` (a new place is reached in a glide of the feel's `markerGlide`, or at once; at once to start), `accessibilityLabel` (optional) |
 | `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as the platform's colour, alpha kept: `UIColor`, a colour `Int`, a CSS colour string; `outlineWidth` in points) |
 | `MarkerUnit` | `points` (an image or model faces the screen) or `metres` (it lies on the ground and tilts with it); in Kotlin in capitals |
 | `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |

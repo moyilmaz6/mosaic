@@ -830,6 +830,7 @@ extern "system" fn Java_mosaic_Native_setImages(
     sizes: jintArray,
     anchors: jfloatArray,
     margins: jfloatArray,
+    widths: jfloatArray,
     pixels: jbyteArray,
 ) {
     let Some(view) = view(handle) else { return };
@@ -841,6 +842,7 @@ extern "system" fn Java_mosaic_Native_setImages(
         &env.ints(sizes),
         &env.floats(anchors),
         &env.floats(margins),
+        &env.floats(widths),
         &env.bytes(pixels),
     );
     match images {
@@ -871,7 +873,7 @@ extern "system" fn Java_mosaic_Native_setPins(
     detail_ends: jintArray,
     importance: jfloatArray,
     scales: jfloatArray,
-    groups: jbyteArray,
+    flags: jbyteArray,
     labels: jbyteArray,
     label_ends: jintArray,
     smaller: jbyteArray,
@@ -896,7 +898,7 @@ extern "system" fn Java_mosaic_Native_setPins(
         &env.ints(detail_ends),
         &env.floats(importance),
         &env.floats(scales),
-        &env.bytes(groups),
+        &env.bytes(flags),
         &env.bytes(labels),
         &env.ints(label_ends),
         &env.bytes(smaller),

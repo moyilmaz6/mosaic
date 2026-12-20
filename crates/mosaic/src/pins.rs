@@ -35,6 +35,8 @@ pub struct Pin {
     pub title: Option<String>,
     // A second text right under the title; none is drawn without a title.
     pub detail: Option<String>,
+    // Draws its texts in the look's quiet colours.
+    pub quiet: bool,
     pub importance: f32,
     // What assistive technology reads for it, in place of the title and the detail.
     pub accessibility_label: Option<String>,
@@ -61,7 +63,7 @@ impl Pin {
     }
 }
 
-// RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left; `margin` is drawn but takes no room: top, left, bottom, right in points.
+// RGBA8, sRGB, straight alpha, top row first; `anchor` is the point on the place, as fractions from the top left; `margin` is drawn but takes no room: top, left, bottom, right in points; `size` is the width it is drawn at in points, `None`: a device pixel for each of its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub width: u32,
@@ -69,6 +71,18 @@ pub struct Image {
     pub pixels: Vec<u8>,
     pub anchor: [f32; 2],
     pub margin: [f32; 4],
+    pub size: Option<f32>,
+}
+
+impl Image {
+    // The device pixels it is drawn at.
+    fn drawn(&self, scale: f64) -> [u32; 2] {
+        let own = [self.width, self.height];
+        self.size.map_or(own, |size| {
+            let k = f64::from(size) * scale / f64::from(self.width);
+            own.map(|v| (f64::from(v) * k).round().max(1.0) as u32)
+        })
+    }
 }
 
 // Image-set names of the bubble and digits 0 to 9; `label` is read aloud, `{count}` replaced, else the count alone.
@@ -109,6 +123,8 @@ pub enum PinError {
     Anchor(String),
     #[error("image {0:?}: the margin is not four finite numbers of at least 0")]
     Margin(String),
+    #[error("image {0:?}: the size is not a finite number above 0")]
+    Size(String),
     #[error("image {0:?} does not fit in a 2048 by 2048 atlas with the images before it")]
     Fit(String),
     #[error(
@@ -144,6 +160,7 @@ pub enum PinError {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Kind {
+    // In device pixels; `rect` is in the picture's own.
     pub size: [u32; 2],
     pub anchor: [f32; 2],
     margin: [f32; 4],
@@ -151,6 +168,10 @@ pub(crate) struct Kind {
 }
 
 impl Kind {
+    fn texels(&self) -> [u32; 2] {
+        [self.rect[2], self.rect[3]].map(u32::from)
+    }
+
     pub(crate) fn body(&self, scale: f64) -> Rect {
         body(self.size, self.margin, scale)
     }
@@ -358,6 +379,9 @@ impl Pins {
             if !image.margin.iter().all(|m| m.is_finite() && *m >= 0.0) {
                 return Err(PinError::Margin(name.clone()));
             }
+            if !image.size.is_none_or(|s| s.is_finite() && s > 0.0) {
+                return Err(PinError::Size(name.clone()));
+            }
             let Ok(index) = u16::try_from(i) else {
                 return Err(PinError::Fit(name.clone()));
             };
@@ -375,7 +399,7 @@ impl Pins {
             .iter()
             .zip(rects)
             .map(|((_, image), rect)| Kind {
-                size: [image.width, image.height],
+                size: image.drawn(self.scale),
                 anchor: image.anchor,
                 margin: image.margin,
                 rect: *rect,
@@ -500,6 +524,10 @@ impl Pins {
     pub(crate) fn set_scale(&mut self, scale: f64) {
         if scale != self.scale {
             self.scale = scale;
+            for (kind, (_, image)) in self.kinds.iter_mut().zip(&self.images) {
+                kind.size = image.drawn(scale);
+            }
+            self.resolve_art();
             self.forget();
             self.stale = true;
         }
@@ -521,7 +549,7 @@ impl Pins {
     ) -> Result<(), PinError> {
         let kind = self.best.get(name).and_then(|&p| {
             let k = self.kind_of[p as usize]?;
-            Some(self.kinds[usize::from(k)].size)
+            Some(self.kinds[usize::from(k)].texels())
         });
         match self.pictures.take(name, size, pixels.len(), kind)? {
             Taken::Dropped => {}
@@ -1109,7 +1137,7 @@ impl Pins {
                     continue;
                 }
                 let o = item.opacity * level;
-                widened(&mut sprites, at, b.rect, size[0], o, [0.0; 4]);
+                widened(&mut sprites, at, b.rect, b.size, size[0], o, [0.0; 4]);
                 let body = body(size, b.margin, self.scale);
                 let start = |i: usize, long: u32| {
                     at[i] + ((body[i] + body[i + 2] - f64::from(long)) / 2.0).floor() as f32
@@ -1281,7 +1309,7 @@ impl Pins {
             .picture
             .as_deref()
             .and_then(|n| self.pictures.held(n, self.frame))
-            .filter(|&(_, size)| size == kind.size)
+            .filter(|&(_, size)| size == kind.texels())
             .map_or((kind.rect, 0), |(rect, _)| (rect, 1))
     }
 
@@ -1349,7 +1377,8 @@ impl Pins {
 
     fn slot(&self) -> [u32; 2] {
         self.kinds.iter().fold([0, 0], |slot, kind| {
-            [slot[0].max(kind.size[0]), slot[1].max(kind.size[1])]
+            let [w, h] = kind.texels();
+            [slot[0].max(w), slot[1].max(h)]
         })
     }
 
@@ -1369,21 +1398,21 @@ impl Pins {
             for (d, name) in digits.iter_mut().zip(&bubble.digits) {
                 *d = find(name)?;
             }
-            let picture = |k: u16| &self.images[usize::from(k)].1;
-            let inks = digits.map(|d| inked(picture(d)));
+            let kind = |k: u16| &self.kinds[usize::from(k)];
+            let inks = digits.map(|d| inked(&self.images[usize::from(d)].1, kind(d).size[0]));
             let gap = digits
                 .iter()
                 .zip(&inks)
-                .map(|(&d, ink)| picture(d).width - ink[1])
+                .map(|(&d, ink)| kind(d).size[0] - ink[1])
                 .min()
                 .unwrap_or(0);
-            let b = picture(image);
+            let b = kind(image);
             Ok(Art {
                 bubble: image,
                 digits,
                 size: BubbleSize {
-                    width: b.width,
-                    height: b.height,
+                    width: b.size[0],
+                    height: b.size[1],
                     anchor: b.anchor,
                     margin: b.margin,
                     inks,
@@ -1483,7 +1512,8 @@ fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
     Ok(())
 }
 
-fn inked(image: &Image) -> [u32; 2] {
+// The columns with ink, the first and how many, of an image drawn `drawn` device pixels wide.
+fn inked(image: &Image, drawn: u32) -> [u32; 2] {
     let width = image.width as usize;
     let mut columns = (0..width).filter(|&x| {
         image
@@ -1491,10 +1521,14 @@ fn inked(image: &Image) -> [u32; 2] {
             .chunks_exact(4 * width)
             .any(|row| row[4 * x + 3] > 0)
     });
-    match (columns.next(), columns.next_back()) {
-        (Some(first), last) => [first as u32, (last.unwrap_or(first) - first + 1) as u32],
-        (None, _) => [0, image.width],
-    }
+    let Some(first) = columns.next() else {
+        return [0, drawn];
+    };
+    let end = columns.next_back().unwrap_or(first) + 1;
+    let k = f64::from(drawn) / f64::from(image.width);
+    let start = (first as f64 * k).floor() as u32;
+    let end = ((end as f64 * k).ceil() as u32).min(drawn);
+    [start, end - start]
 }
 
 fn named_rects(icons: &[(String, Image)], rects: &[[u16; 4]]) -> HashMap<String, [u16; 4]> {
@@ -1623,37 +1657,38 @@ fn sized(at: [f32; 2], size: [f64; 2], rect: [u16; 4], opacity: f32, texture: u3
     }
 }
 
-// A kind atlas picture drawn `width` device pixels wide from `at` by repeating its middle column.
+// A kind atlas picture of `size` device pixels, drawn `width` wide from `at` by repeating its middle column.
 pub(crate) fn widened(
     out: &mut Vec<Sprite>,
     at: [f32; 2],
     rect: [u16; 4],
+    size: [u32; 2],
     width: u32,
     opacity: f32,
     tint: [f32; 4],
 ) {
     let [bx, by, bw, bh] = rect;
-    let extra = width.saturating_sub(u32::from(bw));
-    let height = u32::from(bh);
-    let mid = bw / 2;
-    let right = bw - mid - 1;
+    let [own, height] = size;
+    let extra = width.saturating_sub(own);
+    let (mid, left) = (bw / 2, own / 2);
+    let (past, right) = (bw - mid - 1, own - left - 1);
     let tinted = |at, size, rect| Sprite {
         tint,
         ..sprite(at, size, rect, opacity, 0)
     };
-    if mid > 0 {
-        out.push(tinted(at, [u32::from(mid), height], [bx, by, mid, bh]));
+    if mid > 0 && left > 0 {
+        out.push(tinted(at, [left, height], [bx, by, mid, bh]));
     }
     out.push(tinted(
-        [at[0] + f32::from(mid), at[1]],
+        [at[0] + left as f32, at[1]],
         [1 + extra, height],
         [bx + mid, by, 1, bh],
     ));
-    if right > 0 {
+    if past > 0 && right > 0 {
         out.push(tinted(
-            [at[0] + f32::from(mid) + 1.0 + extra as f32, at[1]],
-            [u32::from(right), height],
-            [bx + mid + 1, by, right, bh],
+            [at[0] + (left + 1 + extra) as f32, at[1]],
+            [right, height],
+            [bx + mid + 1, by, past, bh],
         ));
     }
 }

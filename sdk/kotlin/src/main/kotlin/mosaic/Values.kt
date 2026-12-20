@@ -13,6 +13,8 @@ data class Pin(
     val title: String? = null,
     // A second text right under the title; none is drawn without a title.
     val detail: String? = null,
+    // Draws the title and the detail in the look's quiet colours.
+    val quiet: Boolean = false,
     val importance: Double,
     val accessibilityLabel: String? = null,
     // Drawn this many times its picture's size, about its anchor; a change animates on the feel's pin curve.
@@ -91,8 +93,14 @@ data class Feel(
             pinCurve.numbers
 }
 
-// `margin` is drawn, as a shadow or a glow, but takes no room.
-class PinImage(val image: Bitmap, val anchorX: Double, val anchorY: Double, val margin: Padding = Padding())
+// `margin` is drawn, as a shadow or a glow, but takes no room; `size`: its width in points, drawn from however many pixels it holds, null: a screen pixel for each.
+class PinImage(
+    val image: Bitmap,
+    val anchorX: Double,
+    val anchorY: Double,
+    val margin: Padding = Padding(),
+    val size: Double? = null,
+)
 
 // `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; null: the count.
 data class Bubble(val image: String, val digits: List<String>, val accessibilityLabel: String? = null)
@@ -126,7 +134,7 @@ sealed interface MarkerShape {
 
 enum class MarkerUnit { POINTS, METRES }
 
-// `size`: width of an image or widest side of a model in `unit`, null: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north; `glides`: a glide of the feel's marker glide to a new place.
+// `size`: width of an image or widest side of a model in `unit`, null: its own (metres lie on the ground, points face the screen); `heading` degrees clockwise from north, null: it turns with the camera, so an image in points stays upright; `glides`: a glide of the feel's marker glide to a new place.
 data class Marker(
     val id: String,
     val lon: Double,
@@ -134,7 +142,7 @@ data class Marker(
     val shape: MarkerShape,
     val size: Double? = null,
     val unit: MarkerUnit = MarkerUnit.POINTS,
-    val heading: Double = 0.0,
+    val heading: Double? = null,
     val glides: Boolean = false,
     val accessibilityLabel: String? = null,
 )

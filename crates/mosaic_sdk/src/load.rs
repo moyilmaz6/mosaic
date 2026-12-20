@@ -429,6 +429,7 @@ impl Load {
                         pixels,
                         anchor: [0.5, 0.5],
                         margin: [0.0; 4],
+                        size: None,
                     }),
                 ),
                 Err(why) => {
