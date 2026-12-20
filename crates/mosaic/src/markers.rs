@@ -31,8 +31,8 @@ pub struct Marker {
     // Image width or model widest side, in points or `metres`; `None`: own size. In metres it lies or stands on the ground.
     pub size: Option<f64>,
     pub metres: bool,
-    // Degrees clockwise from north.
-    pub heading: f64,
+    // Degrees clockwise from north; `None`: it turns with the camera, so an image in points stays upright.
+    pub heading: Option<f64>,
     // A new place is reached in a short glide; otherwise at once.
     pub glides: bool,
     // What assistive technology reads for it.
@@ -109,7 +109,8 @@ pub enum MarkerError {
 #[derive(Clone, Copy)]
 struct Placed {
     place: Vec3,
-    heading: f64,
+    // `None`: the camera's bearing.
+    heading: Option<f64>,
     // A circle's radius, else the size when it is given.
     extent: Option<f64>,
 }
@@ -203,7 +204,7 @@ impl Markers {
                 return Err(MarkerError::Place(m.id.clone()));
             }
             let positive = |v: f64| v.is_finite() && v > 0.0;
-            let numbers = m.heading.is_finite()
+            let numbers = m.heading.is_none_or(f64::is_finite)
                 && m.size.is_none_or(positive)
                 && match m.shape {
                     MarkerShape::Circle {
@@ -347,10 +348,11 @@ impl Markers {
         for glide in self.glides.values_mut() {
             glide.start.get_or_insert(now);
         }
+        let bearing = view.camera().bearing;
         let mut placed: Vec<Placed> = self
             .markers
             .iter()
-            .map(|m| self.placed_at(m, now))
+            .map(|m| self.placed_at(m, now, bearing))
             .collect();
         for (p, m) in placed.iter_mut().zip(&self.markers) {
             p.extent = self.grows.at(&m.id, now).or(p.extent);
@@ -367,7 +369,6 @@ impl Markers {
             self.stale = false;
         }
         let scale = view.scale();
-        let bearing = view.camera().bearing;
         let tap = self.tap * scale;
         let (mut sprites, mut rows) = (Vec::new(), Vec::new());
         self.hits.clear();
@@ -380,6 +381,7 @@ impl Markers {
             let Some(at) = view.project(lon, lat) else {
                 continue;
             };
+            let heading = p.heading.unwrap_or(bearing);
             match &m.shape {
                 MarkerShape::Circle { radius, .. } => {
                     let radius = p.extent.unwrap_or(*radius);
@@ -398,7 +400,7 @@ impl Markers {
                     };
                     let size = image.size;
                     let wide = f64::from(size[0].max(1));
-                    let (sin, cos) = p.heading.to_radians().sin_cos();
+                    let (sin, cos) = heading.to_radians().sin_cos();
                     let axes = match p.extent {
                         Some(s) if m.metres => {
                             let Some((east, north)) = ground_axes(view, lon, lat) else {
@@ -411,12 +413,18 @@ impl Markers {
                         }
                         size => {
                             let k = size.map_or(1.0, |s| s * scale / wide);
-                            let (sin, cos) = (p.heading - bearing).to_radians().sin_cos();
+                            let (sin, cos) = (heading - bearing).to_radians().sin_cos();
                             [cos * k, sin * k, -sin * k, cos * k]
                         }
                     };
                     let wh = size.map(f64::from);
                     let pivot = [0, 1].map(|n| f64::from(image.anchor[n]) * wh[n]);
+                    // An upright picture starts on a whole pixel, as a pin's does.
+                    let at = match axes {
+                        [x, 0.0, 0.0, y] => [(0, x), (1, y)]
+                            .map(|(n, k)| (at[n] - pivot[n] * k).round() + pivot[n] * k),
+                        _ => at,
+                    };
                     let on_screen = |[x, y]: [f64; 2]| {
                         let d = [x - pivot[0], y - pivot[1]];
                         [
@@ -458,7 +466,7 @@ impl Markers {
                     self.blocks.push(rect);
                     self.shown.push((i, rect));
                     self.hits.push((rect, i));
-                    let turn = (p.heading.rem_euclid(360.0) / 360.0 * 65_536.0) as u32 as u16;
+                    let turn = (heading.rem_euclid(360.0) / 360.0 * 65_536.0) as u32 as u16;
                     let row = tessera::ModelRow {
                         at: [0, 0],
                         turn,
@@ -561,7 +569,7 @@ impl Markers {
         self.circles = circles;
     }
 
-    fn placed_at(&self, m: &Marker, now: f64) -> Placed {
+    fn placed_at(&self, m: &Marker, now: f64, bearing: f64) -> Placed {
         let to = placed(m);
         let Some(Glide {
             from,
@@ -571,10 +579,13 @@ impl Markers {
             return to;
         };
         let t = self.ease.progress(now - start, self.glide, 0.0);
-        let turn = (to.heading - from.heading + 540.0).rem_euclid(360.0) - 180.0;
+        let heading = (from.heading != to.heading).then(|| {
+            let [from, to] = [from, &to].map(|p| p.heading.unwrap_or(bearing));
+            from + ((to - from + 540.0).rem_euclid(360.0) - 180.0) * t
+        });
         Placed {
             place: slerp(from.place, to.place, t),
-            heading: from.heading + turn * t,
+            heading: heading.or(to.heading),
             ..to
         }
     }

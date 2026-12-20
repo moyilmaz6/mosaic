@@ -4,7 +4,7 @@ import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").PinImage} PinImage */
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Bubble} Bubble */
-/** @typedef {{ images: Record<string, { anchor: [number, number], margin?: [number, number, number, number] }>, bubble: Bubble, pins: Pin[] }} Venues */
+/** @typedef {{ images: Record<string, { anchor: [number, number], margin?: [number, number, number, number], size?: number }>, bubble: Bubble, pins: Pin[] }} Venues */
 
 const query = new URLSearchParams(location.search);
 const folder = (/** @type {string} */ url) => new URL(url.endsWith("/") ? url : `${url}/`, location.href).href;
@@ -124,14 +124,14 @@ const loadVenues = async () => {
   /** @type {Map<string, PinImage>} */
   const images = new Map();
   const loaded = await Promise.all(
-    Object.entries(data.images).map(async ([name, { anchor, margin: [top, left, bottom, right] = [0, 0, 0, 0] }]) => {
+    Object.entries(data.images).map(async ([name, { anchor, margin: [top, left, bottom, right] = [0, 0, 0, 0], size }]) => {
       const bitmap = await image(`${venues}images/${encodeURIComponent(name)}@${scale}x.png`);
       if (bitmap === null) report(`venues: image ${name}@${scale}x is missing`);
-      return { name, anchor, margin: { top, left, bottom, right }, bitmap };
+      return { name, anchor, margin: { top, left, bottom, right }, size, bitmap };
     }),
   );
-  for (const { name, anchor, margin, bitmap } of loaded) {
-    if (bitmap !== null) images.set(name, { image: bitmap, anchorX: anchor[0], anchorY: anchor[1], margin });
+  for (const { name, anchor, margin, size, bitmap } of loaded) {
+    if (bitmap !== null) images.set(name, { image: bitmap, anchorX: anchor[0], anchorY: anchor[1], margin, ...(size === undefined ? {} : { size }) });
   }
   view.images = images;
   for (const { image } of images.values()) image.close();

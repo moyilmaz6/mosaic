@@ -579,7 +579,8 @@ public final class MapView: UIView {
         guard let core else { return }
         let c = imageColumns
         mosaic_set_images(
-            core, c.names.ends.count, c.names.bytes, c.names.ends, c.sizes, c.anchors, c.margins, c.pixels)
+            core, c.names.ends.count, c.names.bytes, c.names.ends, c.sizes, c.anchors, c.margins, c.widths,
+            c.pixels)
         wake()
     }
 
@@ -604,8 +605,8 @@ public final class MapView: UIView {
         mosaic_set_pins(
             core, pins.count, ids.bytes, ids.ends, pins.map(\.lon), pins.map(\.lat), kinds.bytes, kinds.ends,
             pictures.bytes, pictures.ends, titles.bytes, titles.ends, details.bytes, details.ends,
-            pins.map { Float($0.importance) }, pins.map { Float($0.scale) }, pins.map { UInt8($0.groups ? 1 : 0) },
-            labels.bytes, labels.ends, smaller.bytes, smaller.ends, pins.map { UInt32($0.smaller.count) })
+            pins.map { Float($0.importance) }, pins.map { Float($0.scale) }, 
+            pins.map { UInt8(($0.groups ? 1 : 0) | ($0.quiet ? 2 : 0)) }, labels.bytes, labels.ends, smaller.bytes, smaller.ends, pins.map { UInt32($0.smaller.count) })
         wake()
     }
 
@@ -662,7 +663,8 @@ public final class MapView: UIView {
             }
             let flags = kind | (marker.unit == .metres ? 4 : 0) | (marker.glides ? 8 : 0)
             numbers += [
-                marker.lon, marker.lat, marker.size ?? .nan, marker.heading, radius, width, fill, outline, Double(flags),
+                marker.lon, marker.lat, marker.size ?? .nan, marker.heading ?? .nan, radius, width, fill, outline,
+                Double(flags),
             ]
         }
         mosaic_set_markers(
@@ -980,6 +982,7 @@ private struct ImageColumns {
     var sizes: [UInt32] = []
     var anchors: [Float] = []
     var margins: [Float] = []
+    var widths: [Float] = []
     var pixels: [UInt8] = []
 
     init() {}
@@ -1002,6 +1005,7 @@ private struct ImageColumns {
             anchors += [Float(image.anchorX), Float(image.anchorY)]
             let m = image.margin
             margins += [Float(m.top), Float(m.left), Float(m.bottom), Float(m.right)]
+            widths.append(image.size.map { Float($0) } ?? .nan)
             pixels += held.pixels
         }
         kept = next

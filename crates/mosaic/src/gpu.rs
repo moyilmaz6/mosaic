@@ -437,7 +437,6 @@ struct Sprites {
     quad: wgpu::Buffer,
     instances: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
     format: wgpu::TextureFormat,
     atlas: wgpu::Texture,
     own: wgpu::Texture,
@@ -1034,7 +1033,7 @@ impl Gpu {
         });
         let sprite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic sprites"),
-            entries: &[picture(2), picture(3), filtering(4)],
+            entries: &[picture(2), picture(3)],
         });
         let sprite_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"),
@@ -1102,10 +1101,6 @@ impl Gpu {
             true => wgpu::TextureFormat::Rgba8UnormSrgb,
             false => wgpu::TextureFormat::Rgba8Unorm,
         };
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("mosaic nearest"),
-            ..Default::default()
-        });
         let atlas = picture_texture(device, sprite_format, 1);
         let own = picture_texture(device, sprite_format, 1);
         let sprites = Sprites {
@@ -1123,9 +1118,8 @@ impl Gpu {
                 usage: wgpu::BufferUsages::VERTEX,
             }),
             instances: instance_buffer(device, 64),
-            group: sprite_group(device, &sprite_layout, &atlas, &own, &sampler),
+            group: sprite_group(device, &sprite_layout, &atlas, &own),
             layout: sprite_layout,
-            sampler,
             format: sprite_format,
             atlas,
             own,
@@ -1286,7 +1280,7 @@ impl Gpu {
 
     fn regroup_sprites(&mut self) {
         let s = &mut self.sprites;
-        s.group = sprite_group(&self.device, &s.layout, &s.atlas, &s.own, &s.sampler);
+        s.group = sprite_group(&self.device, &s.layout, &s.atlas, &s.own);
     }
 
     // The device's distinct errors since the last call, at most `ERRORS`, each on one line.
@@ -2044,7 +2038,6 @@ fn sprite_group(
     layout: &wgpu::BindGroupLayout,
     atlas: &wgpu::Texture,
     own: &wgpu::Texture,
-    sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("mosaic sprites"),
@@ -2059,10 +2052,6 @@ fn sprite_group(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::TextureView(&own.create_view(&Default::default())),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
     })

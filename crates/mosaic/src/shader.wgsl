@@ -438,7 +438,6 @@ fn stroke(in: Stroke) -> @location(0) vec4<f32> {
 
 @group(1) @binding(2) var atlas: texture_2d<f32>;
 @group(1) @binding(3) var own: texture_2d<f32>;
-@group(1) @binding(4) var nearest: sampler;
 
 struct Quad {
     @location(0) corner: vec2<f32>,
@@ -458,6 +457,7 @@ struct Picture {
     @location(1) opacity: f32,
     @location(2) @interpolate(flat) texture: u32,
     @location(3) tint: vec4<f32>,
+    @location(4) @interpolate(flat) rect: vec4<u32>,
 }
 
 @vertex
@@ -471,14 +471,34 @@ fn sprite(q: Quad) -> Picture {
     out.opacity = q.opacity;
     out.texture = q.texture;
     out.tint = q.tint;
+    out.rect = q.rect;
     return out;
+}
+
+// A picture's colour between its texels, never past its rect; straight alpha, so each texel weighs by its own.
+fn blended(sheet: texture_2d<f32>, texel: vec2<f32>, rect: vec4<u32>) -> vec4<f32> {
+    let low = vec2<i32>(rect.xy);
+    let high = low + vec2<i32>(rect.zw) - 1;
+    let base = floor(texel - 0.5);
+    let f = texel - 0.5 - base;
+    var sum = vec4<f32>(0.0);
+    for (var i = 0; i < 4; i++) {
+        let step = vec2<i32>(i & 1, i >> 1u);
+        let c = textureLoad(sheet, clamp(vec2<i32>(base) + step, low, high), 0);
+        let w = mix(1.0 - f, f, vec2<f32>(step));
+        sum += vec4<f32>(c.rgb * c.a, c.a) * w.x * w.y;
+    }
+    return vec4<f32>(sum.rgb / max(sum.a, 1e-6), sum.a);
 }
 
 @fragment
 fn picture(in: Picture) -> @location(0) vec4<f32> {
-    let a = textureSampleLevel(atlas, nearest, in.texel / vec2<f32>(textureDimensions(atlas)), 0.0);
-    let b = textureSampleLevel(own, nearest, in.texel / vec2<f32>(textureDimensions(own)), 0.0);
-    let c = select(a, b, in.texture == 1u);
+    var c: vec4<f32>;
+    if in.texture == 1u {
+        c = blended(own, in.texel, in.rect);
+    } else {
+        c = blended(atlas, in.texel, in.rect);
+    }
     let rgb = select(c.rgb, in.tint.rgb, in.tint.a > 0.0);
     return vec4<f32>(rgb, c.a * in.opacity);
 }

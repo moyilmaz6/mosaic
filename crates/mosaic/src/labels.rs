@@ -368,6 +368,7 @@ impl Block {
 struct Caption {
     block: Block,
     look: Arc<Title>,
+    quiet: bool,
 }
 
 struct Badge {
@@ -1244,7 +1245,7 @@ impl Labels {
                             w,
                             Align::Centre,
                             px,
-                            &painted(&c.look.colour, c.look.outline.as_ref()),
+                            &painted(c.look.tone(c.quiet), c.look.outline.as_ref()),
                         );
                         let own = [left, top, left + w, top + h];
                         tap = Some(tap.map_or(own, |tap| join(tap, own)));
@@ -1276,6 +1277,7 @@ impl Labels {
                             &mut icons,
                             corner.map(|v| v as f32),
                             rect,
+                            [rect[2], rect[3]].map(u32::from),
                             (r[2] - r[0]) as u32,
                             paint.opacity,
                             tint,
@@ -1376,6 +1378,7 @@ impl Labels {
                 Shape::Ready(shaped) => captions.push(Caption {
                     block: Block::new(vec![shaped]),
                     look: Arc::clone(look),
+                    quiet: pin.quiet,
                 }),
                 Shape::Missing if !captions.is_empty() => {}
                 not_ready => return Err(not_ready),
