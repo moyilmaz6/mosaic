@@ -73,6 +73,7 @@ internal object Native {
         sizes: IntArray,
         anchors: FloatArray,
         margins: FloatArray,
+        widths: FloatArray,
         pixels: ByteArray,
     )
 
@@ -93,7 +94,7 @@ internal object Native {
         detailEnds: IntArray,
         importance: FloatArray,
         scales: FloatArray,
-        groups: ByteArray,
+        flags: ByteArray,
         labels: ByteArray,
         labelEnds: IntArray,
         smaller: ByteArray,

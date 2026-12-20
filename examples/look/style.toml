@@ -100,6 +100,7 @@ halo = "#f7f8f8"
 halo_water = "#b4def8"
 shield_text = "#ffffff"
 venue = "#26262a"
+venue_quiet = "#7c7d84"
 building_roof = "#e4e5e7"
 building_wall = "#e4e5e7"
 religious_roof = "#e2dcd3"
@@ -197,6 +198,7 @@ halo = "#121b2c"
 halo_water = "#1c2c68"
 shield_text = "#f2f2f2"
 venue = "#f1efea"
+venue_quiet = "#8f95a3"
 building_roof = "#46556f"
 building_wall = "#44536c"
 religious_roof = "#4f5470"
@@ -347,6 +349,7 @@ Yiii = ["NotoSansYi-Regular.ttf"]
 font = "bold"
 size = [[14.9, 0.0], [15.0, 11.0], [18.0, 13.0]]
 colour = "venue"
+quiet = "venue_quiet"
 outline = { width = 1.25, colour = "halo" }
 padding = 2.0
 
@@ -354,6 +357,7 @@ padding = 2.0
 font = "regular"
 size = [[14.9, 0.0], [15.0, 10.0], [18.0, 12.0]]
 colour = "venue"
+quiet = "venue_quiet"
 outline = { width = 1.25, colour = "halo" }
 padding = 1.0
 

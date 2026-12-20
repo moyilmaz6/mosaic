@@ -621,7 +621,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
     private fun sendImages() {
         val c = imageColumns ?: return
         if (handle == 0L) return
-        Native.setImages(handle, c.count, c.names, c.nameEnds, c.sizes, c.anchors, c.margins, c.pixels)
+        Native.setImages(handle, c.count, c.names, c.nameEnds, c.sizes, c.anchors, c.margins, c.widths, c.pixels)
         request()
     }
 
@@ -639,11 +639,11 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val lat = DoubleArray(pins.size) { pins[it].lat }
         val importance = FloatArray(pins.size) { pins[it].importance.toFloat() }
         val scales = FloatArray(pins.size) { pins[it].scale.toFloat() }
-        val groups = ByteArray(pins.size) { if (pins[it].groups) 1 else 0 }
+        val flags = ByteArray(pins.size) { ((if (pins[it].groups) 1 else 0) or (if (pins[it].quiet) 2 else 0)).toByte() }
         val smallerCounts = IntArray(pins.size) { pins[it].smaller.size }
         Native.setPins(
             handle, pins.size, ids, idEnds, lon, lat, images, imageEnds, pictures, pictureEnds, titles, titleEnds,
-            details, detailEnds, importance, scales, groups, labels, labelEnds, smaller, smallerEnds, smallerCounts,
+            details, detailEnds, importance, scales, flags, labels, labelEnds, smaller, smallerEnds, smallerCounts,
         )
         request()
     }
@@ -673,7 +673,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             val circle = s as? MarkerShape.Circle
             val flags = kind or (if (m.unit == MarkerUnit.METRES) 4 else 0) or (if (m.glides) 8 else 0)
             doubleArrayOf(
-                m.lon, m.lat, m.size ?: Double.NaN, m.heading, circle?.radius ?: 0.0, circle?.outlineWidth ?: 0.0,
+                m.lon, m.lat, m.size ?: Double.NaN, m.heading ?: Double.NaN, circle?.radius ?: 0.0, circle?.outlineWidth ?: 0.0,
                 rgba(circle?.fill ?: 0), rgba(circle?.outline ?: 0), flags.toDouble(),
             ).copyInto(numbers, i * MARKER_NUMBERS)
         }
@@ -709,6 +709,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val sizes = IntArray(images.size * 2)
         val anchors = FloatArray(images.size * 2)
         val margins = FloatArray(images.size * 4)
+        val widths = FloatArray(images.size)
         val pixels = ByteArrayOutputStream()
         val next = HashMap<String, ImagePixels>()
         for ((i, entry) in images.entries.withIndex()) {
@@ -724,10 +725,11 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             anchors[2 * i + 1] = image.anchorY.toFloat()
             val m = image.margin
             floatArrayOf(m.top.toFloat(), m.left.toFloat(), m.bottom.toFloat(), m.right.toFloat()).copyInto(margins, 4 * i)
+            widths[i] = image.size?.toFloat() ?: Float.NaN
         }
         imagePixels = next
         val (names, nameEnds) = strings(images.keys.toList())
-        return ImageColumns(images.size, names, nameEnds, sizes, anchors, margins, pixels.toByteArray())
+        return ImageColumns(images.size, names, nameEnds, sizes, anchors, margins, widths, pixels.toByteArray())
     }
 
     private fun report(kind: ReportKind, text: String) {
@@ -750,6 +752,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val sizes: IntArray,
         val anchors: FloatArray,
         val margins: FloatArray,
+        val widths: FloatArray,
         val pixels: ByteArray,
     )
 }
