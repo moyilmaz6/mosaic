@@ -84,6 +84,7 @@ export interface Feel {
   markerGlide?: number;
   markerGrow?: number;
   pinGrow?: number;
+  glowFade?: number;
   transitionCurve?: Curve;
   pinCurve?: Curve;
 }
@@ -166,13 +167,29 @@ export interface Marker {
   accessibilityLabel?: string;
 }
 
+// A small point of light that faces the screen; where glows overlap they are stronger. `colour`: a CSS colour; `size`: its width in points, times the map's glow scale; `brightness`: 0 to 1, absent: 1, a change fades over the feel's glow fade.
+export interface Glow {
+  id: string;
+  lon: number;
+  lat: number;
+  colour: string;
+  size: number;
+  brightness?: number;
+}
+
+// Times a glow's size at a camera zoom; between stops it runs straight, and past the ends it holds.
+export interface GlowStop {
+  zoom: number;
+  scale: number;
+}
+
 // One source's credit, from the archive: its text and an https link.
 export interface Credit {
   text: string;
   link: string;
 }
 
-export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "markers" | "gpu" | "map";
+export type ReportKind = "tiles" | "look" | "view" | "languages" | "camera" | "pins" | "markers" | "glows" | "gpu" | "map";
 
 interface ImageColumns {
   names: Uint8Array;
@@ -206,6 +223,7 @@ const LOST = 6;
 const MARKER_TAP = 7;
 const LINE_POINTS = 16;
 const MARKER_NUMBERS = 9;
+const GLOW_NUMBERS = 5;
 const FEEL: Required<Feel> = {
   tapTime: 0.3,
   tapSlop: 8,
@@ -239,6 +257,7 @@ const FEEL: Required<Feel> = {
   markerGlide: 1,
   markerGrow: 0,
   pinGrow: 0,
+  glowFade: 0.25,
   transitionCurve: Curve.smooth,
   pinCurve: Curve.smooth,
 };
@@ -308,6 +327,8 @@ export class MapView {
   #imageColumns: ImageColumns | null = null;
   #pins: Pin[] = [];
   #markers: Marker[] = [];
+  #glows: Glow[] = [];
+  #glowScale: GlowStop[] = [];
   #models = new Map<string, Uint8Array>();
   #bubble: Bubble | null = null;
   #pinsFromZoom = 0;
@@ -533,6 +554,26 @@ export class MapView {
     this.#sendMarkers();
   }
 
+  // Drawn over the ground, under labels, pins and markers.
+  get glows(): Glow[] {
+    return this.#glows;
+  }
+
+  set glows(glows: Glow[]) {
+    this.#glows = glows;
+    this.#sendGlows();
+  }
+
+  // Times every glow's size by the camera's zoom; empty: 1.
+  get glowScale(): GlowStop[] {
+    return this.#glowScale;
+  }
+
+  set glowScale(stops: GlowStop[]) {
+    this.#glowScale = stops;
+    this.#sendGlowScale();
+  }
+
   // Binary glTF files by name, for model markers.
   get models(): Map<string, Uint8Array> {
     return this.#models;
@@ -689,6 +730,8 @@ export class MapView {
     this.#sendPins();
     this.#sendModels();
     this.#sendMarkers();
+    this.#sendGlowScale();
+    this.#sendGlows();
     this.#sized();
   }
 
@@ -945,6 +988,7 @@ export class MapView {
       f.markerGlide,
       f.markerGrow,
       f.pinGrow,
+      f.glowFade,
       ...curveNumbers(f.transitionCurve),
       ...curveNumbers(f.pinCurve),
     ];
@@ -1050,6 +1094,35 @@ export class MapView {
     const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
     const [labels, labelEnds] = strings(markers.map((m) => m.accessibilityLabel ?? ""));
     core.setMarkers(ids, idEnds, names, nameEnds, labels, labelEnds, numbers);
+    this.#request();
+  }
+
+  #sendGlows(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const glows = this.#glows;
+    const numbers = new Float64Array(glows.length * GLOW_NUMBERS);
+    const colours = new Map<string, number | null>();
+    for (const [i, g] of glows.entries()) {
+      let colour = colours.get(g.colour);
+      if (colour === undefined) {
+        colour = this.#rgba(g.colour);
+        colours.set(g.colour, colour);
+      }
+      if (colour === null) {
+        this.#report("glows", `glows: ${JSON.stringify(g.id)}: ${g.colour} is not a CSS colour`);
+        return;
+      }
+      numbers.set([g.lon, g.lat, g.size, g.brightness ?? 1, colour], i * GLOW_NUMBERS);
+    }
+    core.setGlows(...strings(glows.map((g) => g.id)), numbers);
+    this.#request();
+  }
+
+  #sendGlowScale(): void {
+    const core = this.#core;
+    if (core === null) return;
+    core.setGlowScale(new Float64Array(this.#glowScale.flatMap((s) => [s.zoom, s.scale])));
     this.#request();
   }
 

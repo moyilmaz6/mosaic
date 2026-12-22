@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::error::Error;
+use std::f64::consts::TAU;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -10,7 +11,9 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
 use kiln_pmtiles::Archive;
-use mosaic::{Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Image, Map, Part, Pin, Report};
+use mosaic::{
+    Ask, Bubble, Camera, DeviceAsk, DeviceFont, FontData, Glow, Image, Map, Part, Pin, Report,
+};
 use serde_json::Value;
 
 const FRAMES: u32 = 100;
@@ -83,6 +86,9 @@ struct Shot {
     /// The language order, most preferred first: <tag,tag>. Absent, every label shows its local name.
     #[arg(long, value_delimiter = ',')]
     languages: Vec<String>,
+    /// How many glows to scatter over the view, closer together in the middle.
+    #[arg(long, default_value_t = 0)]
+    glows: u32,
     /// A folder of font files for device font asks: the first face by file name covering the sample.
     #[arg(long = "device-fonts")]
     device_fonts: Option<PathBuf>,
@@ -177,6 +183,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
         map.set_raised_triangle_limit(limit);
     }
     map.set_languages(&shot.languages);
+    map.set_glows(scattered(shot));
     loop {
         settle(&mut map);
         let wants = map.wanted().parts;
@@ -336,6 +343,33 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     fs::write(out, kiln_png::encode(size.width, size.height, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(())
+}
+
+fn scattered(shot: &Shot) -> Vec<Glow> {
+    const COLOURS: [[u8; 4]; 4] = [
+        [255, 158, 64, 255],
+        [255, 89, 115, 255],
+        [102, 166, 255, 255],
+        [255, 217, 140, 255],
+    ];
+    let At { lon, lat, zoom } = shot.at;
+    let pixel = 360.0 / (512.0 * zoom.exp2() * f64::from(shot.scale));
+    let part = |i: u32, step: f64| (f64::from(i) * step).fract();
+    let (wide, high) = (f64::from(shot.size.width), f64::from(shot.size.height));
+    (0..shot.glows)
+        .map(|i| {
+            let out = part(i, 0.754_877_666_246_692_7).powf(0.7) / 2.0 * pixel;
+            let (sin, cos) = (part(i, 0.569_840_290_998_053_2) * TAU).sin_cos();
+            Glow {
+                id: i.to_string(),
+                lon: lon + out * cos * wide,
+                lat: (lat + out * sin * high * lat.to_radians().cos()).clamp(-85.0, 85.0),
+                colour: COLOURS[(part(i.wrapping_mul(i), 0.618) * 4.0) as usize],
+                size: f64::from(5 + i * 7 % 9),
+                brightness: 1.0,
+            }
+        })
+        .collect()
 }
 
 struct Venues {

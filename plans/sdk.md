@@ -101,6 +101,19 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
   their end event, circles that fade, colours that blend and a model's own animation. The app plays a sequence by
   stating the marker with another image name on its own clock.
 
+## Glows
+
+Asked for by MOY on 22 December 2026, from issue #90. Its exact calls are MOY's to sign off as built.
+
+- Glows are small points of light for showing thousands of places at once. The app states them whole (rule 2).
+- Where glows overlap they are stronger, so a crowded area stands out. A dense cluster comes near the glows' own colour,
+  not white, and looks the same on a dark map and a pale one.
+- They draw over the ground and buildings, under labels, pins and markers. They take no room and no taps, crowd
+  nothing, and assistive technology does not read them.
+- A glow faces the screen. Its size is in points, times `glowScale` at the camera's zoom; a scale of 0 hides them.
+- A change of brightness runs over the feel's `glowFade` on its `transitionCurve`. A glow left out counts as one of
+  brightness 0, so glows that come and go fade too. A new place, colour or size shows at once.
+
 ## Decided on 30 November 2026
 
 MOY accepted these from the open issues, each as proposed ("Accept all", "Add a kind", "Duration only", "Archive
@@ -204,7 +217,8 @@ Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "G
 | `markerGlide` | 1 s | A gliding marker's move |
 | `markerGrow` | 0 s | A marker's change of size or radius; 0 at once |
 | `pinGrow` | 0 s | A pin's scale change; 0 at once |
-| `transitionCurve`, `pinCurve` | smoothstep | The curves of labels, bubbles and markers, and of pin scale changes |
+| `glowFade` | 0.25 s | A glow's change of brightness; 0 at once |
+| `transitionCurve`, `pinCurve` | smoothstep | The curves of labels, bubbles, markers and glows, and of pin scale changes |
 
 ## Exact calls
 
@@ -234,6 +248,8 @@ The map is `MapView`, a view the app places on screen.
 | `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
 | `bubble` | The bubble's image and the ten digit images, by name, or none: then pins give way to each other |
 | `markers` | All markers, each a `Marker` |
+| `glows` | All glows, each a `Glow` |
+| `glowScale` | How many times its size a glow is drawn by the camera's zoom, each a `GlowStop`: straight between stops, held past the ends. It starts empty: 1 at every zoom |
 | `models` | The markers' binary glTF files, by name |
 | `pinsFromZoom` | The zoom from which pins and bubbles show. It starts at 0 |
 | `placedShadowsFrom` | The zoom, as seen at a placed model (a tree), from which it casts its shadow and soft shade; unset, the look's `shadows_from`. 0: always; 24: never. A value outside 0 to 24 is reported (kind `map`) and the one before kept |
@@ -262,6 +278,8 @@ The map is `MapView`, a view the app places on screen.
 | `Marker` | `id`, `lon`, `lat`, `shape` (a `MarkerShape`), `size` (an image's width or a model's widest side in `unit`; none: its own size), `unit` (a `MarkerUnit`, points to start), `heading` (degrees clockwise from north; none, to start: it turns with the camera), `glides` (a new place is reached in a glide of the feel's `markerGlide`, or at once; at once to start), `accessibilityLabel` (optional) |
 | `MarkerShape` | `image` (a name in `images`), `model` (a name in `models`) or `circle` (`radius` in metres, `fill` and `outline` as the platform's colour, alpha kept: `UIColor`, a colour `Int`, a CSS colour string; `outlineWidth` in points) |
 | `MarkerUnit` | `points` (an image or model faces the screen) or `metres` (it lies on the ground and tilts with it); in Kotlin in capitals |
+| `Glow` | `id`, `lon`, `lat`, `colour` (the platform's colour, alpha kept, as a circle's), `size` (its width in points) and `brightness` (0 to 1, 1 to start) |
+| `GlowStop` | `zoom` and `scale` |
 | `CameraMove` | `camera`, `region` (a `Region`), `cause` (a `Cause`) and `settled` (the move has stopped, glide included) |
 | `Region` | `bounds`, a `Bounds` covering what is on screen, and `whole`, true when the whole globe shows. A pole in view reaches ±90 all round |
 | `Bounds` | `west`, `south`, `east`, `north` in degrees; `west` past `east` crosses the date line |
@@ -273,7 +291,7 @@ The map is `MapView`, a view the app places on screen.
 | `Feel` | The fields in the table under Feel, each with its start value: a Swift `struct`, a Kotlin `data class`, a TypeScript `interface` whose every field is optional |
 | `Curve` | `bezier(x1, y1, x2, y2)` or `spring(stiffness, damping)`; `Curve.smooth` is smoothstep. A Swift `enum`, a Kotlin sealed interface, a TypeScript union with `kind` |
 | `TiltStop` | `zoom` and `degrees` |
-| `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `markers`, `gpu` or `map` (in Kotlin in capitals) |
+| `ReportKind` | What a report is about: `tiles`, `look`, `view`, `languages`, `camera`, `pins`, `markers`, `glows`, `gpu` or `map` (in Kotlin in capitals) |
 
 - No call throws. Everything that goes wrong arrives through `onReport`.
 - Tapping a bubble flies the camera to where it splits. The app hears only that the camera moved.

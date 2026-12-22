@@ -1,10 +1,12 @@
-use mosaic::{Bubble, Curve, Image, Marker, MarkerShape, Pin};
+use mosaic::{Bubble, Curve, Glow, GlowStop, Image, Marker, MarkerShape, Pin};
 
 // Per marker in `numbers`: lon, lat, size (NaN: its own), heading (NaN: none), radius, outline width, fill, outline (0xRRGGBBAA), flags.
 pub const MARKER_NUMBERS: usize = 9;
 // Flags: the shape in the low two bits (0 image, 1 model, 2 circle), then 4 in metres, 8 glides.
 pub const MARKER_METRES: u32 = 4;
 pub const MARKER_GLIDES: u32 = 8;
+// Per glow in `numbers`: lon, lat, size, brightness, colour (0xRRGGBBAA).
+pub const GLOW_NUMBERS: usize = 5;
 // Per pin in `flags`.
 pub const PIN_GROUPS: u8 = 1;
 pub const PIN_QUIET: u8 = 2;
@@ -272,10 +274,8 @@ pub fn markers_from_columns(
             return Err(format!("markers: the id {id:?} has a control character"));
         }
         let flags = n[8] as u32;
-        let colour = |v: f64| match v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v) {
-            true => Ok((v as u32).to_be_bytes()),
-            false => Err(format!("markers: {id:?}: {v} is not a colour")),
-        };
+        let colour =
+            |v| colour_of(v).ok_or_else(|| format!("markers: {id:?}: {v} is not a colour"));
         let shape = match flags & 3 {
             0 => MarkerShape::Image(name),
             1 => MarkerShape::Model(name),
@@ -299,6 +299,52 @@ pub fn markers_from_columns(
         });
     }
     Ok(out)
+}
+
+// `count` glows: ids, and `GLOW_NUMBERS` numbers each.
+pub fn glows_from_columns(
+    count: usize,
+    ids: &[u8],
+    id_ends: &[u32],
+    numbers: &[f64],
+) -> Result<Vec<Glow>, String> {
+    let ids = split(ids, id_ends).map_err(|e| format!("glows: {e}"))?;
+    if ids.len() != count || Some(numbers.len()) != count.checked_mul(GLOW_NUMBERS) {
+        return Err(format!(
+            "glows: {count} glows, but {} ids and {} numbers",
+            ids.len(),
+            numbers.len()
+        ));
+    }
+    ids.into_iter()
+        .zip(numbers.as_chunks::<GLOW_NUMBERS>().0)
+        .map(|(id, &[lon, lat, size, brightness, colour])| {
+            let colour = colour_of(colour)
+                .ok_or_else(|| format!("glows: {id:?}: {colour} is not a colour"))?;
+            Ok(Glow {
+                id,
+                lon,
+                lat,
+                colour,
+                size,
+                brightness,
+            })
+        })
+        .collect()
+}
+
+// Zoom and scale pairs.
+pub fn glow_scale_from_numbers(numbers: &[f64]) -> Result<Vec<GlowStop>, String> {
+    match numbers.as_chunks::<2>() {
+        (pairs, []) => Ok(pairs
+            .iter()
+            .map(|&[zoom, scale]| GlowStop { zoom, scale })
+            .collect()),
+        _ => Err(format!(
+            "glows: a scale is zoom and scale pairs, not {} numbers",
+            numbers.len()
+        )),
+    }
 }
 
 // Models by name: names with their ends, then each file's bytes with their ends.
@@ -347,6 +393,12 @@ pub fn bubble_from_columns(
         digits,
         label: Some(label).filter(|l| !l.is_empty()),
     }))
+}
+
+// 0xRRGGBBAA.
+fn colour_of(v: f64) -> Option<[u8; 4]> {
+    let whole = v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v);
+    whole.then(|| (v as u32).to_be_bytes())
 }
 
 fn bytes_of(width: u32, height: u32) -> Option<usize> {

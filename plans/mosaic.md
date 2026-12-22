@@ -75,6 +75,7 @@ The renderer draws kinds of things, not specific things. Each is built once.
 | Labels | Straight and curved text in every script, with an optional icon: places, roads, shields, badges |
 | Pins | The venues; tappable |
 | Markers | The app's own images, models and circles, such as where the person is; tappable (`plans/sdk.md`) |
+| Glows | Thousands of the app's own places as points of light, under the pins (`plans/sdk.md`) |
 | Globe and sky | Stars, atmosphere, day and night |
 
 ### Who decides what shows

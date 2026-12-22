@@ -144,6 +144,22 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             sendMarkers()
         }
 
+    // Drawn over the ground, under labels, pins and markers.
+    var glows: List<Glow> = emptyList()
+        set(glows) {
+            if (offMain("glows")) return
+            field = glows
+            sendGlows()
+        }
+
+    // Times every glow's size by the camera's zoom; empty: 1.
+    var glowScale: List<GlowStop> = emptyList()
+        set(stops) {
+            if (offMain("glowScale")) return
+            field = stops
+            sendGlowScale()
+        }
+
     // Binary glTF files by name, for model markers.
     var models: Map<String, ByteArray> = emptyMap()
         set(models) {
@@ -440,6 +456,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         sendPins()
         sendModels()
         sendMarkers()
+        sendGlowScale()
+        sendGlows()
         request()
     }
 
@@ -686,6 +704,29 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         request()
     }
 
+    private fun sendGlows() {
+        if (handle == 0L) return
+        val glows = glows
+        val numbers = DoubleArray(glows.size * GLOW_NUMBERS)
+        for ((i, g) in glows.withIndex()) {
+            val at = i * GLOW_NUMBERS
+            numbers[at] = g.lon
+            numbers[at + 1] = g.lat
+            numbers[at + 2] = g.size
+            numbers[at + 3] = g.brightness
+            numbers[at + 4] = rgba(g.colour)
+        }
+        val (ids, idEnds) = strings(glows.map { it.id })
+        Native.setGlows(handle, ids, idEnds, numbers)
+        request()
+    }
+
+    private fun sendGlowScale() {
+        if (handle == 0L) return
+        Native.setGlowScale(handle, glowScale.flatMap { listOf(it.zoom, it.scale) }.toDoubleArray())
+        request()
+    }
+
     private fun sendModels() {
         if (handle == 0L) return
         val bytes = ByteArrayOutputStream()
@@ -782,6 +823,7 @@ private fun pixelsOf(bitmap: Bitmap): ByteArray? = try {
 }
 
 private const val MARKER_NUMBERS = 9
+private const val GLOW_NUMBERS = 5
 
 private fun rgba(colour: Int): Double = ((colour shl 8) or (colour ushr 24)).toUInt().toDouble()
 

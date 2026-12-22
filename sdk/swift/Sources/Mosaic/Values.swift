@@ -117,6 +117,7 @@ public struct Feel: Equatable, Sendable {
     public var markerGlide: Double = 1
     public var markerGrow: Double = 0
     public var pinGrow: Double = 0
+    public var glowFade: Double = 0.25
     public var transitionCurve: Curve = .smooth
     public var pinCurve: Curve = .smooth
 
@@ -132,7 +133,7 @@ public struct Feel: Equatable, Sendable {
         out += maxTilt.flatMap { [$0.zoom, $0.degrees] }
         out += [wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove]
         out += moveCurve.numbers
-        out += [labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow]
+        out += [labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow, glowFade]
         out += transitionCurve.numbers
         out += pinCurve.numbers
         return out
@@ -181,7 +182,7 @@ extension Camera {
 }
 
 public enum ReportKind: String, Sendable {
-    case tiles, look, view, languages, camera, pins, markers, gpu, map
+    case tiles, look, view, languages, camera, pins, markers, glows, gpu, map
 }
 
 // Degrees; `west` past `east` crosses the date line.
@@ -281,6 +282,36 @@ public struct Marker: Equatable, Sendable {
         self.heading = heading
         self.glides = glides
         self.accessibilityLabel = accessibilityLabel
+    }
+}
+
+// A small point of light that faces the screen; where glows overlap they are stronger. `size`: its width in points, times the map's glow scale; `brightness`: 0 to 1, a change fades over the feel's glow fade.
+public struct Glow: Equatable, Sendable {
+    public var id: String
+    public var lon: Double
+    public var lat: Double
+    public var colour: UIColor
+    public var size: Double
+    public var brightness: Double
+
+    public init(id: String, lon: Double, lat: Double, colour: UIColor, size: Double, brightness: Double = 1) {
+        self.id = id
+        self.lon = lon
+        self.lat = lat
+        self.colour = colour
+        self.size = size
+        self.brightness = brightness
+    }
+}
+
+// Times a glow's size at a camera zoom; between stops it runs straight, and past the ends it holds.
+public struct GlowStop: Equatable, Sendable {
+    public var zoom: Double
+    public var scale: Double
+
+    public init(zoom: Double, scale: Double) {
+        self.zoom = zoom
+        self.scale = scale
     }
 }
 

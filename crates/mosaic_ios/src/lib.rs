@@ -710,6 +710,41 @@ pub unsafe extern "C" fn mosaic_set_markers(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_glows(
+    view: *mut MosaicView,
+    count: usize,
+    ids: *const u8,
+    id_ends: *const u32,
+    numbers: *const f64,
+) {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    let id_ends = unsafe { slice(id_ends, count) };
+    let ids = unsafe { slice(ids, mosaic_sdk::text_len(id_ends)) };
+    let numbers = unsafe { slice(numbers, count.saturating_mul(mosaic_sdk::GLOW_NUMBERS)) };
+    match mosaic_sdk::glows_from_columns(count, ids, id_ends, numbers) {
+        Ok(glows) => view.map.set_glows(glows),
+        Err(why) => view.map.report(ReportKind::Glows, why),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_glow_scale(
+    view: *mut MosaicView,
+    numbers: *const f64,
+    len: usize,
+) {
+    let Some(view) = (unsafe { view.as_mut() }) else {
+        return;
+    };
+    match mosaic_sdk::glow_scale_from_numbers(unsafe { slice(numbers, len) }) {
+        Ok(stops) => view.map.set_glow_scale(stops),
+        Err(why) => view.map.report(ReportKind::Glows, why),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_set_marker_models(
     view: *mut MosaicView,
     count: usize,
