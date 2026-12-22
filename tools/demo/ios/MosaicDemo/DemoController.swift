@@ -84,6 +84,7 @@ final class DemoController: UIViewController {
         let chosen = tiles.map { url in places.firstIndex { $0.archive == url.lastPathComponent } ?? 0 } ?? 0
         place.selectedSegmentIndex = chosen
         map.languages = argument("-languages").map(languages(from:)) ?? Locale.preferredLanguages
+        map.ground = UIColor(red: 60 / 255, green: 74 / 255, blue: 95 / 255, alpha: 1)
         map.look = look
         map.tiles = tiles?.absoluteURL ?? resources.appendingPathComponent(places[chosen].archive)
         map.camera = argument("-camera").flatMap(camera(from:)) ?? places[chosen].camera

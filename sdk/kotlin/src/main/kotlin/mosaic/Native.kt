@@ -43,6 +43,8 @@ internal object Native {
 
     @JvmStatic external fun setLight(view: Long, light: Float)
 
+    @JvmStatic external fun setGround(view: Long, colour: Int)
+
     @JvmStatic external fun camera(view: Long): DoubleArray
 
     @JvmStatic external fun setCamera(view: Long, lon: Double, lat: Double, zoom: Double, bearing: Double, tilt: Double)

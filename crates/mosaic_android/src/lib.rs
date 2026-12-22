@@ -548,6 +548,19 @@ extern "system" fn Java_mosaic_Native_setLight(
     }
 }
 
+// 0xRRGGBBAA; its alpha is not read.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setGround(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    colour: jint,
+) {
+    if let Some(view) = view(handle) {
+        view.map.set_ground(colour as u32);
+    }
+}
+
 // Longitude, latitude, zoom, bearing and tilt.
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_camera(

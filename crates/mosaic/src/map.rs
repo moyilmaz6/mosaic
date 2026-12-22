@@ -82,6 +82,7 @@ pub struct Map {
     generation: u64,
     view: Option<String>,
     light: f32,
+    ground: [f32; 4],
     camera: Camera,
     limits: Limits,
     size: [u32; 2],
@@ -184,6 +185,7 @@ impl Map {
             generation: crate::generation(),
             view: None,
             light: 1.0,
+            ground: [0.0, 0.0, 0.0, 1.0],
             camera: Camera {
                 lon: 0.0,
                 lat: 0.0,
@@ -370,6 +372,11 @@ impl Map {
     // 0 is night and 1 is day; between them the colours blend.
     pub fn set_light(&mut self, light: f32) {
         self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
+    }
+
+    // The sRGB colour drawn while there is no look; black at first.
+    pub fn set_ground(&mut self, [r, g, b]: [u8; 3]) {
+        self.ground = self.gpu.colour_bytes([r, g, b, 255]);
     }
 
     pub fn camera(&self) -> Camera {
@@ -741,7 +748,13 @@ impl Map {
             self.glows.draw(&view, self.gpu.gamma(), &mut calls);
             if let Some(target) = target() {
                 self.gpu.draw(
-                    &target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
+                    &target,
+                    self.size,
+                    self.ground,
+                    &globals,
+                    &lighting,
+                    &calls,
+                    overlay,
                 );
             }
             return;

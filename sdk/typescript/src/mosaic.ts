@@ -314,6 +314,7 @@ export class MapView {
   #lookUrl: string | null = null;
   #borderView: string | null = null;
   #light = 1;
+  #ground = "black";
   #camera: Camera | null = null;
   #interactive = true;
   #rotates = true;
@@ -388,6 +389,17 @@ export class MapView {
     this.#borderView = country;
     this.#core?.setBorderView(country);
     this.#request();
+  }
+
+  // A CSS colour, shown until the look has loaded.
+  get ground(): string {
+    return this.#ground;
+  }
+
+  set ground(colour: string) {
+    this.#ground = colour;
+    this.#canvas.style.backgroundColor = colour;
+    this.#sendGround();
   }
 
   get light(): number {
@@ -714,6 +726,7 @@ export class MapView {
     core.setLook(this.#lookUrl);
     core.setBorderView(this.#borderView);
     core.setLight(this.#light);
+    this.#sendGround();
     core.setInteractive(this.#interactive);
     core.setRotates(this.#rotates);
     core.setTilts(this.#tilts);
@@ -1094,6 +1107,18 @@ export class MapView {
     const [names, nameEnds] = strings(markers.map((m) => (m.shape.kind === "circle" ? "" : m.shape.name)));
     const [labels, labelEnds] = strings(markers.map((m) => m.accessibilityLabel ?? ""));
     core.setMarkers(ids, idEnds, names, nameEnds, labels, labelEnds, numbers);
+    this.#request();
+  }
+
+  #sendGround(): void {
+    const core = this.#core;
+    if (core === null) return;
+    const colour = this.#rgba(this.#ground);
+    if (colour === null) {
+      this.#report("map", `map: the ground ${this.#ground} is not a CSS colour, so the one before is kept`);
+      return;
+    }
+    core.setGround(colour);
     this.#request();
   }
 
