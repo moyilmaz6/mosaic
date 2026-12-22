@@ -7,6 +7,8 @@ use crate::vec::Vec3;
 pub(crate) const SHADOW_SIDE: u32 = 2048;
 pub(crate) const COVER_SIDE: u32 = 2048;
 const REACH: f64 = 2.0;
+// The shader's own.
+const OCCLUSION_M: f64 = 10.0;
 const DEPTH_STEPS: f64 = 65_536.0;
 const ANCHOR_DEG: f64 = 360.0 / 4096.0;
 const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
@@ -65,6 +67,11 @@ impl Light {
             ground.row(v, ground.span(v), side),
             ground.row(-w, (-(high + rise), -low), DEPTH_STEPS),
         ]
+    }
+
+    // How far from its foot something `rise_m` metres high darkens the ground.
+    pub(crate) fn darkens_m(&self, rise_m: f64) -> f64 {
+        rise_m / self.elevation.tan() + OCCLUSION_M
     }
 
     // Tints at `shadow` and at `landmark_shadow`, each in the light's hue; cover rows seen from above.

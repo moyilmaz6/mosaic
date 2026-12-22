@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::f32::consts::FRAC_PI_2;
-use std::f64::consts::TAU;
+use std::f64::consts::{SQRT_2, TAU};
 use std::sync::Arc;
 
 use tessera::{GRID, Layer, Manifest, SIZE_ONE};
@@ -9,7 +9,7 @@ use tessera::{GRID, Layer, Manifest, SIZE_ONE};
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
 use crate::feel::{Ease, Feel, Tilts};
-use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
+use crate::globe::{ALL, EARTH_RADIUS_M, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::glows::{Glow, GlowStop, Glows};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
@@ -790,7 +790,20 @@ impl Map {
         let mut drawn_keys = std::mem::take(&mut self.drawn_keys);
         drawn_keys.clear();
         drawn_keys.extend(shown.iter().map(|&i| self.footprints[i].key));
-        let first = shown.iter().fold(Raised::default(), |r, &i| {
+        let in_picture: Vec<usize> = (shown.iter().copied())
+            .filter(|&i| {
+                let footprint = &self.footprints[i];
+                let l = &look.landmarks()[footprint.entry];
+                let Some(ModelSlot::Ready(mesh, ..)) = self.models.get(&l.file) else {
+                    return false;
+                };
+                let foot = point(l.at[0].to_radians(), l.at[1].to_radians());
+                let rise = f64::from(mesh.top) * f64::from(l.size) / f64::from(SIZE_ONE);
+                let spread = footprint.reach_m() * SQRT_2 + light.darkens_m(rise);
+                view.meets(foot, spread / EARTH_RADIUS_M, rise)
+            })
+            .collect();
+        let first = in_picture.iter().fold(Raised::default(), |r, &i| {
             let file = &look.landmarks()[self.footprints[i].entry].file;
             match self.models.get(file) {
                 Some(ModelSlot::Ready(mesh, ..)) => Raised {
@@ -845,7 +858,7 @@ impl Map {
                 generation: self.generation,
             }));
         }
-        let raising = !found.is_empty() || !shown.is_empty() || self.markers.raised();
+        let raising = !found.is_empty() || !in_picture.is_empty() || self.markers.raised();
         let casts = raising && light.strongest() > 0.0;
         globals.sun = light.sun(casts);
         if casts {
@@ -1016,7 +1029,7 @@ impl Map {
             }
         }
         if let Some(rows) = look.landmark_rows() {
-            for &i in &shown {
+            for &i in &in_picture {
                 let entry = self.footprints[i].entry;
                 let l = &look.landmarks()[entry];
                 if let (Some(ModelSlot::Ready(mesh, ..)), Some(paint)) =
