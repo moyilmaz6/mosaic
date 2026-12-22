@@ -621,6 +621,21 @@ impl View {
         out
     }
 
+    // Whether a ball around `p`, or what stands up to `rise_m` metres above it, may lie in the picture.
+    pub(crate) fn meets(&self, p: Vec3, chord: f64, rise_m: f64) -> bool {
+        let rel = p - self.eye();
+        (self.sides().iter())
+            .all(|side| side.dot(rel) + lift(*side, p, rise_m) >= -chord * side.length())
+    }
+
+    // The planes through the eye and the picture's sides, pointing in.
+    fn sides(&self) -> [Vec3; 4] {
+        let (forward, right, up) = (self.forward(), self.right, self.up());
+        let across = forward * (self.width / 2.0 / self.focal);
+        let along = forward * (self.height / 2.0 / self.focal);
+        [across - right, across + right, along - up, along + up]
+    }
+
     fn sees(&self, t: TileKey, p: Vec3, radius: f64) -> bool {
         let (s, c, d) = (self.sin_tilt, self.cos_tilt, self.orbit);
         let k = 1.0 + d * c;
@@ -630,28 +645,7 @@ impl View {
         if toward.clamp(-1.0, 1.0).acos() > horizon + radius {
             return false;
         }
-        let chord = chord(radius);
-        let (forward, up) = (self.forward(), self.up());
-        let rel = p - self.eye();
-        let (f, x, y) = (rel.dot(forward), rel.dot(self.right), rel.dot(up));
-        let (tx, ty) = (
-            self.width / 2.0 / self.focal,
-            self.height / 2.0 / self.focal,
-        );
-        let (kx, ky) = (chord * tx.hypot(1.0), chord * ty.hypot(1.0));
-        let raised = RAISED_M / EARTH_RADIUS_M;
-        let lift = |inward: Vec3, at: Vec3| (inward.dot(at) * raised).max(0.0);
-        let planes = [
-            forward * tx - self.right,
-            forward * tx + self.right,
-            forward * ty - up,
-            forward * ty + up,
-        ];
-        let near_sphere = tx * f - x + lift(planes[0], p) >= -kx
-            && tx * f + x + lift(planes[1], p) >= -kx
-            && ty * f - y + lift(planes[2], p) >= -ky
-            && ty * f + y + lift(planes[3], p) >= -ky;
-        if !near_sphere {
+        if !self.meets(p, chord(radius), RAISED_M) {
             return false;
         }
         let (eye, n) = (self.eye(), f64::from(SAMPLES));
@@ -671,10 +665,10 @@ impl View {
                 spare = spare.max(across / 2.0 * 1.1);
             }
         }
-        planes.iter().all(|&inward| {
+        self.sides().iter().all(|&inward| {
             let norm = inward.length();
             grid.iter()
-                .map(|&q| inward.dot(q - eye) + lift(inward, q))
+                .map(|&q| inward.dot(q - eye) + lift(inward, q, RAISED_M))
                 .fold(f64::NEG_INFINITY, f64::max)
                 >= -spare * norm
         })
@@ -807,6 +801,11 @@ fn covering_lons(mut lons: Vec<f64>) -> (f64, f64) {
         }
     }
     (gap.1, gap.2)
+}
+
+// How far inside a plane through the eye, pointing in, the top of `rise_m` metres above a place lies past the place.
+fn lift(inward: Vec3, at: Vec3, rise_m: f64) -> f64 {
+    (inward.dot(at) * rise_m / EARTH_RADIUS_M).max(0.0)
 }
 
 fn chord(angle: f64) -> f64 {
