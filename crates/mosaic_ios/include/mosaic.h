@@ -82,6 +82,8 @@ void mosaic_set_look(MosaicView *view, MosaicText url);
 // An empty country means none.
 void mosaic_set_border_view(MosaicView *view, MosaicText country);
 void mosaic_set_light(MosaicView *view, float light);
+// Drawn while there is no look, 0xRRGGBBAA; its alpha is not read.
+void mosaic_set_ground(MosaicView *view, uint32_t colour);
 MosaicCamera mosaic_camera(const MosaicView *view);
 void mosaic_set_camera(MosaicView *view, MosaicCamera camera);
 // `duration` in seconds, NULL: a time from the distance; `curve` five numbers as the feel writes one, NULL: the feel's move curve.

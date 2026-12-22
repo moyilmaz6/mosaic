@@ -2,6 +2,8 @@ package mosaic
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
@@ -104,6 +106,16 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             if (offMain("light")) return
             field = value
             if (handle != 0L) Native.setLight(handle, value.toFloat())
+            request()
+        }
+
+    // A colour int, shown until the look has loaded.
+    var ground: Int = Color.BLACK
+        set(colour) {
+            if (offMain("ground")) return
+            field = colour
+            (background as? ColorDrawable)?.color = colour
+            if (handle != 0L) Native.setGround(handle, rgba(colour).toUInt().toInt())
             request()
         }
 
@@ -414,6 +426,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val density = resources.displayMetrics.density
         val task = FutureTask { Native.create(surface, size.first, size.second, density, reason) }
         creating = task
+        // A surface is black until its first frame.
+        background = ColorDrawable(ground)
         creator.execute {
             task.run()
             main.post { created(task, size, reason) }
@@ -441,6 +455,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         Native.setLook(view, look?.encodeToByteArray())
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
+        Native.setGround(view, rgba(ground).toUInt().toInt())
         Native.setInteractive(view, interactive)
         Native.setRotates(view, rotates)
         Native.setTilts(view, tilts)
@@ -583,6 +598,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
                 PIN_TAP -> onPinTap?.invoke(text)
                 MAP_TAP -> onMapTap?.invoke(numbers[0], numbers[1])
                 CAMERA -> {
+                    background = null
                     val flags = numbers[9].toInt()
                     val region = Region(Bounds(numbers[5], numbers[6], numbers[7], numbers[8]), flags and 1 != 0)
                     val camera = Camera(numbers[0], numbers[1], numbers[2], numbers[3], numbers[4])
