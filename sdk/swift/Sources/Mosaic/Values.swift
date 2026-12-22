@@ -97,9 +97,9 @@ public struct Feel: Equatable, Sendable {
     public var panDeceleration: Double = 0.998
     public var flingFrom: Double = 100
     public var flingTo: Double = 10
-    public var flingWindow: Double = 0.1
+    public var flingWindow: Double = 0.05
     public var tiltSlop: Double = 8
-    public var tiltWait: Double = 24
+    public var tiltWait: Double = 0.12
     public var tiltRate: Double = 0.3
     public var turnSlop: Double = 15
     public var maxTilt: [TiltStop] = [

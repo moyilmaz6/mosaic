@@ -217,9 +217,9 @@ const FEEL: Required<Feel> = {
   panDeceleration: 0.998,
   flingFrom: 100,
   flingTo: 10,
-  flingWindow: 0.1,
+  flingWindow: 0.05,
   tiltSlop: 8,
-  tiltWait: 24,
+  tiltWait: 0.12,
   tiltRate: 0.3,
   turnSlop: 15,
   maxTilt: [
