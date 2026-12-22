@@ -364,6 +364,24 @@ impl MapViewCore {
         }
     }
 
+    // `ids` as UTF-8 with their end offsets; `numbers` as `mosaic_sdk::glows_from_columns` reads them.
+    #[wasm_bindgen(js_name = setGlows)]
+    pub fn set_glows(&mut self, ids: &[u8], id_ends: &[u32], numbers: &[f64]) {
+        match mosaic_sdk::glows_from_columns(id_ends.len(), ids, id_ends, numbers) {
+            Ok(glows) => self.view.set_glows(glows),
+            Err(why) => self.view.report(ReportKind::Glows, why),
+        }
+    }
+
+    // Zoom and scale pairs.
+    #[wasm_bindgen(js_name = setGlowScale)]
+    pub fn set_glow_scale(&mut self, numbers: &[f64]) {
+        match mosaic_sdk::glow_scale_from_numbers(numbers) {
+            Ok(stops) => self.view.set_glow_scale(stops),
+            Err(why) => self.view.report(ReportKind::Glows, why),
+        }
+    }
+
     // Names with their end offsets, then every file's bytes with their end offsets.
     #[wasm_bindgen(js_name = setMarkerModels)]
     pub fn set_marker_models(

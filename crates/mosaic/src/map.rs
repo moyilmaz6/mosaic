@@ -10,6 +10,7 @@ use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
 use crate::feel::{Ease, Feel, Tilts};
 use crate::globe::{ALL, MAX_LAT, Pick, TileKey, point, tile_point};
+use crate::glows::{Glow, GlowStop, Glows};
 use crate::gpu::{
     self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
     Rows, SkyPass, Sprite, Volumes, grid,
@@ -87,6 +88,7 @@ pub struct Map {
     scale: f32,
     pins: Pins,
     markers: Markers,
+    glows: Glows,
     cache: Cache,
     plan: Plan,
     planned: Option<(Camera, [u32; 2], f32)>,
@@ -194,6 +196,7 @@ impl Map {
             scale: 1.0,
             pins: Pins::new(),
             markers: Markers::new(),
+            glows: Glows::new(),
             cache: Cache::default(),
             plan: Plan::default(),
             planned: None,
@@ -405,6 +408,7 @@ impl Map {
         self.pins
             .set_feel(feel, transition, Ease::new(feel.pin_curve));
         self.markers.set_feel(feel, transition);
+        self.glows.set_feel(feel, transition);
         self.labels.set_fade(feel.label_fade, transition);
         true
     }
@@ -455,6 +459,20 @@ impl Map {
     // The markers' models by name, binary glTF read as the look's are; one that cannot be read is reported.
     pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
         self.markers.set_models(&self.gpu, models, &self.pins);
+    }
+
+    // The whole set of glows; a refused set is reported and keeps the one before.
+    pub fn set_glows(&mut self, glows: Vec<Glow>) {
+        if let Err(e) = self.glows.set_glows(&self.gpu, glows) {
+            self.reports.push(Report::Glows(e));
+        }
+    }
+
+    // Times every glow's size by the camera's zoom; no stops: 1. Refused stops are reported and keep the ones before.
+    pub fn set_glow_scale(&mut self, stops: Vec<GlowStop>) {
+        if let Err(e) = self.glows.set_scale(stops) {
+            self.reports.push(Report::Glows(e));
+        }
     }
 
     // The whole set of pins; a refused set is reported and keeps the one before.
@@ -566,7 +584,10 @@ impl Map {
 
     // A slide, a fade or a placement is running, so another frame is wanted.
     pub fn busy(&self) -> bool {
-        self.pins.busy() || self.markers.busy() || (self.look.is_some() && self.labels.busy())
+        self.pins.busy()
+            || self.markers.busy()
+            || self.glows.busy()
+            || (self.look.is_some() && self.labels.busy())
     }
 
     // A tile or model is being decoded: keep calling `install` until this is false.
@@ -705,6 +726,7 @@ impl Map {
         let markers = self.markers.frame(&self.gpu, &self.pins, &view, now);
         let mut sprites = self.pins.frame(&view, now, self.markers.blocks());
         sprites.extend(markers);
+        self.glows.frame(now);
         self.text.begin();
         self.raised = Raised::default();
         let Some(look) = &self.look else {
@@ -716,6 +738,8 @@ impl Map {
             let lighting = Lighting::default();
             let mut calls = Vec::new();
             self.markers.circles(&mut calls);
+            self.glows
+                .draw(&view, self.light, self.gpu.gamma(), &mut calls);
             if let Some(target) = target() {
                 self.gpu.draw(
                     &target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
@@ -997,6 +1021,8 @@ impl Map {
                 }
             }
         }
+        self.glows
+            .draw(&view, self.light, self.gpu.gamma(), &mut calls);
         self.markers.models(&mut calls);
         if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
             calls.push(sky(SkyPass::Glow));

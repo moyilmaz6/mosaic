@@ -6,14 +6,16 @@ final class Measure {
     private let map: MapView
     private let resources: URL
     private let only: Set<String>
+    private let glows: Int
     private let file: URL
     private var lines: [String] = []
     private var reports = 0
     private var current = ""
     private var task: Task<Void, Never>?
 
-    init(map: MapView, resources: URL, look: URL, only: String) {
+    init(map: MapView, resources: URL, look: URL, only: String, glows: Int) {
         self.map = map
+        self.glows = glows
         self.resources = resources
         self.only = Set(only.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
         file = URL.documentsDirectory.appendingPathComponent("measure.txt")
@@ -43,7 +45,7 @@ final class Measure {
                 + "\(Int(map.bounds.height * scale)) hz=\(Int(hz)) thermal=\(thermal()) mem_mb=\(footprint()) "
                 + "low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled) look=\(map.look?.lastPathComponent ?? "") "
                 + "placed_shadows_from=\(map.placedShadowsFrom.map { f($0, 1) } ?? "look") "
-                + "raised_triangle_limit=\(map.raisedTriangleLimit) "
+                + "raised_triangle_limit=\(map.raisedTriangleLimit) glows=\(glows) "
                 + "unwrapped=\(missing.joined(separator: ","))")
         for run in runs where selected(run) {
             current = "view=\(run.view.key) archive=\(run.archive) light=\(run.light == 1 ? "day" : "night")"
@@ -55,6 +57,7 @@ final class Measure {
             if map.tiles != url { map.tiles = url }
             map.light = run.light
             map.camera = run.view.camera
+            map.glows = scattered(glows, around: run.view.camera)
             reports = 0
             let loaded = await settle()
             Clock.shared.start()
@@ -165,6 +168,7 @@ private let colosseum = View(
     key: "colosseum", camera: Camera(lon: 12.4924, lat: 41.8898, zoom: 17.2, bearing: 15, tilt: 58))
 private let city = View(key: "city", camera: Camera(lon: 12.4790, lat: 41.8930, zoom: 15, bearing: 320, tilt: 60))
 private let trees = View(key: "trees", camera: Camera(lon: 12.4912, lat: 41.8806, zoom: 16.5, bearing: 20, tilt: 55))
+private let flat = View(key: "flat", camera: Camera(lon: 12.4790, lat: 41.8930, zoom: 13, bearing: 0, tilt: 0))
 private let globe = View(key: "globe", camera: Camera(lon: 12, lat: 48, zoom: 2.5, bearing: 0, tilt: 0))
 
 private let milanDuomo = View(key: "milan_duomo", camera: Camera(lon: 9.191, lat: 45.4648, zoom: 17.0, bearing: 20, tilt: 58))
@@ -180,7 +184,7 @@ private let naplesPlebiscito = View(key: "naples_plebiscito", camera: Camera(lon
 private let naplesCity = View(key: "naples_city", camera: Camera(lon: 14.247, lat: 40.836, zoom: 15, bearing: 320, tilt: 60))
 
 private let runs: [Run] = [
-    ("rome.pmtiles", [street, colosseum, city, trees]),
+    ("rome.pmtiles", [street, colosseum, city, trees, flat]),
     ("milan.pmtiles", [milanDuomo, milanTowers, milanCity, sanSiro, milanPark]),
     ("florence.pmtiles", [florenceDuomo, florenceCity]),
     ("venice.pmtiles", [veniceMarco, veniceCity]),

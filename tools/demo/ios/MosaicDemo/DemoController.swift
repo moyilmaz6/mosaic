@@ -20,6 +20,7 @@ final class DemoController: UIViewController {
     private var last = ""
     private var logged = false
     private var measure: Measure?
+    private var glows = 0
 
     override func loadView() {
         view = map
@@ -58,9 +59,10 @@ final class DemoController: UIViewController {
             ?? resources.appendingPathComponent("look", isDirectory: true)
         map.placedShadowsFrom = argument("-placed-shadows-from").flatMap { Double($0) }
         if let limit = argument("-raised-triangle-limit").flatMap({ Int($0) }) { map.raisedTriangleLimit = limit }
+        glows = argument("-glows").flatMap { Int($0) } ?? 0
         if let only = argument("-measure") {
             map.subviews.forEach { $0.isHidden = true }
-            measure = Measure(map: map, resources: resources, look: look, only: only)
+            measure = Measure(map: map, resources: resources, look: look, only: only, glows: glows)
             return
         }
         map.pinsFromZoom = 4
@@ -85,6 +87,7 @@ final class DemoController: UIViewController {
         map.look = look
         map.tiles = tiles?.absoluteURL ?? resources.appendingPathComponent(places[chosen].archive)
         map.camera = argument("-camera").flatMap(camera(from:)) ?? places[chosen].camera
+        map.glows = scattered(glows, around: map.camera)
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -104,10 +107,16 @@ final class DemoController: UIViewController {
         let chosen = places[place.selectedSegmentIndex]
         map.tiles = resources.appendingPathComponent(chosen.archive)
         map.camera = chosen.camera
+        map.glows = scattered(glows, around: chosen.camera)
     }
 
     @objc private func daylightChanged() {
         map.light = daylight.selectedSegmentIndex == 0 ? 1 : 0
+        map.glows = map.glows.enumerated().map { i, glow in
+            var glow = glow
+            glow.brightness = map.light == 0 || i % 3 == 0 ? 1 : 0.2
+            return glow
+        }
     }
 
     private func loadVenues() {
@@ -180,6 +189,24 @@ final class DemoController: UIViewController {
         }
         line.text = " " + (last.isEmpty ? backend : "\(backend) · \(last)")
         print("mosaic.demo: \(text)")
+    }
+}
+
+// Spread over about a phone's screen at the camera, closer together in the middle.
+func scattered(_ count: Int, around camera: Camera) -> [Glow] {
+    let colours = [
+        UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 1), UIColor(red: 1, green: 0.35, blue: 0.45, alpha: 1),
+        UIColor(red: 0.4, green: 0.65, blue: 1, alpha: 1), UIColor(red: 1, green: 0.85, blue: 0.55, alpha: 1),
+    ]
+    let point = 360 / (512 * exp2(camera.zoom))
+    let part = { (i: Int, step: Double) in (Double(i) * step).truncatingRemainder(dividingBy: 1) }
+    return (0..<count).map { i in
+        let out = pow(part(i, 0.7548776662466927), 0.7) * point
+        let turn = part(i, 0.5698402909980532) * 2 * .pi
+        return Glow(
+            id: "\(i)", lon: camera.lon + out * cos(turn) * 190,
+            lat: min(max(camera.lat + out * sin(turn) * 400 * cos(camera.lat * .pi / 180), -85), 85),
+            colour: colours[Int(part(i * i, 0.618) * 4)], size: 5 + Double(i * 7 % 9))
     }
 }
 

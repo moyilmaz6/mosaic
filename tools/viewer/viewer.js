@@ -1,4 +1,4 @@
-// ?tiles=<archive>&look=<folder>&venues=<folder>&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>, and #<lon>,<lat>,<zoom>,<bearing>[,<tilt>].
+// ?tiles=<archive>&look=<folder>&venues=<folder>&view=<country code>&light=<0..1>&pins=<zoom>&languages=<tag,tag>&glows=<count>, and #<lon>,<lat>,<zoom>,<bearing>[,<tilt>].
 import { MapView } from "../../sdk/typescript/dist/mosaic.js";
 
 /** @typedef {import("../../sdk/typescript/dist/mosaic.js").Pin} Pin */
@@ -109,6 +109,22 @@ view.languages = languages;
 view.look = look;
 view.tiles = tiles;
 show();
+
+// Spread over the window at the camera, closer together in the middle.
+const colours = ["#ff9e40", "#ff5973", "#66a6ff", "#ffd98c"];
+const { lon: middleLon, lat: middleLat, zoom: middleZoom } = view.camera;
+const point = 360 / (512 * 2 ** middleZoom);
+view.glows = Array.from({ length: Number.parseInt(query.get("glows") ?? "0", 10) || 0 }, (_, i) => {
+  const out = (((i * 0.7548776662466927) % 1) ** 0.7 / 2) * point;
+  const turn = ((i * 0.5698402909980532) % 1) * 2 * Math.PI;
+  return {
+    id: `${i}`,
+    lon: middleLon + out * Math.cos(turn) * innerWidth,
+    lat: Math.min(Math.max(middleLat + out * Math.sin(turn) * innerHeight * Math.cos((middleLat * Math.PI) / 180), -85), 85),
+    colour: colours[Math.floor(((i * i * 0.618) % 1) * 4)] ?? "white",
+    size: 5 + ((i * 7) % 9),
+  };
+});
 
 const loadVenues = async () => {
   /** @type {Venues} */

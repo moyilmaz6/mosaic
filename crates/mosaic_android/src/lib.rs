@@ -969,6 +969,46 @@ extern "system" fn Java_mosaic_Native_setMarkers(
     }
 }
 
+// `ids` as UTF-8 with their end offsets; `numbers` as `mosaic_sdk::glows_from_columns` reads them.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setGlows(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    ids: jbyteArray,
+    id_ends: jintArray,
+    numbers: jdoubleArray,
+) {
+    let Some(view) = view(handle) else { return };
+    let env = Env(env);
+    let id_ends = env.ints(id_ends);
+    let glows = mosaic_sdk::glows_from_columns(
+        id_ends.len(),
+        &env.bytes(ids),
+        &id_ends,
+        &env.doubles(numbers),
+    );
+    match glows {
+        Ok(glows) => view.map.set_glows(glows),
+        Err(why) => view.map.report(ReportKind::Glows, why),
+    }
+}
+
+// Zoom and scale pairs.
+#[unsafe(no_mangle)]
+extern "system" fn Java_mosaic_Native_setGlowScale(
+    env: *mut JNIEnv,
+    _class: jclass,
+    handle: jlong,
+    numbers: jdoubleArray,
+) {
+    let Some(view) = view(handle) else { return };
+    match mosaic_sdk::glow_scale_from_numbers(&Env(env).doubles(numbers)) {
+        Ok(stops) => view.map.set_glow_scale(stops),
+        Err(why) => view.map.report(ReportKind::Glows, why),
+    }
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_mosaic_Native_setMarkerModels(
     env: *mut JNIEnv,

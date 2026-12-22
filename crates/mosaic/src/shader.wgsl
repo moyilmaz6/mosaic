@@ -143,6 +143,9 @@ const HAZE_FULL: f32 = 2.5;
 const FLOOD_SIDE: f32 = 0.675;
 const FLOOD_UP: f32 = 0.225;
 const FLOOD_TOP: f32 = 0.5;
+// The narrowest a glow is drawn, in device pixels; a smaller one dims instead.
+const GLOW_LEAST: f32 = 4.0;
+const GLOW_HALO: f32 = 0.3;
 const CLOUD_FREQ: f32 = 3.5;
 const CLOUD_STRETCH: f32 = 1.4;
 const CLOUD_OCTAVES: u32 = 9u;
@@ -905,6 +908,56 @@ fn relief_light(in: Lit) -> @location(0) vec4<f32> {
     let f = clamp(1.0 + shading.depth.w * shade, 0.0, 2.0);
     let m = f * mix(vec3<f32>(1.0), shading.depth.rgb, deep);
     return vec4<f32>(pow(m, vec3<f32>(shading.shape.z)) / 2.0, 1.0);
+}
+
+struct GlowPoint {
+    @location(0) corner: vec2<f32>,
+    @location(1) at: vec2<u32>,
+    @location(2) colour: vec4<f32>,
+    @location(3) size: f32,
+    @location(4) brightness: vec2<f32>,
+}
+
+struct GlowOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) at: vec2<f32>,
+    @location(1) @interpolate(flat) light: vec4<f32>,
+}
+
+// Whether a place on the ground faces the eye, not hidden behind the globe's edge.
+fn in_sight(p: vec3<f32>) -> bool {
+    let ahead = p.x * globals.screen.y + p.y * globals.screen.x;
+    return globals.frame.w * (globals.tilt.x * (1.0 + p.z) - globals.tilt.y * ahead) + p.z > 0.0;
+}
+
+@vertex
+fn glow_point(g: GlowPoint) -> GlowOut {
+    let p = ground(g.at);
+    let size = g.size * draw.cap.x;
+    let wide = max(size, GLOW_LEAST);
+    let share = size / wide;
+    let brightness = mix(g.brightness.x, g.brightness.y, draw.cap.y) * g.colour.a * share * share;
+    var out: GlowOut;
+    out.position = AWAY;
+    out.at = g.corner * 2.0 - 1.0;
+    out.light = vec4<f32>(g.colour.rgb, brightness);
+    if brightness > 0.0 && in_sight(p) {
+        let centre = clip(p);
+        let reach = out.at * vec2<f32>(0.5, -0.5) * wide / globals.pixels.xy;
+        out.position = vec4<f32>(centre.xy + reach * centre.w, centre.zw);
+    }
+    return out;
+}
+
+// A small bright middle in a wide soft halo, 1 at the centre and 0 at the edge. It adds to a dark map and covers a light one.
+@fragment
+fn glow_light(in: GlowOut) -> @location(0) vec4<f32> {
+    let f = max(1.0 - dot(in.at, in.at), 0.0);
+    let f2 = f * f;
+    let f4 = f2 * f2;
+    let f8 = f4 * f4;
+    let light = pow(mix(f8 * f8, f2 * f, GLOW_HALO) * in.light.a, draw.cap.z);
+    return vec4<f32>(in.light.rgb, draw.cap.w) * light;
 }
 
 struct SkyOut {

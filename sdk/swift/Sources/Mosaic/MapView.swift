@@ -49,6 +49,16 @@ public final class MapView: UIView {
         didSet { applyMarkers() }
     }
 
+    // Drawn over the ground, under labels, pins and markers.
+    public var glows: [Glow] = [] {
+        didSet { applyGlows() }
+    }
+
+    // Times every glow's size by the camera's zoom; empty: 1.
+    public var glowScale: [GlowStop] = [] {
+        didSet { applyGlowScale() }
+    }
+
     // Binary glTF files by name, for model markers.
     public var models: [String: Data] = [:] {
         didSet { applyModels() }
@@ -382,6 +392,8 @@ public final class MapView: UIView {
         applyBubble()
         applyModels()
         applyMarkers()
+        applyGlowScale()
+        applyGlows()
         wake()
     }
 
@@ -680,6 +692,33 @@ public final class MapView: UIView {
         }
         mosaic_set_markers(
             core, markers.count, ids.bytes, ids.ends, names.bytes, names.ends, labels.bytes, labels.ends, numbers)
+        wake()
+    }
+
+    private func applyGlows() {
+        guard let core else { return }
+        var ids = Strings()
+        var numbers: [Double] = []
+        numbers.reserveCapacity(glows.count * 5)
+        var colours: [UIColor: Double] = [:]
+        for glow in glows {
+            ids.append(glow.id)
+            let colour = colours[glow.colour] ?? rgba(glow.colour)
+            colours[glow.colour] = colour
+            numbers.append(glow.lon)
+            numbers.append(glow.lat)
+            numbers.append(glow.size)
+            numbers.append(glow.brightness)
+            numbers.append(colour)
+        }
+        mosaic_set_glows(core, glows.count, ids.bytes, ids.ends, numbers)
+        wake()
+    }
+
+    private func applyGlowScale() {
+        guard let core else { return }
+        let numbers = glowScale.flatMap { [$0.zoom, $0.scale] }
+        mosaic_set_glow_scale(core, numbers, numbers.count)
         wake()
     }
 
