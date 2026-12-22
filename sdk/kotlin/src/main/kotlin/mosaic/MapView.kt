@@ -335,6 +335,8 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         val now = event.eventTime / 1000.0
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                // Keeps a sheet or a scrolling page around the map from taking its drags.
+                if (interactive) parent?.requestDisallowInterceptTouchEvent(true)
                 val i = event.actionIndex
                 Native.press(view, event.getPointerId(i), event.getX(i).toDouble(), event.getY(i).toDouble(), now)
             }
