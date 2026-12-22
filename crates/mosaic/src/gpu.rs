@@ -54,7 +54,7 @@ pub(crate) struct Globals {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
-    // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed. The glows' device pixels per size, fade progress, gamma and how far they cover the map.
+    // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed. The glows' device pixels per size, fade progress and gamma.
     pub cap: [f32; 4],
     pub clip: [f32; 4],
     // A model draw's colour, multiplying the model's own.

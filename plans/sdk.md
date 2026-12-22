@@ -106,8 +106,8 @@ they are whether as a 3D asset or as a "circle" or whatever image we want", and 
 Asked for by MOY on 22 December 2026, from issue #90. Its exact calls are MOY's to sign off as built.
 
 - Glows are small points of light for showing thousands of places at once. The app states them whole (rule 2).
-- Where glows overlap they are stronger, so a crowded area stands out. By night they add light to the map under them;
-  by day they cover it, because light added to a pale map does not show. Between the two they blend as `light` does.
+- Where glows overlap they are stronger, so a crowded area stands out. A dense cluster comes near the glows' own colour,
+  not white, and looks the same on a dark map and a pale one.
 - They draw over the ground and buildings, under labels, pins and markers. They take no room and no taps, crowd
   nothing, and assistive technology does not read them.
 - A glow faces the screen. Its size is in points, times `glowScale` at the camera's zoom; a scale of 0 hides them.

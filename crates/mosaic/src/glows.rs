@@ -153,13 +153,7 @@ impl Glows {
         }
     }
 
-    pub(crate) fn draw<'a>(
-        &'a self,
-        view: &View,
-        light: f32,
-        gamma: f32,
-        out: &mut Vec<DrawCall<'a>>,
-    ) {
+    pub(crate) fn draw<'a>(&'a self, view: &View, gamma: f32, out: &mut Vec<DrawCall<'a>>) {
         let scale = at_zoom(&self.scale, view.camera().zoom, |s| [s.zoom, s.scale]).unwrap_or(1.0);
         if let Some(rows) = &self.held
             && scale > 0.0
@@ -173,7 +167,7 @@ impl Glows {
                         (scale * view.scale()) as f32,
                         self.progress(self.now),
                         gamma,
-                        light,
+                        0.0,
                     ],
                     ..DrawUniform::default()
                 },

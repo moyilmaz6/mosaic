@@ -738,8 +738,7 @@ impl Map {
             let lighting = Lighting::default();
             let mut calls = Vec::new();
             self.markers.circles(&mut calls);
-            self.glows
-                .draw(&view, self.light, self.gpu.gamma(), &mut calls);
+            self.glows.draw(&view, self.gpu.gamma(), &mut calls);
             if let Some(target) = target() {
                 self.gpu.draw(
                     &target, self.size, [0.0; 4], &globals, &lighting, &calls, overlay,
@@ -1021,8 +1020,7 @@ impl Map {
                 }
             }
         }
-        self.glows
-            .draw(&view, self.light, self.gpu.gamma(), &mut calls);
+        self.glows.draw(&view, self.gpu.gamma(), &mut calls);
         self.markers.models(&mut calls);
         if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
             calls.push(sky(SkyPass::Glow));

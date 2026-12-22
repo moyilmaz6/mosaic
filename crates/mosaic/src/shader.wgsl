@@ -949,7 +949,7 @@ fn glow_point(g: GlowPoint) -> GlowOut {
     return out;
 }
 
-// A small bright middle in a wide soft halo, 1 at the centre and 0 at the edge. It adds to a dark map and covers a light one.
+// A small bright middle in a wide soft halo, 1 at the centre and 0 at the edge. Many together come near their own colour, never white.
 @fragment
 fn glow_light(in: GlowOut) -> @location(0) vec4<f32> {
     let f = max(1.0 - dot(in.at, in.at), 0.0);
@@ -957,7 +957,7 @@ fn glow_light(in: GlowOut) -> @location(0) vec4<f32> {
     let f4 = f2 * f2;
     let f8 = f4 * f4;
     let light = pow(mix(f8 * f8, f2 * f, GLOW_HALO) * in.light.a, draw.cap.z);
-    return vec4<f32>(in.light.rgb, draw.cap.w) * light;
+    return vec4<f32>(in.light.rgb, 1.0) * light;
 }
 
 struct SkyOut {
