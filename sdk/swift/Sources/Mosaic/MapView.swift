@@ -279,6 +279,17 @@ public final class MapView: UIView {
         wake()
     }
 
+    // Keeps a sheet, a scrolling page or iOS's swipe back from anywhere from taking the map's drags; a swipe from the screen's edge still goes back.
+    public override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard interactive, recognizer is UIPanGestureRecognizer else { return true }
+        if #available(iOS 26, *), let stack = recognizer.view?.next as? UINavigationController,
+            recognizer === stack.interactiveContentPopGestureRecognizer
+        {
+            return false
+        }
+        return recognizer is UIScreenEdgePanGestureRecognizer
+    }
+
     private func setUp() {
         isOpaque = true
         isMultipleTouchEnabled = true
