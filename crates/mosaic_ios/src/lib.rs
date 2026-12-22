@@ -344,6 +344,13 @@ pub unsafe extern "C" fn mosaic_set_light(view: *mut MosaicView, light: f32) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn mosaic_set_ground(view: *mut MosaicView, colour: u32) {
+    if let Some(view) = unsafe { view.as_mut() } {
+        view.map.set_ground(colour);
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn mosaic_camera(view: *const MosaicView) -> MosaicCamera {
     unsafe { view.as_ref() }.map_or_else(MosaicCamera::default, |view| view.map.camera().into())
 }

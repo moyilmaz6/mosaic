@@ -20,6 +20,14 @@ public final class MapView: UIView {
         didSet { applyLight() }
     }
 
+    // Shown until the look has loaded.
+    public var ground: UIColor = .black {
+        didSet {
+            backgroundColor = ground
+            applyGround()
+        }
+    }
+
     public var languages: [String] = [] {
         didSet { applyLanguages() }
     }
@@ -379,6 +387,7 @@ public final class MapView: UIView {
         applyLook()
         applyBorderView()
         applyLight()
+        applyGround()
         applyLanguages()
         applySwitches()
         applyFeel()
@@ -587,6 +596,12 @@ public final class MapView: UIView {
     private func applyLight() {
         guard let core else { return }
         mosaic_set_light(core, Float(light))
+        wake()
+    }
+
+    private func applyGround() {
+        guard let core else { return }
+        mosaic_set_ground(core, UInt32(rgba(ground)))
         wake()
     }
 

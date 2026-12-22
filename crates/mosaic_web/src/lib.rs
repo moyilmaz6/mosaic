@@ -155,6 +155,12 @@ impl MapViewCore {
         self.view.set_light(light);
     }
 
+    // 0xRRGGBBAA; its alpha is not read.
+    #[wasm_bindgen(js_name = setGround)]
+    pub fn set_ground(&mut self, colour: u32) {
+        self.view.set_ground(colour);
+    }
+
     // Longitude, latitude, zoom, bearing and tilt.
     pub fn camera(&self) -> Vec<f64> {
         let c = self.view.camera();
