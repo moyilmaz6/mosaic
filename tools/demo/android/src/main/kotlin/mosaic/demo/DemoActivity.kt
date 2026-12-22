@@ -80,6 +80,7 @@ class DemoActivity : Activity() {
         map.languages = (intent.getStringExtra("languages") ?: LocaleList.getDefault().toLanguageTags())
             .split(",").map { it.trim() }.filter { it.isNotEmpty() }
         val look = intent.getStringExtra("look") ?: LOOK
+        map.ground = 0xFF3C4A5F.toInt()
         map.look = look
         val tiles = intent.getStringExtra("tiles") ?: WORLD
         if (tiles.startsWith("http:") || look.startsWith("http:")) askLocalNetwork()

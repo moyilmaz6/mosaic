@@ -440,6 +440,13 @@ impl MapView {
         self.dirty = true;
     }
 
+    // The colour drawn while there is no look, 0xRRGGBBAA; its alpha is not read.
+    pub fn set_ground(&mut self, colour: u32) {
+        let [r, g, b, _] = colour.to_be_bytes();
+        self.map.set_ground([r, g, b]);
+        self.dirty = true;
+    }
+
     pub fn camera(&self) -> Camera {
         self.map.camera()
     }
