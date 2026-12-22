@@ -76,6 +76,7 @@ data class Feel(
     val markerGlide: Double = 1.0,
     val markerGrow: Double = 0.0,
     val pinGrow: Double = 0.0,
+    val glowFade: Double = 0.25,
     val transitionCurve: Curve = Curve.smooth,
     val pinCurve: Curve = Curve.smooth,
 ) {
@@ -88,7 +89,7 @@ data class Feel(
         ) + maxTilt.flatMap { listOf(it.zoom, it.degrees) }.toDoubleArray() +
             doubleArrayOf(wheelZoomRate, trackpadZoomRate, flySpeed, flyCurvature, longestMove) +
             moveCurve.numbers +
-            doubleArrayOf(labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow) +
+            doubleArrayOf(labelFade, bubbleSlide, bubbleHysteresis, markerGlide, markerGrow, pinGrow, glowFade) +
             transitionCurve.numbers +
             pinCurve.numbers
 }
@@ -105,7 +106,7 @@ class PinImage(
 // `accessibilityLabel` is what assistive technology reads for a bubble, `{count}` replaced by its count; null: the count.
 data class Bubble(val image: String, val digits: List<String>, val accessibilityLabel: String? = null)
 
-enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, MARKERS, GPU, MAP }
+enum class ReportKind { TILES, LOOK, VIEW, LANGUAGES, CAMERA, PINS, MARKERS, GLOWS, GPU, MAP }
 
 // Degrees; `west` past `east` crosses the date line.
 data class Bounds(val west: Double, val south: Double, val east: Double, val north: Double)
@@ -146,6 +147,19 @@ data class Marker(
     val glides: Boolean = false,
     val accessibilityLabel: String? = null,
 )
+
+// A small point of light that faces the screen; where glows overlap they are stronger. `colour`: a colour int; `size`: its width in points, times the map's glow scale; `brightness`: 0 to 1, a change fades over the feel's glow fade.
+data class Glow(
+    val id: String,
+    val lon: Double,
+    val lat: Double,
+    val colour: Int,
+    val size: Double,
+    val brightness: Double = 1.0,
+)
+
+// Times a glow's size at a camera zoom; between stops it runs straight, and past the ends it holds.
+data class GlowStop(val zoom: Double, val scale: Double)
 
 // One source's credit, from the archive: its text and an https link.
 data class Credit(val text: String, val link: String)
