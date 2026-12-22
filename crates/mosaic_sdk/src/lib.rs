@@ -9,15 +9,15 @@ mod sight;
 use std::sync::{Arc, Mutex};
 
 pub use columns::{
-    MARKER_GLIDES, MARKER_METRES, MARKER_NUMBERS, bubble_from_columns, curve_from_numbers,
-    images_from_columns, markers_from_columns, models_from_columns, pins_from_columns, pixels_len,
-    split, text_len,
+    GLOW_NUMBERS, MARKER_GLIDES, MARKER_METRES, MARKER_NUMBERS, bubble_from_columns,
+    curve_from_numbers, glow_scale_from_numbers, glows_from_columns, images_from_columns,
+    markers_from_columns, models_from_columns, pins_from_columns, pixels_len, split, text_len,
 };
 pub use load::Fetch;
 pub use mosaic::{
     Accessed, Accessible, Bounds, Bubble, Camera, Credit, Curve, DeviceAsk, DeviceFont, Feel,
-    FontData, Image, Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind, TILT_STOPS,
-    TiltStop,
+    FontData, Glow, GlowStop, Image, Limits, Marker, MarkerShape, Pin, Range, Region, ReportKind,
+    TILT_STOPS, TiltStop,
 };
 use mosaic::{Ease, Map, Picked, points};
 #[cfg(target_arch = "wasm32")]
@@ -539,6 +539,17 @@ impl MapView {
 
     pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
         self.map.set_marker_models(models);
+        self.dirty = true;
+    }
+
+    pub fn set_glows(&mut self, glows: Vec<Glow>) {
+        self.map.set_glows(glows);
+        self.dirty = true;
+    }
+
+    // Times every glow's size by the camera's zoom; no stops: 1.
+    pub fn set_glow_scale(&mut self, stops: Vec<GlowStop>) {
+        self.map.set_glow_scale(stops);
         self.dirty = true;
     }
 

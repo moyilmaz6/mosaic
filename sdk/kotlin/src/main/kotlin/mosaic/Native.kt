@@ -113,6 +113,10 @@ internal object Native {
         numbers: DoubleArray,
     )
 
+    @JvmStatic external fun setGlows(view: Long, ids: ByteArray, idEnds: IntArray, numbers: DoubleArray)
+
+    @JvmStatic external fun setGlowScale(view: Long, numbers: DoubleArray)
+
     @JvmStatic external fun setMarkerModels(view: Long, names: ByteArray, nameEnds: IntArray, bytes: ByteArray, byteEnds: IntArray)
 
     @JvmStatic external fun setBubble(view: Long, image: ByteArray, digits: ByteArray, digitEnds: IntArray, label: ByteArray)

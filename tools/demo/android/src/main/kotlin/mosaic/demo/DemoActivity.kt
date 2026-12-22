@@ -23,9 +23,14 @@ import android.widget.TextView
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import mosaic.Bubble
 import mosaic.Camera
+import mosaic.Glow
 import mosaic.MapView
 import mosaic.Pin
 import mosaic.PinImage
@@ -38,7 +43,7 @@ private val WORLD_CAMERA = Camera(12.5, 42.0, 1.5, 0.0)
 private val ROME_CAMERA = Camera(12.4964, 41.9028, 13.0, 0.0)
 private const val SLOW_MS = 2000L
 
-// Intent extras: `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing[,tilt]"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
+// Intent extras: `glows` (how many to scatter around the camera), `tiles` (an archive URL), `camera` ("lon,lat,zoom,bearing[,tilt]"), `languages` ("tag,tag", else the device's) and `look` (a look folder URL).
 class DemoActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor()
@@ -80,6 +85,8 @@ class DemoActivity : Activity() {
         if (tiles.startsWith("http:") || look.startsWith("http:")) askLocalNetwork()
         map.tiles = tiles
         map.camera = intent.getStringExtra("camera")?.let(::cameraOf) ?: WORLD_CAMERA
+        val glows = intent.getStringExtra("glows")?.toIntOrNull() ?: 0
+        map.glows = scattered(glows, map.camera)
         loadVenues()
 
         val place = Button(this).apply { text = "Rome" }
@@ -88,10 +95,12 @@ class DemoActivity : Activity() {
             place.text = if (rome) "World" else "Rome"
             map.tiles = if (rome) ROME else WORLD
             map.camera = if (rome) ROME_CAMERA else WORLD_CAMERA
+            map.glows = scattered(glows, map.camera)
         }
         val light = Button(this).apply { text = "Night" }
         light.setOnClickListener {
             map.light = if (map.light > 0.5) 0.0 else 1.0
+            map.glows = map.glows.mapIndexed { i, g -> g.copy(brightness = if (map.light == 0.0 || i % 3 == 0) 1.0 else 0.2) }
             light.text = if (map.light > 0.5) "Night" else "Day"
         }
         val buttons = LinearLayout(this).apply {
@@ -210,5 +219,18 @@ class DemoActivity : Activity() {
     private fun cameraOf(text: String): Camera? {
         val v = text.split(",").map { it.trim().toDoubleOrNull() ?: return null }
         return if (v.size == 4 || v.size == 5) Camera(v[0], v[1], v[2], v[3], v.getOrElse(4) { 0.0 }) else null
+    }
+}
+
+// Spread over about a phone's screen at the camera, closer together in the middle.
+private fun scattered(count: Int, camera: Camera): List<Glow> {
+    val colours = listOf(0xFFFF9E40.toInt(), 0xFFFF5973.toInt(), 0xFF66A6FF.toInt(), 0xFFFFD98C.toInt())
+    val point = 360 / (512 * 2.0.pow(camera.zoom))
+    return List(count) { i ->
+        val out = (i * 0.7548776662466927 % 1).pow(0.7) * point
+        val turn = i * 0.5698402909980532 % 1 * 2 * PI
+        val lon = camera.lon + out * cos(turn) * 190
+        val lat = (camera.lat + out * sin(turn) * 400 * cos(camera.lat * PI / 180)).coerceIn(-85.0, 85.0)
+        Glow("$i", lon, lat, colours[(i * i * 0.618 % 1 * 4).toInt()], 5.0 + i * 7 % 9)
     }
 }

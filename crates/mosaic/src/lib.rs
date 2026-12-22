@@ -7,6 +7,7 @@ mod change;
 mod crowd;
 mod feel;
 mod globe;
+mod glows;
 mod gpu;
 mod groups;
 mod labels;
@@ -30,6 +31,7 @@ mod work;
 pub use camera::{Bounds, Camera, Limits, Region, View, points};
 pub use feel::{Curve, Ease, Feel, TILT_STOPS, TiltStop, Tilts};
 pub use globe::TileKey;
+pub use glows::{Glow, GlowError, GlowStop};
 pub use labels::Stats;
 pub use map::{Accessed, Accessible, Map, Raised};
 pub use markers::{Marker, MarkerError, MarkerShape};
@@ -52,6 +54,7 @@ pub enum ReportKind {
     Camera,
     Pins,
     Markers,
+    Glows,
     Gpu,
     Map,
 }
@@ -66,6 +69,7 @@ impl ReportKind {
             ReportKind::Camera => "camera",
             ReportKind::Pins => "pins",
             ReportKind::Markers => "markers",
+            ReportKind::Glows => "glows",
             ReportKind::Gpu => "gpu",
             ReportKind::Map => "map",
         }
@@ -96,6 +100,8 @@ pub enum Report {
     Camera(String),
     #[error("markers: {0}")]
     Markers(MarkerError),
+    #[error("glows: {0}")]
+    Glows(GlowError),
     #[error("map: {0}")]
     Map(String),
 }
@@ -110,6 +116,7 @@ impl Report {
             Report::Pins(_) => ReportKind::Pins,
             Report::Camera(_) => ReportKind::Camera,
             Report::Markers(_) => ReportKind::Markers,
+            Report::Glows(_) => ReportKind::Glows,
             Report::Map(_) => ReportKind::Map,
         }
     }

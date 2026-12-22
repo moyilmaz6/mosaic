@@ -230,22 +230,24 @@ impl Tilts {
     }
 
     pub fn at(&self, zoom: f64) -> f64 {
-        let stops = &self.stops[..self.len];
-        let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
-            return 0.0;
-        };
-        if zoom <= first.zoom {
-            return first.degrees;
-        }
-        for pair in stops.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            if zoom < b.zoom {
-                let t = (zoom - a.zoom) / (b.zoom - a.zoom);
-                return a.degrees + (b.degrees - a.degrees) * t;
-            }
-        }
-        last.degrees
+        at_zoom(&self.stops[..self.len], zoom, |s| [s.zoom, s.degrees]).unwrap_or(0.0)
     }
+}
+
+// The value at a zoom of stops rising in zoom, read as zoom and value: straight between them, held past the ends; `None` for no stops.
+pub(crate) fn at_zoom<S>(stops: &[S], zoom: f64, read: impl Fn(&S) -> [f64; 2]) -> Option<f64> {
+    let (first, last) = (read(stops.first()?), read(stops.last()?));
+    if zoom <= first[0] {
+        return Some(first[1]);
+    }
+    for pair in stops.windows(2) {
+        let (a, b) = (read(&pair[0]), read(&pair[1]));
+        if zoom < b[0] {
+            let t = (zoom - a[0]) / (b[0] - a[0]);
+            return Some(a[1] + (b[1] - a[1]) * t);
+        }
+    }
+    Some(last[1])
 }
 
 impl Default for Tilts {
@@ -285,6 +287,7 @@ pub struct Feel {
     pub marker_glide: f64,
     pub marker_grow: f64,
     pub pin_grow: f64,
+    pub glow_fade: f64,
     pub transition_curve: Curve,
     pub pin_curve: Curve,
 }
@@ -333,6 +336,7 @@ impl Default for Feel {
             marker_glide: 1.0,
             marker_grow: 0.0,
             pin_grow: 0.0,
+            glow_fade: 0.25,
             transition_curve: Curve::SMOOTH,
             pin_curve: Curve::SMOOTH,
         }
@@ -390,6 +394,7 @@ impl Feel {
         feel.marker_glide = r.next()?;
         feel.marker_grow = r.next()?;
         feel.pin_grow = r.next()?;
+        feel.glow_fade = r.next()?;
         feel.transition_curve = r.curve("transition curve")?;
         feel.pin_curve = r.curve("pin curve")?;
         let extra = r.at.count();
@@ -435,6 +440,7 @@ impl Feel {
             self.marker_glide,
             self.marker_grow,
             self.pin_grow,
+            self.glow_fade,
         ]);
         out.extend(self.transition_curve.numbers());
         out.extend(self.pin_curve.numbers());
@@ -515,6 +521,7 @@ impl Feel {
             ("marker glide", self.marker_glide, self.marker_glide >= 0.0),
             ("marker grow", self.marker_grow, self.marker_grow >= 0.0),
             ("pin grow", self.pin_grow, self.pin_grow >= 0.0),
+            ("glow fade", self.glow_fade, self.glow_fade >= 0.0),
         ];
         if let Some((name, v, _)) = ranged.iter().find(|(_, v, ok)| !v.is_finite() || !ok) {
             return Err(format!("feel: {name} {v} is out of its range"));

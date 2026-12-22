@@ -54,7 +54,7 @@ pub(crate) struct Globals {
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub(crate) struct DrawUniform {
     pub origin: [u32; 4],
-    // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed.
+    // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed. The glows' device pixels per size, fade progress and gamma.
     pub cap: [f32; 4],
     pub clip: [f32; 4],
     // A model draw's colour, multiplying the model's own.
@@ -117,6 +117,21 @@ pub(crate) struct Sprite {
     // Where the picture's x and y axes go on screen, per unit of `size`, about `pivot`, a point from the top left.
     pub axes: [f32; 4],
     pub pivot: [f32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GlowRow {
+    pub at: [u32; 2],
+    pub colour: [f32; 4],
+    pub size: f32,
+    // Where its fade starts and ends.
+    pub brightness: [f32; 2],
+}
+
+pub(crate) struct GlowRows {
+    rows: wgpu::Buffer,
+    count: u32,
 }
 
 // What draws over the map's layers: the first `icons` sprites, then the text, then the other sprites.
@@ -278,6 +293,7 @@ pub(crate) enum Pipe {
     // A model lit from below by its floodlight.
     Floodlit,
     Relief,
+    Glows,
     Sky(SkyPass),
 }
 
@@ -310,6 +326,7 @@ pub(crate) enum Geometry<'a> {
     Walls(&'a Volumes, &'a HashSet<u64>),
     Model(&'a ModelMesh, &'a Rows, ModelRun),
     Relief(&'a Mesh, &'a Relief),
+    Glows(&'a GlowRows),
     Screen,
 }
 
@@ -394,6 +411,7 @@ pub(crate) struct Gpu {
     roof_cover: wgpu::RenderPipeline,
     model_cover: wgpu::RenderPipeline,
     relief: Clippable,
+    glows: wgpu::RenderPipeline,
     stars: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     haze: wgpu::RenderPipeline,
@@ -958,9 +976,18 @@ impl Gpu {
                 c,
             )
         });
-        let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
-        let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
-        let haze = blended("haze", &sky, "sky", &[], "haze", blend, false);
+        let glow_buffers = [
+            Some(wgpu::VertexBufferLayout {
+                array_stride: 8,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+            }),
+            Some(wgpu::VertexBufferLayout {
+                array_stride: size_of::<GlowRow>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![1 => Uint32x2, 2 => Float32x4, 3 => Float32, 4 => Float32x2],
+            }),
+        ];
         let over = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,
@@ -969,6 +996,18 @@ impl Gpu {
             },
             alpha: blend.alpha,
         };
+        let glows = blended(
+            "glows",
+            &bare,
+            "glow_point",
+            &glow_buffers,
+            "glow_light",
+            over,
+            false,
+        );
+        let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
+        let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
+        let haze = blended("haze", &sky, "sky", &[], "haze", blend, false);
         let cloud_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic clouds"),
             entries: &[
@@ -1170,6 +1209,7 @@ impl Gpu {
             roof_cover,
             model_cover,
             relief,
+            glows,
             stars,
             glow,
             haze,
@@ -1332,6 +1372,26 @@ impl Gpu {
             rows: self.buffer(bytemuck::cast_slice(rows), wgpu::BufferUsages::VERTEX),
             runs,
         }
+    }
+
+    // Written over `held` when they fit there; `None` for no rows.
+    pub(crate) fn glows(&self, held: Option<GlowRows>, rows: &[GlowRow]) -> Option<GlowRows> {
+        if rows.is_empty() {
+            return None;
+        }
+        let bytes = bytemuck::cast_slice(rows);
+        let count = rows.len() as u32;
+        if let Some(held) = held
+            && bytes.len() as u64 <= held.rows.size()
+        {
+            self.queue.write_buffer(&held.rows, 0, bytes);
+            return Some(GlowRows { count, ..held });
+        }
+        let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+        Some(GlowRows {
+            rows: self.buffer(bytes, usage),
+            count,
+        })
     }
 
     pub(crate) fn model(&self, data: &ModelData) -> ModelMesh {
@@ -1645,6 +1705,7 @@ impl Gpu {
                         Pipe::Model => self.model.get(clipped),
                         Pipe::Floodlit => self.floodlit.get(clipped),
                         Pipe::Relief => self.relief.get(clipped),
+                        Pipe::Glows => &self.glows,
                         Pipe::Sky(SkyPass::Stars) => &self.stars,
                         Pipe::Sky(SkyPass::Glow) => &self.glow,
                         Pipe::Sky(SkyPass::Haze) => &self.haze,
@@ -1736,6 +1797,11 @@ impl Gpu {
             Geometry::Relief(mesh, relief) => {
                 pass.set_bind_group(2, &relief.group, &[]);
                 draw_mesh(pass, mesh);
+            }
+            Geometry::Glows(glows) => {
+                pass.set_vertex_buffer(0, self.sprites.quad.slice(..));
+                pass.set_vertex_buffer(1, glows.rows.slice(..));
+                pass.draw(0..6, 0..glows.count);
             }
             Geometry::Screen => pass.draw(0..3, 0..1),
         }

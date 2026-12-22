@@ -123,6 +123,11 @@ void mosaic_set_bubble(MosaicView *view, MosaicText image, size_t count, const u
 void mosaic_set_markers(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
                         const uint8_t *names, const uint32_t *name_ends, const uint8_t *labels,
                         const uint32_t *label_ends, const double *numbers);
+// `numbers` has 5 * `count`: lon, lat, size, brightness, colour (0xRRGGBBAA).
+void mosaic_set_glows(MosaicView *view, size_t count, const uint8_t *ids, const uint32_t *id_ends,
+                      const double *numbers);
+// `len` numbers: zoom and scale pairs; none: 1 at every zoom.
+void mosaic_set_glow_scale(MosaicView *view, const double *numbers, size_t len);
 // `name_ends` and `byte_ends` have `count` items; `bytes` holds every binary glTF file in turn.
 void mosaic_set_marker_models(MosaicView *view, size_t count, const uint8_t *names, const uint32_t *name_ends,
                               const uint8_t *bytes, const uint32_t *byte_ends);
