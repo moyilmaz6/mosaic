@@ -3,6 +3,8 @@ use std::f64::consts::{PI, TAU};
 use mosaic::{Camera, Feel, Map};
 
 const TURN_MIN: f64 = 8.0;
+const TILT_STEEP: f64 = 1.5;
+const LATE_TILT: f64 = 0.25;
 
 #[derive(Default)]
 pub(crate) struct Input {
@@ -22,9 +24,16 @@ pub(crate) struct Input {
 enum Pair {
     #[default]
     Free,
-    Undecided([[f64; 2]; 2]),
+    Undecided {
+        starts: [[f64; 2]; 2],
+        since: Option<f64>,
+    },
     Tilt,
-    Locked(f64),
+    Locked {
+        angle: f64,
+        from: [[f64; 2]; 2],
+        since: f64,
+    },
 }
 
 enum Decision {
@@ -139,29 +148,46 @@ impl Input {
                 }
             }
             (_, 0 | 1) => match self.pair {
-                Pair::Undecided(starts) => {
+                Pair::Undecided { starts, since } => {
                     let now_at = [self.down[0].1, self.down[1].1];
-                    match decide(starts, now_at, scale, feel, self.fixed_tilt) {
-                        Decision::Wait => return false,
+                    let strayed = distance(starts[at], to) >= feel.tilt_slop * scale;
+                    let since = since.or(strayed.then_some(now));
+                    let waited = since.is_some_and(|t| now - t >= feel.tilt_wait);
+                    match decide(starts, now_at, scale, feel, self.fixed_tilt, waited) {
+                        Decision::Wait => {
+                            self.pair = Pair::Undecided { starts, since };
+                            return false;
+                        }
                         Decision::Tilt => {
                             self.pair = Pair::Tilt;
-                            let d = [sub(now_at[0], starts[0]), sub(now_at[1], starts[1])];
-                            let by = -(d[0][1] + d[1][1]) / scale * feel.tilt_rate / 2.0;
-                            map.set_camera(map.view().tilt_by(by));
+                            return false;
                         }
                         Decision::Free => {
                             let free = feel.turn_slop <= 0.0;
                             self.pair = if free {
                                 Pair::Free
                             } else {
-                                Pair::Locked(angle(sub(starts[0], starts[1])))
+                                Pair::Locked {
+                                    angle: angle(sub(starts[0], starts[1])),
+                                    from: now_at,
+                                    since: now,
+                                }
                             };
                             two_fingers(map, starts, now_at, !free || self.fixed_bearing);
                             self.unlock(feel);
                         }
                     }
                 }
-                Pair::Locked(_) => {
+                Pair::Locked {
+                    from: began, since, ..
+                } if !self.fixed_tilt
+                    && now - since <= LATE_TILT
+                    && tilts_late(began, [self.down[0].1, self.down[1].1], scale, feel) =>
+                {
+                    self.pair = Pair::Tilt;
+                    return false;
+                }
+                Pair::Locked { .. } => {
                     let other = self.down[1 - at].1;
                     let (mut before, mut after) = ([other; 2], [other; 2]);
                     (before[at], after[at]) = (from, to);
@@ -195,7 +221,10 @@ impl Input {
 
     fn repair(&mut self, was: Option<[u32; 2]>) {
         self.pair = match self.down[..] {
-            [(a, p), (b, q), ..] if was != Some([a, b]) => Pair::Undecided([p, q]),
+            [(a, p), (b, q), ..] if was != Some([a, b]) => Pair::Undecided {
+                starts: [p, q],
+                since: None,
+            },
             [_, _, ..] => self.pair,
             _ => Pair::Free,
         };
@@ -203,7 +232,7 @@ impl Input {
 
     // Lets the map turn once the fingers have twisted by `turn_slop` since the pair started.
     fn unlock(&mut self, feel: &Feel) {
-        if let (Pair::Locked(start), [a, b, ..]) = (self.pair, &self.down[..])
+        if let (Pair::Locked { angle: start, .. }, [a, b, ..]) = (self.pair, &self.down[..])
             && turn(start, angle(sub(a.1, b.1))).to_degrees().abs() >= feel.turn_slop
         {
             self.pair = Pair::Free;
@@ -364,46 +393,54 @@ impl Input {
     }
 }
 
-// Tilt needs an upright midpoint, more travel than pinch, a twist under `turn_slop` and no finger going back.
+// Fingers that rise or fall together tilt; one that leads waits `tilt_wait` for the other, unless they pinch or part.
 fn decide(
     starts: [[f64; 2]; 2],
     now: [[f64; 2]; 2],
     scale: f64,
     feel: &Feel,
     fixed_tilt: bool,
+    waited: bool,
 ) -> Decision {
     if fixed_tilt {
         return Decision::Free;
     }
-    let d = [sub(now[0], starts[0]), sub(now[1], starts[1])];
-    let moved = d.map(|d| d[0].hypot(d[1]));
-    let (lead, rest) = if moved[0] >= moved[1] { (0, 1) } else { (1, 0) };
     let slop = feel.tilt_slop * scale;
-    let twist = turn(angle(sub(starts[0], starts[1])), angle(sub(now[0], now[1]))).to_degrees();
-    let twisted = feel.turn_slop > 0.0 && twist.abs() >= feel.turn_slop;
-    if twisted && moved[rest] >= slop / 2.0 && d[0][0] * d[1][0] + d[0][1] * d[1][1] < 0.0 {
-        return Decision::Free;
-    }
-    if moved[lead] < slop {
-        return Decision::Wait;
-    }
-    let upright = |d: [f64; 2]| d[1].abs() >= 2.0 * d[0].abs();
-    if upright(d[lead]) && moved[rest] < slop / 2.0 && moved[lead] < feel.tilt_wait * scale {
-        return Decision::Wait;
-    }
-    let m = mid(d[0], d[1]);
-    let spread = distance(now[0], now[1]) - distance(starts[0], starts[1]);
-    let agree = d.iter().all(|d| d[1] * m[1] >= 0.0);
-    let vertical = upright(m) && spread.abs() < m[1].abs() && agree;
-    if vertical && twisted && moved[lead] < feel.tilt_wait * scale {
-        return Decision::Wait;
-    }
-    let joined = d[rest][1] * m[1].signum() >= slop / 2.0;
-    if vertical && !twisted && joined {
-        Decision::Tilt
+    let d = [sub(now[0], starts[0]), sub(now[1], starts[1])];
+    let (lead, rest) = if length(d[0]) >= length(d[1]) {
+        (d[0], d[1])
     } else {
-        Decision::Free
+        (d[1], d[0])
+    };
+    if length(lead) < slop {
+        return Decision::Wait;
     }
+    let m = mid(lead, rest);
+    let spread = (distance(now[0], now[1]) - distance(starts[0], starts[1])).abs();
+    let along = rest[1] * lead[1].signum();
+    let joined = along >= (slop / 2.0).max(lead[1].abs() / 6.0);
+    if joined && spread < m[1].abs() && m[1].abs() >= TILT_STEEP * m[0].abs() {
+        return Decision::Tilt;
+    }
+    let pinched = spread >= slop && spread > m[1].abs();
+    let parted = along <= -slop / 2.0;
+    if waited || pinched || parted || lead[1].abs() < lead[0].abs() {
+        Decision::Free
+    } else {
+        Decision::Wait
+    }
+}
+
+// A start that read as a slide still becomes a tilt once both fingers clearly rise or fall together.
+fn tilts_late(from: [[f64; 2]; 2], now: [[f64; 2]; 2], scale: f64, feel: &Feel) -> bool {
+    let slop = feel.tilt_slop * scale;
+    let d = [sub(now[0], from[0]), sub(now[1], from[1])];
+    let m = mid(d[0], d[1]);
+    let spread = (distance(now[0], now[1]) - distance(from[0], from[1])).abs();
+    m[1].abs() >= 2.0 * slop
+        && m[1].abs() >= TILT_STEEP * m[0].abs()
+        && spread < m[1].abs() / 2.0
+        && d.iter().all(|d| d[1] * m[1].signum() >= slop)
 }
 
 fn two_fingers(map: &mut Map, before: [[f64; 2]; 2], after: [[f64; 2]; 2], fixed_bearing: bool) {
@@ -428,9 +465,12 @@ fn mid(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
 }
 
+fn length(v: [f64; 2]) -> f64 {
+    v[0].hypot(v[1])
+}
+
 fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
-    let d = sub(a, b);
-    d[0].hypot(d[1])
+    length(sub(a, b))
 }
 
 fn angle(v: [f64; 2]) -> f64 {
@@ -455,7 +495,7 @@ mod tests {
         (1..=100)
             .map(|step| {
                 let now = path(f64::from(step) / 100.0);
-                decide(path(0.0), now, 1.0, &Feel::default(), false)
+                decide(path(0.0), now, 1.0, &Feel::default(), false, step > 40)
             })
             .find(|d| !matches!(d, Decision::Wait))
             .unwrap_or(Decision::Wait)
@@ -471,7 +511,11 @@ mod tests {
     fn locked(path: Path) -> bool {
         let mut input = Input {
             down: vec![(0, STARTS[0]), (1, STARTS[1])],
-            pair: Pair::Locked(angle(sub(STARTS[0], STARTS[1]))),
+            pair: Pair::Locked {
+                angle: angle(sub(STARTS[0], STARTS[1])),
+                from: STARTS,
+                since: 0.0,
+            },
             ..Input::default()
         };
         for step in 1..=100 {
@@ -479,7 +523,7 @@ mod tests {
             input.down = vec![(0, a), (1, b)];
             input.unlock(&Feel::default());
         }
-        matches!(input.pair, Pair::Locked(_))
+        matches!(input.pair, Pair::Locked { .. })
     }
 
     // Guards the two-finger rules that are easy to break quietly: only an upright drag tilts, and a small twist never turns.
