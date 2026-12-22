@@ -302,9 +302,9 @@ impl Default for Feel {
             pan_deceleration: 0.998,
             fling_from: 100.0,
             fling_to: 10.0,
-            fling_window: 0.1,
+            fling_window: 0.05,
             tilt_slop: 8.0,
-            tilt_wait: 24.0,
+            tilt_wait: 0.12,
             tilt_rate: 0.3,
             turn_slop: 15.0,
             max_tilt: vec![

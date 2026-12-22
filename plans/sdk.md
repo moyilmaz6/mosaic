@@ -192,8 +192,8 @@ Decided by MOY on 14 December 2026, from the plan "Map feel and area search": "G
 | `tapTarget` | 44 pt | The least hit size of pins, bubbles and markers |
 | `panDeceleration` | 0.998 | What a fling keeps of its speed each millisecond |
 | `flingFrom`, `flingTo` | 100, 10 pt/s | The speed a fling needs, and the speed it stops at |
-| `flingWindow` | 0.1 s | How far back the speed at lift is read |
-| `tiltSlop`, `tiltWait`, `tiltRate` | 8 pt, 24 pt, 0.3 deg/pt | How far two fingers move before they tell a tilt, how long they may wait, and degrees per point |
+| `flingWindow` | 0.05 s | How far back the speed at lift is read |
+| `tiltSlop`, `tiltWait`, `tiltRate` | 8 pt, 0.12 s, 0.3 deg/pt | How far two fingers move before they tell a tilt, how long the first waits for the second, and degrees per point |
 | `turnSlop` | 15 deg | How far two fingers twist before the map turns |
 | `maxTilt` | (4, 0), (10, 40), (16, 60) | `TiltStop(zoom, degrees)`: the most tilt, straight between stops, within 0 to 60 degrees, at most 8 stops |
 | `wheelZoomRate`, `trackpadZoomRate` | 1/450, 1/100 | Levels per point of a wheel and of a trackpad pinch |
