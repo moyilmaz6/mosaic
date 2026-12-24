@@ -58,6 +58,9 @@ wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
 web-sys = "0.3.107"
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1
