@@ -314,6 +314,10 @@ impl Pipe {
         matches!(self, Pipe::Wall) || self.covers()
     }
 
+    fn ground(self) -> bool {
+        !matches!(self, Pipe::Glows | Pipe::Sky(SkyPass::Glow)) && !self.casts()
+    }
+
     fn covers(self) -> bool {
         matches!(self, Pipe::Roof | Pipe::Model | Pipe::Floodlit)
     }
@@ -647,7 +651,7 @@ impl Gpu {
                     cull_mode: (!stroke).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: depth(false),
+                depth_stencil: depth(Depth::Ground),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
                     alpha_to_coverage_enabled: stroke,
@@ -776,7 +780,10 @@ impl Gpu {
                     cull_mode: Some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: depth(!ground),
+                depth_stencil: depth(match ground {
+                    true => Depth::Ground,
+                    false => Depth::Raised,
+                }),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
                     ..Default::default()
@@ -930,6 +937,7 @@ impl Gpu {
                        buffers: &[Option<wgpu::VertexBufferLayout>],
                        fragment: &str,
                        blend: wgpu::BlendState,
+                       on: Depth,
                        clipped: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -946,7 +954,7 @@ impl Gpu {
                     cull_mode: (!buffers.is_empty()).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: depth(false),
+                depth_stencil: depth(on),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
                     ..Default::default()
@@ -973,6 +981,7 @@ impl Gpu {
                 &corner,
                 "relief_light",
                 multiply,
+                Depth::Ground,
                 c,
             )
         });
@@ -1003,11 +1012,13 @@ impl Gpu {
             &glow_buffers,
             "glow_light",
             over,
+            Depth::Over,
             false,
         );
-        let stars = blended("stars", &sky, "sky", &[], "stars", blend, false);
-        let glow = blended("glow", &sky, "sky", &[], "glow", blend, false);
-        let haze = blended("haze", &sky, "sky", &[], "haze", blend, false);
+        let space = |entry: &str, on| blended(entry, &sky, "sky", &[], entry, blend, on, false);
+        let stars = space("stars", Depth::Ground);
+        let glow = space("glow", Depth::Over);
+        let haze = space("haze", Depth::Ground);
         let cloud_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("mosaic clouds"),
             entries: &[
@@ -1031,6 +1042,7 @@ impl Gpu {
             &[],
             "clouds",
             over,
+            Depth::Ground,
             false,
         );
         let face_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1107,7 +1119,7 @@ impl Gpu {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 ..Default::default()
             },
-            depth_stencil: depth(false),
+            depth_stencil: depth(Depth::Over),
             multisample: wgpu::MultisampleState {
                 count: SAMPLES,
                 ..Default::default()
@@ -1688,8 +1700,15 @@ impl Gpu {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            let [width, height] = size.map(|side| side as f32);
+            let mut far = false;
             let mut pipe = None;
             for (i, call) in calls.iter().enumerate() {
+                if far != call.pipe.ground() {
+                    far = call.pipe.ground();
+                    let nearest = if far { 0.0 } else { 1.0 };
+                    pass.set_viewport(0.0, 0.0, width, height, 0.0, nearest);
+                }
                 let clipped = call.uniform.clipped();
                 if pipe != Some((call.pipe, clipped)) {
                     pipe = Some((call.pipe, clipped));
@@ -1724,6 +1743,7 @@ impl Gpu {
                 }
                 self.draw_call(&mut pass, i, call);
             }
+            pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
             let icons = overlay.icons.min(sprites.len());
             self.draw_sprites(&mut pass, 0, icons);
             if let Some(text) = overlay.text {
@@ -2010,13 +2030,22 @@ impl Gpu {
 }
 
 // Ground and overlays: no test, no writes. Raised faces: the nearer wins, in reversed depth, and is written.
-pub(crate) fn depth(raised: bool) -> Option<wgpu::DepthStencilState> {
+// The raised layers draw first; the ground then draws only where none of them did, so no hidden ground is shaded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Depth {
+    Raised,
+    Ground,
+    Over,
+}
+
+pub(crate) fn depth(depth: Depth) -> Option<wgpu::DepthStencilState> {
     Some(wgpu::DepthStencilState {
         format: DEPTH,
-        depth_write_enabled: Some(raised),
-        depth_compare: Some(match raised {
-            true => wgpu::CompareFunction::Greater,
-            false => wgpu::CompareFunction::Always,
+        depth_write_enabled: Some(depth == Depth::Raised),
+        depth_compare: Some(match depth {
+            Depth::Raised => wgpu::CompareFunction::Greater,
+            Depth::Ground => wgpu::CompareFunction::Equal,
+            Depth::Over => wgpu::CompareFunction::Always,
         }),
         stencil: Default::default(),
         bias: Default::default(),
