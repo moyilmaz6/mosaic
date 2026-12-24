@@ -78,7 +78,7 @@ impl Glyphs {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     ..Default::default()
                 },
-                depth_stencil: crate::gpu::depth(false),
+                depth_stencil: crate::gpu::depth(crate::gpu::Depth::Over),
                 multisample: wgpu::MultisampleState {
                     count: crate::gpu::SAMPLES,
                     ..Default::default()
