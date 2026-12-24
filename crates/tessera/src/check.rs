@@ -123,7 +123,8 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
             return Err((i, VolumeFault::Wall(c.wall)));
         }
     }
-    let mut edges = HashSet::new();
+    // Whether a triangle runs along the edge from a corner to the next one.
+    let mut walled = vec![false; corners.len()];
     for ids in layer.indices.as_chunks::<3>().0 {
         let first = ids[0] as usize;
         let mut at = [[0u16; 2]; 3];
@@ -145,11 +146,13 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
         if c[0] != c[1] || c[0] != c[2] {
             return Err((first, VolumeFault::Mixed));
         }
-        let (class, base, top) = c[0].expect("three corners");
         for (i, j) in [(0, 1), (1, 2), (2, 0)] {
-            edges.insert((at[i], at[j], class, base, top));
+            let from = ids[i] as usize;
+            walled[from] |= corners.get(from + 1).is_some_and(|next| next.at == at[j]);
         }
     }
+    // The other walls, each with its first corner until a triangle is found along it.
+    let mut others = Vec::new();
     for (i, c) in corners.iter().enumerate() {
         if c.wall == 0 {
             continue;
@@ -158,11 +161,25 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
         if next.at == c.at || next.class != c.class || next.base != c.base || next.top != c.top {
             return Err((i, VolumeFault::WallEdge));
         }
-        if !edges.contains(&(c.at, next.at, c.class, c.base, c.top)) {
-            return Err((i, VolumeFault::Outward));
+        if !walled[i] {
+            others.push(((c.at, next.at, c.class, c.base, c.top), i));
         }
     }
-    Ok(())
+    others.sort_unstable();
+    others.dedup_by_key(|(edge, _)| *edge);
+    for ids in layer.indices.as_chunks::<3>().0 {
+        let [a, b, c] = ids.map(|index| corners[index as usize]);
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            let edge = (from.at, to.at, from.class, from.base, from.top);
+            if let Ok(k) = others.binary_search_by_key(&edge, |(edge, _)| *edge) {
+                others[k].1 = usize::MAX;
+            }
+        }
+    }
+    match others.iter().map(|(_, i)| *i).min() {
+        Some(i) if i < usize::MAX => Err((i, VolumeFault::Outward)),
+        _ => Ok(()),
+    }
 }
 
 fn check_labels(
