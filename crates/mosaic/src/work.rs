@@ -43,6 +43,21 @@ pub(crate) enum Done {
     },
 }
 
+impl Done {
+    // About how much installing it sends to the GPU.
+    pub(crate) fn bytes(&self) -> usize {
+        match self {
+            Done::Tile {
+                layers: Ok(layers), ..
+            } => layers.iter().map(Decoded::bytes).sum(),
+            Done::Model { read: Ok(read), .. } => {
+                size_of_val(&read.data.vertices[..]) + size_of_val(&read.data.indices[..])
+            }
+            Done::Tile { .. } | Done::Model { .. } => 0,
+        }
+    }
+}
+
 pub(crate) enum Decoded {
     Layer(Layer),
     Relief {
@@ -51,6 +66,25 @@ pub(crate) enum Decoded {
         side: u32,
         base: f32,
     },
+}
+
+impl Decoded {
+    fn bytes(&self) -> usize {
+        match self {
+            Decoded::Layer(Layer::Shapes(l)) => {
+                size_of_val(&l.corners[..])
+                    + size_of_val(&l.classes[..])
+                    + size_of_val(&l.indices[..])
+            }
+            Decoded::Layer(Layer::Lines(l)) => size_of_val(&l.points[..]),
+            Decoded::Layer(Layer::Volumes(l)) => {
+                size_of_val(&l.corners[..]) + size_of_val(&l.indices[..])
+            }
+            Decoded::Layer(Layer::Models(l)) => size_of_val(&l.rows[..]),
+            Decoded::Layer(Layer::Labels(_) | Layer::Relief(_)) => 0,
+            Decoded::Relief { texels, .. } => size_of_val(&texels[..]),
+        }
+    }
 }
 
 pub(crate) struct Read {
@@ -119,10 +153,10 @@ impl Work {
         sent
     }
 
-    pub(crate) fn finished(&mut self) -> Vec<Done> {
-        let done: Vec<Done> = self.done.try_iter().collect();
-        self.pending = self.pending.saturating_sub(done.len());
-        done
+    pub(crate) fn finished(&mut self) -> Option<Done> {
+        let done = self.done.try_recv().ok()?;
+        self.pending = self.pending.saturating_sub(1);
+        Some(done)
     }
 
     pub(crate) fn pending(&self) -> bool {

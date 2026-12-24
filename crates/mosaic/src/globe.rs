@@ -1,3 +1,4 @@
+use std::array::from_fn;
 use std::f64::consts::{PI, TAU};
 
 use tessera::GRID;
@@ -44,6 +45,15 @@ pub(crate) fn lon_lat(p: Vec3) -> (f64, f64) {
 pub(crate) fn tile_point(z: u8, x: f64, y: f64) -> Vec3 {
     let n = f64::from(1u32 << z);
     point(x / n * TAU - PI, (PI - y / n * TAU).sinh().atan())
+}
+
+// `N` rows of `N` points evenly over a tile, its corners among them.
+pub(crate) fn tile_grid<const N: usize>(t: TileKey) -> [[Vec3; N]; N] {
+    let n = f64::from(1u32 << t.z);
+    let step = |at: u32, i: usize| (f64::from(at) + i as f64 / (N - 1) as f64) / n * TAU;
+    let lons: [(f64, f64); N] = from_fn(|i| (step(t.x, i) - PI).sin_cos());
+    let lats: [(f64, f64); N] = from_fn(|j| (PI - step(t.y, j)).sinh().atan().sin_cos());
+    lats.map(|(z, c)| lons.map(|(sin, cos)| Vec3::new(c * cos, c * sin, z)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
