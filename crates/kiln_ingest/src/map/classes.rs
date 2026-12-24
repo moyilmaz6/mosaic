@@ -19,7 +19,7 @@ struct Dict<'a> {
 }
 
 impl<'a> Dict<'a> {
-    pub(super) fn new(column: Option<&'a ArrayRef>) -> Option<Option<Dict<'a>>> {
+    fn new(column: Option<&'a ArrayRef>) -> Option<Option<Dict<'a>>> {
         let Some(column) = column else {
             return Some(None);
         };
