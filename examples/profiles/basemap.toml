@@ -372,7 +372,7 @@ name = "transport"
 from = "segment.line"
 min_zoom = 7
 max_zoom = 15
-tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.2"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 where = "has(kind)"
 feature_min_zoom = "transport_min_zoom[kind]"
@@ -420,7 +420,7 @@ name = "buildings"
 from = ["building.polygon", "building_part.polygon"]
 min_zoom = 13
 max_zoom = 15
-tolerance_px = "zoom >= 15 ? 0.0625 : 0.1"
+tolerance_px = "zoom >= 15 ? 0.0625 : 0.25"
 min_size_px = "zoom >= 15 ? 0.25 : 1.0"
 volumes = true
 where = "!(is_underground ?? false)"
