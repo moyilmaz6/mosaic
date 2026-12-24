@@ -21,6 +21,9 @@ pub(crate) struct Look {
     // One row per landmark at [0, 0], each its own run; `None` for an empty list.
     landmark_rows: Option<Rows>,
     landmark_paints: Vec<ModelPaint>,
+    // The zoom, light and scale of the tables as last painted, and the colours at that light.
+    painted: Option<(f64, f32, f32)>,
+    colours: Vec<Rgb>,
 }
 
 pub(crate) struct LayerLook {
@@ -115,6 +118,8 @@ impl Look {
             labels: Vec::new(),
             landmark_rows: (!rows.is_empty()).then(|| gpu.rows(&rows)),
             landmark_paints: Vec::new(),
+            painted: None,
+            colours: Vec::new(),
         }
     }
 
@@ -166,17 +171,17 @@ impl Look {
         &self.style.titles
     }
 
-    // The light at the camera's zoom, its tints blended by `light`, the day and night number.
-    pub(crate) fn light(&self, zoom: f64, light: f32) -> Light {
-        Light::new(&self.style.light, zoom as f32, &self.style.blend(light))
+    // The light at the camera's zoom, its tints as last painted.
+    pub(crate) fn light(&self, zoom: f64) -> Light {
+        Light::new(&self.style.light, zoom as f32, &self.colours)
     }
 
-    // The haze colour in the target's space and its strength at the camera's tilt, 0 untilted.
-    pub(crate) fn haze(&self, gpu: &Gpu, camera: Camera, light: f32) -> [f32; 4] {
+    // The haze colour as last painted, in the target's space, and its strength at the camera's tilt, 0 untilted.
+    pub(crate) fn haze(&self, gpu: &Gpu, camera: Camera) -> [f32; 4] {
         let z = camera.zoom as f32;
         let haze = &self.style.haze;
         let tilted = camera.tilt.to_radians().sin() / MAX_TILT.to_radians().sin();
-        let [r, g, b, _] = gpu.colour(haze.colour.colour(z, &self.style.blend(light)));
+        let [r, g, b, _] = gpu.colour(haze.colour.colour(z, &self.colours));
         [r, g, b, haze.strength.at(z) * tilted as f32]
     }
 
@@ -241,6 +246,7 @@ impl Look {
 
     // Applies the country's view table to every layer with view classes; `None` shows each as its no-view class.
     pub(crate) fn set_view(&mut self, manifest: &Manifest, view: Option<&str>) {
+        self.painted = None;
         let tables = view.and_then(|c| manifest.views.get(c));
         let shows = |info: &LayerInfo, plain: &[Option<usize>]| -> Vec<Option<usize>> {
             let table = tables.and_then(|t| t.get(&info.name));
@@ -274,7 +280,7 @@ impl Look {
         }
     }
 
-    // Writes every table and the sky in place and gives the clear colour; style pixels are points.
+    // Writes the sky, and every table when the zoom, light, scale or view changed, and gives the clear colour.
     pub(crate) fn paint(
         &mut self,
         gpu: &Gpu,
@@ -283,13 +289,53 @@ impl Look {
         scale: f32,
         edge_depth: f64,
     ) -> [f32; 4] {
-        let zoom = camera.zoom;
+        let painted = Some((camera.zoom, light, scale));
+        if self.painted != painted {
+            self.painted = painted;
+            self.colours = self.style.blend(light);
+            self.paint_tables(gpu, camera.zoom, scale);
+        }
+        let z = camera.zoom as f32;
+        let (s, colours) = (&self.style, &self.colours);
+        let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
+        let glow = gpu.colour(s.atmosphere.colour.colour(z, colours));
+        let star = s
+            .stars
+            .as_ref()
+            .map_or([0.0; 4], |stars| gpu.colour(stars.colour(z, colours)));
+        let width = s.atmosphere.width.at(z);
+        let fade = if width > 0.0 {
+            (-edge_depth as f32 / width).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let clouds = s.clouds.as_ref().map_or([0.0; 4], |c| {
+            let [r, g, b, _] = gpu.colour(c.colour.colour(z, colours));
+            [r, g, b, c.strength.at(z)]
+        });
+        let sky = Sky {
+            stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
+            glow: [glow[0], glow[1], glow[2], width],
+            world: [
+                lon.cos() as f32,
+                lon.sin() as f32,
+                lat.sin() as f32,
+                lat.cos() as f32,
+            ],
+            fade: [GLOW_PEAK * fade, 0.0, 0.0, 0.0],
+            clouds,
+        };
+        gpu.write(&self.sky, &[sky]);
+        gpu.colour(s.space.colour(z, colours))
+    }
+
+    // Style pixels are points.
+    fn paint_tables(&mut self, gpu: &Gpu, zoom: f64, scale: f32) {
         let z = zoom as f32;
-        let colours = self.style.blend(light);
-        let s = &self.style;
+        let (s, colours) = (&self.style, &self.colours);
         let mut rows = vec![[0.0; 4]; CLASSES];
         for (row, stops) in rows.iter_mut().zip([&s.globe, &s.north_cap, &s.south_cap]) {
-            *row = gpu.colour(stops.colour(z, &colours));
+            *row = gpu.colour(stops.colour(z, colours));
         }
         gpu.write(&self.base, &rows);
         let along_per_point = (19.0 - zoom).exp2();
@@ -298,22 +344,24 @@ impl Look {
                 Paint::Fill(fills) => {
                     let values: Vec<[f32; 4]> = fills
                         .iter()
-                        .map(|f| gpu.colour(f.colour(z, &colours)))
+                        .map(|f| gpu.colour(f.colour(z, colours)))
                         .collect();
                     write_palette(gpu, l, &values);
                 }
                 Paint::Model(models) => {
                     l.models.clear();
-                    l.models.extend(models.iter().map(|m| {
-                        ModelPaint::new(gpu, &m.tint, m.floodlight.as_ref(), z, &colours)
-                    }));
+                    l.models.extend(
+                        models.iter().map(|m| {
+                            ModelPaint::new(gpu, &m.tint, m.floodlight.as_ref(), z, colours)
+                        }),
+                    );
                 }
                 Paint::Volume(volumes) => {
                     let mut rows = vec![[0.0; 4]; 2 * CLASSES];
                     for (class, shows) in l.shows.iter().enumerate() {
                         if let Some(v) = shows.map(|i| &volumes[i]) {
-                            rows[class] = gpu.colour(v.roof.colour(z, &colours));
-                            rows[CLASSES + class] = gpu.colour(v.wall.colour(z, &colours));
+                            rows[class] = gpu.colour(v.roof.colour(z, colours));
+                            rows[CLASSES + class] = gpu.colour(v.wall.colour(z, colours));
                         }
                     }
                     l.write(gpu, &rows);
@@ -322,16 +370,14 @@ impl Look {
                     let values: Vec<[[f32; 4]; 3]> = lines
                         .iter()
                         .map(|line| {
-                            let [r, g, b, _] = gpu.colour(line.colour.colour(z, &colours));
+                            let [r, g, b, _] = gpu.colour(line.colour.colour(z, colours));
                             let end = match line.end {
                                 End::Round => 0.0,
                                 End::Butt => 1.0,
                                 End::Square => 2.0,
                             };
                             let (edge, width) = match &line.edge {
-                                Some((w, c)) => {
-                                    (gpu.colour(c.colour(z, &colours)), w.at(z) * scale)
-                                }
+                                Some((w, c)) => (gpu.colour(c.colour(z, colours)), w.at(z) * scale),
                                 None => ([0.0; 4], 0.0),
                             };
                             let (on, inv, high) = match &line.dash {
@@ -365,7 +411,7 @@ impl Look {
                 }
                 Paint::Relief(relief) => {
                     let strength = relief.strength.at(z);
-                    let [r, g, b] = linear(relief.depth.colour(z, &colours));
+                    let [r, g, b] = linear(relief.depth.colour(z, colours));
                     l.hidden = strength <= 0.0;
                     let shading = Shading {
                         depth: [r, g, b, strength],
@@ -385,38 +431,8 @@ impl Look {
         self.landmark_paints.extend(
             s.landmarks
                 .iter()
-                .map(|l| ModelPaint::new(gpu, &l.tint, l.floodlight.as_ref(), z, &colours)),
+                .map(|l| ModelPaint::new(gpu, &l.tint, l.floodlight.as_ref(), z, colours)),
         );
-        let (lon, lat) = (camera.lon.to_radians(), camera.lat.to_radians());
-        let glow = gpu.colour(s.atmosphere.colour.colour(z, &colours));
-        let star = s
-            .stars
-            .as_ref()
-            .map_or([0.0; 4], |stars| gpu.colour(stars.colour(z, &colours)));
-        let width = s.atmosphere.width.at(z);
-        let fade = if width > 0.0 {
-            (-edge_depth as f32 / width).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let clouds = s.clouds.as_ref().map_or([0.0; 4], |c| {
-            let [r, g, b, _] = gpu.colour(c.colour.colour(z, &colours));
-            [r, g, b, c.strength.at(z)]
-        });
-        let sky = Sky {
-            stars: [star[0], star[1], star[2], (0.5 * scale).max(0.6)],
-            glow: [glow[0], glow[1], glow[2], width],
-            world: [
-                lon.cos() as f32,
-                lon.sin() as f32,
-                lat.sin() as f32,
-                lat.cos() as f32,
-            ],
-            fade: [GLOW_PEAK * fade, 0.0, 0.0, 0.0],
-            clouds,
-        };
-        gpu.write(&self.sky, &[sky]);
-        gpu.colour(s.space.colour(z, &colours))
     }
 }
 
