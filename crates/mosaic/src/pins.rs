@@ -415,8 +415,8 @@ impl Pins {
         self.names = names;
         self.showing.clear();
         self.named();
-        if resized || self.slot() != self.pictures.slot() {
-            self.forget();
+        if resized {
+            self.pictures.reset();
         }
         self.resolve_art();
         self.stale = true;
@@ -528,7 +528,7 @@ impl Pins {
                 kind.size = image.drawn(scale);
             }
             self.resolve_art();
-            self.forget();
+            self.pictures.reset();
             self.stale = true;
         }
     }
@@ -717,8 +717,7 @@ impl Pins {
     }
 
     fn ask(&mut self, view: &View, shown: u8, cells: &[u32]) {
-        let budget = self.pictures.budget();
-        if budget == 0 {
+        if self.kinds.is_empty() {
             return;
         }
         let [w, h] = view.size();
@@ -749,12 +748,12 @@ impl Pins {
         found.sort_unstable();
         found.dedup();
         let mut seen = HashSet::new();
-        let names = found
-            .iter()
-            .filter_map(|&(_, p)| self.pins[p as usize].picture.as_deref())
-            .filter(|n| seen.insert(*n))
-            .take(self.pictures.budget());
-        self.pictures.want(self.frame, names);
+        let pictures = found.iter().filter_map(|&(_, p)| {
+            let name = self.pins[p as usize].picture.as_deref()?;
+            let kind = self.kind_of[p as usize]?;
+            (seen.insert(name)).then(|| (name, self.kinds[usize::from(kind)].texels()))
+        });
+        self.pictures.want(self.frame, self.largest(), pictures);
     }
 
     fn items(&self, view: &View, shown: u8, cells: &[u32], eased: f64) -> Vec<Item> {
@@ -1375,15 +1374,11 @@ impl Pins {
         self.hits.clear();
     }
 
-    fn slot(&self) -> [u32; 2] {
-        self.kinds.iter().fold([0, 0], |slot, kind| {
+    fn largest(&self) -> [u32; 2] {
+        self.kinds.iter().fold([1, 1], |largest, kind| {
             let [w, h] = kind.texels();
-            [slot[0].max(w), slot[1].max(h)]
+            [largest[0].max(w), largest[1].max(h)]
         })
-    }
-
-    fn forget(&mut self) {
-        self.pictures.reset(self.slot());
     }
 
     fn resolve_art(&mut self) {

@@ -41,7 +41,7 @@ It is display only: no search, no routing, and nothing about what is under a poi
 - Pin images come from the app at runtime. They are not part of the look.
 - A pin's image is the picture of its kind, such as a cafe or a bar. A venue may also name its own picture. The map
   asks the app for it when that venue is about to show as its own pin, and draws the kind's picture until it
-  arrives.
+  arrives. Each takes only the room its own pixels need, so a few large pictures leave room for many small ones.
 
 ## Crowded pins
 
