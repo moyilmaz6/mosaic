@@ -207,7 +207,7 @@ impl Pictures {
 mod tests {
     use super::*;
 
-    // Guards against one venue's picture written over another's, and against a large kind crowding out small ones.
+    // Guards against one pin's picture written over another's, and against a large kind crowding out small ones.
     #[test]
     fn pictures_of_two_sizes_share_the_texture_without_overlap() {
         let (large, small) = ([420, 480], [180, 210]);
