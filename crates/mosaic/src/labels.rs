@@ -1000,7 +1000,7 @@ impl Labels {
         let Some((points, anchor)) = o.tile.path_at(o.i, o.along) else {
             return Placing::Skipped;
         };
-        let Some((laid, true)) = lay_path(view, &points, anchor, &shaped, fit.px) else {
+        let Some(laid) = lay_path(view, &points, anchor, &shaped, fit.px, true) else {
             return Placing::Skipped;
         };
         let half = fit.px / 2.0;
@@ -1192,7 +1192,12 @@ impl Labels {
                     shaped,
                     path,
                     anchor,
-                } if px > 0.0 => lay_path(view, path, *anchor, shaped, px),
+                } if px > 0.0 => {
+                    let lay = |strict| lay_path(view, path, *anchor, shaped, px, strict);
+                    lay(true)
+                        .map(|laid| (laid, true))
+                        .or_else(|| Some((lay(false)?, false)))
+                }
                 _ => None,
             };
             if laid.as_ref().is_some_and(|(_, fits)| !fits) {
@@ -1520,16 +1525,14 @@ fn lay_path(
     anchor: usize,
     shaped: &Shaped,
     px: f64,
-) -> Option<(Vec<Laid>, bool)> {
+    strict: bool,
+) -> Option<Vec<Laid>> {
     let line = shaped.lines.first()?;
     let screen = path
         .iter()
         .map(|p| view.project_point(*p))
         .collect::<Option<Vec<_>>>()?;
-    match path::lay(&screen, anchor, line, px, true) {
-        Some(laid) => Some((laid, true)),
-        None => path::lay(&screen, anchor, line, px, false).map(|laid| (laid, false)),
-    }
+    path::lay(&screen, anchor, line, px, strict)
 }
 
 fn along(

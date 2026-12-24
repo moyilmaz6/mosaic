@@ -2,7 +2,7 @@ use std::f64::consts::{PI, TAU};
 
 use crate::feel::Tilts;
 use crate::globe::{
-    EARTH_RADIUS_M, MAX_LAT, MAX_TILE_ZOOM, TileKey, lon_lat, mercator_of, point, tile_point,
+    EARTH_RADIUS_M, MAX_LAT, MAX_TILE_ZOOM, TileKey, lon_lat, mercator_of, point, tile_grid,
     world_x, world_y,
 };
 use crate::gpu::Globals;
@@ -18,7 +18,7 @@ const MAX_COVER: usize = 128;
 const LOD_SLACK: f64 = 1.0;
 const COVER_TRIES: u8 = 4;
 const SEEN_FROM: u8 = 3;
-const SAMPLES: u32 = 4;
+const SAMPLES: usize = 5;
 const TURN_STEP: f64 = 0.25;
 const REGION_SIDE: u32 = 16;
 const REGION_STEPS: u32 = 24;
@@ -648,26 +648,21 @@ impl View {
         if !self.meets(p, chord(radius), RAISED_M) {
             return false;
         }
-        let (eye, n) = (self.eye(), f64::from(SAMPLES));
-        let (x0, y0) = (f64::from(t.x), f64::from(t.y));
-        const ROW: usize = SAMPLES as usize + 1;
-        let grid: [Vec3; ROW * ROW] = std::array::from_fn(|k| {
-            let (i, j) = ((k % ROW) as f64, (k / ROW) as f64);
-            tile_point(t.z, x0 + i / n, y0 + j / n)
-        });
+        let eye = self.eye();
+        let grid: [[Vec3; SAMPLES]; SAMPLES] = tile_grid(t);
         let mut spare = 0.0f64;
-        for j in 0..ROW - 1 {
-            for i in 0..ROW - 1 {
-                let at = |a: usize, b: usize| grid[(j + b) * ROW + i + a];
-                let across = (at(0, 0) - at(1, 1))
+        for rows in grid.windows(2) {
+            for i in 1..SAMPLES {
+                let across = (rows[0][i - 1] - rows[1][i])
                     .length()
-                    .max((at(1, 0) - at(0, 1)).length());
+                    .max((rows[0][i] - rows[1][i - 1]).length());
                 spare = spare.max(across / 2.0 * 1.1);
             }
         }
         self.sides().iter().all(|&inward| {
             let norm = inward.length();
-            grid.iter()
+            grid.as_flattened()
+                .iter()
                 .map(|&q| inward.dot(q - eye) + lift(inward, q, RAISED_M))
                 .fold(f64::NEG_INFINITY, f64::max)
                 >= -spare * norm
@@ -777,14 +772,11 @@ impl View {
 }
 
 fn bounds(t: TileKey) -> (Vec3, f64) {
-    let (x, y) = (f64::from(t.x), f64::from(t.y));
-    let mid = tile_point(t.z, x + 0.5, y + 0.5);
+    let grid: [[Vec3; 3]; 3] = tile_grid(t);
+    let mid = grid[1][1];
     let mut radius = 0.0f64;
-    for i in 0..3 {
-        for j in 0..3 {
-            let p = tile_point(t.z, x + f64::from(i) * 0.5, y + f64::from(j) * 0.5);
-            radius = radius.max(2.0 * ((p - mid).length() / 2.0).asin());
-        }
+    for &p in grid.as_flattened() {
+        radius = radius.max(2.0 * ((p - mid).length() / 2.0).asin());
     }
     (mid, radius * 1.1)
 }
