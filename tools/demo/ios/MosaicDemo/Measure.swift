@@ -61,7 +61,7 @@ final class Measure {
             reports = 0
             let loaded = await settle()
             Clock.shared.start()
-            await Turner.turn(map, from: run.view.camera, seconds: turnSeconds)
+            await Mover.move(map, over: moveSeconds, along: run.view.path)
             Clock.shared.pause()
             try? await Task.sleep(for: .milliseconds(300))
             write(summary(Clock.shared.collect(), hz: hz, loaded: loaded))
@@ -147,7 +147,7 @@ final class Measure {
     }
 }
 
-private let turnSeconds = 10.0
+private let moveSeconds = 10.0
 private let degreesPerSecond = 6.0
 private let quietSeconds = 2.0
 private let settleLimit = 30.0
@@ -155,6 +155,21 @@ private let settleLimit = 30.0
 private struct View {
     let key: String
     let camera: Camera
+    var end: Camera?
+
+    func path(_ elapsed: Double) -> Camera {
+        var next = camera
+        guard let end else {
+            next.bearing += degreesPerSecond * elapsed
+            return next
+        }
+        let k = min(elapsed / moveSeconds, 1)
+        next.lon += (end.lon - camera.lon) * k
+        next.lat += (end.lat - camera.lat) * k
+        next.zoom += (end.zoom - camera.zoom) * k
+        next.tilt += (end.tilt - camera.tilt) * k
+        return next
+    }
 }
 
 private struct Run {
@@ -163,6 +178,10 @@ private struct Run {
     let light: Double
 }
 
+// Flies down into streets whose tiles are not read yet.
+private let dive = View(
+    key: "dive", camera: Camera(lon: 12.4550, lat: 41.9050, zoom: 12.5, bearing: 0, tilt: 0),
+    end: Camera(lon: 12.4924, lat: 41.8898, zoom: 17, bearing: 0, tilt: 58))
 private let street = View(key: "street", camera: Camera(lon: 12.4605, lat: 41.9075, zoom: 17.6, bearing: 0, tilt: 60))
 private let colosseum = View(
     key: "colosseum", camera: Camera(lon: 12.4924, lat: 41.8898, zoom: 17.2, bearing: 15, tilt: 58))
@@ -184,7 +203,7 @@ private let naplesPlebiscito = View(key: "naples_plebiscito", camera: Camera(lon
 private let naplesCity = View(key: "naples_city", camera: Camera(lon: 14.247, lat: 40.836, zoom: 15, bearing: 320, tilt: 60))
 
 private let runs: [Run] = [
-    ("rome.pmtiles", [street, colosseum, city, trees, flat]),
+    ("rome.pmtiles", [dive, street, colosseum, city, trees, flat]),
     ("milan.pmtiles", [milanDuomo, milanTowers, milanCity, sanSiro, milanPark]),
     ("florence.pmtiles", [florenceDuomo, florenceCity]),
     ("venice.pmtiles", [veniceMarco, veniceCity]),
@@ -207,7 +226,7 @@ private func f(_ value: Double, _ digits: Int) -> String {
 }
 
 @MainActor
-private final class Turner: NSObject {
+private final class Mover: NSObject {
     private let step: (Double) -> Bool
     private let finished: () -> Void
     private var began: Double?
@@ -217,17 +236,15 @@ private final class Turner: NSObject {
         self.finished = finished
     }
 
-    static func turn(_ map: MapView, from camera: Camera, seconds: Double) async {
+    static func move(_ map: MapView, over seconds: Double, along path: @escaping (Double) -> Camera) async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let turner = Turner(
+            let mover = Mover(
                 step: { elapsed in
-                    var next = camera
-                    next.bearing = camera.bearing + degreesPerSecond * elapsed
-                    map.camera = next
+                    map.camera = path(elapsed)
                     return elapsed < seconds
                 },
                 finished: { done.resume() })
-            let link = CADisplayLink(target: turner, selector: #selector(tick(_:)))
+            let link = CADisplayLink(target: mover, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.add(to: .main, forMode: .common)
         }
