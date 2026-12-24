@@ -1,4 +1,5 @@
 mod budget;
+mod busy;
 mod cleanup;
 mod counts;
 mod dataset;
@@ -12,6 +13,7 @@ mod rusage;
 mod world;
 
 pub use budget::{Budget, Pool};
+pub use busy::unless_busy;
 pub use cleanup::{RemoveOnExit, remove_on_panic};
 pub use counts::{Counter, Counts};
 pub use dataset::{

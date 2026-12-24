@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use kiln_core::{Bbox, DatasetId};
 use kiln_settings::{AttributeSpec, KeyColumns, Limits};
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, StoreError, io_err};
+use crate::{Result, StoreError, io_err, write_synced};
 
 pub const FORMAT: u32 = 7;
 pub(crate) const FILE: &str = "manifest.toml";
+// In a store from the start of its ingest until its manifest is in place.
+pub(crate) const PARTIAL: &str = ".partial";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -153,7 +156,14 @@ pub(crate) fn read(dir: &Path) -> Result<Manifest> {
         format: u32,
     }
     let path = dir.join(FILE);
-    let text = std::fs::read_to_string(&path).map_err(io_err(&path))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        let unfinished = e.kind() == ErrorKind::NotFound && dir.join(PARTIAL).is_file();
+        io_err(&path)(if unfinished {
+            Error::new(e.kind(), "the ingest into this store did not finish")
+        } else {
+            e
+        })
+    })?;
     let bad = |message: String| StoreError::Manifest {
         path: path.clone(),
         message,
@@ -175,7 +185,9 @@ pub(crate) fn write(dir: &Path, manifest: &Manifest) -> Result<u64> {
         path: path.clone(),
         message: e.to_string(),
     })?;
-    std::fs::write(&path, &text).map_err(io_err(&path))?;
+    let part = dir.join(".manifest.tmp");
+    write_synced(&part, text.as_bytes())?;
+    std::fs::rename(&part, &path).map_err(io_err(&path))?;
     Ok(text.len() as u64)
 }
 
