@@ -1,15 +1,15 @@
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use bytemuck::Pod;
-use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Node, Pos};
+use kiln_core::{BASE_LEVEL, DatasetId, GRID_SHIFT, GRID_STEPS, KeepZoom, Node, Pos, unless_busy};
 
 use crate::format::{
     CellRow, ClassEntry, ClassRun, FeatureRow, Header, InteriorRow, KEEP_MAGIC, PartRow, PieceRow,
     RANK_ROWS, RangeRow, SHARD_MAGIC, Section, VERSION, WideRow, tag,
 };
-use crate::manifest::{self, Manifest, ShardEntry};
-use crate::{Result, StoreError, io_err, view};
+use crate::manifest::{self, Manifest, PARTIAL, ShardEntry};
+use crate::{Result, StoreError, io_err, view, write_synced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Head {
@@ -428,11 +428,15 @@ impl KeepBuf {
 // Writes shard files from any thread, then the manifest.
 pub struct StoreBuilder {
     dir: PathBuf,
+    _lock: File,
 }
 
 impl StoreBuilder {
     // Removes an earlier store at `dir`; refuses a non-empty directory that is not a store.
     pub fn create(dir: &Path, datasets: &[DatasetId]) -> Result<StoreBuilder> {
+        std::fs::create_dir_all(dir).map_err(io_err(dir))?;
+        let lock = File::open(dir).map_err(io_err(dir))?;
+        unless_busy(lock.try_lock(), "another run is using this store").map_err(io_err(dir))?;
         clear_store(dir)?;
         for ds in datasets {
             for top in ["base", "derived"] {
@@ -442,6 +446,7 @@ impl StoreBuilder {
         }
         Ok(StoreBuilder {
             dir: dir.to_owned(),
+            _lock: lock,
         })
     }
 
@@ -459,7 +464,7 @@ impl StoreBuilder {
                     (manifest::shard_path(&self.dir, ds, name), shard.bytes()),
                     (manifest::keep_path(&self.dir, ds, name), keep.bytes()),
                 ] {
-                    std::fs::write(&path, bytes).map_err(io_err(&path))?;
+                    write_synced(&path, bytes)?;
                 }
                 Ok(())
             },
@@ -554,29 +559,21 @@ fn hash(bytes: &[u8]) -> u128 {
     u128::from_le_bytes(h.as_bytes()[..16].try_into().expect("16 bytes"))
 }
 
-const PARTIAL: &str = ".partial";
-
 fn clear_store(dir: &Path) -> Result<()> {
     let mut owned = Vec::new();
-    match std::fs::read_dir(dir) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry.map_err(io_err(dir))?;
-                if !entry.file_name().to_string_lossy().starts_with('.') {
-                    owned.push(entry.path());
-                }
-            }
+    for entry in std::fs::read_dir(dir).map_err(io_err(dir))? {
+        let entry = entry.map_err(io_err(dir))?;
+        if !entry.file_name().to_string_lossy().starts_with('.') {
+            owned.push(entry.path());
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_err(dir)(e)),
     }
+    owned.sort_unstable_by_key(|p| !p.ends_with(manifest::FILE));
     if !owned.is_empty() && !dir.join(manifest::FILE).is_file() && !dir.join(PARTIAL).is_file() {
         return Err(StoreError::Format {
             path: dir.to_owned(),
             message: "not empty and not a store; refusing to write a store here".to_owned(),
         });
     }
-    std::fs::create_dir_all(dir).map_err(io_err(dir))?;
     let partial = dir.join(PARTIAL);
     std::fs::write(&partial, b"").map_err(io_err(&partial))?;
     for path in owned {

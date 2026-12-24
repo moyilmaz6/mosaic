@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use bytemuck::Pod;
-use kiln_core::{DatasetId, KeepZoom, Pos};
+use kiln_core::{DatasetId, KeepZoom, Pos, unless_busy};
 use kiln_settings::AttrKind;
 #[cfg(unix)]
 use memmap2::Advice;
@@ -18,10 +18,11 @@ use crate::format::{
 use crate::manifest::{self, DatasetManifest, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
 
-// An open store: the manifest and every shard and keep file mapped, which must not change while it is open.
+// An open store: the manifest and every shard and keep file mapped, locked against an ingest while it is open.
 pub struct Store {
     manifest: Manifest,
     files: Vec<Vec<ShardFiles>>,
+    _lock: File,
 }
 
 struct ShardFiles {
@@ -110,6 +111,9 @@ fn elem(kind: AttrKind, part: u32) -> u64 {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Store> {
+        let lock = File::open(dir).map_err(io_err(dir))?;
+        unless_busy(lock.try_lock_shared(), "another run is writing this store")
+            .map_err(io_err(dir))?;
         let manifest = manifest::read(dir)?;
         let files = manifest
             .datasets
@@ -121,7 +125,11 @@ impl Store {
                     .collect::<Result<Vec<_>>>()
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Store { manifest, files })
+        Ok(Store {
+            manifest,
+            files,
+            _lock: lock,
+        })
     }
 
     pub fn manifest(&self) -> &Manifest {
