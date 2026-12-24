@@ -26,12 +26,16 @@ const READ_BLOCK: u64 = 64 << 10;
 // Ranges at most this far apart are read in one request: about what a request's latency would have read.
 const COALESCE_GAP: u64 = 1 << 20;
 pub(crate) const IO_THREADS: usize = 16;
+// A connection that sends nothing for this long is dropped, and its request tried again.
+const SILENCE: Duration = Duration::from_secs(30);
 
 static AGENT: LazyLock<Agent> = LazyLock::new(|| {
     let config = Agent::config_builder()
         .user_agent("kiln")
         .max_idle_connections(4 * IO_THREADS)
         .max_idle_connections_per_host(4 * IO_THREADS)
+        .timeout_connect(Some(SILENCE))
+        .timeout_per_read(Some(SILENCE))
         .build();
     Agent::new_with_config(config)
 });
