@@ -318,19 +318,30 @@ fn bend(sb: vec2<f32>, dir: vec2<f32>, valid: bool, c_at: vec2<u32>, px: vec2<f3
     return vec2<f32>(atan2(abs(side), dot(dir, e)), side);
 }
 
+// The instance from one line's last point to the next line's first draws no segment, but the next line's start.
+fn starts(v: Segment) -> bool {
+    return ((v.a_bits >> 8u) & END_LAST) != 0u;
+}
+
+fn paint_of(v: Segment) -> Paint {
+    return paints.classes[select(v.a_bits, v.b_bits, starts(v)) & 0xffu];
+}
+
 fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> Stroke {
     var out: Stroke;
     out.position = AWAY;
     out.colour = vec4<f32>(colour, 1.0);
     out.dash = 0.0;
     out.on = 1.0;
-    let a_end = (v.a_bits >> 8u) & 0xffu;
-    let b_end = (v.b_bits >> 8u) & 0xffu;
-    if half <= 0.0 || (a_end & END_LAST) != 0u {
+    let start = starts(v);
+    let tip = v.shape.x > 1.5;
+    if half <= 0.0 || (start && !tip) {
         return out;
     }
-    let pa = ground(v.a_at);
-    let pb = ground(v.b_at);
+    let a_at = select(v.a_at, v.b_at, start);
+    let b_at = select(v.b_at, v.c_at, start);
+    let pa = ground(a_at);
+    let pb = ground(b_at);
     let g = globals.screen;
     let dc = globals.frame.w * globals.tilt.x;
     let lean = globals.frame.w * globals.tilt.y / (dc + 1.0);
@@ -342,8 +353,8 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     }
     var ca = clip(pa);
     var cb = clip(pb);
-    var ta = vec2<f32>(v.a_at);
-    var tb = vec2<f32>(v.b_at);
+    var ta = vec2<f32>(a_at);
+    var tb = vec2<f32>(b_at);
     let near = globals.tilt.z;
     let b_near = cb.w < near;
     if ca.w < near && b_near {
@@ -367,24 +378,18 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     if len > 1e-6 {
         dir = d / len;
     }
-    let at_b = (u32(v.shape.x) & 1u) == 1u;
-    let end = select(a_end, b_end, at_b);
-    var along = v.shape.y;
+    let at_b = !start && v.shape.x > 0.5;
+    var along = select(v.shape.y, -v.shape.y, start);
     var across = v.shape.z;
-    let joins = (end & (END_FIRST | END_LAST)) == 0u;
-    if joins && v.shape.x > 1.5 {
-        if at_b {
-            let turn = bend(sb, dir, len > 1e-6 && !b_near, v.c_at, px);
-            let a = acos(clamp(across, -1.0, 1.0)) / PI;
-            let swept = select(a * turn.x, PI - turn.x * (1.0 - a), turn.y > 0.0);
-            let round = along * along + across * across > 0.5;
-            along = select(0.0, sin(swept), round);
-            across = select(0.0, cos(swept), round);
-        } else {
-            along = 0.0;
-            across = 0.0;
-        }
-    } else if (end & END_CUT) == 0u && !joins {
+    let end = (v.b_bits >> 8u) & 0xffu;
+    if tip && (end & (END_FIRST | END_LAST)) == 0u {
+        let turn = bend(sb, dir, len > 1e-6 && !b_near, v.c_at, px);
+        let a = acos(clamp(across, -1.0, 1.0)) / PI;
+        let swept = select(a * turn.x, PI - turn.x * (1.0 - a), turn.y > 0.0);
+        let rim = along * along + across * across > 0.5;
+        along = select(0.0, sin(swept), rim);
+        across = select(0.0, cos(swept), rim);
+    } else if tip && (end & END_CUT) == 0u {
         let shape = u32(p.fill.a + 0.5);
         if shape == BUTT {
             along = 0.0;
@@ -399,8 +404,9 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     out.position = vec4<f32>(s / px * base.w, base.z, base.w);
     out.at = select(ta, tb, at_b);
     if dashed && p.shape.y < 1.0 {
-        let hi = f32(v.a_along >> 16u);
-        let lo = f32(v.a_along & 0xffffu);
+        let begun = select(v.a_along, v.b_along, start);
+        let hi = f32(begun >> 16u);
+        let lo = f32(begun & 0xffffu);
         let phase = fract(fract(hi * p.shape.w) + lo * p.shape.z);
         let ahead = select(0.0, f32(v.b_along - v.a_along), at_b) + along * half * globals.pixels.z;
         out.dash = phase + ahead * p.shape.z;
@@ -411,14 +417,14 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
 
 @vertex
 fn edge(v: Segment) -> Stroke {
-    let p = paints.classes[v.a_bits & 0xffu];
+    let p = paint_of(v);
     let half = select(0.0, p.shape.x + p.edge.a, p.edge.a > 0.0 && p.shape.x > 0.0);
     return segment(v, p, half, p.edge.rgb, false);
 }
 
 @vertex
 fn line(v: Segment) -> Stroke {
-    let p = paints.classes[v.a_bits & 0xffu];
+    let p = paint_of(v);
     return segment(v, p, p.shape.x, p.fill.rgb, true);
 }
 
