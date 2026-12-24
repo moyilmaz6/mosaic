@@ -102,8 +102,9 @@ struct Segment {
 struct Stroke {
     @builtin(position) position: vec4<f32>,
     @location(0) colour: vec4<f32>,
-    @location(1) dash: vec2<f32>,
+    @location(1) dash: f32,
     @location(2) at: vec2<f32>,
+    @location(3) @interpolate(flat) on: f32,
 }
 
 const X_STEP: f32 = 1.4629180792671596e-9;
@@ -321,7 +322,8 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
     var out: Stroke;
     out.position = AWAY;
     out.colour = vec4<f32>(colour, 1.0);
-    out.dash = vec2<f32>(0.0, 1.0);
+    out.dash = 0.0;
+    out.on = 1.0;
     let a_end = (v.a_bits >> 8u) & 0xffu;
     let b_end = (v.b_bits >> 8u) & 0xffu;
     if half <= 0.0 || (a_end & END_LAST) != 0u {
@@ -401,7 +403,8 @@ fn segment(v: Segment, p: Paint, half: f32, colour: vec3<f32>, dashed: bool) -> 
         let lo = f32(v.a_along & 0xffffu);
         let phase = fract(fract(hi * p.shape.w) + lo * p.shape.z);
         let ahead = select(0.0, f32(v.b_along - v.a_along), at_b) + along * half * globals.pixels.z;
-        out.dash = vec2<f32>(phase + ahead * p.shape.z, p.shape.y);
+        out.dash = phase + ahead * p.shape.z;
+        out.on = p.shape.y;
     }
     return out;
 }
@@ -421,13 +424,13 @@ fn line(v: Segment) -> Stroke {
 
 @fragment
 fn stroke(in: Stroke) -> @location(0) vec4<f32> {
-    let step = fwidth(in.dash.x);
+    let step = fwidth(in.dash);
     let pixel = fwidth(in.at);
     if !kept(in.at, pixel) {
         discard;
     }
-    let f = fract(in.dash.x);
-    let on = in.dash.y;
+    let f = fract(in.dash);
+    let on = in.on;
     var inside = min(f, on - f);
     if f > on {
         inside = -min(f - on, 1.0 - f);
