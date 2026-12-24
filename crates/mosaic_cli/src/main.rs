@@ -18,6 +18,8 @@ use serde_json::Value;
 
 const FRAMES: u32 = 100;
 const TIMED_FRAMES: u32 = 20;
+const LEG_FRAMES: u32 = 240;
+const FRAME_S: f64 = 1.0 / 60.0;
 
 #[derive(Parser)]
 #[command(name = "mosaic", about = "Mosaic, the map renderer")]
@@ -30,6 +32,8 @@ struct Cli {
 enum Command {
     /// Render one view of an archive with a style to a PNG, with no window.
     Shot(Box<Shot>),
+    /// Time the map's own work for each frame while the camera moves at 60 frames a second, drawing nothing.
+    Pace(Pace),
     /// Check a look as Mosaic takes it: the style, its fit to a tileset, and every file it names.
     Check(Check),
 }
@@ -96,6 +100,21 @@ struct Shot {
     out: PathBuf,
 }
 
+#[derive(Args)]
+struct Pace {
+    archive: PathBuf,
+    style: PathBuf,
+    /// The view centre and zoom the moves start from: <lon>,<lat>,<zoom>.
+    #[arg(long, value_parser = parse_at, allow_hyphen_values = true)]
+    at: At,
+    /// <width>x<height> in pixels.
+    #[arg(long, value_parser = parse_size, default_value = "430x932")]
+    size: Size,
+    /// Device pixels per point.
+    #[arg(long, default_value_t = 1.0, value_parser = parse_scale)]
+    scale: f32,
+}
+
 #[derive(Clone, Copy)]
 struct At {
     lon: f64,
@@ -112,6 +131,7 @@ struct Size {
 fn main() -> ExitCode {
     let done = match Cli::parse().command {
         Command::Shot(shot) => run(&shot),
+        Command::Pace(p) => pace(&p),
         Command::Check(check) => check_look(&check),
     };
     match done {
@@ -128,33 +148,9 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     let archive = Archive::open(&shot.archive)?;
     let style =
         fs::read_to_string(&shot.style).map_err(|e| format!("{}: {e}", shot.style.display()))?;
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
-    let (device, queue) =
-        block_on(adapter.request_device(&mosaic::device_descriptor(&adapter.limits())))?;
-    let most = device.limits().max_texture_dimension_2d;
-    if size.width > most || size.height > most {
-        return Err(format!("--size is at most {most}x{most}").into());
-    }
-
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let extent = wgpu::Extent3d {
-        width: size.width,
-        height: size.height,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("shot"),
-        size: extent,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-
-    let mut map = Map::new(&device, &queue, format);
+    let (device, queue, texture) =
+        target(wgpu::InstanceDescriptor::new_without_display_handle(), size)?;
+    let mut map = Map::new(&device, &queue, texture.format());
     map.resize(size.width, size.height);
     map.set_scale(shot.scale);
     let n = shot.scale.round().clamp(1.0, 3.0) as u32;
@@ -184,89 +180,35 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     }
     map.set_languages(&shot.languages);
     map.set_glows(scattered(shot));
-    loop {
-        settle(&mut map);
-        let wants = map.wanted().parts;
-        if wants.is_empty() {
-            break;
-        }
-        for part in wants {
-            if let Part::Range(range) = part {
-                map.deliver(part, archive.range(range.offset, range.len));
-            }
-        }
-    }
-    check(map.reports())?;
     let target = texture.create_view(&Default::default());
-    let look = shot.style.parent().unwrap_or(Path::new("."));
-    let mut device_fonts = DeviceFonts::new(shot.device_fonts.as_deref())?;
-    let (mut pictures, mut held, mut refused) = (0, 0, 0);
+    let mut host = Host {
+        archive,
+        look: shot.style.parent().unwrap_or(Path::new(".")).to_owned(),
+        venues: shot.venues.clone(),
+        n,
+        device_fonts: DeviceFonts::new(shot.device_fonts.as_deref())?,
+        pictures: 0,
+        held: 0,
+        refused: 0,
+    };
+    host.load(&mut map)?;
     let mut frames = 0;
     for frame in 0..FRAMES {
         settle(&mut map);
         map.render(f64::from(frame), || Some(target.clone()));
         frames = frame + 1;
-        let asks = map.asks();
-        let answered = !asks.is_empty();
-        for ask in asks {
-            match ask {
-                Ask::Picture(name) => {
-                    pictures += 1;
-                    let Some(dir) = &shot.venues else { continue };
-                    let path = dir.join("pictures").join(format!("{name}@{n}x.png"));
-                    if !path.exists() {
-                        continue;
-                    }
-                    let (width, height, pixels) = read_png(&path)?;
-                    map.set_picture(&name, width, height, &pixels);
-                    let reports = map.reports();
-                    match reports.iter().any(|r| matches!(r, Report::Pins(_))) {
-                        true => refused += 1,
-                        false => held += 1,
-                    }
-                    check(reports)?;
-                }
-                Ask::Font(file) => {
-                    let data = fs::read(look.join("fonts").join(&file.name)).ok();
-                    map.set_font(&file, data.map(FontData::new));
-                }
-                Ask::Icon(file) => {
-                    let name = &file.name;
-                    let path = look.join("icons").join(format!("{name}@{n}x.png"));
-                    let image = read_png(&path).ok().map(|(width, height, pixels)| Image {
-                        width,
-                        height,
-                        pixels,
-                        anchor: [0.5, 0.5],
-                        margin: [0.0; 4],
-                        size: None,
-                    });
-                    map.set_icon(&file, image);
-                }
-                Ask::DeviceFont(ask) => {
-                    let id = ask.id;
-                    map.set_device_font(id, device_fonts.find(&ask));
-                }
-                Ask::Model(file) => {
-                    let bytes = fs::read(look.join("models").join(&file.name)).ok();
-                    map.set_model(&file, bytes.as_deref());
-                }
-            }
-        }
-        let wants = map.wanted().parts;
-        let fetched = !wants.is_empty();
-        for part in wants {
-            if let Part::Range(range) = part {
-                map.deliver(part, archive.range(range.offset, range.len));
-            }
-        }
+        let answered = host.answer(&mut map)?;
+        let fetched = host.deliver(&mut map);
         check(map.reports())?;
         if !answered && !fetched && !map.busy() {
             break;
         }
     }
     if shot.venues.is_some() {
-        println!("own pictures: {pictures} asked, {held} held, {refused} refused");
+        println!(
+            "own pictures: {} asked, {} held, {} refused",
+            host.pictures, host.held, host.refused
+        );
     }
     let stats = map.stats();
     println!(
@@ -301,6 +243,7 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     );
     check(map.reports())?;
 
+    let extent = texture.size();
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -343,6 +286,202 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     fs::write(out, kiln_png::encode(size.width, size.height, &pixels))
         .map_err(|e| format!("{}: {e}", out.display()))?;
     Ok(())
+}
+
+// A leg's camera from its start, 0, to its end, 1.
+type Move = fn(At, f64) -> Camera;
+
+const MOVES: [(&str, Move); 5] = [
+    ("pan", |at, k| Camera {
+        lon: at.lon + (k - 0.5) * 2000.0 / at.zoom.exp2(),
+        ..camera(at)
+    }),
+    ("turn", |at, k| Camera {
+        bearing: 90.0 * k,
+        tilt: 60.0,
+        ..camera(at)
+    }),
+    ("zoom in", |at, k| Camera {
+        zoom: at.zoom - 3.0 + 5.0 * k,
+        ..camera(at)
+    }),
+    ("zoom out", |at, k| Camera {
+        zoom: at.zoom + 2.0 - 5.0 * k,
+        tilt: 60.0,
+        ..camera(at)
+    }),
+    ("still", |at, _| camera(at)),
+];
+
+fn camera(at: At) -> Camera {
+    Camera {
+        lon: at.lon,
+        lat: at.lat,
+        zoom: at.zoom,
+        bearing: 0.0,
+        tilt: 0.0,
+    }
+}
+
+fn pace(p: &Pace) -> Result<(), Box<dyn Error>> {
+    let archive = Archive::open(&p.archive)?;
+    let style = fs::read_to_string(&p.style).map_err(|e| format!("{}: {e}", p.style.display()))?;
+    let mut noop = wgpu::InstanceDescriptor::new_without_display_handle();
+    noop.backends = wgpu::Backends::NOOP;
+    noop.backend_options.noop.enable = true;
+    let (device, queue, texture) = target(noop, p.size)?;
+    let target = texture.create_view(&Default::default());
+    let mut map = Map::new(&device, &queue, texture.format());
+    map.resize(p.size.width, p.size.height);
+    map.set_scale(p.scale);
+    map.set_style(&style);
+    let mut host = Host {
+        archive,
+        look: p.style.parent().unwrap_or(Path::new(".")).to_owned(),
+        venues: None,
+        n: p.scale.round().clamp(1.0, 3.0) as u32,
+        device_fonts: DeviceFonts::new(None)?,
+        pictures: 0,
+        held: 0,
+        refused: 0,
+    };
+    println!("ms a frame     median     95%     most");
+    let mut now = 0.0;
+    for (name, at) in MOVES {
+        map.set_camera(at(p.at, 0.0));
+        host.load(&mut map)?;
+        let mut times = Vec::with_capacity(LEG_FRAMES as usize);
+        for frame in 0..LEG_FRAMES {
+            map.set_camera(at(p.at, f64::from(frame) / f64::from(LEG_FRAMES - 1)));
+            now += FRAME_S;
+            let start = Instant::now();
+            map.install();
+            map.render(now, || Some(target.clone()));
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+            device.poll(wgpu::PollType::Poll)?;
+            host.answer(&mut map)?;
+            host.deliver(&mut map);
+            std::thread::sleep(Duration::from_secs_f64(FRAME_S).saturating_sub(start.elapsed()));
+        }
+        times.sort_by(f64::total_cmp);
+        let at = |share: f64| times[((times.len() - 1) as f64 * share) as usize];
+        println!("{name:12} {:8.2} {:7.2} {:8.2}", at(0.5), at(0.95), at(1.0));
+    }
+    check(map.reports())
+}
+
+type Target = (wgpu::Device, wgpu::Queue, wgpu::Texture);
+
+fn target(on: wgpu::InstanceDescriptor, size: Size) -> Result<Target, Box<dyn Error>> {
+    let instance = wgpu::Instance::new(on);
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+    let (device, queue) =
+        block_on(adapter.request_device(&mosaic::device_descriptor(&adapter.limits())))?;
+    let most = device.limits().max_texture_dimension_2d;
+    if size.width > most || size.height > most {
+        return Err(format!("--size is at most {most}x{most}").into());
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shot"),
+        size: wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    Ok((device, queue, texture))
+}
+
+// What an app does for the map: reads its tiles, its look's files and its pins' pictures.
+struct Host {
+    archive: Archive,
+    look: PathBuf,
+    venues: Option<PathBuf>,
+    n: u32,
+    device_fonts: DeviceFonts,
+    pictures: u32,
+    held: u32,
+    refused: u32,
+}
+
+impl Host {
+    fn load(&self, map: &mut Map) -> Result<(), Box<dyn Error>> {
+        settle(map);
+        while self.deliver(map) {
+            settle(map);
+        }
+        check(map.reports())
+    }
+
+    fn deliver(&self, map: &mut Map) -> bool {
+        let wants = map.wanted().parts;
+        for &part in &wants {
+            if let Part::Range(range) = part {
+                map.deliver(part, self.archive.range(range.offset, range.len));
+            }
+        }
+        !wants.is_empty()
+    }
+
+    fn answer(&mut self, map: &mut Map) -> Result<bool, Box<dyn Error>> {
+        let asks = map.asks();
+        let answered = !asks.is_empty();
+        for ask in asks {
+            match ask {
+                Ask::Picture(name) => {
+                    self.pictures += 1;
+                    let Some(dir) = &self.venues else { continue };
+                    let path = dir.join("pictures").join(format!("{name}@{}x.png", self.n));
+                    if !path.exists() {
+                        continue;
+                    }
+                    let (width, height, pixels) = read_png(&path)?;
+                    map.set_picture(&name, width, height, &pixels);
+                    let reports = map.reports();
+                    match reports.iter().any(|r| matches!(r, Report::Pins(_))) {
+                        true => self.refused += 1,
+                        false => self.held += 1,
+                    }
+                    check(reports)?;
+                }
+                Ask::Font(file) => {
+                    let data = fs::read(self.look.join("fonts").join(&file.name)).ok();
+                    map.set_font(&file, data.map(FontData::new));
+                }
+                Ask::Icon(file) => {
+                    let name = &file.name;
+                    let path = self
+                        .look
+                        .join("icons")
+                        .join(format!("{name}@{}x.png", self.n));
+                    let image = read_png(&path).ok().map(|(width, height, pixels)| Image {
+                        width,
+                        height,
+                        pixels,
+                        anchor: [0.5, 0.5],
+                        margin: [0.0; 4],
+                        size: None,
+                    });
+                    map.set_icon(&file, image);
+                }
+                Ask::DeviceFont(ask) => {
+                    let id = ask.id;
+                    map.set_device_font(id, self.device_fonts.find(&ask));
+                }
+                Ask::Model(file) => {
+                    let bytes = fs::read(self.look.join("models").join(&file.name)).ok();
+                    map.set_model(&file, bytes.as_deref());
+                }
+            }
+        }
+        Ok(answered)
+    }
 }
 
 fn scattered(shot: &Shot) -> Vec<Glow> {
