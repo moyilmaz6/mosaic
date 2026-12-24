@@ -868,6 +868,70 @@ impl Map {
         let shades = raising && (light.shadow > 0.0 || light.occlusion > 0.0);
         let lighting = light.lighting(&view, self.gpu.gamma());
         let mut calls = Vec::new();
+        for (i, layer) in look.layers.iter().enumerate() {
+            let from = self
+                .placed_shadows_from
+                .or(look.shadows_from(layer).map(f64::from));
+            for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
+                for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
+                    let volume = |geometry| DrawCall {
+                        pipe,
+                        paint: layer.table.as_ref().map(|t| &t.group),
+                        geometry,
+                        uniform: DrawUniform {
+                            cap: [1.0, 0.0, 0.0, 1.0],
+                            ..uniform(pick)
+                        },
+                    };
+                    match (pipe, drawn) {
+                        (Pipe::Roof, Drawn::Volumes(v)) => {
+                            calls.push(volume(Geometry::Roofs(v, &drawn_keys)));
+                        }
+                        (Pipe::Wall, Drawn::Volumes(v)) => {
+                            calls.push(volume(Geometry::Walls(v, &drawn_keys)));
+                        }
+                        (Pipe::Model, Drawn::Models(rows)) => {
+                            let reach = reach(&view, from, pick.key);
+                            for run in &rows.runs {
+                                if let Some((mesh, paint)) =
+                                    ready(look, layer, run.model, &self.models)
+                                {
+                                    let geometry = Geometry::Model(mesh, rows, *run);
+                                    calls.push(model_call(
+                                        geometry,
+                                        mesh.top,
+                                        paint,
+                                        DrawUniform {
+                                            reach,
+                                            ..uniform(pick)
+                                        },
+                                    ));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        if let Some(rows) = look.landmark_rows() {
+            for &i in &in_picture {
+                let entry = self.footprints[i].entry;
+                let l = &look.landmarks()[entry];
+                if let (Some(ModelSlot::Ready(mesh, ..)), Some(paint)) =
+                    (self.models.get(&l.file), look.landmark_paint(entry))
+                {
+                    let geometry = Geometry::Model(mesh, rows, rows.runs[entry]);
+                    let at = DrawUniform {
+                        origin: [l.world[0], l.world[1], 0, 0],
+                        ..DrawUniform::default()
+                    };
+                    let mut call = model_call(geometry, mesh.top, paint, at);
+                    call.uniform.cap[2] = 1.0;
+                    calls.push(call);
+                }
+            }
+        }
         let sky = |pass| DrawCall {
             pipe: Pipe::Sky(pass),
             paint: Some(look.sky()),
@@ -983,70 +1047,6 @@ impl Map {
             calls.push(sky(SkyPass::Haze));
         }
         self.markers.circles(&mut calls);
-        for (i, layer) in look.layers.iter().enumerate() {
-            let from = self
-                .placed_shadows_from
-                .or(look.shadows_from(layer).map(f64::from));
-            for pipe in [Pipe::Roof, Pipe::Wall, Pipe::Model] {
-                for &(_, pick, drawn) in found.iter().filter(|(l, _, _)| *l == i) {
-                    let volume = |geometry| DrawCall {
-                        pipe,
-                        paint: layer.table.as_ref().map(|t| &t.group),
-                        geometry,
-                        uniform: DrawUniform {
-                            cap: [1.0, 0.0, 0.0, 1.0],
-                            ..uniform(pick)
-                        },
-                    };
-                    match (pipe, drawn) {
-                        (Pipe::Roof, Drawn::Volumes(v)) => {
-                            calls.push(volume(Geometry::Roofs(v, &drawn_keys)));
-                        }
-                        (Pipe::Wall, Drawn::Volumes(v)) => {
-                            calls.push(volume(Geometry::Walls(v, &drawn_keys)));
-                        }
-                        (Pipe::Model, Drawn::Models(rows)) => {
-                            let reach = reach(&view, from, pick.key);
-                            for run in &rows.runs {
-                                if let Some((mesh, paint)) =
-                                    ready(look, layer, run.model, &self.models)
-                                {
-                                    let geometry = Geometry::Model(mesh, rows, *run);
-                                    calls.push(model_call(
-                                        geometry,
-                                        mesh.top,
-                                        paint,
-                                        DrawUniform {
-                                            reach,
-                                            ..uniform(pick)
-                                        },
-                                    ));
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        if let Some(rows) = look.landmark_rows() {
-            for &i in &in_picture {
-                let entry = self.footprints[i].entry;
-                let l = &look.landmarks()[entry];
-                if let (Some(ModelSlot::Ready(mesh, ..)), Some(paint)) =
-                    (self.models.get(&l.file), look.landmark_paint(entry))
-                {
-                    let geometry = Geometry::Model(mesh, rows, rows.runs[entry]);
-                    let at = DrawUniform {
-                        origin: [l.world[0], l.world[1], 0, 0],
-                        ..DrawUniform::default()
-                    };
-                    let mut call = model_call(geometry, mesh.top, paint, at);
-                    call.uniform.cap[2] = 1.0;
-                    calls.push(call);
-                }
-            }
-        }
         self.glows.draw(&view, self.gpu.gamma(), &mut calls);
         self.markers.models(&mut calls);
         if look.glow_width(self.camera.zoom) > 0.0 && edge_depth < 0.0 {
