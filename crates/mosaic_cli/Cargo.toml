@@ -16,7 +16,10 @@ kiln_png.workspace = true
 mosaic.workspace = true
 serde_json.workspace = true
 tessera.workspace = true
-wgpu.workspace = true
+wgpu = { workspace = true, features = ["noop"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { workspace = true, features = ["vulkan"] }
 
 [lints]
 workspace = true
