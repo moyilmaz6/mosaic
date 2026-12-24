@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::fs;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind, Read};
 use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,8 +12,7 @@ use bytes::Bytes;
 use kiln_core::{Bbox, DataType};
 use rayon::prelude::*;
 use serde_json::Value;
-use ureq::http::Response;
-use ureq::{Agent, Body};
+use ureq::Agent;
 
 use crate::cache::Cache;
 use crate::source::{Location, SourceFile};
@@ -181,33 +180,41 @@ fn json(url: &str) -> Result<Option<Value>> {
 }
 
 fn json_bytes(url: &str) -> Result<Option<Vec<u8>>> {
-    let response = match fetch(url, None) {
-        Ok(response) => response,
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(e) => return Err(http_error(url, e)),
-    };
-    let mut body = response.into_body();
-    body.with_config()
-        .limit(JSON_LIMIT)
-        .read_to_vec()
-        .map(Some)
-        .map_err(|e| http_error(url, e))
+    match fetch(url, JSON_LIMIT) {
+        Ok(body) => Ok(Some(body)),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
+        Err(e) => Err(http_error(url, e)),
+    }
 }
 
 fn parse_json(url: &str, bytes: &[u8]) -> Result<Value> {
     serde_json::from_slice(bytes).map_err(|e| http_error(url, e))
 }
 
-// Retries transport errors and 5xx; a 4xx is final.
-pub(crate) fn fetch(url: &str, range: Option<&str>) -> Result<Response<Body>, ureq::Error> {
+// The whole body, at most `limit` bytes.
+pub(crate) fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
+    retried(|| {
+        AGENT
+            .get(url)
+            .call()?
+            .into_body()
+            .into_with_config()
+            .limit(limit)
+            .read_to_vec()
+    })
+}
+
+// Tries again after a transport error, a body cut short or a 5xx; a 4xx and a body over its limit are final.
+fn retried<T>(mut run: impl FnMut() -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
     let mut attempt = 0;
     loop {
-        let mut request = AGENT.get(url);
-        if let Some(range) = range {
-            request = request.header("Range", range);
-        }
-        match request.call() {
-            Err(e) if !matches!(e, ureq::Error::StatusCode(400..500)) && attempt + 1 < ATTEMPTS => {
+        match run() {
+            Err(e)
+                if !matches!(
+                    e,
+                    ureq::Error::StatusCode(400..500) | ureq::Error::BodyExceedsLimit(_)
+                ) && attempt + 1 < ATTEMPTS =>
+            {
                 attempt += 1;
                 std::thread::sleep(Duration::from_millis(500 << attempt));
             }
@@ -253,13 +260,7 @@ pub(crate) fn fetch_held(
             at: url.clone(),
             message,
         };
-        let body = fetch(&url, None)
-            .map_err(|e| refused(e.to_string()))?
-            .into_body()
-            .with_config()
-            .limit(limit)
-            .read_to_vec()
-            .map_err(|e| refused(e.to_string()))?;
+        let body = fetch(&url, limit).map_err(|e| refused(e.to_string()))?;
         bodies.push((i, body));
     }
     if bodies.is_empty() {
@@ -342,15 +343,40 @@ impl HttpFile {
         Ok(bytes)
     }
 
-    // Exactly `buf.len()` bytes from `start`; the response must name that range of the listed length.
+    // Exactly `buf.len()` bytes from `start`; a body cut short is resumed where it stopped, from the same file.
     fn read_into(&self, start: u64, buf: &mut [u8]) -> Result<()> {
-        if buf.is_empty() {
-            return Ok(());
+        let mut done = 0;
+        let mut first = None;
+        while done < buf.len() {
+            let (read, etag) = retried(|| self.read_some(start + done as u64, &mut buf[done..]))
+                .map_err(|e| http_error(&self.url, e))?;
+            if done == 0 {
+                first = etag;
+            } else if etag != first {
+                return Err(http_error(&self.url, "the file changed while it was read"));
+            }
+            done += read;
         }
-        let length = buf.len();
-        let end = start + length as u64 - 1;
-        let response = fetch(&self.url, Some(&format!("bytes={start}-{end}")))
-            .map_err(|e| http_error(&self.url, e))?;
+        if let (Some(cache), Some(etag)) = (&self.remote.cache, first) {
+            cache.etag(self, &etag)?;
+        }
+        self.remote
+            .network
+            .fetch_add(buf.len() as u64, Ordering::Relaxed);
+        Ok(())
+    }
+
+    // At least one byte into a `buf` that is not empty, and the ETag; the response must name the range asked for.
+    fn read_some(
+        &self,
+        start: u64,
+        buf: &mut [u8],
+    ) -> Result<(usize, Option<String>), ureq::Error> {
+        let end = start + buf.len() as u64 - 1;
+        let response = AGENT
+            .get(&*self.url)
+            .header("Range", format!("bytes={start}-{end}"))
+            .call()?;
         let header = |name: &str| {
             let value = response.headers().get(name)?;
             value.to_str().ok().map(str::to_owned)
@@ -362,32 +388,28 @@ impl HttpFile {
             start..=end,
             self.len,
         ) {
-            return Err(http_error(
-                &self.url,
-                format!(
-                    "range response does not match bytes {start}-{end} of {} bytes",
-                    self.len
-                ),
-            ));
+            let message = format!(
+                "range response does not match bytes {start}-{end} of {} bytes",
+                self.len
+            );
+            return Err(ureq::Error::Other(message.into()));
         }
         let etag = header("etag");
-        response
+        let mut body = response
             .into_body()
             .into_with_config()
-            .limit(length as u64)
-            .reader()
-            .read_exact(buf)
-            .map_err(|e| match e.kind() {
-                ErrorKind::UnexpectedEof => http_error(&self.url, "short range read"),
-                _ => http_error(&self.url, e),
-            })?;
-        if let (Some(cache), Some(etag)) = (&self.remote.cache, etag) {
-            cache.etag(self, &etag)?;
+            .limit(buf.len() as u64)
+            .reader();
+        let mut read = 0;
+        while read < buf.len() {
+            match body.read(&mut buf[read..]) {
+                Ok(0) | Err(_) if read > 0 => break,
+                Ok(0) => return Err(io::Error::from(ErrorKind::UnexpectedEof).into()),
+                Ok(n) => read += n,
+                Err(e) => return Err(e.into()),
+            }
         }
-        self.remote
-            .network
-            .fetch_add(length as u64, Ordering::Relaxed);
-        Ok(())
+        Ok((read, etag))
     }
 
     pub fn read_cached(&self, start: u64, length: usize) -> Result<Bytes> {
@@ -432,13 +454,13 @@ pub(crate) struct RangeReader {
 }
 
 impl Read for RangeReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if self.block.is_empty() && self.at < self.file.len {
             let length = READ_BLOCK.min(self.file.len - self.at) as usize;
             self.block = self
                 .file
                 .read(self.at, length)
-                .map_err(std::io::Error::other)?
+                .map_err(io::Error::other)?
                 .into();
             self.at += length as u64;
         }
