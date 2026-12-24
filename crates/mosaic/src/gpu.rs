@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytemuck::{Pod, Zeroable};
-use tessera::{LinePoint, ModelRow, VolumeCorner};
+use tessera::{END_LAST, LinePoint, ModelRow, VolumeCorner};
 use wgpu::util::DeviceExt;
 
 use crate::landmarks::{Covered, Stretch};
@@ -17,7 +17,7 @@ use crate::text::Text;
 pub(crate) const SAMPLES: u32 = 4;
 pub(crate) const CLASSES: usize = tessera::MAX_CLASSES;
 const DISC: u32 = 8;
-const TEMPLATE_LEN: u32 = 6 + 2 * DISC * 3;
+const TEMPLATE_LEN: u32 = 6 + DISC * 3;
 const POINT: u64 = size_of::<LinePoint>() as u64;
 const ERRORS: usize = 16;
 const SPRITE: u64 = size_of::<Sprite>() as u64;
@@ -155,7 +155,7 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    // The run's segments less the stretches hidden under the landmarks drawn, as ranges of segments.
+    // The run's points less the stretches hidden under the landmarks drawn, as ranges of points.
     pub(crate) fn shown(
         &self,
         run: Run,
@@ -163,18 +163,16 @@ impl Lines {
         under_landmark: &[bool],
         mut each: impl FnMut(Range<u32>),
     ) {
-        let end = run.first + run.count - 1;
+        let end = run.first + run.count;
         let mut open = run.first;
         let hidden = self.stretches.iter().filter(|s| {
-            s.segments.start >= run.first
-                && s.segments.end <= end
-                && s.hidden(drawn, under_landmark)
+            s.points.start >= run.first && s.points.end <= end && s.hidden(drawn, under_landmark)
         });
         for s in hidden {
-            if s.segments.start > open {
-                each(open..s.segments.start);
+            if s.points.start > open {
+                each(open..s.points.start);
             }
-            open = open.max(s.segments.end);
+            open = open.max(s.points.end);
         }
         if end > open {
             each(open..end);
@@ -1425,7 +1423,7 @@ impl Gpu {
         }
     }
 
-    // Sorted by level; the buffer holds one point more, so every segment can read the next point.
+    // Sorted by level. Each point draws the segment that ends at it, or its line's start, so the buffer holds one point before the first and one after the last.
     pub(crate) fn lines(&self, points: &[LinePoint], stretches: Vec<Stretch>) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
         for (i, p) in points.iter().enumerate() {
@@ -1438,10 +1436,13 @@ impl Gpu {
                 }),
             }
         }
-        let padded: Vec<LinePoint> = points
-            .iter()
-            .copied()
-            .chain([LinePoint::zeroed()])
+        let before = LinePoint {
+            end: END_LAST,
+            ..LinePoint::default()
+        };
+        let padded: Vec<LinePoint> = std::iter::once(before)
+            .chain(points.iter().copied())
+            .chain([LinePoint::default()])
             .collect();
         Lines {
             points: self.buffer(bytemuck::cast_slice(&padded), wgpu::BufferUsages::VERTEX),
@@ -2060,17 +2061,15 @@ fn capsule() -> (Vec<[f32; 3]>, Vec<u16>) {
         [1.0, 0.0, 1.0],
     ];
     let mut indices = vec![0, 1, 2, 1, 3, 2];
-    for (end, sign) in [(2.0, -1.0), (3.0, 1.0)] {
-        let centre = vertices.len() as u16;
-        vertices.push([end, 0.0, 0.0]);
-        for k in 0..=DISC {
-            let a = PI * k as f32 / DISC as f32;
-            let along = if k == 0 || k == DISC { 0.0 } else { a.sin() };
-            vertices.push([end, sign * along, a.cos()]);
-        }
-        for k in 0..DISC as u16 {
-            indices.extend([centre, centre + 1 + k, centre + 2 + k]);
-        }
+    let centre = vertices.len() as u16;
+    vertices.push([2.0, 0.0, 0.0]);
+    for k in 0..=DISC {
+        let a = PI * k as f32 / DISC as f32;
+        let along = if k == 0 || k == DISC { 0.0 } else { a.sin() };
+        vertices.push([2.0, along, a.cos()]);
+    }
+    for k in 0..DISC as u16 {
+        indices.extend([centre, centre + 1 + k, centre + 2 + k]);
     }
     (vertices, indices)
 }
