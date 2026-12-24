@@ -13,11 +13,6 @@ use crate::{
 pub const MARK: [u8; 4] = *b"TSRA";
 pub const HEADER_LEN: usize = 20;
 const LAYER_HEAD_LEN: usize = 6;
-const POINT_LEN: usize = 12;
-const CORNER_LEN: usize = 12;
-const ROW_LEN: usize = 12;
-const CANDIDATE_LEN: usize = 20;
-const PATH_POINT_LEN: usize = 4;
 const DEFLATE_RATIO: u64 = 1032;
 
 // Checks the tile, then writes header and Deflate body into `out`, replacing what it held.
@@ -83,21 +78,14 @@ fn write_volumes(body: &mut Vec<u8>, layer: &VolumeLayer) -> Result<(), Error> {
     body.extend_from_slice(&layer.layer.to_le_bytes());
     body.extend_from_slice(&corners.to_le_bytes());
     body.extend_from_slice(&triangles.to_le_bytes());
-    let mut prev = VolumeCorner::default();
-    for c in &layer.corners {
-        body.extend_from_slice(&c.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
-        body.extend_from_slice(&c.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
-        body.extend_from_slice(&c.base.wrapping_sub(prev.base).to_le_bytes());
-        body.extend_from_slice(&c.top.wrapping_sub(prev.top).to_le_bytes());
-        body.extend_from_slice(&c.class.wrapping_sub(prev.class).to_le_bytes());
-        body.extend_from_slice(&c.wall.wrapping_sub(prev.wall).to_le_bytes());
-        prev = *c;
-    }
-    let mut prev = 0u32;
-    for &index in &layer.indices {
-        body.extend_from_slice(&index.wrapping_sub(prev).to_le_bytes());
-        prev = index;
-    }
+    let c = &layer.corners;
+    put::<2>(body, c.iter().map(|c| c.at[0].into()));
+    put::<2>(body, c.iter().map(|c| c.at[1].into()));
+    put::<2>(body, c.iter().map(|c| c.base.into()));
+    put::<2>(body, c.iter().map(|c| c.top.into()));
+    put::<2>(body, c.iter().map(|c| c.class.into()));
+    put::<2>(body, c.iter().map(|c| c.wall.into()));
+    put::<4>(body, layer.indices.iter().map(|&i| i.into()));
     Ok(())
 }
 
@@ -105,15 +93,12 @@ fn write_models(body: &mut Vec<u8>, layer: &ModelLayer) -> Result<(), Error> {
     let rows = u32::try_from(layer.rows.len()).map_err(|_| Error::TooLarge)?;
     body.extend_from_slice(&layer.layer.to_le_bytes());
     body.extend_from_slice(&rows.to_le_bytes());
-    let mut prev = ModelRow::default();
-    for r in &layer.rows {
-        body.extend_from_slice(&r.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
-        body.extend_from_slice(&r.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
-        body.extend_from_slice(&r.turn.wrapping_sub(prev.turn).to_le_bytes());
-        body.extend_from_slice(&r.size.wrapping_sub(prev.size).to_le_bytes());
-        body.extend_from_slice(&r.model.wrapping_sub(prev.model).to_le_bytes());
-        prev = *r;
-    }
+    let r = &layer.rows;
+    put::<2>(body, r.iter().map(|r| r.at[0].into()));
+    put::<2>(body, r.iter().map(|r| r.at[1].into()));
+    put::<2>(body, r.iter().map(|r| r.turn.into()));
+    put::<2>(body, r.iter().map(|r| r.size.into()));
+    put::<4>(body, r.iter().map(|r| r.model.into()));
     Ok(())
 }
 
@@ -123,36 +108,21 @@ fn write_labels(body: &mut Vec<u8>, layer: &LabelLayer) -> Result<(), Error> {
     body.extend_from_slice(&layer.layer.to_le_bytes());
     body.extend_from_slice(&candidates.to_le_bytes());
     body.extend_from_slice(&path.to_le_bytes());
-    let mut prev = Candidate::default();
-    for c in &layer.candidates {
-        body.extend_from_slice(&c.id.wrapping_sub(prev.id).to_le_bytes());
-        body.extend_from_slice(&c.rank.wrapping_sub(prev.rank).to_le_bytes());
-        body.extend_from_slice(&c.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
-        body.extend_from_slice(&c.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
-        body.extend_from_slice(&c.path.wrapping_sub(prev.path).to_le_bytes());
-        body.push(c.class.wrapping_sub(prev.class));
-        body.push(c.local.wrapping_sub(prev.local));
-        prev = *c;
-    }
-    let mut prev = [0i16; 2];
-    for &p in &layer.path {
-        body.extend_from_slice(&p[0].wrapping_sub(prev[0]).to_le_bytes());
-        body.extend_from_slice(&p[1].wrapping_sub(prev[1]).to_le_bytes());
-        prev = p;
-    }
+    let c = &layer.candidates;
+    put::<8>(body, c.iter().map(|c| c.id));
+    put::<4>(body, c.iter().map(|c| c.rank.into()));
+    put::<2>(body, c.iter().map(|c| c.at[0] as u64));
+    put::<2>(body, c.iter().map(|c| c.at[1] as u64));
+    put::<2>(body, c.iter().map(|c| c.path.into()));
+    put::<1>(body, c.iter().map(|c| c.class.into()));
+    put::<1>(body, c.iter().map(|c| c.local.into()));
+    put::<2>(body, layer.path.iter().map(|p| p[0] as u64));
+    put::<2>(body, layer.path.iter().map(|p| p[1] as u64));
     for texts in &layer.texts {
         let count = u16::try_from(texts.at.len()).map_err(|_| Error::TooLarge)?;
         body.extend_from_slice(&count.to_le_bytes());
-        let mut prev = 0u16;
-        for &at in &texts.at {
-            body.extend_from_slice(&at.wrapping_sub(prev).to_le_bytes());
-            prev = at;
-        }
-        let mut prev = 0u32;
-        for &end in &texts.ends {
-            body.extend_from_slice(&end.wrapping_sub(prev).to_le_bytes());
-            prev = end;
-        }
+        put::<2>(body, texts.at.iter().map(|&at| at.into()));
+        put::<4>(body, texts.ends.iter().map(|&end| end.into()));
         body.extend_from_slice(&texts.bytes);
     }
     Ok(())
@@ -162,16 +132,13 @@ fn write_lines(body: &mut Vec<u8>, layer: &LineLayer) -> Result<(), Error> {
     let points = u32::try_from(layer.points.len()).map_err(|_| Error::TooLarge)?;
     body.extend_from_slice(&layer.layer.to_le_bytes());
     body.extend_from_slice(&points.to_le_bytes());
-    let mut prev = LinePoint::default();
-    for p in &layer.points {
-        body.extend_from_slice(&p.at[0].wrapping_sub(prev.at[0]).to_le_bytes());
-        body.extend_from_slice(&p.at[1].wrapping_sub(prev.at[1]).to_le_bytes());
-        body.extend_from_slice(&p.along.wrapping_sub(prev.along).to_le_bytes());
-        body.push(p.class.wrapping_sub(prev.class));
-        body.push(p.end.wrapping_sub(prev.end));
-        body.extend_from_slice(&p.level.wrapping_sub(prev.level).to_le_bytes());
-        prev = *p;
-    }
+    let p = &layer.points;
+    put::<2>(body, p.iter().map(|p| p.at[0].into()));
+    put::<2>(body, p.iter().map(|p| p.at[1].into()));
+    put::<4>(body, p.iter().map(|p| p.along.into()));
+    put::<1>(body, p.iter().map(|p| p.class.into()));
+    put::<1>(body, p.iter().map(|p| p.end.into()));
+    put::<2>(body, p.iter().map(|p| p.level as u64));
     Ok(())
 }
 
@@ -181,23 +148,27 @@ fn write_shapes(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
     body.extend_from_slice(&layer.layer.to_le_bytes());
     body.extend_from_slice(&corners.to_le_bytes());
     body.extend_from_slice(&triangles.to_le_bytes());
-    let mut prev = [0u16; 2];
-    for &corner in &layer.corners {
-        body.extend_from_slice(&corner[0].wrapping_sub(prev[0]).to_le_bytes());
-        body.extend_from_slice(&corner[1].wrapping_sub(prev[1]).to_le_bytes());
-        prev = corner;
-    }
-    let mut prev = 0u32;
-    for &class in &layer.classes {
-        body.extend_from_slice(&class.wrapping_sub(prev).to_le_bytes());
-        prev = class;
-    }
-    let mut prev = 0u32;
-    for &index in &layer.indices {
-        body.extend_from_slice(&index.wrapping_sub(prev).to_le_bytes());
-        prev = index;
-    }
+    put::<2>(body, layer.corners.iter().map(|c| c[0].into()));
+    put::<2>(body, layer.corners.iter().map(|c| c[1].into()));
+    put::<4>(body, layer.classes.iter().map(|&c| c.into()));
+    put::<4>(body, layer.indices.iter().map(|&i| i.into()));
     Ok(())
+}
+
+// One field of `W` bytes: each value's zigzagged difference from the one before, all lowest bytes first.
+fn put<const W: usize>(body: &mut Vec<u8>, values: impl Iterator<Item = u64>) {
+    let spare = 64 - 8 * W;
+    let mut prev = 0u64;
+    let zigzag: Vec<u64> = values
+        .map(|v| {
+            let d = (v.wrapping_sub(prev) << spare) as i64 >> spare;
+            prev = v;
+            (d << 1 ^ d >> 63) as u64
+        })
+        .collect();
+    for k in 0..W {
+        body.extend(zigzag.iter().map(|z| (z >> (8 * k)) as u8));
+    }
 }
 
 #[derive(Default)]
@@ -327,71 +298,38 @@ fn read_volumes(cursor: &mut Cursor, index: u16, layer: &mut VolumeLayer) -> Res
     layer.layer = index;
     let corners = cursor.u32()? as usize;
     let triangles = cursor.u32()? as usize;
-    let mut prev = VolumeCorner::default();
+    let mut x = cursor.field::<2>(corners)?;
+    let mut y = cursor.field::<2>(corners)?;
+    let mut base = cursor.field::<2>(corners)?;
+    let mut top = cursor.field::<2>(corners)?;
+    let mut class = cursor.field::<2>(corners)?;
+    let mut wall = cursor.field::<2>(corners)?;
     layer.corners.clear();
-    layer.corners.extend(
-        cursor
-            .take(corners, CORNER_LEN)?
-            .as_chunks::<CORNER_LEN>()
-            .0
-            .iter()
-            .map(|c| {
-                let word = |i: usize| u16::from_le_bytes([c[2 * i], c[2 * i + 1]]);
-                prev = VolumeCorner {
-                    at: [
-                        prev.at[0].wrapping_add(word(0)),
-                        prev.at[1].wrapping_add(word(1)),
-                    ],
-                    base: prev.base.wrapping_add(word(2)),
-                    top: prev.top.wrapping_add(word(3)),
-                    class: prev.class.wrapping_add(word(4)),
-                    wall: prev.wall.wrapping_add(word(5)),
-                };
-                prev
-            }),
-    );
-    let mut prev = 0u32;
-    layer.indices.clear();
-    layer.indices.extend(
-        cursor
-            .take(triangles.checked_mul(3).ok_or(Error::Truncated)?, 4)?
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = prev.wrapping_add(u32::from_le_bytes(*c));
-                prev
-            }),
-    );
-    Ok(())
+    layer.corners.extend((0..corners).map(|_| VolumeCorner {
+        at: [x.next() as u16, y.next() as u16],
+        base: base.next() as u16,
+        top: top.next() as u16,
+        class: class.next() as u16,
+        wall: wall.next() as u16,
+    }));
+    read_indices(cursor, triangles, &mut layer.indices)
 }
 
 fn read_models(cursor: &mut Cursor, index: u16, layer: &mut ModelLayer) -> Result<(), Error> {
     layer.layer = index;
     let rows = cursor.u32()? as usize;
-    let mut prev = ModelRow::default();
+    let mut x = cursor.field::<2>(rows)?;
+    let mut y = cursor.field::<2>(rows)?;
+    let mut turn = cursor.field::<2>(rows)?;
+    let mut size = cursor.field::<2>(rows)?;
+    let mut model = cursor.field::<4>(rows)?;
     layer.rows.clear();
-    layer.rows.extend(
-        cursor
-            .take(rows, ROW_LEN)?
-            .as_chunks::<ROW_LEN>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = ModelRow {
-                    at: [
-                        prev.at[0].wrapping_add(u16::from_le_bytes([c[0], c[1]])),
-                        prev.at[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
-                    ],
-                    turn: prev.turn.wrapping_add(u16::from_le_bytes([c[4], c[5]])),
-                    size: prev.size.wrapping_add(u16::from_le_bytes([c[6], c[7]])),
-                    model: prev
-                        .model
-                        .wrapping_add(u32::from_le_bytes([c[8], c[9], c[10], c[11]])),
-                };
-                prev
-            }),
-    );
+    layer.rows.extend((0..rows).map(|_| ModelRow {
+        at: [x.next() as u16, y.next() as u16],
+        turn: turn.next() as u16,
+        size: size.next() as u16,
+        model: model.next() as u32,
+    }));
     Ok(())
 }
 
@@ -404,70 +342,40 @@ fn read_labels(
     layer.layer = index;
     let candidates = cursor.u32()? as usize;
     let points = cursor.u32()? as usize;
-    let mut prev = Candidate::default();
+    let mut id = cursor.field::<8>(candidates)?;
+    let mut rank = cursor.field::<4>(candidates)?;
+    let mut x = cursor.field::<2>(candidates)?;
+    let mut y = cursor.field::<2>(candidates)?;
+    let mut path = cursor.field::<2>(candidates)?;
+    let mut class = cursor.field::<1>(candidates)?;
+    let mut local = cursor.field::<1>(candidates)?;
     layer.candidates.clear();
-    layer.candidates.extend(
-        cursor
-            .take(candidates, CANDIDATE_LEN)?
-            .as_chunks::<CANDIDATE_LEN>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = Candidate {
-                    id: prev
-                        .id
-                        .wrapping_add(u64::from_le_bytes(c[0..8].try_into().expect("8 bytes"))),
-                    rank: prev.rank.wrapping_add(u32_at(c, 8)),
-                    at: [
-                        prev.at[0].wrapping_add(i16::from_le_bytes([c[12], c[13]])),
-                        prev.at[1].wrapping_add(i16::from_le_bytes([c[14], c[15]])),
-                    ],
-                    path: prev.path.wrapping_add(u16::from_le_bytes([c[16], c[17]])),
-                    class: prev.class.wrapping_add(c[18]),
-                    local: prev.local.wrapping_add(c[19]),
-                };
-                prev
-            }),
-    );
-    let mut prev = [0i16; 2];
+    layer.candidates.extend((0..candidates).map(|_| Candidate {
+        id: id.next(),
+        rank: rank.next() as u32,
+        at: [x.next() as i16, y.next() as i16],
+        path: path.next() as u16,
+        class: class.next() as u8,
+        local: local.next() as u8,
+    }));
+    let mut x = cursor.field::<2>(points)?;
+    let mut y = cursor.field::<2>(points)?;
     layer.path.clear();
-    layer.path.extend(
-        cursor
-            .take(points, PATH_POINT_LEN)?
-            .as_chunks::<PATH_POINT_LEN>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = [
-                    prev[0].wrapping_add(i16::from_le_bytes([c[0], c[1]])),
-                    prev[1].wrapping_add(i16::from_le_bytes([c[2], c[3]])),
-                ];
-                prev
-            }),
-    );
+    layer
+        .path
+        .extend((0..points).map(|_| [x.next() as i16, y.next() as i16]));
     layer.texts.resize_with(languages + 2, Texts::default);
     for texts in &mut layer.texts {
         let count = usize::from(cursor.u16()?);
-        let mut prev = 0u16;
+        let mut at = cursor.field::<2>(count)?;
+        let mut end = cursor.field::<4>(count)?;
         texts.at.clear();
-        texts
-            .at
-            .extend(cursor.take(count, 2)?.as_chunks::<2>().0.iter().map(|c| {
-                prev = prev.wrapping_add(u16::from_le_bytes(*c));
-                prev
-            }));
-        let mut prev = 0u32;
+        texts.at.extend((0..count).map(|_| at.next() as u16));
         texts.ends.clear();
-        texts
-            .ends
-            .extend(cursor.take(count, 4)?.as_chunks::<4>().0.iter().map(|c| {
-                prev = prev.wrapping_add(u32::from_le_bytes(*c));
-                prev
-            }));
+        texts.ends.extend((0..count).map(|_| end.next() as u32));
+        let len = texts.ends.last().map_or(0, |&end| end as usize);
         texts.bytes.clear();
-        texts
-            .bytes
-            .extend_from_slice(cursor.take(prev as usize, 1)?);
+        texts.bytes.extend_from_slice(cursor.take(len, 1)?);
     }
     Ok(())
 }
@@ -475,28 +383,20 @@ fn read_labels(
 fn read_lines(cursor: &mut Cursor, index: u16, layer: &mut LineLayer) -> Result<(), Error> {
     layer.layer = index;
     let points = cursor.u32()? as usize;
-    let mut prev = LinePoint::default();
+    let mut x = cursor.field::<2>(points)?;
+    let mut y = cursor.field::<2>(points)?;
+    let mut along = cursor.field::<4>(points)?;
+    let mut class = cursor.field::<1>(points)?;
+    let mut end = cursor.field::<1>(points)?;
+    let mut level = cursor.field::<2>(points)?;
     layer.points.clear();
-    layer.points.extend(
-        cursor
-            .take(points, POINT_LEN)?
-            .as_chunks::<POINT_LEN>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = LinePoint {
-                    at: [
-                        prev.at[0].wrapping_add(u16::from_le_bytes([c[0], c[1]])),
-                        prev.at[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
-                    ],
-                    along: prev.along.wrapping_add(u32_at(c, 4)),
-                    class: prev.class.wrapping_add(c[8]),
-                    end: prev.end.wrapping_add(c[9]),
-                    level: prev.level.wrapping_add(i16::from_le_bytes([c[10], c[11]])),
-                };
-                prev
-            }),
-    );
+    layer.points.extend((0..points).map(|_| LinePoint {
+        at: [x.next() as u16, y.next() as u16],
+        along: along.next() as u32,
+        class: class.next() as u8,
+        end: end.next() as u8,
+        level: level.next() as i16,
+    }));
     Ok(())
 }
 
@@ -504,46 +404,54 @@ fn read_shapes(cursor: &mut Cursor, index: u16, layer: &mut ShapeLayer) -> Resul
     layer.layer = index;
     let corners = cursor.u32()? as usize;
     let triangles = cursor.u32()? as usize;
-
-    let mut prev = [0u16; 2];
+    let mut x = cursor.field::<2>(corners)?;
+    let mut y = cursor.field::<2>(corners)?;
+    let mut class = cursor.field::<4>(corners)?;
     layer.corners.clear();
     layer
         .corners
-        .extend(cursor.take(corners, 4)?.as_chunks::<4>().0.iter().map(|c| {
-            prev = [
-                prev[0].wrapping_add(u16::from_le_bytes([c[0], c[1]])),
-                prev[1].wrapping_add(u16::from_le_bytes([c[2], c[3]])),
-            ];
-            prev
-        }));
-
-    let mut prev = 0u32;
+        .extend((0..corners).map(|_| [x.next() as u16, y.next() as u16]));
     layer.classes.clear();
     layer
         .classes
-        .extend(cursor.take(corners, 4)?.as_chunks::<4>().0.iter().map(|c| {
-            prev = prev.wrapping_add(u32::from_le_bytes(*c));
-            prev
-        }));
+        .extend((0..corners).map(|_| class.next() as u32));
+    read_indices(cursor, triangles, &mut layer.indices)
+}
 
-    let mut prev = 0u32;
-    layer.indices.clear();
-    layer.indices.extend(
-        cursor
-            .take(triangles.checked_mul(3).ok_or(Error::Truncated)?, 4)?
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| {
-                prev = prev.wrapping_add(u32::from_le_bytes(*c));
-                prev
-            }),
-    );
+fn read_indices(
+    cursor: &mut Cursor,
+    triangles: usize,
+    indices: &mut Vec<u32>,
+) -> Result<(), Error> {
+    let count = triangles.checked_mul(3).ok_or(Error::Truncated)?;
+    let mut index = cursor.field::<4>(count)?;
+    indices.clear();
+    indices.extend((0..count).map(|_| index.next() as u32));
     Ok(())
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
+}
+
+// Reads back what `put` wrote, one value per `next`; only its low `W` bytes are the value.
+struct Field<'a, const W: usize> {
+    planes: [&'a [u8]; W],
+    at: usize,
+    value: u64,
+}
+
+impl<const W: usize> Field<'_, W> {
+    #[inline]
+    fn next(&mut self) -> u64 {
+        let byte = |k: usize| u64::from(self.planes[k][self.at]) << (8 * k);
+        let zigzag = (0..W).fold(0, |z, k| z | byte(k));
+        self.at += 1;
+        self.value = self
+            .value
+            .wrapping_add(zigzag >> 1 ^ (zigzag & 1).wrapping_neg());
+        self.value
+    }
 }
 
 struct Cursor<'a>(&'a [u8]);
@@ -554,6 +462,15 @@ impl<'a> Cursor<'a> {
         let (head, rest) = self.0.split_at_checked(len).ok_or(Error::Truncated)?;
         self.0 = rest;
         Ok(head)
+    }
+
+    fn field<const W: usize>(&mut self, count: usize) -> Result<Field<'a, W>, Error> {
+        let bytes = self.take(count, W)?;
+        Ok(Field {
+            planes: std::array::from_fn(|k| &bytes[k * count..][..count]),
+            at: 0,
+            value: 0,
+        })
     }
 
     fn u16(&mut self) -> Result<u16, Error> {
@@ -751,47 +668,66 @@ mod tests {
         let golden_body: Vec<u8> = [
             &[5, 0][..],
             &[0, 0, 4, 0, 0, 0, 2, 0, 0, 0],
-            &[0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 32, 0, 224, 0, 0],
+            &[0, 0, 0, 255, 0, 64, 0, 63],
+            &[0, 0, 0, 0, 0, 0, 64, 0],
             &[0; 16],
             &[
-                0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 2, 0, 0, 0, 1, 0, 0, 0,
+                0, 2, 2, 3, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             ],
             &[2, 0, 5, 0, 0, 0],
-            &[0, 0, 100, 0, 0, 0, 0, 0, 1, 5, 255, 255],
-            &[50, 0, 20, 0, 30, 0, 0, 0, 0, 251, 0, 0],
-            &[40, 0, 226, 255, 40, 0, 0, 0, 0, 2, 0, 0],
-            &[166, 31, 176, 255, 162, 3, 0, 0, 255, 3, 3, 0],
-            &[64, 255, 250, 255, 200, 0, 0, 0, 0, 253, 0, 0],
+            &[0, 100, 80, 76, 127, 0, 0, 0, 63, 1],
+            &[200, 40, 59, 159, 11, 0, 0, 0, 0, 0],
+            &[
+                0, 60, 80, 68, 144, 0, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ],
+            &[2, 0, 0, 1, 0],
+            &[10, 9, 4, 6, 5],
+            &[1, 0, 0, 6, 0, 0, 0, 0, 0, 0],
             &[3, 0, 2, 0, 0, 0, 3, 0, 0, 0],
-            &[
-                7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 100, 0, 200, 0, 0, 0, 0, 0,
-            ],
-            &[
-                254, 255, 255, 255, 255, 255, 255, 255, 1, 0, 0, 0, 200, 0, 200, 0, 3, 0, 1, 255,
-            ],
-            &[34, 1, 124, 1, 10, 0, 20, 0, 20, 0, 10, 0],
-            &[2, 0, 0, 0, 1, 0, 4, 0, 0, 0, 3, 0, 0, 0],
+            &[14, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[2, 2, 0, 0, 0, 0, 0, 0],
+            &[200, 144, 0, 1],
+            &[144, 144, 1, 1],
+            &[0, 6, 0, 0],
+            &[0, 2],
+            &[0, 1],
+            &[68, 20, 40, 2, 0, 0],
+            &[248, 40, 20, 2, 0, 0],
+            &[2, 0],
+            &[0, 2, 0, 0],
+            &[8, 6, 0, 0, 0, 0, 0, 0],
             b"RomaVia",
-            &[1, 0, 0, 0, 4, 0, 0, 0],
+            &[1, 0],
+            &[0, 0],
+            &[8, 0, 0, 0],
             b"Rome",
-            &[2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0, 0],
+            &[2, 0],
+            &[0, 2, 0, 0],
+            &[0, 6, 0, 0, 0, 0, 0, 0],
             b"Rue",
-            &[1, 0, 1, 0, 2, 0, 0, 0],
+            &[1, 0],
+            &[2, 0],
+            &[4, 0, 0, 0],
             b"A1",
             &[4, 0, 4, 0, 0, 0, 1, 0, 0, 0],
-            &[100, 0, 200, 0, 2, 0, 30, 0, 0, 0, 1, 0],
-            &[200, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            &[0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-            &[56, 255, 56, 255, 0, 0, 0, 0, 0, 0, 255, 255],
-            &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
+            &[200, 144, 0, 143, 0, 1, 0, 1],
+            &[144, 0, 144, 143, 1, 0, 1, 1],
+            &[4, 0, 0, 0, 0, 0, 0, 0],
+            &[60, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 0, 0, 0, 0, 0, 0],
+            &[2, 0, 0, 1, 0, 0, 0, 0],
+            &[0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             &[5, 0, 2, 0, 0, 0],
-            &[244, 1, 88, 2, 0, 64, 64, 0, 0, 0, 0, 0],
-            &[156, 255, 100, 0, 0, 128, 224, 255, 1, 0, 0, 0],
+            &[232, 199, 3, 0],
+            &[176, 200, 4, 0],
+            &[0, 255, 128, 255],
+            &[128, 63, 0, 0],
+            &[0, 2, 0, 0, 0, 0, 0, 0],
         ]
         .concat();
         let header: Vec<u8> = [
             &b"TSRA"[..],
-            &8u32.to_le_bytes(),
+            &9u32.to_le_bytes(),
             &[8, 7, 6, 5, 4, 3, 2, 1],
             &(golden_body.len() as u32).to_le_bytes(),
         ]
@@ -861,10 +797,11 @@ mod tests {
         let golden_body: Vec<u8> = [
             &[1, 0][..],
             &[0, 0, 4, 0, 0, 0],
-            &[10, 0, 20, 0, 0, 0, 64, 0, 0, 0, 0, 0],
-            &[20, 0, 20, 0, 100, 0, 193, 255, 255, 0, 0, 0],
-            &[231, 255, 222, 255, 155, 255, 254, 0, 1, 0, 0, 0],
-            &[250, 31, 249, 31, 8, 0, 129, 255, 112, 16, 1, 0],
+            &[20, 40, 49, 244, 0, 0, 0, 63],
+            &[40, 40, 67, 242, 0, 0, 0, 63],
+            &[0, 200, 201, 16, 0, 0, 0, 0],
+            &[128, 125, 252, 253, 0, 0, 1, 0],
+            &[0, 254, 2, 224, 0, 1, 0, 32, 0, 0, 0, 2, 0, 0, 0, 0],
         ]
         .concat();
         let mut unpacked = Vec::new();
@@ -1080,27 +1017,24 @@ mod tests {
             "a path point count past the end",
         );
         refuse(&edit(8, &2u32.to_le_bytes()), "a path point count short");
-        refuse(&edit(48, &2u16.to_le_bytes()), "path totals that disagree");
-        refuse(&edit(48, &4u16.to_le_bytes()), "a path past its points");
-        refuse(&edit(48, &1u16.to_le_bytes()), "a path of one point");
+        refuse(&edit(45, &[4]), "path totals that disagree");
+        refuse(&edit(45, &[8]), "a path past its points");
+        refuse(&edit(45, &[2]), "a path of one point");
         refuse(
             &edit(64, &u16::MAX.to_le_bytes()),
             "a text count past the end",
         );
-        refuse(&edit(68, &5u16.to_le_bytes()), "a text index out of range");
-        refuse(&edit(68, &0u16.to_le_bytes()), "a text index twice");
-        refuse(&edit(116, &9u16.to_le_bytes()), "a code index out of range");
-        refuse(
-            &edit(74, &u32::MAX.to_le_bytes()),
-            "ends going back past the bytes",
-        );
-        refuse(&edit(70, &u32::MAX.to_le_bytes()), "an end past the bytes");
-        refuse(&edit(70, &0u32.to_le_bytes()), "an empty local name");
+        refuse(&edit(67, &[10]), "a text index out of range");
+        refuse(&edit(67, &[0]), "a text index twice");
+        refuse(&edit(116, &[18]), "a code index out of range");
+        refuse(&edit(71, &[1]), "ends going back past the bytes");
+        refuse(&edit(76, &[255]), "an end past the bytes");
+        refuse(&edit(70, &[0]), "an empty local name");
         refuse(&edit(80, &[0xff]), "a text that is not UTF-8");
         refuse(&edit(80, b"\n"), "a text with a control character");
-        refuse(&edit(51, &[2]), "a language past the manifest's");
-        refuse(&edit(50, &[2]), "a class outside the list");
-        refuse(&edit(52, &[0, 0, 0, 0]), "an anchor off its path");
+        refuse(&edit(51, &[4]), "a language past the manifest's");
+        refuse(&edit(49, &[4]), "a class outside the list");
+        refuse(&edit(52, &[0]), "an anchor off its path");
     }
 
     #[test]
@@ -1143,11 +1077,8 @@ mod tests {
             &edit(&volume, 8, &2u32.to_le_bytes()),
             "a triangle count past the end",
         );
-        refuse(
-            &edit(&volume, 68, &3u32.to_le_bytes()),
-            "an index out of range",
-        );
-        refuse(&edit(&volume, 58, &[0, 0]), "a wall on the last corner");
+        refuse(&edit(&volume, 62, &[6]), "an index out of range");
+        refuse(&edit(&volume, 55, &[0]), "a wall on the last corner");
         refuse(
             &edit(&model, 4, &u32::MAX.to_le_bytes()),
             "a huge row count",
