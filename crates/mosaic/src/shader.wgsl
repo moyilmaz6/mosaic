@@ -692,6 +692,9 @@ fn covered(start: vec2<f32>, d: vec2<f32>, ahead: vec2<f32>, per_m: vec2<f32>) -
 }
 
 fn occlusion(at: vec2<f32>, metres: f32, facing: vec2<f32>, above: f32) -> f32 {
+    if lighting.shape.x <= 0.0 {
+        return 0.0;
+    }
     let per_m = vec2<f32>(length(lighting.cover_x.xyz), length(lighting.cover_y.xyz)) * globals.tilt.w;
     let level = dot(facing, facing) > 0.5;
     let ahead = select(vec2<f32>(0.0), facing * inverseSqrt(max(dot(facing, facing), 1e-12)), level);
