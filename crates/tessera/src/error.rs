@@ -56,7 +56,7 @@ pub enum Error {
     ManifestCredit { text: String, link: String },
     #[error("bad tile mark")]
     Mark,
-    #[error("version {found}, expected {expected}")]
+    #[error("map format {found}, but this version of Mosaic reads only format {expected}")]
     Version { found: u32, expected: u32 },
     #[error("bake stamp {found}, manifest has {expected}")]
     Stamp { found: u64, expected: u64 },
