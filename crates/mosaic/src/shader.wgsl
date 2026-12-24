@@ -679,22 +679,32 @@ fn cover_at(p: vec3<f32>) -> vec2<f32> {
     );
 }
 
+// The height standing `d` metres from `start`, turned to the side the surface faces.
+fn covered(start: vec2<f32>, d: vec2<f32>, ahead: vec2<f32>, per_m: vec2<f32>) -> f32 {
+    let toward = d - 2.0 * min(dot(d, ahead), 0.0) * ahead;
+    return textureSampleLevel(cover_map, cover_linear, start + toward * per_m, 0.0).r * COVER_TOP_M;
+}
+
 fn occlusion(at: vec2<f32>, metres: f32, facing: vec2<f32>, above: f32) -> f32 {
     let per_m = vec2<f32>(length(lighting.cover_x.xyz), length(lighting.cover_y.xyz)) * globals.tilt.w;
     let level = dot(facing, facing) > 0.5;
     let ahead = select(vec2<f32>(0.0), facing * inverseSqrt(max(dot(facing, facing), 1e-12)), level);
     let start = at + ahead * (COVER_OFFSET / COVER_SIDE);
-    var d = vec2<f32>(1.0, 0.0);
-    var sum = 0.0;
-    for (var i = 0u; i < 8u; i++) {
-        let r = select(OCCLUSION_M, 0.5 * OCCLUSION_M, (i & 1u) == 1u);
-        let behind = min(dot(d, ahead), 0.0);
-        let toward = d - 2.0 * behind * ahead;
-        let t = textureSampleLevel(cover_map, cover_linear, start + toward * r * per_m, 0.0).r * COVER_TOP_M;
-        sum += clamp((t - metres) / r, 0.0, 1.0);
-        d = vec2<f32>(d.x - d.y, d.x + d.y) * HALF_SQRT2;
-    }
-    var o = sum / 8.0;
+    let near = 0.5 * OCCLUSION_M;
+    let diagonal = near * HALF_SQRT2;
+    let far = vec4<f32>(
+        covered(start, vec2<f32>(OCCLUSION_M, 0.0), ahead, per_m),
+        covered(start, vec2<f32>(0.0, OCCLUSION_M), ahead, per_m),
+        covered(start, vec2<f32>(-OCCLUSION_M, 0.0), ahead, per_m),
+        covered(start, vec2<f32>(0.0, -OCCLUSION_M), ahead, per_m),
+    );
+    let close = vec4<f32>(
+        covered(start, vec2<f32>(diagonal, diagonal), ahead, per_m),
+        covered(start, vec2<f32>(-diagonal, diagonal), ahead, per_m),
+        covered(start, vec2<f32>(-diagonal, -diagonal), ahead, per_m),
+        covered(start, vec2<f32>(diagonal, -diagonal), ahead, per_m),
+    );
+    var o = dot(saturate((far - metres) / OCCLUSION_M) + saturate((close - metres) / near), vec4<f32>(0.125));
     if level {
         o = max(o, CONTACT * clamp(1.0 - above / CONTACT_M, 0.0, 1.0));
     }
