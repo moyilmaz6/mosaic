@@ -44,13 +44,13 @@ impl Covered {
     }
 }
 
-// The points of a line tile the same landmarks cover, as the segments from its first point up to its last; hidden
+// The points of a line tile the same landmarks cover, from its first to its last; hidden
 // while any of `keys` is drawn and the look hides its class under a landmark.
 #[derive(Clone, Debug)]
 pub(crate) struct Stretch {
     pub keys: Vec<u64>,
     pub class: u8,
-    pub segments: Range<u32>,
+    pub points: Range<u32>,
 }
 
 impl Stretch {
@@ -460,15 +460,15 @@ pub(crate) fn clip(
     piece_sets.resize(2 * words, 0);
     let (current, next) = piece_sets.split_at_mut(words);
     let mut stretches = Vec::new();
-    let mut close = |set: &[u64], class: u8, segments: Range<usize>| {
-        if !segments.is_empty() && set.iter().any(|&w| w != 0) {
+    let mut close = |set: &[u64], class: u8, points: Range<usize>| {
+        if points.len() > 1 && set.iter().any(|&w| w != 0) {
             stretches.push(Stretch {
                 keys: (0..met.len())
                     .filter(|&j| set[j / 64] >> (j % 64) & 1 == 1)
                     .map(|j| seen[j])
                     .collect(),
                 class,
-                segments: segments.start as u32..segments.end as u32,
+                points: points.start as u32..points.end as u32,
             });
         }
     };
@@ -484,7 +484,7 @@ pub(crate) fn clip(
             open = true;
         }
         if p.end & END_LAST != 0 || k + 1 == n {
-            close(current, p.class, start..out.len() - 1);
+            close(current, p.class, start..out.len());
             open = false;
             continue;
         }
@@ -532,7 +532,7 @@ pub(crate) fn clip(
             }
             let last = out.len() - 1;
             if last > start {
-                close(current, p.class, start..last);
+                close(current, p.class, start..last + 1);
                 out[last].end = END_LAST | END_CUT;
                 out.push(LinePoint {
                     end: END_FIRST | END_CUT,
@@ -913,30 +913,30 @@ pub(crate) mod tests {
 
             let mut hidden: Vec<Option<&[u64]>> = vec![None; points.len()];
             for s in &stretches {
-                let (first, last) = (s.segments.start as usize, s.segments.end as usize);
-                assert!(first < last, "{name}: {:?} is not empty", s.segments);
+                let (first, last) = (s.points.start as usize, s.points.end as usize - 1);
+                assert!(first < last, "{name}: {:?} is not empty", s.points);
                 assert_ne!(
                     points[first].end & END_FIRST,
                     0,
                     "{name}: {:?} starts a line",
-                    s.segments
+                    s.points
                 );
                 assert_ne!(
                     points[last].end & END_LAST,
                     0,
                     "{name}: {:?} ends a line",
-                    s.segments
+                    s.points
                 );
                 assert_eq!(
                     s.class, points[first].class,
                     "{name}: {:?}'s class",
-                    s.segments
+                    s.points
                 );
                 for slot in &mut hidden[first..last] {
                     assert!(
                         slot.replace(&s.keys).is_none(),
                         "{name}: {:?} overlaps no other stretch",
-                        s.segments
+                        s.points
                     );
                 }
             }
