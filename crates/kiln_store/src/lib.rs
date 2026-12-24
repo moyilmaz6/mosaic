@@ -5,6 +5,8 @@ mod format;
 mod manifest;
 mod view;
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub use build::{
@@ -44,4 +46,10 @@ pub(crate) fn io_err(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError +
         path: path.to_owned(),
         source,
     }
+}
+
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
+    File::create(path)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .map_err(io_err(path))
 }

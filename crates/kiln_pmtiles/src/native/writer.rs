@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use kiln_core::report::Run;
-use kiln_core::{Counter, Counts, Node, RemoveOnExit};
+use kiln_core::{Counter, Counts, Node, RemoveOnExit, unless_busy};
 use serde_json::{Value, json};
 
 use super::{ArchiveMeta, Result, TaskOut, hash16, io_err};
@@ -28,9 +28,10 @@ pub struct ArchiveWriter {
     _cleanup: RemoveOnExit,
     file: File,
     spill: Mutex<Spill>,
-    spill_file: File,
     spill_path: PathBuf,
-    spill_cleanup: RemoveOnExit,
+    _spill_cleanup: RemoveOnExit,
+    // Locked until the archive is in place, so one run at a time writes it.
+    spill_file: File,
 }
 
 #[derive(Default)]
@@ -128,26 +129,30 @@ fn slot(hash: &[u8; 16]) -> usize {
 impl ArchiveWriter {
     // Creates `<out>.tmp` and `<out>.spill.tmp`.
     pub fn create(out: &Path) -> Result<ArchiveWriter> {
-        let part = suffixed(out, ".tmp");
-        let file = File::create(&part).map_err(io_err(&part))?;
-        let cleanup = RemoveOnExit::new(part.clone());
         let spill_path = suffixed(out, ".spill.tmp");
         let spill_file = File::options()
             .read(true)
             .write(true)
             .create(true)
-            .truncate(true)
+            .truncate(false)
             .open(&spill_path)
             .map_err(io_err(&spill_path))?;
+        unless_busy(spill_file.try_lock(), "another run is writing this archive")
+            .map_err(io_err(out))?;
+        let spill_cleanup = RemoveOnExit::new(spill_path.clone());
+        spill_file.set_len(0).map_err(io_err(&spill_path))?;
+        let part = suffixed(out, ".tmp");
+        let file = File::create(&part).map_err(io_err(&part))?;
+        let cleanup = RemoveOnExit::new(part.clone());
         Ok(ArchiveWriter {
             out: out.to_path_buf(),
             _cleanup: cleanup,
             part,
             file,
             spill: Mutex::default(),
-            spill_file,
-            spill_cleanup: RemoveOnExit::new(spill_path.clone()),
             spill_path,
+            _spill_cleanup: spill_cleanup,
+            spill_file,
         })
     }
 
@@ -238,8 +243,6 @@ impl ArchiveWriter {
         data.flush().map_err(io_err(&self.part))?;
         drop(data);
         drop(task);
-        drop(self.spill_file);
-        drop(self.spill_cleanup);
         let zooms = match (entries.first(), entries.last()) {
             (Some(first), Some(last)) => (zoom(first.tile_id), zoom(last.tile_id)),
             _ => (meta.min_zoom, meta.max_zoom),
@@ -285,7 +288,7 @@ impl ArchiveWriter {
         front.resize(DATA_OFF as usize, 0);
         at(&front, 0)?;
         self.file.set_len(archive_len).map_err(io_err(&self.part))?;
-        drop(self.file);
+        self.file.sync_all().map_err(io_err(&self.part))?;
         fs::rename(&self.part, &self.out).map_err(io_err(&self.part))?;
 
         stage.add_bytes(archive_len);
