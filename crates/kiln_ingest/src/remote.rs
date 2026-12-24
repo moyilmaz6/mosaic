@@ -20,6 +20,8 @@ use crate::{IngestError, Result, io_error};
 
 const STAC: &str = "https://stac.overturemaps.org";
 const ATTEMPTS: u32 = 3;
+// Times one read goes on after a body cut short before the server is given up.
+const RESUMES: u32 = 10;
 const JSON_LIMIT: u64 = 64 << 20;
 // Bytes a reader of unknown length asks for at once.
 const READ_BLOCK: u64 = 64 << 10;
@@ -353,6 +355,7 @@ impl HttpFile {
     fn read_into(&self, start: u64, buf: &mut [u8]) -> Result<()> {
         let mut done = 0;
         let mut first = None;
+        let mut resumes = 0;
         while done < buf.len() {
             let (read, etag) = retried(|| self.read_some(start + done as u64, &mut buf[done..]))
                 .map_err(|e| http_error(&self.url, e))?;
@@ -362,6 +365,13 @@ impl HttpFile {
                 return Err(http_error(&self.url, "the file changed while it was read"));
             }
             done += read;
+            if done < buf.len() {
+                resumes += 1;
+                if resumes > RESUMES {
+                    let message = format!("the server stopped {resumes} times within one read");
+                    return Err(http_error(&self.url, message));
+                }
+            }
         }
         if let (Some(cache), Some(etag)) = (&self.remote.cache, first) {
             cache.etag(self, &etag)?;
