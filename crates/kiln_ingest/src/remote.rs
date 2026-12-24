@@ -25,7 +25,9 @@ const JSON_LIMIT: u64 = 64 << 20;
 const READ_BLOCK: u64 = 64 << 10;
 // Ranges at most this far apart are read in one request: about what a request's latency would have read.
 const COALESCE_GAP: u64 = 1 << 20;
-pub(crate) const IO_THREADS: usize = 16;
+pub(crate) const IO_THREADS: usize = 32;
+// Most of a fetch one connection reads; a store far away gives each connection only a few MB/s.
+const PART_BYTES: u64 = 8 << 20;
 // A connection that sends nothing for this long is dropped, and its request tried again.
 const SILENCE: Duration = Duration::from_secs(30);
 
@@ -590,7 +592,7 @@ impl Prefetch {
         let total: u64 = fetches.iter().map(Fetch::bytes).sum();
         let shared = Arc::new(Shared {
             cap,
-            part: (total / IO_THREADS as u64).max(COALESCE_GAP),
+            part: (total / IO_THREADS as u64).clamp(COALESCE_GAP, PART_BYTES),
             state: Mutex::new(State {
                 slots: fetches.iter().map(|_| Slot::Queued).collect(),
                 next: 0,
