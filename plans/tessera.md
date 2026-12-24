@@ -184,8 +184,13 @@ A disputed border is an ordinary line whose class depends on who is looking.
 
 ## Compression
 
-- Kiln stores numbers as differences from their neighbours, then compresses the body with Deflate, which is already
-  in the repository. No new library, in Kiln or in Mosaic.
+- Kiln stores an array one field at a time, all of the first field, then all of the second: x, then y, then class.
+  A field takes three steps:
+  1. The difference from the value before it, wrapping in the field's width. The first is taken from 0.
+  2. Zigzag, so a small step either way is a small number: `(d << 1) ^ (d >> 63)` on the sign-extended difference.
+  3. The lowest byte of every value, then the next byte of every value, up to the field's width.
+- Then Kiln compresses the body with Deflate, which is already in the repository. No new library, in Kiln or in
+  Mosaic.
 - Changing the compressor is a version change, made only on real measurements.
 
 ## Version and stamp
@@ -236,7 +241,8 @@ Agreed by MOY on 27 November 2026, proven on WebGPU and WebGL2. Every number is 
   `box` is the box as tiles of its first zoom, `zoom, x0, y0, x1, y1`, inclusive; `max_zoom` is the box's deepest
   zoom. Kiln snaps a box out to the tile grid of its first zoom, so a deeper tile lies wholly inside or wholly outside
   it. An archive with no detail boxes has an empty list and `base_zoom` its deepest zoom. Decided by MOY on 13
-  December 2026. The format version is 8.
+  December 2026.
+- The format version is 9: every array is stored field by field, as in Compression.
 - Archive: PMTiles with tile type 0 and tile compression "none", since a tile compresses its own body.
 - Two bakes of the same data by the same Kiln give the same file, byte for byte. Until 9 December 2026 the tiles
   were identical but each sat wherever its worker finished. Told the cost (tile data written twice, the archive's
@@ -258,7 +264,7 @@ array goes to the GPU as it is.
 - Distance along is in steps of 2π / 2^28 of a great circle, about 15 cm on the ground. It never decreases along a
   line, and a cut has the same value on both sides of the tile edge.
 - No two consecutive points of a line are equal. A cut point lies on the tile's border.
-- The array is stored as wrapping differences per field from the previous point.
+- Stored field by field, in the order of the table.
 - Checks: every tile; on every shared edge, the cut points of both tiles are the same; at every shared corner, the
   cut points of the four tiles pair up. A line's real end lying on an edge is not compared.
 
@@ -290,7 +296,7 @@ Agreed by MOY on 27 November 2026. The three arrays go to the GPU as they are.
 | Class | One `u32` per corner, an index into the layer's class list |
 | Triangles | Three `u32` per triangle, indices into the corners |
 
-- Each array is stored as wrapping differences from the previous value.
+- Each array is stored field by field: every x, every y, every class, then the triangles as one field.
 - Every triangle is wound one way: `(p1 - p0) x (p2 - p0) > 0` on the tile grid, clockwise on screen with y down.
   No triangle is flat.
 
@@ -316,7 +322,7 @@ nothing of it goes to the GPU as it is.
 - The local column holds every candidate. The other columns hold indices in ascending order.
 - Every text is UTF-8 with no control characters. A local name and a code are never empty. In a language column an
   empty text means "the same as the local name", and a text that is not empty differs from the local name.
-- Candidates, path points, indices and ends are stored as wrapping differences per field from the previous one.
+- Candidates, path points, indices and ends are stored field by field, in the order of the table.
   Text bytes are stored as they are.
 - In the manifest a label layer has kind `"labels"`. One with path candidates also carries `spacing_px`, the
   distance between its anchors, from 1 to 768. Views are as for lines.
@@ -348,7 +354,7 @@ simulator and the Android emulators. The format version is 4. Both arrays go to 
 - Each ring runs with the volume's inside on the right of each edge, y down, so a wall's outward face is known
   from its corner order. Every wall is a directed edge of a roof triangle.
 - The roof's triangles are wound as shapes are, none flat, and a triangle's corners belong to one volume.
-- Each array is stored as wrapping differences per field from the previous one.
+- Each array is stored field by field, in the order of the table.
 - Checks: every tile; on every shared edge both tiles' roofs cover the same stretches, per class, base and top.
 
 ### Models
@@ -366,7 +372,7 @@ Signed off by MOY on 28 November 2026 as built in step 5 ("Yes, you can"). The r
 - `model` is an index into the layer's class list, which is the list of model names, with no limit on its length.
   Decided by MOY on 8 December 2026: "there should never be a model limit"; asked whether to store the index in
   four bytes instead of one, "Yes, four bytes". The format version is 7.
-- Rows are ordered by model, then y, then x. Each field is stored as a wrapping difference from the previous row's.
+- Rows are ordered by model, then y, then x. Stored field by field: x, y, turn, size, model.
 - Mosaic draws one instanced draw per model name, and the name's tint goes with that draw, not with the rows.
 
 ### Relief
