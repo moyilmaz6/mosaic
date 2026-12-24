@@ -417,7 +417,7 @@ water = [[8, "ocean_low"], [11, "ocean"]]
 [[layer]]
 name = "relief"
 [layer.relief]
-strength = [[0, 0.55], [4, 0.45], [6, 0.32], [9, 0.15], [12, 0.0]]
+strength = [[0, 0.55], [4, 0.45], [6, 0.32], [9, 0.26], [13, 0.22], [15, 0.0]]
 depth = [[10, "deep"], [12, "clear"]]
 
 [[layer]]
