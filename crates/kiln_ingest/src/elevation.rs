@@ -69,13 +69,7 @@ fn fetch_one(base: &str, dir: &Path, tile: Node) -> Result<u64> {
         url: url.clone(),
         message,
     };
-    let body = fetch(&url, None)
-        .map_err(|e| refused(e.to_string()))?
-        .into_body()
-        .with_config()
-        .limit(TILE_LIMIT)
-        .read_to_vec()
-        .map_err(|e| refused(e.to_string()))?;
+    let body = fetch(&url, TILE_LIMIT).map_err(|e| refused(e.to_string()))?;
     let (width, height, _) = kiln_png::decode(&body, 256).map_err(refused)?;
     if (width, height) != (256, 256) {
         return Err(refused(format!(
