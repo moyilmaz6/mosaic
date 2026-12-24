@@ -40,6 +40,7 @@ const SOUTH_CAP: u32 = 2;
 const RAISED_TRIANGLE_LIMIT: u64 = 2_000_000;
 const SHADOW_GROWTH: f64 = 0.5;
 const COARSE: u8 = 2;
+const INSTALL_BYTES: usize = 1 << 19;
 
 // What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -784,9 +785,9 @@ impl Map {
         let look = self.look.as_mut().expect("checked above");
         let edge_depth = view.edge_depth();
         let space = look.paint(&self.gpu, self.camera, self.light, self.scale, edge_depth);
-        let light = look.light(self.camera.zoom, self.light);
+        let light = look.light(self.camera.zoom);
         let look = self.look.as_ref().expect("checked above");
-        globals.haze = look.haze(&self.gpu, view.camera(), self.light);
+        globals.haze = look.haze(&self.gpu, view.camera());
         let mut drawn_keys = std::mem::take(&mut self.drawn_keys);
         drawn_keys.clear();
         drawn_keys.extend(shown.iter().map(|&i| self.footprints[i].key));
@@ -1201,10 +1202,14 @@ impl Map {
         }
     }
 
-    // Takes in what the workers decoded; true when anything changed, so a frame is wanted.
+    // Takes in what the workers decoded, up to about `INSTALL_BYTES` a call so no frame is long; true when anything changed, so a frame is wanted.
     pub fn install(&mut self) -> bool {
         let mut installed = false;
-        for done in self.work.finished() {
+        let mut bytes = 0;
+        while bytes < INSTALL_BYTES
+            && let Some(done) = self.work.finished()
+        {
+            bytes += done.bytes();
             match done {
                 Done::Tile {
                     key,
@@ -1565,7 +1570,10 @@ fn asked(manifest: &Manifest, t: TileKey, max_zoom: u8) -> u8 {
     first.map_or(deepest, |f| deepest.max(f.min(max_zoom)))
 }
 
-fn nearest(keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {
+fn nearest(mut keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {
+    let place = |k: &TileKey| (k.z, k.y, k.x);
+    keys.sort_unstable_by_key(place);
+    keys.dedup();
     let mut by: Vec<(f64, TileKey)> = keys
         .into_iter()
         .map(|k| {
@@ -1573,10 +1581,7 @@ fn nearest(keys: Vec<TileKey>, centre: Vec3) -> Vec<TileKey> {
             ((mid - centre).length(), k)
         })
         .collect();
-    by.sort_by(|a, b| {
-        a.0.total_cmp(&b.0)
-            .then((a.1.z, a.1.y, a.1.x).cmp(&(b.1.z, b.1.y, b.1.x)))
-    });
+    by.sort_by(|a, b| a.0.total_cmp(&b.0));
     by.into_iter().map(|(_, k)| k).collect()
 }
 
