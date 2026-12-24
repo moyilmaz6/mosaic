@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 // A height step of a volume, in metres.
 pub const HEIGHT_STEP_M: f32 = 0.1;
 // The `size` of a model drawn as it is.
