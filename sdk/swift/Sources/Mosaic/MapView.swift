@@ -20,10 +20,14 @@ public final class MapView: UIView {
         didSet { applyLight() }
     }
 
-    // Shown until the look has loaded, then where no tile has come yet.
-    public var ground: UIColor = .black {
-        didSet {
-            backgroundColor = ground
+    private var ownGround: UIColor?
+
+    // Shown until the look has loaded, then where no tile has come yet; until set, black and then the look's globe.
+    public var ground: UIColor {
+        get { ownGround ?? .black }
+        set {
+            ownGround = newValue
+            backgroundColor = newValue
             applyGround()
         }
     }
@@ -600,8 +604,8 @@ public final class MapView: UIView {
     }
 
     private func applyGround() {
-        guard let core else { return }
-        mosaic_set_ground(core, UInt32(rgba(ground)))
+        guard let core, let ownGround else { return }
+        mosaic_set_ground(core, UInt32(rgba(ownGround)))
         wake()
     }
 

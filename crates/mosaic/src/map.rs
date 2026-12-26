@@ -84,7 +84,8 @@ pub struct Map {
     view: Option<String>,
     light: f32,
     ground: [f32; 4],
-    loading: Table,
+    // The ground as a paint, once the app has set one.
+    loading: Option<Table>,
     camera: Camera,
     limits: Limits,
     size: [u32; 2],
@@ -178,8 +179,7 @@ impl Map {
         };
         let caps = [cap(NORTH_CAP), cap(SOUTH_CAP)];
         let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
-        let loading = gpu.table(TableKind::Palette);
-        let mut map = Map {
+        Map {
             gpu,
             source: Source::archive(),
             source_generation: crate::generation(),
@@ -190,8 +190,8 @@ impl Map {
             generation: crate::generation(),
             view: None,
             light: 1.0,
-            ground: [0.0; 4],
-            loading,
+            ground: [0.0, 0.0, 0.0, 1.0],
+            loading: None,
             camera: Camera {
                 lon: 0.0,
                 lat: 0.0,
@@ -226,9 +226,7 @@ impl Map {
             raised: Raised::default(),
             placed_shadows_from: None,
             raised_triangle_limit: RAISED_TRIANGLE_LIMIT,
-        };
-        map.set_ground([0; 3]);
-        map
+        }
     }
 
     // Refused and reported if it misses the tileset, keeping the old look; a new look asks again for its files.
@@ -382,10 +380,11 @@ impl Map {
         self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
     }
 
-    // The sRGB colour drawn while there is no look, and then where no tile has come yet; black at first.
+    // The sRGB colour drawn while there is no look, and then where no tile has come yet; until set, black and then the look's globe.
     pub fn set_ground(&mut self, [r, g, b]: [u8; 3]) {
         self.ground = self.gpu.colour_bytes([r, g, b, 255]);
-        self.gpu.write(&self.loading, &[self.ground; CLASSES]);
+        let loading = (self.loading).get_or_insert_with(|| self.gpu.table(TableKind::Palette));
+        self.gpu.write(loading, &[self.ground; CLASSES]);
     }
 
     pub fn camera(&self) -> Camera {
@@ -975,9 +974,10 @@ impl Map {
             geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
             uniform: uniform(Pick::whole(key)),
         };
+        let loading = self.loading.as_ref().map_or(look.base(), |t| &t.group);
         for (&key, come) in self.plan.bare.iter().zip(&come) {
             if *come != [key] {
-                calls.push(bare(key, &self.loading.group));
+                calls.push(bare(key, loading));
             }
             calls.extend(come.iter().map(|&k| bare(k, look.base())));
         }

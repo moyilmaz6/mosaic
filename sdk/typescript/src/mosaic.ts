@@ -314,7 +314,7 @@ export class MapView {
   #lookUrl: string | null = null;
   #borderView: string | null = null;
   #light = 1;
-  #ground = "black";
+  #ground: string | null = null;
   #camera: Camera | null = null;
   #interactive = true;
   #rotates = true;
@@ -391,9 +391,9 @@ export class MapView {
     this.#request();
   }
 
-  // A CSS colour, shown until the look has loaded, then where no tile has come yet.
+  // A CSS colour, shown until the look has loaded, then where no tile has come yet; until set, black and then the look's globe.
   get ground(): string {
-    return this.#ground;
+    return this.#ground ?? "black";
   }
 
   set ground(colour: string) {
@@ -1112,7 +1112,7 @@ export class MapView {
 
   #sendGround(): void {
     const core = this.#core;
-    if (core === null) return;
+    if (core === null || this.#ground === null) return;
     const colour = this.#rgba(this.#ground);
     if (colour === null) {
       this.#report("map", `map: the ground ${this.#ground} is not a CSS colour, so the one before is kept`);
