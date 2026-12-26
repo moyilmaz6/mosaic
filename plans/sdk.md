@@ -234,7 +234,7 @@ The map is `MapView`, a view the app places on screen.
 | `tiles` | Where the tiles are. Setting it, even to the same place, starts them again. A URL ending in `/` is a tile set: the map reads `manifest.json` (the archive's metadata with a top-level `max_zoom`) and each tile at `<z>/<x>/<y>` under it, and a tile the host answers 404 is empty. Any other URL is an archive; its host sends a strong ETag, and an archive replaced on the server starts again by itself |
 | `look` | The look folder. Setting it, even to the same place, loads it again |
 | `light` | 0 is night, 1 is day |
-| `ground` | The colour the map shows until its look has loaded, the platform's colour, its alpha not read. It starts black. From issue #91, 22 December 2026 |
+| `ground` | The colour the map shows until its look has loaded, then where no tile has come yet, the platform's colour, its alpha not read. It starts black; where no tile has come yet, an app that never sets it sees the look's `globe`. From issue #91, 22 December 2026 |
 | `borderView` | A country code, or none: every disputed border drawn as disputed |
 | `languages` | The language order, most preferred first, as the platform's language tags. It starts empty: every label shows its local name |
 | `camera` | Read it; setting it moves at once |
