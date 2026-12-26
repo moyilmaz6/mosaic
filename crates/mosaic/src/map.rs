@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::f64::consts::{SQRT_2, TAU};
 use std::sync::Arc;
 
-use tessera::{GRID, Layer, Manifest, SIZE_ONE};
+use tessera::{GRID, Kind, Layer, Manifest, SIZE_ONE};
 
 use crate::Report;
 use crate::camera::{Camera, Limits, View, points};
@@ -12,8 +12,8 @@ use crate::feel::{Ease, Feel, Tilts};
 use crate::globe::{ALL, EARTH_RADIUS_M, MAX_LAT, Pick, TileKey, point, tile_point};
 use crate::glows::{Glow, GlowStop, Glows};
 use crate::gpu::{
-    self, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay, Pipe,
-    Rows, SkyPass, Sprite, Volumes, grid,
+    self, CLASSES, DrawCall, DrawUniform, Geometry, Gpu, Lighting, Lines, Mesh, ModelMesh, Overlay,
+    Pipe, Rows, SkyPass, Sprite, Table, TableKind, Volumes, grid,
 };
 use crate::labels::{self, Labels, Landmark, Scene, Stats, TileLabels};
 use crate::landmarks::{self, Footprint, LANDMARK_ASK_REACH_M};
@@ -84,6 +84,7 @@ pub struct Map {
     view: Option<String>,
     light: f32,
     ground: [f32; 4],
+    loading: Table,
     camera: Camera,
     limits: Limits,
     size: [u32; 2],
@@ -157,6 +158,8 @@ struct Plan {
     bare: Vec<TileKey>,
     layers: Vec<Vec<TileKey>>,
     fetch: Vec<TileKey>,
+    // The deepest zoom every shapes layer reaches: a tile held there or above, or all of them below, leaves none out.
+    shapes: u8,
 }
 
 impl Map {
@@ -175,7 +178,8 @@ impl Map {
         };
         let caps = [cap(NORTH_CAP), cap(SOUTH_CAP)];
         let text = Text::new(gpu.device(), gpu.format(), gpu.frame_layout());
-        Map {
+        let loading = gpu.table(TableKind::Palette);
+        let mut map = Map {
             gpu,
             source: Source::archive(),
             source_generation: crate::generation(),
@@ -186,7 +190,8 @@ impl Map {
             generation: crate::generation(),
             view: None,
             light: 1.0,
-            ground: [0.0, 0.0, 0.0, 1.0],
+            ground: [0.0; 4],
+            loading,
             camera: Camera {
                 lon: 0.0,
                 lat: 0.0,
@@ -221,7 +226,9 @@ impl Map {
             raised: Raised::default(),
             placed_shadows_from: None,
             raised_triangle_limit: RAISED_TRIANGLE_LIMIT,
-        }
+        };
+        map.set_ground([0; 3]);
+        map
     }
 
     // Refused and reported if it misses the tileset, keeping the old look; a new look asks again for its files.
@@ -375,9 +382,10 @@ impl Map {
         self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
     }
 
-    // The sRGB colour drawn while there is no look; black at first.
+    // The sRGB colour drawn while there is no look, and then where no tile has come yet; black at first.
     pub fn set_ground(&mut self, [r, g, b]: [u8; 3]) {
         self.ground = self.gpu.colour_bytes([r, g, b, 255]);
+        self.gpu.write(&self.loading, &[self.ground; CLASSES]);
     }
 
     pub fn camera(&self) -> Camera {
@@ -765,6 +773,9 @@ impl Map {
         self.replan();
         let chosen = self.choose(&drawn);
         let label_tiles = self.choose(&labelled);
+        let come: Vec<Vec<TileKey>> = (self.plan.bare.iter())
+            .map(|&key| self.cache.come(key, self.plan.shapes, self.frame))
+            .collect();
         let mut shown = std::mem::take(&mut self.shown);
         self.shown_landmarks(&chosen, &mut shown);
         self.stand_ins.clear();
@@ -958,13 +969,17 @@ impl Map {
                 },
             });
         }
-        for &key in &self.plan.bare {
-            calls.push(DrawCall {
-                pipe: Pipe::Tile,
-                paint: Some(look.base()),
-                geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
-                uniform: uniform(Pick::whole(key)),
-            });
+        let bare = |key: TileKey, paint| DrawCall {
+            pipe: Pipe::Tile,
+            paint: Some(paint),
+            geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
+            uniform: uniform(Pick::whole(key)),
+        };
+        for (&key, come) in self.plan.bare.iter().zip(&come) {
+            if *come != [key] {
+                calls.push(bare(key, &self.loading.group));
+            }
+            calls.extend(come.iter().map(|&k| bare(k, look.base())));
         }
         let mut clouds = look.clouds(self.camera.zoom);
         for (layer, picks) in look.layers.iter().zip(&chosen) {
@@ -1466,6 +1481,21 @@ impl Cache {
         out
     }
 
+    // The parts of a view tile whose tiles have come: all of it under a held tile, else the held tiles below it.
+    fn come(&mut self, tile: TileKey, deepest: u8, frame: u64) -> Vec<TileKey> {
+        let key = tile.ancestor(deepest);
+        let mut up = Some(key);
+        while let Some(t) = up {
+            if self.ready(t, frame) {
+                return vec![tile];
+            }
+            up = t.parent();
+        }
+        let mut below = Vec::new();
+        self.descend(key, deepest, frame, &mut below, &mut Vec::new());
+        below.into_iter().map(|pick| pick.key).collect()
+    }
+
     fn descend(
         &mut self,
         key: TileKey,
@@ -1550,10 +1580,15 @@ fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan 
         .chain(nearest(fine, centre))
         .filter(|t| seen.insert(*t))
         .collect();
+    let shapes = (manifest.layers.iter())
+        .filter(|info| info.kind == Kind::Shapes)
+        .map(|info| info.max_zoom)
+        .fold(max_zoom, u8::min);
     Plan {
         bare,
         layers,
         fetch,
+        shapes,
     }
 }
 
@@ -1810,6 +1845,21 @@ mod tests {
         cache.insert(TILE, ready(), Some(vec![landmark.key]), 2);
         cache.mark_stale(&landmark);
         assert!(cache.stale.is_empty());
+    }
+
+    // Guards against land still on its way drawn in the globe's colour, a sea's.
+    #[test]
+    fn only_a_tile_that_has_come_bares_the_globe() {
+        let mut cache = Cache::default();
+        assert!(cache.come(TILE, TILE.z, 0).is_empty());
+
+        let child = TILE.children()[2];
+        cache.insert(child, Slot::Ready(Vec::new()), None, 0);
+        assert_eq!(cache.come(TILE, child.z, 0), [child]);
+        assert!(cache.come(TILE, TILE.z, 0).is_empty());
+
+        cache.insert(TILE.ancestor(2), Slot::Ready(Vec::new()), None, 0);
+        assert_eq!(cache.come(TILE, TILE.z, 0), [TILE]);
     }
 
     fn block_on<F: Future>(future: F) -> F::Output {

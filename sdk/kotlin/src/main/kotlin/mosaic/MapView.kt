@@ -109,7 +109,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             request()
         }
 
-    // A colour int, shown until the look has loaded.
+    // A colour int, shown until the look has loaded, then where no tile has come yet.
     var ground: Int = Color.BLACK
         set(colour) {
             if (offMain("ground")) return

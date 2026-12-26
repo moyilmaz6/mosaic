@@ -391,7 +391,7 @@ export class MapView {
     this.#request();
   }
 
-  // A CSS colour, shown until the look has loaded.
+  // A CSS colour, shown until the look has loaded, then where no tile has come yet.
   get ground(): string {
     return this.#ground;
   }

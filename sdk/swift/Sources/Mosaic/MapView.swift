@@ -20,7 +20,7 @@ public final class MapView: UIView {
         didSet { applyLight() }
     }
 
-    // Shown until the look has loaded.
+    // Shown until the look has loaded, then where no tile has come yet.
     public var ground: UIColor = .black {
         didSet {
             backgroundColor = ground
