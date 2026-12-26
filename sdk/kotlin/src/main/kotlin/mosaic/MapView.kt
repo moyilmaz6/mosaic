@@ -109,11 +109,14 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
             request()
         }
 
-    // A colour int, shown until the look has loaded.
-    var ground: Int = Color.BLACK
+    private var ownGround: Int? = null
+
+    // A colour int, shown until the look has loaded, then where no tile has come yet; until set, black and then the look's globe.
+    var ground: Int
+        get() = ownGround ?: Color.BLACK
         set(colour) {
             if (offMain("ground")) return
-            field = colour
+            ownGround = colour
             (background as? ColorDrawable)?.color = colour
             if (handle != 0L) Native.setGround(handle, rgba(colour).toUInt().toInt())
             request()
@@ -455,7 +458,7 @@ class MapView @JvmOverloads constructor(context: Context, attrs: AttributeSet? =
         Native.setLook(view, look?.encodeToByteArray())
         Native.setBorderView(view, (borderView ?: "").encodeToByteArray())
         Native.setLight(view, light.toFloat())
-        Native.setGround(view, rgba(ground).toUInt().toInt())
+        ownGround?.let { Native.setGround(view, rgba(it).toUInt().toInt()) }
         Native.setInteractive(view, interactive)
         Native.setRotates(view, rotates)
         Native.setTilts(view, tilts)
