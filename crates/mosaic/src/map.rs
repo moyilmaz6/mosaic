@@ -951,16 +951,20 @@ impl Map {
         if look.stars() && edge_depth < 0.0 {
             calls.push(sky(SkyPass::Stars));
         }
+        let loading = self.loading.as_ref().map_or(look.base(), |t| &t.group);
         let edge = (MAX_LAT - CAP_OVERLAP).to_radians() as f32;
         let rows = f32::from(CAP_ROWS);
-        for (mesh, cap) in self
-            .caps
-            .iter()
-            .zip([[FRAC_PI_2, edge, rows, 0.0], [-edge, -FRAC_PI_2, rows, 0.0]])
-        {
+        for (mesh, (cap, south)) in self.caps.iter().zip([
+            ([FRAC_PI_2, edge, rows, 0.0], 0),
+            ([-edge, -FRAC_PI_2, rows, 0.0], 1),
+        ]) {
+            let waits = (self.plan.bare.iter().zip(&come)).any(|(&key, come)| {
+                let beside = ((1 << key.z) - 1) * south;
+                key.y == beside && *come != [key]
+            });
             calls.push(DrawCall {
                 pipe: Pipe::Cap,
-                paint: Some(look.base()),
+                paint: Some(if waits { loading } else { look.base() }),
                 geometry: Geometry::Mesh(mesh),
                 uniform: DrawUniform {
                     cap,
@@ -974,7 +978,6 @@ impl Map {
             geometry: Geometry::Mesh(&self.grids[usize::from(key.z / 2).min(6)]),
             uniform: uniform(Pick::whole(key)),
         };
-        let loading = self.loading.as_ref().map_or(look.base(), |t| &t.group);
         for (&key, come) in self.plan.bare.iter().zip(&come) {
             if *come != [key] {
                 calls.push(bare(key, loading));
