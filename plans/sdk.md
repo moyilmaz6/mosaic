@@ -244,7 +244,7 @@ The map is `MapView`, a view the app places on screen.
 | `minZoom`, `maxZoom`, `cameraBounds` | The least and most zoom (0 and 22 to start), and a `Bounds` the camera's centre may not leave, or none. A camera beyond them is clamped |
 | `placeAt(x, y)` | The `Place` at a point on screen, in points from the top left, or none off the globe. It answers once the view has a size, GPU or not |
 | `pointOf(lon, lat)` | The `ScreenPoint` of a place, in points, or none out of sight. It answers once the view has a size, GPU or not |
-| `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given, even when tilt makes the fit lopsided. It moves nothing, and answers once the view has a size, GPU or not |
+| `cameraFor(bounds or places, padding, bearing, tilt)` | The `Camera` that shows a `Bounds` or a list of `Place` inside the view less `padding`, at the current bearing and tilt unless given, even when tilt makes the fit lopsided. Places too far apart for that keep as much of the padding as still shows them all. It moves nothing, and answers once the view has a size, GPU or not |
 | `pins` | All pins, each a `Pin` |
 | `images` | All kind pictures, the bubble's and its digits', each a `PinImage`, by name |
 | `bubble` | The bubble's image and the ten digit images, by name, or none: then pins give way to each other |
