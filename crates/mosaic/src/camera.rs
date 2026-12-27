@@ -23,6 +23,8 @@ const TURN_STEP: f64 = 0.25;
 const REGION_SIDE: u32 = 16;
 const REGION_STEPS: u32 = 24;
 const FIT_STEPS: u32 = 40;
+const FIT_ZOOM_STEP: f64 = 0.125;
+const FIT_KEEPS: u32 = 8;
 
 // Degrees; `bearing` is the compass direction at the top of the screen, `tilt` the eye's angle from straight down.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -378,6 +380,7 @@ impl View {
     }
 
     // The most zoomed camera showing every place inside `inset` (top, left, bottom, right px); `None` without room.
+    // Where no zoom does, as much of the inset is kept as still shows them all, or else their middle.
     pub fn fit(
         &self,
         places: &[(f64, f64)],
@@ -386,10 +389,9 @@ impl View {
         tilt: f64,
     ) -> Option<Camera> {
         let [top, left, bottom, right] = inset;
-        let (x0, y0, x1, y1) = (left, top, self.width - right, self.height - bottom);
         if places.is_empty()
-            || x1 <= x0
-            || y1 <= y0
+            || left + right >= self.width
+            || top + bottom >= self.height
             || inset.iter().any(|v| !v.is_finite() || *v < 0.0)
         {
             return None;
@@ -404,8 +406,7 @@ impl View {
             false => units[0],
         };
         let (lon, lat) = lon_lat(mid);
-        let middle = [(x0 + x1) / 2.0, (y0 + y1) / 2.0];
-        let camera = |zoom: f64| {
+        let camera = |zoom: f64, [top, left, bottom, right]: [f64; 4]| {
             let centred = self.with(Camera {
                 lon,
                 lat,
@@ -413,27 +414,49 @@ impl View {
                 bearing,
                 tilt,
             });
-            centred.with(centred.pan([self.width / 2.0, self.height / 2.0], middle))
+            let centre = [self.width / 2.0, self.height / 2.0];
+            let middle = [
+                centre[0] + (left - right) / 2.0,
+                centre[1] + (top - bottom) / 2.0,
+            ];
+            centred.with(centred.pan(centre, middle))
         };
-        let fits = |zoom: f64| {
-            let view = camera(zoom);
-            units.iter().all(|&p| {
-                view.project_point(p)
-                    .is_some_and(|[x, y]| x >= x0 && x <= x1 && y >= y0 && y <= y1)
+        let shows = |places: &[Vec3], zoom: f64, inset: [f64; 4]| {
+            let [top, left, bottom, right] = inset;
+            let view = camera(zoom, inset);
+            places.iter().all(|&p| {
+                view.project_point(p).is_some_and(|[x, y]| {
+                    (left..=self.width - right).contains(&x)
+                        && (top..=self.height - bottom).contains(&y)
+                })
             })
         };
-        let (mut low, mut high) = (self.limits.min_zoom, self.limits.max_zoom);
-        if fits(high) {
-            low = high;
-        }
-        for _ in 0..FIT_STEPS {
-            let zoom = (low + high) / 2.0;
-            match fits(zoom) {
-                true => low = zoom,
-                false => high = zoom,
+        // Too far out the globe is smaller than the inset leaves room beside, so a wider zoom may show less.
+        let (least, most) = (self.limits.min_zoom, self.limits.max_zoom);
+        let closest = |inset: [f64; 4]| {
+            let steps = ((most - least) / FIT_ZOOM_STEP).ceil() as u32;
+            let mut low = (0..=steps)
+                .map(|i| (most - f64::from(i) * FIT_ZOOM_STEP).max(least))
+                .find(|&zoom| shows(&units, zoom, inset))?;
+            let mut high = (low + FIT_ZOOM_STEP).min(most);
+            for _ in 0..FIT_STEPS {
+                let zoom = (low + high) / 2.0;
+                match shows(&units, zoom, inset) {
+                    true => low = zoom,
+                    false => high = zoom,
+                }
             }
-        }
-        Some(camera(low).camera)
+            Some(camera(low, inset).camera)
+        };
+        let kept = || {
+            (0..=FIT_KEEPS)
+                .rev()
+                .map(|k| inset.map(|v| v * f64::from(k) / f64::from(FIT_KEEPS)))
+        };
+        kept().find_map(closest).or_else(|| {
+            let inset = kept().find(|&inset| shows(&[mid], least, inset));
+            Some(camera(least, inset.unwrap_or_default()).camera)
+        })
     }
 
     fn turned(&self, place: Vec3, at: [f64; 2]) -> View {
@@ -814,5 +837,35 @@ pub fn points(scale: f32) -> f32 {
         scale
     } else {
         1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Guards against a fit that spins the globe to a pole and shows none of its places: far apart, a card over the map.
+    #[test]
+    fn far_places_beside_a_card_stay_in_view() {
+        let camera = Camera {
+            lon: 0.0,
+            lat: 0.0,
+            zoom: 12.0,
+            bearing: 0.0,
+            tilt: 0.0,
+        };
+        let view = View::new(camera, 412, 915, 1.0, Limits::default());
+        let shown = |places: &[(f64, f64)], bottom: f64, below: f64| {
+            let fit = view.fit(places, [60.0, 24.0, bottom, 24.0], 0.0, 0.0);
+            let fit = view.with(fit.expect("room beside the card"));
+            places.iter().all(|&(lon, lat)| {
+                fit.project(lon, lat).is_some_and(|[x, y]| {
+                    (0.0..=412.0).contains(&x) && (0.0..=915.0 - below).contains(&y)
+                })
+            })
+        };
+        let (istanbul, new_york, sydney) = ((29.0, 41.0), (-74.0, 40.7), (151.2, -33.9));
+        assert!(shown(&[istanbul, new_york], 450.0, 450.0));
+        assert!(shown(&[istanbul, sydney], 450.0, 0.0));
     }
 }
