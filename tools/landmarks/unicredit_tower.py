@@ -83,7 +83,6 @@ def crossing(c, p, q, r):
     return (p[0] + (q[0] - p[0]) * lo, p[1] + (q[1] - p[1]) * lo)
 
 
-# The part of a CCW outline lying at least r from the circle's centre, closed by an arc of radius r; one piece only.
 def beyond(points, c, r):
     n = len(points)
     far = [distance(c, p) >= r for p in points]
@@ -98,7 +97,6 @@ def beyond(points, c, r):
     return kept + arc((c[0], r), a0, a1)[1:-1]
 
 
-# A closed shell swept round a CCW outline: profile (v, z) walks up the outside, v outward from the outline; colours[i] paints step i, the wall colour `alt` on edges `alt_edges`.
 def sweep(points, profile, colours, cap=None, alt=None, alt_edges=()):
     rings = {v: kit.offset(points, v) for v, _ in profile}
     assert sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) > 0, "outline must be counter-clockwise"
@@ -122,7 +120,6 @@ def sweep(points, profile, colours, cap=None, alt=None, alt_edges=()):
         kit.face([(x, y, z) for x, y in rings[v]], (0, 0, 1), cap)
 
 
-# A curtain wall from z0 at v0: a flush steel band at each of `bands`, glass set back between them; the last band ends at the top.
 def banded(z0, bands, v0=-GLASS_IN, first=WALL):
     profile, colours, run = [(v0, z0)], [], first
     for zb in bands:

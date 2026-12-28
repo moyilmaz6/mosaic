@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Builds every release file into dist/: Kiln and Mosaic binaries, the three SDKs and SHA256SUMS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

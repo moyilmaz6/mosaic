@@ -7,7 +7,6 @@ use crate::{IngestError, Result};
 
 struct SrcCol<'a> {
     valid: &'a [u64],
-    // Set bits before each word.
     rank: Vec<u32>,
     values: SrcValues<'a>,
 }
@@ -16,9 +15,7 @@ enum SrcValues<'a> {
     Bool(&'a [u64]),
     Int(&'a [i64]),
     Float(&'a [f64]),
-    // offsets: values + 1 into bytes.
     Str(Vec<u32>, &'a [u8]),
-    // lists: values + 1 into items; offsets: items + 1 into bytes.
     List(Vec<u32>, Vec<u32>, &'a [u8]),
 }
 
@@ -42,7 +39,6 @@ impl SrcCol<'_> {
     }
 }
 
-// Every chunk's columns, by `attr * chunks + chunk`.
 pub(super) struct SrcCols<'a> {
     cols: Vec<SrcCol<'a>>,
     kinds: Vec<AttrKind>,
@@ -210,7 +206,6 @@ impl<'a> SrcCols<'a> {
     }
 }
 
-// Valid bits and ranks of the rows in `order`; `put(src, value, slot)` copies each non-null value.
 #[inline]
 fn each(
     order: &[[u32; 2]],

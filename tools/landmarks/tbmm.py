@@ -68,10 +68,8 @@ MASSES = [
     Mass(106.0, 123.8, -1.2, 15.4, TALL, FIVE),
 ]
 
-# The forward wings carry one roof over their bridges.
 WING_ROOFS = [(-60.3, -44.0, 18.5, 82.0), (41.8, 59.4, 15.4, 83.7)]
 
-# What hides a face without being a Mass: the apse's half drum.
 BLOCKERS = [Mass(APSE[0] - 19.0, APSE[0], APSE[1] - 19.0, APSE[1] + 19.0, LOW, [])]
 
 
@@ -79,7 +77,6 @@ def rect(x0, y0, x1, y1, grow=0.0):
     return [(x0 - grow, y0 - grow), (x1 + grow, y0 - grow), (x1 + grow, y1 + grow), (x0 - grow, y1 + grow)]
 
 
-# The four faces of a mass as (a, b, axis of the face line, line, outward sign), outside on the left of a to b.
 def faces(m):
     return [
         ((m.x1, m.y0), (m.x0, m.y0), "y", m.y0, -1),
@@ -89,7 +86,6 @@ def faces(m):
     ]
 
 
-# The stretches (u0, u1) of a face, u from a, that no other mass stands against between za and zb.
 def exposed(m, a, b, axis, line, sign, za, zb):
     length = math.dist(a, b)
     along = 0 if axis == "y" else 1
@@ -109,7 +105,6 @@ def exposed(m, a, b, axis, line, sign, za, zb):
     return kit.spans(0.0, length, gaps, least=0.5)
 
 
-# Inside a side frame: one window row from za to zb over u0..u1, piers LAYER proud, each window backed in colour.
 def row(u0, u1, za, zb, centres, width, colour):
     edges = [u0 - LAYER]
     for c in centres:
@@ -158,7 +153,6 @@ def hip(x0, x1, y0, y1, z):
     kit.hip(x0 - g, x1 + g, y0 - g, y1 + g, z, rise, ROOF)
 
 
-# Pillar centres of the Honour Entrance: two broad corner piers and eight between, nine bays.
 PILLARS = [PORTICO[0] + 1.3 + k * (PORTICO[1] - PORTICO[0] - 2.6) / 9 for k in range(10)]
 BAYS = [(p + q) / 2 for p, q in zip(PILLARS, PILLARS[1:])]
 PORTICO_FRONT = [(2.8, DOOR), (1.8, GLASS), (1.8, GLASS)]

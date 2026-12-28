@@ -19,7 +19,6 @@ use crate::{Clock, IngestCtx, IngestError, Result, Shard, Stage, StageTimes, wri
 pub const LANDCOVER_URL: &str = "https://daylight-openstreetmap.s3.amazonaws.com/landcover";
 
 const KEY: &str = "landcover";
-// Each file and the BLAKE3 hash of its bytes.
 const FILES: [(&str, &str); 2] = [
     (
         "low.shp",
@@ -35,7 +34,6 @@ const FILE_LIMIT: u64 = 64 << 20;
 const RUN: usize = 1024;
 const SHARD: &str = "0000-0000";
 
-// Fetches what `dir` lacks, checking each file is the pinned one and the pair opens; a file present is kept.
 pub fn fetch_landcover(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.landcover.fetch");
     let names = FILES.map(|(name, _)| name);
@@ -61,7 +59,6 @@ pub(crate) struct Written {
     pub sources: Vec<SourceFile>,
 }
 
-// The land cover files in `IngestOptions::landcover` mapped and written as the dataset's one shard.
 pub(crate) fn write(
     ctx: &IngestCtx,
     ds: &MappedDataset,

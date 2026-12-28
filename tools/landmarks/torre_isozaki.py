@@ -86,7 +86,6 @@ def body():
     kit.box(-6.0, -9.0, TOP, 6.0, 9.0, TOP + 4.5, ROOF)
 
 
-# A leaning round strut from a level foot on the ground to a level head; both ends capped.
 def strut(foot, head, r0, r1, segments=8):
     rings = [
         [(c[0] + r * math.cos(2 * math.pi * j / segments), c[1] + r * math.sin(2 * math.pi * j / segments), c[2]) for j in range(segments)]

@@ -35,7 +35,6 @@ pub enum ShapeError {
     Area { covered: i128, area: i128 },
 }
 
-// Rings in tile units on a `cells` grid, three points per triangle; returns how many pieces needed a union.
 pub fn shape_triangles(
     rings: &Rings,
     f: usize,

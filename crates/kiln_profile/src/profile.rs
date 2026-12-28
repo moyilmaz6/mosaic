@@ -15,30 +15,24 @@ use crate::typed::Compiled;
 use crate::{ProfileError, example, names, typed};
 
 const MAX_ZOOM: u8 = 30;
-// A path runs at most this far past its tile, so its points fit Tessera's i16 grid.
 const MAX_SPACING_PX: u32 = 512;
 
-// A native dataset's subtype and class key columns where not its type's own; a derived one reads its source's.
 pub type Keys = BTreeMap<DatasetId, [Option<String>; 2]>;
 
-// Every expression typed and every example passing; names and types are bound per store.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Profile {
     pub name: String,
     pub credits: BTreeMap<DataSource, Credit>,
     pub max_zoom: u8,
-    // The tags a label layer carries a name for, in manifest order.
     pub languages: Vec<String>,
     pub metadata: toml::Table,
     pub tables: Vec<Table>,
-    // Shared lets in source order; a layer compiles the ones it reads.
     pub lets: Vec<(String, String)>,
     pub transliteration: Option<Arc<Transliteration>>,
     pub layers: Vec<Layer>,
     pub relief: Option<Relief>,
 }
 
-// The relief layer: heights at the corners of `cells` by `cells` cells per tile, at zooms `min_zoom..=max_zoom`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Relief {
     pub name: String,
@@ -57,25 +51,18 @@ pub struct Table {
 pub struct Layer {
     pub name: String,
     pub from: Vec<DatasetId>,
-    // Its datasets' sources, Natural Earth where it reads a division's joined Natural Earth columns, Köppen–Geiger where it reads climate, Terrain Tiles where it reads altitude_m.
     pub sources: BTreeSet<DataSource>,
     pub kind: GeomKind,
-    // The static envelope: task planning and TileJSON; feature zooms only narrow it.
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub filter: Option<String>,
     pub feature_min_zoom: Option<String>,
     pub feature_max_zoom: Option<String>,
-    // Label layers: an Int, smaller first.
     pub rank: Option<String>,
     pub label_grid: Option<LabelGrid>,
-    // The classes in manifest order, named by the attribute `class`; a line's level is the attribute `level`.
     pub classes: Vec<String>,
-    // Lines from `division_boundary.line`, labels from `division.point`: the bake adds view classes and tables.
     pub views: bool,
-    // Label layers: attributes `class`, `name`, `name:<tag>` per language, then `language` and `code` when set.
     pub labels: Option<Labels>,
-    // Volume layers: attributes `class`, `top`, `base`, then `yields` when set; model layers: `class`, `turn`, `size`.
     pub raised: Option<Raised>,
     pub tolerance_px: ZoomValue,
     pub min_size_px: ZoomValue,
@@ -86,14 +73,12 @@ pub struct Layer {
     pub attributes: Vec<(String, Attribute)>,
 }
 
-// A label layer's candidates: points, or from line datasets one per anchor `spacing_px` apart, a path or a point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Labels {
     pub spacing_px: Option<u32>,
     pub path: bool,
 }
 
-// A layer drawn standing on the map: footprints raised into volumes, or models placed at points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Raised {
     Volumes,
@@ -101,7 +86,6 @@ pub enum Raised {
 }
 
 impl Raised {
-    // The names of its two Float attributes, after `class`.
     pub const fn numbers(self) -> [&'static str; 2] {
         match self {
             Raised::Volumes => [Layer::TOP, Layer::BASE],
@@ -120,7 +104,6 @@ impl Layer {
     pub const TURN: &'static str = "turn";
     pub const SIZE: &'static str = "size";
 
-    // The numbers expressed over the zoom (and for `CLASS_KNOBS` the class key), in the order of `knobs`.
     pub const KNOBS: [&'static str; 5] = [
         "tolerance_px",
         "min_size_px",
@@ -129,11 +112,9 @@ impl Layer {
         "smooth",
     ];
 
-    // What a layer with views reads besides its expressions, per range of a border or per place.
     pub const VIEW_READS: [&'static str; 3] =
         ["is_disputed", "perspectives.mode", "perspectives.countries"];
 
-    // The indexes in `KNOBS` of the numbers that may read the class and subtype; the rest read the zoom alone.
     pub const CLASS_KNOBS: [usize; 2] = [0, 1];
 
     pub fn knobs(&self) -> [Option<&ZoomValue>; 5] {
@@ -153,7 +134,6 @@ impl Profile {
         Self::load_with(path, &Registry::builtin(), &Keys::new())
     }
 
-    // `keys`: the columns literals compared with `subtype` and `class` are checked against.
     pub fn load_with(
         path: &Path,
         registry: &Registry,
@@ -175,12 +155,10 @@ impl Profile {
         Profile::compile_with(source, &origin, registry, keys)
     }
 
-    // `origin` names the source in errors: a path, or how the source was built.
     pub fn compile(source: ProfileSource, origin: &str) -> Result<Profile, ProfileError> {
         Self::compile_with(source, origin, &Registry::builtin(), &Keys::new())
     }
 
-    // As `compile`, with the registry and keys of `load_with`.
     pub fn compile_with(
         source: ProfileSource,
         origin: &str,
@@ -301,25 +279,21 @@ impl Profile {
         })
     }
 
-    // Outputs `where`, `feature_min_zoom`, `feature_max_zoom`, `attributes.<name>` and `rank`.
     pub fn unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         layer_unit(&self.tables, &self.lets, translit, layer)
     }
 
-    // The layer's zoom-only numbers given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn zoom_unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         zoom_unit(&self.tables, &self.lets, translit, layer, false)
     }
 
-    // `Layer::CLASS_KNOBS` given as expressions, as float outputs named by `Layer::KNOBS`.
     pub fn class_unit(&self, layer: &Layer) -> Unit {
         let translit = self.transliteration.as_ref();
         zoom_unit(&self.tables, &self.lets, translit, layer, true)
     }
 
-    // The stored names each dataset resolves against `keys`, unused lets included, for the layers at `zooms`; a dataset the zoom alone hides there is left out.
     pub fn reads(
         &self,
         registry: &Registry,
@@ -357,7 +331,6 @@ impl Profile {
         Ok(reads)
     }
 
-    // Under the profile key it came from, with the source line it points at.
     pub fn render(&self, layer: &Layer, e: &ExprError) -> String {
         typed::render(layer, &self.lets, e)
     }
@@ -878,7 +851,6 @@ mod tests {
 
     #[test]
     fn tree_table_mistakes_are_refused_at_load_with_table_and_key() {
-        // Each of these used to pass the load and fail mid-bake on a tile, naming neither the table nor the key.
         let region = |skip: &str, af: &str| -> Vec<(&str, String)> {
             let entries = kiln_core::KOPPEN.iter().filter(|k| **k != skip).map(|&k| {
                 let region = match k {

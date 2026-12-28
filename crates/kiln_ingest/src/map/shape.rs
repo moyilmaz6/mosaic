@@ -11,7 +11,6 @@ use crate::chunk::{Chunk, FeatDesc, InteriorDesc, PieceDesc, WideDesc};
 
 pub(super) const CELL_SHIFT: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
 
-// Cleaned, oriented rings of a chunk's parts in part order, each closed by repeating its first vertex.
 #[derive(Debug, Default)]
 pub(crate) struct Raw {
     pub xy: Vec<Pos>,
@@ -68,7 +67,6 @@ impl Shaper {
         })
     }
 
-    // Range starts kept at their own keep-zooms, `starts` ascending become stored numbers; None past u32 along.
     pub fn line(
         &mut self,
         chunk: &mut Chunk,
@@ -93,7 +91,6 @@ impl Shaper {
         Some(())
     }
 
-    // Vertices present at `store` after the last `line`.
     pub fn stored(&self) -> usize {
         self.xy.len()
     }
@@ -233,7 +230,6 @@ impl Shaper {
     }
 }
 
-// A feature's pieces from `first_piece` on: the LOCAL flag and their counts.
 pub(crate) fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
     let pieces = &mut chunk.pieces[first_piece..];
     if pieces.iter().all(|p| p.cell == pieces[0].cell) {
@@ -244,7 +240,6 @@ pub(crate) fn finish_pieces(chunk: &mut Chunk, first_piece: usize) {
     counts[Counter::VerticesMapped] += pieces.iter().map(|p| u64::from(p.count)).sum::<u64>();
 }
 
-// A polygon feature's box over every vertex of its pieces from `first_piece` on, recorded unless they are LOCAL.
 pub(super) fn record_wide(chunk: &mut Chunk, feature: usize, first_piece: usize) {
     let pieces = &chunk.pieces[first_piece..];
     if pieces
@@ -277,7 +272,6 @@ pub(crate) fn keep_rule(limits: &Limits, simplify: Simplify) -> KeepRule {
     }
 }
 
-// Anchors where segment tokens change and at `pins` (ascending raw vertices); `keep` per raw vertex.
 pub(crate) fn shape_raw(
     rule: KeepRule,
     chunk: &mut Chunk,

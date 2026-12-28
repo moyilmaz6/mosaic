@@ -141,7 +141,6 @@ fn gather_pieces(c: &ScanCell<'_, '_>, wi: usize, pieces: Range<usize>, out: &mu
     }
 }
 
-// Cell piece indexes, block rows first, then the passing blocks' pieces.
 #[inline(never)]
 pub(crate) fn scan_blocks(
     cell: &CellView<'_>,

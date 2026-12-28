@@ -7,7 +7,6 @@ pub const MARKER_METRES: u32 = 4;
 pub const MARKER_GLIDES: u32 = 8;
 // Per glow in `numbers`: lon, lat, size, brightness, colour (0xRRGGBBAA).
 pub const GLOW_NUMBERS: usize = 5;
-// Per pin in `flags`.
 pub const PIN_GROUPS: u8 = 1;
 pub const PIN_QUIET: u8 = 2;
 
@@ -25,7 +24,6 @@ pub fn curve_from_numbers(numbers: &[f64]) -> Result<Option<Curve>, String> {
     }
 }
 
-// Splits UTF-8 at its end offsets; every byte belongs to exactly one string.
 pub fn split(bytes: &[u8], ends: &[u32]) -> Result<Vec<String>, String> {
     let mut start = 0;
     let mut out = Vec::with_capacity(ends.len());
@@ -347,7 +345,6 @@ pub fn glow_scale_from_numbers(numbers: &[f64]) -> Result<Vec<GlowStop>, String>
     }
 }
 
-// Models by name: names with their ends, then each file's bytes with their ends.
 pub fn models_from_columns(
     names: &[u8],
     name_ends: &[u32],

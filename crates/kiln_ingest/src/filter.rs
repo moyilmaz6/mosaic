@@ -3,7 +3,6 @@ use kiln_expr::{ExprError, Frame, Level, Program, Registry, Row, Schema, Slot, T
 use kiln_overture::{LogicalSchema, rejected_literals};
 use kiln_settings::DatasetSettings;
 
-// A dataset's `where`: a boolean over the class level, the key by its roles' names and its columns', and nothing else.
 #[derive(Clone, Debug)]
 pub struct ClassFilter {
     program: Program,
@@ -11,7 +10,6 @@ pub struct ClassFilter {
     subtype: Option<Slot>,
 }
 
-// The dataset's Overture schema with the key its settings set.
 pub(crate) fn keyed(id: DatasetId, settings: &DatasetSettings) -> Result<LogicalSchema, String> {
     LogicalSchema::keyed(id, settings.key.roles()).map_err(|e| format!("dataset.\"{id}\".{e}"))
 }
@@ -59,7 +57,6 @@ impl Row for ClassRow<'_> {
 }
 
 impl ClassFilter {
-    // Types `source` against the dataset's key and checks its literals against the Overture vocabulary.
     pub fn compile(schema: LogicalSchema, source: &str) -> Result<ClassFilter, String> {
         let schema = ClassSchema(schema);
         let mut unit = Unit::new();
@@ -82,7 +79,6 @@ impl ClassFilter {
         })
     }
 
-    // Only `true` keeps a class; false and null drop it.
     pub fn keep(&self, class: Option<&[u8]>, subtype: Option<&[u8]>) -> bool {
         let row = ClassRow {
             filter: self,

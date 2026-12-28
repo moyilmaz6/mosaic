@@ -10,7 +10,7 @@ VOID = "void"
 SLAB = 0.2
 COLUMN_R = 0.5
 
-# Frame north-up at the look's `at`; plans are our data's pieces and OpenStreetMap's walls, in metres.
+# OpenStreetMap.
 TEMPLE = [(-110.7, -11.0), (-113.6, -24.0), (-134.6, -19.3), (-131.7, -6.3)]
 TEMPLE_AT = (-122.65, -15.15, 13.0)
 TERRACE_NW, TERRACE_NE, TERRACE_SE = (-145.0, 11.0), (-70.0, -11.0), (-82.0, -53.0)
@@ -61,7 +61,6 @@ def height(k, lo, hi):
     return lo + (hi - lo) * ((k * 7 + 3) % 5) / 4
 
 
-# A wall broken along its path into pieces of about `piece` m with tops between lo and hi; every `gap`-th piece is fallen.
 def broken(points, lo, hi, thick=1.0, seed=0, piece=3.5, gap=0, colour=RUBBLE, closed=False):
     path = list(points) + list(points[:1]) if closed else list(points)
     k = seed
@@ -100,7 +99,6 @@ def block(x, y, w, d, h, turn, colour=MARBLE, z=SLAB):
         kit.box(-w / 2, -d / 2, z, w / 2, d / 2, z + h, colour)
 
 
-# Vaulted chambers under the terrace's edge a->b, inside to the right: an outer wall on the edge, an inner one CHAMBER_DEPTH in, cross walls.
 def chambers(a, b, seed, arches=0):
     length = math.dist(a, b)
     floor([along(a, b, 0.0), along(a, b, length), along(a, b, length, -CHAMBER_DEPTH - 0.6), along(a, b, 0.0, -CHAMBER_DEPTH - 0.6)])
@@ -115,7 +113,6 @@ def chambers(a, b, seed, arches=0):
         broken([along(a, b, u, -1.2), along(a, b, u, -CHAMBER_DEPTH + 0.5)], 1.8, 4.2, thick=0.9, seed=seed + k, piece=5.0)
 
 
-# The re-erected trial of the terrace's two-storey front: two pillars on a pedestal, a lintel, the upper pillars.
 def front_trial(x, y, turn):
     with kit.frame(x, y, turn=turn):
         kit.box(-2.4, -0.9, SLAB, 2.4, 0.9, 1.4, MARBLE, top=MARBLE_SHADE)
@@ -126,7 +123,6 @@ def front_trial(x, y, turn):
         kit.box(-2.1, -0.6, 4.6, 2.1, 0.6, 5.3, MARBLE)
 
 
-# Domitian's temple: the platform's rubble core where the six-stepped substructure stood, a marble step left on its east end; the terrace's chambers.
 def domitian():
     floor(TEMPLE)
     with kit.frame(*TEMPLE_AT[:2], turn=TEMPLE_AT[2]):
@@ -150,7 +146,6 @@ def domitian():
     front_trial(x, y, bearing(TERRACE_NW, TERRACE_NE) - 90.0)
 
 
-# The "Aqueduct": a water building fed at the city's upper edge, its rubble back wall banded in brick, basins divided by low walls.
 def aqueduct():
     floor(AQUEDUCT)
     hx, hy = AQUEDUCT_HALF
@@ -176,7 +171,6 @@ def arc_wall(x, y, r0, r1, a0, a1, z0, z1, colour):
     kit.prism(outer + inner, z0, z1, colour)
 
 
-# The so-called Tomb of St Luke: a round podium of marble blocks, its rubble drum broken, the church's square chamber inside, one stacked pier.
 def luke():
     floor(LUKE)
     x, y = LUKE_AT
@@ -195,7 +189,6 @@ def luke():
         block(bx, by, 1.8, 1.0, 0.9, turn, z=0.7)
 
 
-# The plan drawn in by d, each corner kept in the order given.
 def inset(points, d):
     out = kit.offset(points, -d)
     return [min(out, key=lambda o: math.dist(o, p)) for p in points]
@@ -210,7 +203,6 @@ def scaled(points, f):
     return [(cx + (p[0] - cx) * f, cy + (p[1] - cy) * f) for p in points]
 
 
-# The public latrines: walls standing to about 4 m on the street sides, marble seats along them, the open court with four column stumps.
 def latrines():
     floor(LATRINES)
     ring = inset(LATRINES, 0.5)
@@ -225,7 +217,6 @@ def latrines():
         stump(cx, cy, (1.8, 2.6, 1.6, 2.2)[k])
 
 
-# The so-called House of Pleasure: low walls of the peristyle house on OpenStreetMap's lines, its court with column stumps, two shafts standing.
 def pleasure():
     floor(PLEASURE)
     broken(kit.offset(PLEASURE, -0.45), 1.6, 3.0, thick=0.9, seed=2, gap=5, closed=True)
@@ -242,7 +233,6 @@ def pleasure():
                 stump(x, y, height(k, 1.6, 2.2))
 
 
-# A square monument base on the Triodos, west of Hadrian's Gate: marble foot and cornice round a rubble core.
 def triodos():
     floor(kit.offset(TRIODOS, 0.8))
     with kit.frame(*TRIODOS_AT[:2], turn=TRIODOS_AT[2]):

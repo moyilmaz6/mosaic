@@ -8,7 +8,6 @@ use crate::{
 
 const LABEL_GRID: i16 = GRID as i16;
 
-// The content checks; `Decoder::decode` and `encode` both run it.
 pub fn check_tile(manifest: &Manifest, tile: &Tile) -> Result<(), Error> {
     let mut next = 0usize;
     for layer in &tile.layers {
@@ -123,7 +122,6 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
             return Err((i, VolumeFault::Wall(c.wall)));
         }
     }
-    // Whether a triangle runs along the edge from a corner to the next one.
     let mut walled = vec![false; corners.len()];
     for ids in layer.indices.as_chunks::<3>().0 {
         let first = ids[0] as usize;
@@ -151,7 +149,6 @@ fn volume_faults(classes: &[String], layer: &VolumeLayer) -> Result<(), (usize, 
             walled[from] |= corners.get(from + 1).is_some_and(|next| next.at == at[j]);
         }
     }
-    // The other walls, each with its first corner until a triangle is found along it.
     let mut others = Vec::new();
     for (i, c) in corners.iter().enumerate() {
         if c.wall == 0 {

@@ -6,7 +6,6 @@ pub struct WindingScratch {
     sums: Vec<i32>,
 }
 
-// The winding of `segments` at the point just inside `p`, (x + ε, y + ε²); +1 inside a ring with `area2` > 0.
 pub fn winding_at(p: GridXY, segments: impl IntoIterator<Item = (GridXY, GridXY)>) -> i32 {
     let p = xy(p);
     segments
@@ -15,7 +14,6 @@ pub fn winding_at(p: GridXY, segments: impl IntoIterator<Item = (GridXY, GridXY)
         .sum()
 }
 
-// `winding_at(to)` from `w` at `from` via (to.x, from.y); `segments` holds every segment meeting that path.
 pub fn winding_step(
     w: i32,
     from: GridXY,
@@ -34,7 +32,6 @@ pub fn winding_step(
         .sum::<i32>()
 }
 
-// `winding_at` of the closed `ring` at the north-west corner of each cell of `level` (<= 28), appended.
 pub fn corner_windings(
     ring: &[Pos],
     cells: impl IntoIterator<Item = [u32; 2]>,

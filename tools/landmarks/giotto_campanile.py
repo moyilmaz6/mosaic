@@ -41,7 +41,6 @@ NICHE_W, NICHE_FRAME = 1.3, 0.8
 STATUE_SILL, STATUE_SPRING, STATUE_CROWN, STATUE_TOP = 14.6, 18.8, 19.9, 20.1
 BLIND_SILL, BLIND_SPRING, BLIND_CROWN, BLIND_TOP = 21.8, 26.0, 27.1, 27.3
 
-# (sill, spring, crown, gable apex) of the two paired-light storeys.
 BIFORE = [(31.6, 36.4, 38.4, 41.0), (45.0, 50.6, 52.8, 55.6)]
 BIFORA_U, BIFORA_W, BIFORA_GABLE = 2.05, 2.2, 1.75
 TRIFORA = (59.4, 67.0, 70.0, 75.0)
@@ -76,7 +75,6 @@ def inlay(points, colour, proud):
     kit.prism(points, -0.05, proud, colour, axis="y")
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, plane=FACE, half=JOIN):
     with kit.frame(turn=90.0 * k), kit.side((-half, plane), (half, plane)), kit.frame(x=half):

@@ -37,7 +37,6 @@ fn per_item(kind: AttrKind) -> usize {
 }
 
 impl Cursor {
-    // Appends the next value's bytes, untagged.
     fn value(&mut self, col: &AttrColumn, kind: AttrKind, out: &mut Vec<u8>) {
         let k = self.k;
         self.k += 1;
@@ -74,7 +73,6 @@ fn valid(col: &AttrColumn, row: usize) -> bool {
         .is_some_and(|w| w >> (row & 63) & 1 != 0)
 }
 
-// Per row, the tagged field bytes of every column in order, appended to `out`; `ends` gets each row's end.
 pub(crate) fn encode_rows(
     kinds: &[AttrKind],
     cols: &[AttrColumn],
@@ -96,7 +94,6 @@ pub(crate) fn encode_rows(
     }
 }
 
-// Rows `keep`, ascending, of columns over `rows` rows, as new columns.
 pub(crate) fn select_rows(
     kinds: &[AttrKind],
     cols: &[AttrColumn],
@@ -119,7 +116,6 @@ pub(crate) fn select_rows(
     out
 }
 
-// Per non-null row of one column, `f(row, value bytes)` with the untagged bytes in `scratch`.
 pub(crate) fn each_value(
     col: &AttrColumn,
     kind: AttrKind,
@@ -135,7 +131,6 @@ pub(crate) fn each_value(
     }
 }
 
-// Appends one field of tuple row `row` from its tagged bytes, advancing `b` past them.
 pub(crate) fn push_field(col: &mut AttrColumn, kind: AttrKind, row: usize, b: &mut &[u8]) {
     col.valid.resize((row + 1).div_ceil(64), 0);
     let (&tag, rest) = b.split_first().expect("canonical bytes");
@@ -183,7 +178,6 @@ pub(crate) fn push_field(col: &mut AttrColumn, kind: AttrKind, row: usize, b: &m
     }
 }
 
-// Distinct byte strings by dense id, each with its hash.
 #[derive(Default)]
 pub(crate) struct Table {
     hashes: Vec<u64>,
@@ -208,7 +202,6 @@ impl Table {
     }
 }
 
-// Distinct byte strings to dense ids in first-seen order, by an open-addressed table over one hash per lookup.
 #[derive(Default)]
 pub(crate) struct Interner {
     slots: Vec<u32>,
@@ -224,7 +217,6 @@ impl Interner {
         self.intern_hashed(key, hash(key))
     }
 
-    // The id of `key` whose `hash` is known.
     pub fn intern_hashed(&mut self, key: &[u8], h: u64) -> u32 {
         if 2 * (self.len() + 1) > self.slots.len() {
             self.grow();

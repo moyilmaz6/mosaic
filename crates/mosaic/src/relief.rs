@@ -5,7 +5,6 @@ const EXAGGERATION_STEP: f32 = 0.5;
 
 const F16_MAX: u32 = 65_504;
 
-// A relief tile's heights as `R16Float` texels over its lowest height, and that height.
 pub(crate) fn texels(heights: &[i16]) -> (Vec<u16>, f32) {
     let base = heights.iter().copied().min().unwrap_or(0);
     let texels = heights
@@ -15,7 +14,6 @@ pub(crate) fn texels(heights: &[i16]) -> (Vec<u16>, f32) {
     (texels, f32::from(base))
 }
 
-// The exaggeration at a camera zoom: 2^EXAGGERATION_STEP per zoom out from `RELIEF_FLAT_ZOOM`, 1 from it on.
 pub(crate) fn exaggeration(zoom: f32) -> f32 {
     ((RELIEF_FLAT_ZOOM - zoom).max(0.0) * EXAGGERATION_STEP).exp2()
 }

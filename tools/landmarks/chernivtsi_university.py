@@ -14,7 +14,6 @@ def area(poly):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(poly, poly[1:] + poly[:1])) / 2
 
 
-# A tile pattern: lozenges w across and h tall in z, each side cut at `cuts` (fractions from 0), its cells painted paint(na, ma, nb, mb) by period and cut along both diagonals.
 class Carpet:
     def __init__(self, w, h, cuts, paint):
         self.w, self.h, self.cuts, self.paint = w, h, cuts, paint
@@ -26,7 +25,6 @@ class Carpet:
         return out
 
 
-# A convex roof plane through pts, laid with a carpet.
 def tiled(pts, carpet):
     w, h = carpet.w, carpet.h
     pts = [Vector(p) for p in pts]
@@ -63,7 +61,6 @@ def tiled(pts, carpet):
                     kit.face([lift(s, z) for s, z in cell], tuple(n), carpet.paint(na, ma, nb, mb))
 
 
-# A net of thin `line` lozenges w across on TILE, the lozenges of every `every`-th row filled with `fill`.
 def net(w, h, line, fill=None, every=3):
     def paint(na, ma, nb, mb):
         if ma == 0 or mb == 0:
@@ -73,7 +70,6 @@ def net(w, h, line, fill=None, every=3):
     return Carpet(w, h, [0.0, line], paint)
 
 
-# Rows of lozenges w across on TILE, the top edges of every `every`-th row a zigzag of `line`, the rows between filled with `fill`.
 def chevrons(w, h, line, every, fill=None):
     def paint(na, ma, nb, mb):
         rows = set()
@@ -92,7 +88,6 @@ def chevrons(w, h, line, every, fill=None):
     return Carpet(w, h, [0.0, line], paint)
 
 
-# A gabled roof over x0..x1, y0..y1 from z, its ridge `rise` up along `along`; ends lists which gable ends ("lo", "hi") get a brick face.
 def roof(x0, x1, y0, y1, z, rise, along, carpet, ends=("lo", "hi")):
     if along == "x":
         ym = (y0 + y1) / 2
@@ -110,7 +105,6 @@ def roof(x0, x1, y0, y1, z, rise, along, carpet, ends=("lo", "hi")):
                 kit.face([(x0, y, z), (x1, y, z), (xm, y, z + rise)], (0, s, 0), BRICK)
 
 
-# A pyramid roof over a square from z, its four faces tiled.
 def pyramid(x0, x1, y0, y1, z, rise, carpet):
     top = ((x0 + x1) / 2, (y0 + y1) / 2, z + rise)
     corners = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
@@ -124,12 +118,10 @@ def rect(x0, y0, x1, y1):
     return [(x0, y0), (x0, y1), (x1, y1), (x1, y0)]
 
 
-# The faces of a rectangle as (a, b) with the outside on the left; `skip` names faces left plain ("s", "w", "n", "e" for -y, -x, +y, +x).
 def faces(x0, y0, x1, y1):
     return {"w": ((x0, y0), (x0, y1)), "n": ((x0, y1), (x1, y1)), "e": ((x1, y1), (x1, y0)), "s": ((x1, y0), (x0, y0))}
 
 
-# A dark recess sill..head along the face a..b behind n windows `width` wide: brick piers between, a stone sill.
 def recess(a, b, sill, head, width, n):
     with kit.side(a, b) as length:
         bay = length / n
@@ -144,7 +136,6 @@ def recess(a, b, sill, head, width, n):
                 kit.face([(u, -WALL, sill), (u, 0.0, sill), (u, 0.0, head), (u, -WALL, head)], (side, 0, 0), TILE)
 
 
-# The wall of the face a..b from z0 to z1 with rows of windows (sill, head, width, pitch): round-headed openings when arched, else a recess behind piers.
 def facade(a, b, z0, z1, rows, arched=False):
     length = math.dist(a, b)
     z = z0
@@ -163,7 +154,6 @@ def facade(a, b, z0, z1, rows, arched=False):
         kit.strip([a, b], -WALL, 0.0, z, z1, BRICK)
 
 
-# A brick range over a rectangle to `eaves`: a stone plinth, the window rows on the faces in `sides` (round-headed on those in `arched`), sill courses and a cornice.
 def range_(x0, y0, x1, y1, eaves, rows, sides="swne", arched="", cornice=True):
     kit.prism(kit.offset(rect(x0, y0, x1, y1), -WALL), 0.0, eaves, BRICK)
     for key, (a, b) in faces(x0, y0, x1, y1).items():
@@ -181,12 +171,10 @@ def range_(x0, y0, x1, y1, eaves, rows, sides="swne", arched="", cornice=True):
         kit.strip(line, -0.1, 0.45, eaves - 0.6, eaves, TRIM)
 
 
-# Merlons along the face a..b (outside on the left) from z.
 def crenel(a, b, z, height=1.4, pitch=2.0, width=1.0):
     kit.merlons(kit.Line(a, b), pitch, z, height, width, 0.7, BRICK, offset=0.2)
 
 
-# A stepped gable on the face a..b (outside on the left) from z: `steps` a side up to `top`, a small crenellated turret on every step.
 def stepped(a, b, z, top, steps, cap=1.4):
     with kit.side(a, b) as length:
         width = length / (2 * steps + 1)
@@ -210,7 +198,6 @@ def stepped(a, b, z, top, steps, cap=1.4):
             kit.needle(u, -0.42, zk + cap + 0.35, zk + cap + 1.3, half * 0.9, BRICK, sides=4)
 
 
-# A round drum with a ribbed dome, standing on (x, y, z): the drum `drum` tall, the dome `rise` high, a cross on top.
 def cupola(x, y, z, r, drum, rise, colour=BRICK, dome=SLATE, windows=0, cross=1.6, segments=16):
     zd = z + drum
     if windows:
@@ -376,13 +363,11 @@ def church():
             cupola(tx, ty, 15.0, 2.0, 4.6, 2.3, windows=8, cross=1.4, segments=12)
 
 
-# A brick chimney stack at (x, y) standing `above` over a roof whose surface there is at z.
 def chimney(x, y, z, above=2.2):
     kit.box(x - 0.6, y - 0.8, z - 2.0, x + 0.6, y + 0.8, z + above, BRICK)
     kit.box(x - 0.8, y - 1.0, z + above, x + 0.8, y + 1.0, z + above + 0.4, TRIM)
 
 
-# The height of a gabled roof's surface at distance d from its ridge.
 def slope(eaves, ridge, half, d):
     return ridge - (ridge - eaves) * abs(d) / half
 

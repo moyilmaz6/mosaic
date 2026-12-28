@@ -20,7 +20,6 @@ def ogee(a, b, z0, z1, steps=6):
     return [(b + (a - b) * (0.5 + 0.5 * math.cos(math.pi * i / steps)), z0 + (z1 - z0) * i / steps) for i in range(steps + 1)]
 
 
-# The west gable's outline (u, z) from the nave's cornice: a near-full first tier, two narrower tiers with scrolled flanks, a pediment.
 def gable_outline():
     right = [(XN, 0.0), (XN - 0.25, 2.9)]
     right += [(4.4, 2.9)] + ogee(4.4, 3.7, 2.9, 5.3, 5)[1:] + [(3.7, 7.0)]
@@ -289,7 +288,7 @@ def tower():
     cross(tx, ty, top + 6.2, 1.9, 0.2, GOLD)
 
 
-# The free-standing belfry of 1734 on its own outline (OpenStreetMap way 151650827).
+# OpenStreetMap way 151650827.
 BELFRY = [(24.034542, 49.839112), (24.034597, 49.839194), (24.034478, 49.839227), (24.034423, 49.839144)]
 B_PLINTH, B_STRING, B_CORNICE, B_EAVES, B_RISE = 0.8, 7.6, 15.4, 16.6, 4.0
 

@@ -3,9 +3,7 @@ use kiln_store::ClassEntry;
 use crate::chunk::{Chunk, ClassDict};
 use crate::{IngestError, Result};
 
-// The shard's class dictionary: the sorted union of the chunks' keys, so codes order as their strings do.
 pub(crate) struct Classes {
-    // Shard code by `base[chunk] + chunk code`.
     pub map: Vec<u16>,
     pub base: Vec<u32>,
     pub(super) entries: Vec<ClassEntry>,
@@ -74,7 +72,6 @@ impl Classes {
         self.map[self.base[chunk] as usize + usize::from(local)]
     }
 
-    // The keys in code order.
     pub fn keys(&self) -> impl Iterator<Item = [Option<&[u8]>; 2]> {
         self.entries.iter().map(|e| {
             [e.subtype, e.class].map(|[start, len]| {

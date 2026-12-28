@@ -6,11 +6,10 @@ MARBLE, MARBLE_SHADE = "honey", "honey_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 BRICK, VOID = "brick_red", "void"
 
-# The frame: +y along 16 degrees, OpenStreetMap way 244582427's rectangle (74.8 x 131.3 m); the palaestra at -x, the bath block at +x against the hill.
+# OpenStreetMap way 244582427.
 HALF_X, HALF_Y = 37.4, 65.6
 SLAB = 0.2
 
-# The tribune along the palaestra's east side, its rows rising toward the bath block.
 SEAT_FRONT, SEAT_BACK = -4.6, 1.0
 TREAD, RISE = 0.8, 0.42
 SEATS = [(-54.0, -44.0, 3), (-44.0, -21.0, 7), (-18.0, 6.0, 7), (9.0, 30.0, 6), (30.0, 44.0, 7), (44.0, 52.0, 4)]
@@ -24,7 +23,6 @@ WEST_GATE = (-30.0, -25.0)
 
 BATH_WEST = 9.0
 WALL = 1.4
-# The bath block's wall stumps among the grass: (x, y0, y1, height) along y and (y, x0, x1, height) along x; the east wall (y0, y1, height).
 ALONG_Y = [
     (BATH_WEST, -62.0, -40.0, 2.6), (BATH_WEST, -34.0, -12.0, 2.2), (BATH_WEST, 2.0, 8.0, 1.8), (BATH_WEST, 46.0, 62.0, 2.4),
     (22.0, -58.0, -44.0, 2.0), (22.0, -26.0, -4.0, 2.8), (22.0, 18.0, 36.0, 2.4), (22.0, 48.0, 60.0, 1.8),
@@ -35,11 +33,9 @@ ALONG_X = [
 ]
 EAST = [(-64.2, -20.0, 2.8), (-14.0, 30.0, 2.4), (36.0, 64.2, 3.0)]
 
-# Ashlar piers (x, y, width along y, depth along x, height) and the brick vault springers left on two of them.
 PIERS = [(6.5, 41.0, 6.0, 5.0, 5.0, False), (8.0, 27.0, 5.0, 4.0, 4.0, True), (8.0, 12.5, 5.0, 4.0, 4.2, True), (16.0, -18.0, 4.0, 4.0, 3.6, False)]
 SPRINGER = 3.2
 
-# The stone depot: rows of salvaged drums and blocks laid along x, (x0, x1, y0, rows, pitch, height).
 DEPOT = [(-32.0, -9.0, -58.0, 9, 2.5, 1.2), (-31.0, -12.0, 22.0, 9, 2.8, 1.6)]
 FRONT_ROW = (-9.2, -7.8, -46.0, 46.0, 1.1)
 

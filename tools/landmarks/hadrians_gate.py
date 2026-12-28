@@ -34,7 +34,6 @@ def outward(plan):
     return plan[::-1] if sum(a[0] * b[1] - b[0] * a[1] for a, b in edges(plan)) > 0 else plan
 
 
-# Everything built inside stands on the outer face (s = 1, +y) or the city face (s = -1), its outward normal along +y.
 def facing(s):
     return kit.frame(turn=0.0 if s > 0 else 180.0)
 
@@ -89,7 +88,6 @@ def gate():
                     order(x)
 
 
-# Merlons along a parapet's outer edge a to b, a square one on the corner at b, the rest spaced evenly between the corners.
 def battlement(a, b, z, height, corner=1.2, width=1.2, gap=0.9, depth=0.9):
     with kit.side(a, b) as length:
         kit.box(length - corner, -corner, z, length, 0.0, z + height, TOWER)

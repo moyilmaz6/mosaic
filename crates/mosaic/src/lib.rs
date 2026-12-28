@@ -1,5 +1,3 @@
-// Draws Tessera tiles on one sphere; the host hands it the device, the bytes and the style.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 mod camera;
@@ -44,7 +42,6 @@ pub use text::{Ask, DeviceAsk, DeviceFont, FaceInfo, FontData, LookFile, covers,
 #[cfg(target_arch = "wasm32")]
 pub use work::{HostJob, HostWorker};
 
-// What a report is about, so an app tells a tile failure from a bad pin without reading text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ReportKind {
     Tiles,
@@ -90,10 +87,8 @@ pub enum Report {
     Gpu(String),
     #[error("pins: {0}")]
     Pins(PinError),
-    // A missing font, a font that is not one, a script no font draws, a missing icon.
     #[error("text: {0}")]
     Text(String),
-    // A missing model file or one outside the read subset: its name, then why.
     #[error("model {0}")]
     Model(String),
     #[error("camera: {0}")]
@@ -122,7 +117,6 @@ impl Report {
     }
 }
 
-// Unique in the process, so a reply to an ask of an older archive, look or map is never taken.
 pub(crate) fn generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -133,7 +127,6 @@ pub fn smoothstep(t: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
-// WebGL2's limits and no optional features, but the adapter's largest 2D texture.
 pub fn device_descriptor(adapter: &wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
     let floor = wgpu::Limits::downlevel_webgl2_defaults();
     wgpu::DeviceDescriptor {

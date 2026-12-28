@@ -6,8 +6,7 @@ MARBLE, MARBLE_SHADE = "honey", "honey_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 BRICK = "brick_red"
 
-# The frame: +y along 101 degrees, the outline's long axis (OpenStreetMap way 183304727): the baths at -y (west), the
-# palaestra at +y (east), +x toward the stadium (south-south-west).
+# OpenStreetMap way 183304727.
 X0, X1, Y0, Y1 = -38.4, 39.4, -63.8, 64.6
 SLAB = 0.2
 OUTER = 2.6
@@ -28,7 +27,6 @@ def axis(along):
     return "y" if along == "x" else "x"
 
 
-# A wall u0..u1 along "x" or "y", v0..v1 across, its broken top (t, height) from t = 0 at u0 to t = 1 at u1.
 def run(u0, u1, v0, v1, tops, along, colour=RUBBLE):
     if not isinstance(tops, list):
         tops = [(0.0, tops), (1.0, tops)]
@@ -36,20 +34,16 @@ def run(u0, u1, v0, v1, tops, along, colour=RUBBLE):
     kit.prism(points, v0, v1, colour, axis=axis(along))
 
 
-# Through-openings in a wall along "x" or "y", v0..v1 across: round-headed (u, width, spring) from the ground.
 def gaps(v0, v1, holes, along):
     for u, width, spring in holes:
         kit.prism(kit.opening(width, -0.5, spring, spring + width / 2, u=u, steps=6), v0 - 1.0, v1 + 1.0, RUBBLE_SHADE, axis=axis(along))
 
 
-# Windows: (u, width, sill, spring).
 def windows(v0, v1, holes, along):
     for u, width, sill, spring in holes:
         kit.prism(kit.opening(width, sill, spring, spring + width / 2, u=u, steps=6), v0 - 1.0, v1 + 1.0, RUBBLE_SHADE, axis=axis(along))
 
 
-# A lost barrel vault's spring over a0..a1 (across), standing on the wall at a0 (side -1) or a1 (side 1) at z along
-# u0..u1: a rubble stub curving inward `angle` degrees on a half ellipse `rise` high, `band` thick, its soffit brick.
 def spring(a0, a1, z, rise, along, side, u0, u1, angle=32.0, band=2.0, steps=4):
     mid, half = (a0 + a1) / 2, (a1 - a0) / 2
     reach = math.radians(angle)
@@ -64,9 +58,7 @@ BASILICA_Z = 6.8
 BASILICA_TOPS = [(0.0, 5.0), (0.12, BASILICA_Z), (0.88, BASILICA_Z), (1.0, 4.6)]
 BASILICA_DOORS = [(-28.0, 3.6, 3.4), (-14.0, 3.6, 3.4), (0.0, 4.6, 3.4), (14.0, 3.6, 3.4), (28.0, 3.6, 3.4)]
 
-# The bath block's walls: (u0, u1, v0, v1, tops, along, doors, windows).
 WALLS = [
-    # the outer walls: north (-x), south (+x), west
     (Y0, FRONT, X0, N_IN,
      [(0.0, 7.4), (0.08, 8.6), (0.16, 6.0), (0.24, 6.4), (0.3, 3.0), (0.36, 3.2), (0.42, 6.8), (0.55, 7.4), (0.62, 4.0),
       (0.72, 5.2), (0.82, 2.4), (0.9, 3.6), (1.0, 3.0)], "y", [(-55.0, 3.6, 3.4), (-33.0, 3.6, 3.4)], []),
@@ -76,29 +68,22 @@ WALLS = [
     (X0, X1, Y0, W_IN,
      [(0.0, 6.0), (0.1, 7.2), (0.2, 5.4), (0.29, 10.2), (0.45, 10.8), (0.55, 10.8), (0.71, 10.2), (0.8, 6.2), (0.9, 7.0),
       (1.0, 5.6)], "x", [], [(-7.0, 3.6, 3.6, 7.0), (0.0, 3.6, 3.6, 7.0), (7.0, 3.6, 3.6, 7.0)]),
-    # the caldarium's side walls
     (W_IN, -45.4, -15.6, -13.0, [(0.0, 10.5), (0.6, 10.5), (0.8, 8.6), (1.0, 7.8)], "y", [(-55.0, 4.0, 4.5)], []),
     (W_IN, -45.4, 13.0, 15.6, [(0.0, 10.5), (0.7, 10.5), (1.0, 9.2)], "y", [(-55.0, 4.0, 4.5)], []),
-    # the cross wall to the tepidarium, and the rooms beside the caldarium
     (-15.6, 15.6, -48.0, -45.4, [(0.0, 10.0), (0.25, 9.2), (0.75, 9.2), (1.0, 10.4)], "x", [(0.0, 5.0, 5.0)], []),
     (N_IN, -15.6, -48.0, -45.4, [(0.0, 4.4), (0.4, 5.6), (0.7, 3.8), (1.0, 5.0)], "x", [(-27.0, 3.2, 2.6)], []),
     (15.6, S_IN, -48.0, -45.4, [(0.0, 4.6), (0.5, 3.6), (1.0, 4.2)], "x", [(27.0, 3.2, 2.0)], []),
-    # the tepidarium, then the cross wall to the frigidarium
     (-45.4, -37.4, -12.6, -10.0, 9.5, "y", [], []),
     (-45.4, -37.4, 10.0, 12.6, 9.5, "y", [], []),
     (-16.6, 16.6, -37.4, -34.8, [(0.0, 8.0), (0.3, 8.6), (0.7, 8.6), (1.0, 7.6)], "x", [(0.0, 4.6, 4.4)], []),
-    # the frigidarium, open to the apodyteria
     (-34.8, -24.6, -16.6, -14.0, 8.0, "y", [(-29.7, 4.2, 4.0)], []),
     (-34.8, -24.6, 14.0, 16.6, [(0.0, 7.4), (0.5, 6.6), (1.0, 5.8)], "y", [(-29.7, 4.2, 3.4)], []),
-    # the apodyteria's middle walls
     (-45.4, -24.6, -28.4, -26.0, [(0.0, 5.0), (0.4, 3.0), (0.6, 3.4), (1.0, 4.4)], "y", [], []),
     (-45.4, -24.6, 26.0, 28.4, [(0.0, 3.6), (0.5, 4.8), (1.0, 3.2)], "y", [], []),
-    # the basilica thermarum, the transverse hall between the baths and the palaestra
     (N_IN, S_IN, -24.6, -22.0, BASILICA_TOPS, "x", BASILICA_DOORS, []),
     (N_IN, S_IN, -14.6, -12.0, BASILICA_TOPS, "x", BASILICA_DOORS, []),
 ]
 
-# Vault springs: (a0, a1, z, rise, along, [(side, u0, u1)]).
 SPRINGS = [
     (-13.0, 13.0, 10.5, 6.5, "y", [(-1, W_IN, -52.0), (1, W_IN, -50.6)]),
     (-10.0, 10.0, 9.5, 5.0, "y", [(-1, -45.4, -37.4), (1, -45.4, -37.4)]),
@@ -106,7 +91,6 @@ SPRINGS = [
     (-14.0, 14.0, 8.0, 6.0, "y", [(-1, -34.8, -31.8), (-1, -27.6, -24.6)]),
 ]
 
-# Collapsed vaults as rubble mounds: (x0, x1, y0, y1, rise).
 MOUNDS = [
     (N_IN, -15.6, W_IN, -48.0, 3.0),
     (15.6, S_IN, W_IN, -48.0, 2.2),
@@ -134,7 +118,6 @@ def baths():
         kit.hip(x0, x1, y0, y1, SLAB, rise, RUBBLE)
 
 
-# The Marmorsaal (the emperor's hall) opening onto the palaestra, and the rooms beside it.
 def marble_hall():
     kit.box(-11.0, -12.0, 0.0, 11.0, FRONT, SLAB + 0.25, MARBLE, top=MARBLE_SHADE)
     run(-12.0, FRONT, -12.6, -11.0, [(0.0, 4.4), (1.0, 3.4)], "y")

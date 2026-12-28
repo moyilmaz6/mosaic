@@ -237,7 +237,6 @@ def crockets(x, y, z0, z1, r, sides, count, size=1.1):
             kit.needle(x + rr * math.cos(a), y + rr * math.sin(a), z, z + size, 0.3, STONE, sides=4)
 
 
-# An openwork spire on (x, y): eight crocketed ribs from radius r at z0 to the tip at z1, rings at `rings`, a dark core between.
 def openwork(x, y, z0, z1, r, rings):
     kit.prism(octagon(r + 0.4, x, y), z0 - 1.0, z0 + 0.4, STONE)
     kit.needle(x, y, z0 + 0.4, z1 - 3.0, 0.55 * r, VOID)

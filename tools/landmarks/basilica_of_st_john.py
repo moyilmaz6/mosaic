@@ -12,21 +12,19 @@ STYLOBATE = 0.45
 LOWER = 5.6
 UPPER = 3.4
 
-# The frame: +y along 84 degrees (the apse), +x along 174 (the south transept); the church's own axis runs at x = AXIS.
 AXIS = 7.4
 
-# The church's cross from OpenStreetMap way 277610262, the atrium's north side widened to its outer corridor as the published plan has it.
+# OpenStreetMap way 277610262.
 CHURCH = [
     (15.5, 62.2), (-1.0, 62.0), (-0.8, 39.4), (-22.9, 39.2), (-22.8, 31.9), (-28.9, 31.8), (-28.9, 24.5), (-40.1, 24.4),
     (-40.0, 11.8), (-31.9, 11.9), (-31.6, -23.1), (-11.4, -22.9), (-11.4, -28.7), (-14.2, -28.7), (-14.2, -62.2),
     (32.3, -61.8), (32.0, -28.3), (24.9, -28.4), (24.5, 15.6), (40.9, 15.8), (40.6, 39.8), (31.9, 39.7), (31.7, 62.3),
 ]
-# Ruins our data holds as blocks of their own: the east end's aisles and annexes, rooms south of the transept.
 EAST_NORTH = [(-15.0, 39.3), (-0.8, 39.4), (-1.0, 62.0), (-15.0, 62.0)]
 EAST_SOUTH = [(31.9, 39.7), (41.0, 39.7), (41.0, 64.0), (31.7, 64.0), (31.7, 62.3)]
 SOUTH_ANNEX = [(40.9, 21.0), (47.0, 21.0), (47.0, 37.0), (40.7, 37.0)]
 SOUTH_ROOM = [(31.5, 8.0), (38.0, 8.0), (38.0, 14.6), (31.5, 14.6)]
-# A tower of the enclosure wall south of the atrium, on the wall's line from OpenStreetMap way 372692771.
+# OpenStreetMap way 372692771.
 WALL_TOWER = [(35.5, -34.2), (47.7, -34.2), (47.7, -25.9), (35.5, -25.9)]
 APSE_Y, APSE_R = 61.0, 8.25
 
@@ -49,7 +47,6 @@ def ragged(length, v0, v1, height, colour=RUBBLE, step=4.0, seed=0):
         kit.box(length * k / count, v0, SLAB, length * (k + 1) / count, v1, top, colour)
 
 
-# Ruined walls inside a plan's edges: runs of (from, to, height), indices of its points; crests broken every few metres.
 def walls(points, runs, thickness=1.2):
     ccw = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) > 0
     for n, (i, j, height) in enumerate(runs):
@@ -91,7 +88,6 @@ def column(x, y, z0, height):
     kit.column(x, y, z0, height, COLUMN_R, MARBLE, segments=10, capital=full)
 
 
-# Columns spaced evenly between two pier faces on a stylobate, one per height (0: fallen).
 def colonnade_y(x, y0, y1, heights, z0=SLAB):
     step = (y1 - y0) / (len(heights) + 1)
     kit.box(x - 0.9, y0, z0, x + 0.9, y1, z0 + STYLOBATE, MARBLE, top=MARBLE_SHADE)
@@ -108,7 +104,6 @@ def colonnade_x(y, x0, x1, heights, z0=SLAB):
             column(x0 + step * (k + 1), y, z0 + STYLOBATE, height)
 
 
-# From the published plan (board at the site, M. Büyükkolancı): north side's x, y, then (stone, brick) heights north and south, mirrored about AXIS.
 NAVE_PIERS = [
     ((-4.0, 1.0), (-21.1, -17.7), (3.2, None), (2.6, None)),
     ((-3.6, 0.6), (-15.2, -12.2), (4.6, None), (6.2, 7.4)),
@@ -258,7 +253,7 @@ def annexes():
     kit.box(15.5, 45.4, SLAB, 41.0, 47.0, 2.4, RUBBLE)
 
 
-# The Gate of Persecution 110 m south, from OpenStreetMap ways 1410584401..1410584403 and the walls either side of it (1410584396, 1410584397); its outer face looks south, +x.
+# OpenStreetMap ways 1410584396, 1410584397 and 1410584401..1410584403.
 GATE_FRONT = [
     (110.5, -16.3), (118.2, -16.3), (118.2, -7.4), (114.2, -7.4), (114.2, 10.3), (118.3, 10.3), (118.3, 19.9), (114.1, 19.9),
     (114.1, 30.4), (118.4, 30.4), (118.4, 39.6), (113.9, 39.6), (113.9, 67.5), (118.6, 67.5), (118.6, 76.5), (108.3, 76.5),

@@ -1,5 +1,3 @@
-// Work files of the held types: written once from any thread, read back by the jobs that reduce them.
-
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -18,7 +16,6 @@ pub(crate) struct Frame {
     pub len: u64,
 }
 
-// An append-only work file written from any thread.
 pub(crate) struct Frames {
     file: File,
     path: PathBuf,
@@ -63,7 +60,6 @@ impl Frames {
     }
 }
 
-// Encoded frames in BUCKETS buckets, with each bucket's record count.
 pub(crate) struct Buckets {
     frames: Frames,
     lists: Mutex<Vec<(Vec<Frame>, u64)>>,
@@ -85,7 +81,6 @@ impl Buckets {
         Ok(())
     }
 
-    // The frames of the bucket in append order, concatenated.
     pub fn read(&self, bucket: usize) -> Result<Vec<u8>> {
         let frames = self.lists.lock().unwrap_or_else(PoisonError::into_inner)[bucket]
             .0
@@ -128,7 +123,6 @@ pub(crate) fn get_var(bytes: &mut &[u8]) -> u64 {
     }
 }
 
-// The wrapping difference b - a of two u32 as a zigzag varint.
 #[inline]
 pub(crate) fn put_delta(out: &mut Vec<u8>, a: u32, b: u32) {
     let d = b.wrapping_sub(a) as i32;
@@ -141,7 +135,6 @@ pub(crate) fn get_delta(bytes: &mut &[u8], a: u32) -> u32 {
     a.wrapping_add(z >> 1 ^ (z & 1).wrapping_neg())
 }
 
-// Points as a count and each one's delta from the one before.
 pub(crate) fn put_xy(out: &mut Vec<u8>, xy: &[Pos]) {
     put_var(out, xy.len() as u64);
     let mut at = [0, 0];

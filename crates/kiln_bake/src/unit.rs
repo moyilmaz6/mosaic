@@ -47,19 +47,15 @@ pub(crate) const TILE_GRID: GridRect = GridRect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unit {
     Empty,
-    // Geometry is exactly the tile square.
     Fill,
     Data,
 }
 
-// One output feature of a unit, index-parallel with the unit's `Rings` features.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OutFeat {
     pub tiebreak: u64,
     pub id: u128,
-    // The point's part within its feature; 0 for everything else.
     pub part: u32,
-    // The feature's class program in `Rule::programs`, and its lets kept by `select`, or NONE.
     pub prog: u32,
     pub saved: u32,
     pub src: u8,
@@ -67,7 +63,6 @@ pub(crate) struct OutFeat {
     pub row: u32,
 }
 
-// One thread's buffers for `unit`; nothing in them outlives a unit but capacity.
 #[derive(Default)]
 pub(crate) struct UnitScratch {
     out: Rings,
@@ -108,14 +103,12 @@ pub(crate) struct UnitScratch {
     cells: CellScratch,
     triangles: Vec<GridXY>,
     corners: HashMap<u64, u32>,
-    // Point units: one position per feature in `feats`, in frame grid steps.
     pub(crate) points: Vec<GridXY>,
     pub(crate) line: LineScratch,
     pub(crate) label: LabelScratch,
     pub(crate) paths: PathScratch,
     pub(crate) clock: Clock,
     pub(crate) frame: ExprFrame,
-    // The lets the gates of this unit's features computed.
     pub(crate) saved: Saved,
     edge_found: Vec<Found>,
     edge_feat: Vec<(u32, u8, u16, u16, bool)>,
@@ -135,7 +128,6 @@ pub(crate) struct UnitScratch {
 }
 
 impl UnitScratch {
-    // The attribute and sort columns of `feats`, each evaluated over its feature row.
     pub(crate) fn fill(&mut self, rule: &Rule<'_>, counts: &mut Counts) {
         let feats = &self.feats;
         self.cols.fill(
@@ -237,7 +229,6 @@ pub(crate) fn read_region(rule: &Rule<'_>, rect: WorldRect) -> WorldRect {
     }
 }
 
-// A unit's frame: the tile's north-west corner.
 pub(crate) fn tile_frame(tile: Node) -> Frame {
     let r = tile.rect();
     Frame {

@@ -7,7 +7,7 @@ use super::prepare::on_border;
 use super::{Ctx, NONE, SLICE};
 use crate::rejoin::CutEnd;
 
-// The strokes of one join cell: chains as (line << 1 | forward) with bounds per stroke.
+// Chains hold line << 1 | forward.
 #[derive(Default)]
 pub(crate) struct Walked {
     entries: Vec<u32>,
@@ -37,7 +37,6 @@ impl Walked {
     }
 }
 
-// Ends of one class at one point: two join, more pair by straightest continuation under the limit, ties by id.
 pub(super) fn pair_ends(
     c: &Ctx,
     ends: &[u128],
@@ -152,7 +151,6 @@ pub(crate) fn cut_ends(c: &Ctx, chain: &[u32]) -> [Option<CutEnd>; 2] {
     ]
 }
 
-// Open strokes from the smaller end, closed ones forward from their smallest-id line.
 pub(super) fn walk(c: &Ctx, first: u32, partner: &[u32], timed: &(impl Fn(f64) + Sync)) -> Walked {
     let lines = partner.len() / 2;
     let line = |l: u32| first + l;

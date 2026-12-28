@@ -49,7 +49,6 @@ def arch(u, width, sill, spring):
     return kit.opening(width, sill, spring, spring + width / 2, u=u)
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, half=HALF):
     with kit.frame(turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):

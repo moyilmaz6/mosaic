@@ -35,7 +35,6 @@ def bands():
     return [H * k / TIERS for k in range(1, TIERS)]
 
 
-# Frame of one tower: u from the foot's back edge toward the avenue, v across (along the Castellana), z up.
 def point(face, a, z, d):
     if face == "front":
         return (W + s(z) + d / NORM, a, max(0.0, z - d * LEAN / NORM))
@@ -50,7 +49,6 @@ def normal(face):
     return {"front": (1.0, 0.0, -LEAN), "back": (-1.0, 0.0, LEAN), "north": (0.0, 1.0, 0.0), "south": (0.0, -1.0, 0.0)}[face]
 
 
-# A flat plate on a face: outline (a, z) with a = v on front and back, absolute u on north and south; it stands `proud` out of the glass.
 def plate(face, outline, proud, colour):
     inner = [point(face, a, z, -0.1) for a, z in outline]
     outer = [point(face, a, z, proud) for a, z in outline]
@@ -74,7 +72,6 @@ def ledge(face, a0, a1, z, height, proud, colour):
     plate(face, [(a0, z), (a1, z), (a1, z + height), (a0, z + height)], proud, colour)
 
 
-# A box sheared with the lean: u0..u1 measured from the back face at each height.
 def leaning(u0, u1, v0, v1, z0, z1, colour, top=None):
     lo = [(s(z0) + u, v, z0) for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]
     hi = [(s(z1) + u, v, z1) for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]

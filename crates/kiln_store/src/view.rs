@@ -1,4 +1,4 @@
-#![allow(unsafe_code)] // mapping the store files
+#![allow(unsafe_code)]
 
 use std::fs::File;
 use std::ops::Range;
@@ -18,7 +18,6 @@ use crate::format::{
 use crate::manifest::{self, DatasetManifest, Manifest, ShardEntry};
 use crate::{Result, StoreError, io_err};
 
-// An open store: the manifest and every shard and keep file mapped, locked against an ingest while it is open.
 pub struct Store {
     manifest: Manifest,
     files: Vec<Vec<ShardFiles>>,
@@ -250,13 +249,11 @@ fn open_shard(
     })
 }
 
-// A dataset's shards, each a complete feature set; at shard borders one cell has pieces in more than one shard.
 pub struct DatasetView<'a> {
     pub manifest: &'a DatasetManifest,
     pub shards: Vec<ShardView<'a>>,
 }
 
-// An attribute resolved by path, for `ShardView::column`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attr {
     index: u32,
@@ -275,7 +272,6 @@ impl DatasetView<'_> {
     }
 }
 
-// Borrowed slices of one mapped shard and its keeps; nothing is copied.
 #[derive(Clone, Copy)]
 pub struct ShardView<'a> {
     pub entry: &'a ShardEntry,
@@ -305,7 +301,6 @@ pub struct ShardView<'a> {
     files: &'a ShardFiles,
 }
 
-// Pieces in (class, ordinary first, row, part, offset) order, their vertices, and its runs' block rows.
 #[derive(Clone, Copy, Debug)]
 pub struct CellView<'a> {
     pub hilbert: u64,
@@ -317,12 +312,10 @@ pub struct CellView<'a> {
     pub block_keep: &'a [KeepZoom],
     pub xy: &'a [Pos],
     pub keep: &'a [KeepZoom],
-    // A line dataset's along per vertex, parallel to `xy`; empty otherwise.
     pub along: &'a [u32],
 }
 
 impl CellView<'_> {
-    // Piece i's range of `xy`, `keep` and `along`.
     #[inline]
     pub fn vertices(&self, i: usize) -> Range<usize> {
         let end = self
@@ -384,7 +377,6 @@ impl<'a> ShardView<'a> {
         }
     }
 
-    // Indices of the cells in the z13 Hilbert range `h`, by two binary searches.
     pub fn cell_span(&self, h: Range<u64>) -> Range<usize> {
         let keys = self.cell_keys;
         if self.entry.overlaps(&h) {
@@ -399,7 +391,6 @@ impl<'a> ShardView<'a> {
         self.cell_span(h).map(move |i| view.cell(i))
     }
 
-    // Asks the kernel to read ahead the rows and vertices of cells `span`.
     pub fn will_need(&self, span: Range<usize>) {
         if span.is_empty() {
             return;
@@ -422,7 +413,6 @@ impl<'a> ShardView<'a> {
         }
     }
 
-    // Every cell's z13 Hilbert index, ascending.
     pub fn cell_keys(&self) -> &'a [u64] {
         self.cell_keys
     }
@@ -451,7 +441,6 @@ impl<'a> ShardView<'a> {
         }
     }
 
-    // Rows without the closing row, in (tiebreak, id) order, which a head patched in place leaves.
     #[inline]
     pub fn features(&self) -> &'a [FeatureRow] {
         &self.features[..self.features.len() - 1]
@@ -478,7 +467,6 @@ impl<'a> ShardView<'a> {
         &self.part_keep[self.part_range(row)]
     }
 
-    // Interior nodes whose first z13 cell lies in `h`: keys (first hilbert << 8 | level) and rows.
     pub fn interiors(&self, h: Range<u64>) -> (&'a [u64], &'a [InteriorRow]) {
         let keys = self.interior_keys;
         let r =
@@ -486,7 +474,6 @@ impl<'a> ShardView<'a> {
         (&keys[r.clone()], &self.interiors[r])
     }
 
-    // The box of a feature's stored vertices [min x, min y, max x, max y], inclusive; None when every piece is LOCAL.
     #[inline]
     pub fn wide_box(&self, row: u32) -> Option<[u32; 4]> {
         let w = self.wide;
@@ -499,7 +486,6 @@ impl<'a> ShardView<'a> {
         self.classes.len()
     }
 
-    // (subtype, class) of a shard-local class code.
     pub fn class(&self, code: u16) -> [Option<&'a [u8]>; 2] {
         let e = self.classes[usize::from(code)];
         [e.subtype, e.class].map(|[start, len]| {
@@ -512,7 +498,6 @@ impl<'a> ShardView<'a> {
         self.sparse_column(attr, tag::attr)
     }
 
-    // A line dataset's tuple field by tuple row (`RangeRow::tuple`); the same handles as `column`.
     pub fn tuple_column(&self, attr: Attr) -> Column<'a> {
         self.sparse_column(attr, tag::tuple)
     }
@@ -521,7 +506,6 @@ impl<'a> ShardView<'a> {
         self.entry.tuples as usize
     }
 
-    // A stroke's ranges in vertex order; empty outside line datasets.
     #[inline]
     pub fn ranges(&self, row: u32) -> &'a [RangeRow] {
         let r = row as usize;
@@ -563,7 +547,6 @@ impl<'a> ShardView<'a> {
     }
 }
 
-// Valid bits and ranks: the value slot of a non-null row.
 #[derive(Clone, Copy, Debug)]
 pub struct Sparse<'a> {
     valid: &'a [u64],
@@ -600,7 +583,6 @@ impl<'a> Strs<'a> {
     }
 }
 
-// A list's items; a map's items are its keys and values in turn.
 #[derive(Clone, Copy, Debug)]
 pub struct Lists<'a> {
     lists: &'a [u32],

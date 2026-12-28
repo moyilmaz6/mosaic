@@ -1,6 +1,5 @@
 import kit
 
-# The pale trunk up to the top clump; limbs leave it at these heights.
 TRUNK = [
     (0.0, 0.0, 0.0),
     (0.0, 0.0, 0.9),
@@ -18,7 +17,6 @@ LIMBS = [
     ([(0.05, 0.15, 12.0), (1.0, 1.6, 13.6), (1.7, 2.7, 14.6)], [0.12, 0.1, 0.07]),
     ([(0.0, 0.35, 15.2), (-0.8, -0.1, 16.1), (-1.5, -0.5, 16.8)], [0.14, 0.11, 0.08]),
 ]
-# Flat-bottomed clumps held apart: (x, y, widest height, half width, half depth, rise[, frequency]); the three big ones rounder.
 CLUMPS = [
     (0.5, 1.0, 18.6, 3.0, 2.4, 2.1, 3),
     (-1.6, -0.5, 16.7, 2.6, 2.1, 1.9, 3),

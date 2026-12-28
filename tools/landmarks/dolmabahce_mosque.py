@@ -138,7 +138,6 @@ def pavilion_top():
         kit.hip(x0, x1, WING_Y0, PAV_Y0, CORNICE, ROOF_RISE, LEAD)
 
 
-# A column minaret on (x, y): square pedestal, column shaft, capital carrying the one balcony, slimmer upper shaft, needle cone.
 def column_minaret(x, y):
     kit.box(x - PEDESTAL, y - PEDESTAL, 0.0, x + PEDESTAL, y + PEDESTAL, PEDESTAL_TOP, STONE)
     kit.box(x - PEDESTAL - 0.25, y - PEDESTAL - 0.25, PEDESTAL_TOP, x + PEDESTAL + 0.25, y + PEDESTAL + 0.25, SHAFT[0][1], STONE)

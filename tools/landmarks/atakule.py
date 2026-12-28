@@ -8,7 +8,6 @@ SHAFT_BASE, SHAFT_TOP, NOTCH = 4.8, 3.7, 0.8
 SHAFT_Z, COLLAR_Z = 89.0, 94.4
 PLINTH_R, PLINTH_Z = 11.8, 9.2
 
-# (z, apothem of the long sides, colour of the band above): the lower cone, its tray, the dark glazing, the middle tray, the pale glazing.
 TIERS = [
     (COLLAR_Z, 3.2, STONE),
     (97.6, 9.0, STONE),
@@ -41,7 +40,6 @@ def notched(h, n):
     return out
 
 
-# The tiers' plan: twelve sides at 30 degree steps, four long ones facing the shaft's corners, two short ones across each corner between.
 def twelve(apothem):
     lines = []
     for k in range(12):
@@ -79,7 +77,6 @@ def dome_point(row, j):
     return (r * math.cos(a), r * math.sin(a), z)
 
 
-# The dome as a geodesic-like shell: rings staggered by half a bay, flat triangular facets, a lattice of bars on their edges.
 def dome():
     apex = (0.0, 0.0, DECK_Z + DOME_RISE)
     grid = [[dome_point(row, j) for j in range(DOME_SIDES)] for row in range(DOME_ROWS)]

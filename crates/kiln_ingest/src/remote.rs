@@ -20,17 +20,12 @@ use crate::{IngestError, Result, io_error};
 
 const STAC: &str = "https://stac.overturemaps.org";
 const ATTEMPTS: u32 = 3;
-// Times one read goes on after a body cut short before the server is given up.
 const RESUMES: u32 = 10;
 const JSON_LIMIT: u64 = 64 << 20;
-// Bytes a reader of unknown length asks for at once.
 const READ_BLOCK: u64 = 64 << 10;
-// Ranges at most this far apart are read in one request: about what a request's latency would have read.
 const COALESCE_GAP: u64 = 1 << 20;
 pub(crate) const IO_THREADS: usize = 32;
-// Most of a fetch one connection reads; a store far away gives each connection only a few MB/s.
 const PART_BYTES: u64 = 8 << 20;
-// A connection that sends nothing for this long is dropped, and its request tried again.
 const SILENCE: Duration = Duration::from_secs(30);
 
 static AGENT: LazyLock<Agent> = LazyLock::new(|| {
@@ -50,7 +45,6 @@ pub struct Release {
     pub base_url: String,
 }
 
-// From the Overture STAC catalog; `base_url` is the release's STAC root.
 pub fn latest_release() -> Result<Release> {
     let url = format!("{STAC}/catalog.json");
     let catalog = json(&url)?.ok_or_else(|| IngestError::Data(format!("{url}: not found")))?;
@@ -100,7 +94,6 @@ impl Remote {
     }
 }
 
-// Files of one type from the release's STAC collection, filtered by their bboxes.
 pub(crate) fn list_files(
     remote: &Remote,
     base_url: &str,
@@ -182,7 +175,6 @@ fn overlaps(a: &Bbox, b: &Bbox) -> bool {
         && a.max_lat >= b.min_lat
 }
 
-// None when the server has no such document.
 fn json(url: &str) -> Result<Option<Value>> {
     json_bytes(url)?.map(|b| parse_json(url, &b)).transpose()
 }
@@ -199,7 +191,6 @@ fn parse_json(url: &str, bytes: &[u8]) -> Result<Value> {
     serde_json::from_slice(bytes).map_err(|e| http_error(url, e))
 }
 
-// The whole body, at most `limit` bytes.
 pub(crate) fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
     retried(|| {
         AGENT
@@ -212,7 +203,6 @@ pub(crate) fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
     })
 }
 
-// Tries again after a transport error, a body cut short or a 5xx; a 4xx and a body over its limit are final.
 fn retried<T>(mut run: impl FnMut() -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
     let mut attempt = 0;
     loop {
@@ -231,13 +221,11 @@ fn retried<T>(mut run: impl FnMut() -> Result<T, ureq::Error>) -> Result<T, ureq
     }
 }
 
-// The files of a second source fetched: how many and their bytes.
 pub(crate) struct Fetched {
     pub files: usize,
     pub bytes: u64,
 }
 
-// Whether `bytes` are the ones pinned by the BLAKE3 hash `want`; the error names the file `name` and both hashes.
 pub(crate) fn pinned(name: &str, bytes: &[u8], want: &str) -> Result<(), String> {
     let got = blake3::hash(bytes).to_hex();
     match got.as_str() == want {
@@ -246,7 +234,6 @@ pub(crate) fn pinned(name: &str, bytes: &[u8], want: &str) -> Result<(), String>
     }
 }
 
-// Bodies over `limit` are refused; when any is fetched, `check` sees all in `paths` order before writing.
 pub(crate) fn fetch_held(
     key: &'static str,
     base: &str,
@@ -310,7 +297,6 @@ fn http_error(url: &str, e: impl std::fmt::Display) -> IngestError {
     }
 }
 
-// A remote Parquet file read by HTTP range requests; its length comes from the listing.
 #[derive(Clone)]
 pub(crate) struct HttpFile {
     pub url: Arc<str>,
@@ -351,7 +337,6 @@ impl HttpFile {
         Ok(bytes)
     }
 
-    // Exactly `buf.len()` bytes from `start`; a body cut short is resumed where it stopped, from the same file.
     fn read_into(&self, start: u64, buf: &mut [u8]) -> Result<()> {
         let mut done = 0;
         let mut first = None;
@@ -382,7 +367,6 @@ impl HttpFile {
         Ok(())
     }
 
-    // At least one byte into a `buf` that is not empty, and the ETag; the response must name the range asked for.
     fn read_some(
         &self,
         start: u64,
@@ -443,7 +427,6 @@ impl HttpFile {
         Ok(bytes.into())
     }
 
-    // From `start`, fetched in blocks of at most READ_BLOCK bytes as they are read.
     pub fn reader(&self, start: u64) -> RangeReader {
         RangeReader {
             file: self.clone(),
@@ -511,7 +494,6 @@ impl Fetch {
         self.bytes
     }
 
-    // A request longer than `part` bytes is read as parts of `part` at once.
     pub fn run(&self, part: u64) -> Result<Vec<(u64, Bytes)>> {
         let cache = self.file.remote.cache.as_ref();
         let mut got: Vec<Option<Bytes>> = self
@@ -566,7 +548,6 @@ fn coalesce(ranges: &[Range<u64>]) -> Vec<Range<u64>> {
     merged
 }
 
-// Fetches ahead of their readers, holding at most `cap` untaken bytes; a larger fetch runs alone.
 pub(crate) struct Prefetch {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -582,9 +563,7 @@ struct Shared {
 
 struct State {
     slots: Vec<Slot>,
-    // No slot before it is still queued.
     next: usize,
-    // Bytes of fetches running, or done and not yet taken.
     held: u64,
     stop: bool,
 }
@@ -621,7 +600,6 @@ impl Prefetch {
         Prefetch { shared, threads }
     }
 
-    // Waits while chunk `i` is fetched; one no thread has started runs on the caller's thread.
     pub fn take(&self, i: usize) -> Result<Vec<(u64, Bytes)>> {
         let shared = &self.shared;
         let mut s = shared.lock();
@@ -693,7 +671,6 @@ impl Drop for Prefetch {
 mod tests {
     use super::*;
 
-    // Bytes are cached by the range asked for, so a full-file 200 or another range must be refused.
     #[test]
     fn a_range_response_names_exactly_the_range_asked_for() {
         let ok = Some("bytes 10-19/100");

@@ -36,7 +36,6 @@ def rect(x0, z0, x1, z1):
     return [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
 
 
-# Everything built inside stands on the east face (s = 1, +y) or the west face (s = -1), the face's outward normal along +y.
 def facing(s):
     return kit.frame(turn=0.0 if s > 0 else 180.0)
 
@@ -99,7 +98,6 @@ def archivolts(s):
         kit.blob(0.36, 0.42, WHITE, x, face + 0.4, crown + 0.4, segments=8)
 
 
-# A Ionic capital on (x, y) from z: an echinus, then the abacus with its two volutes looking along y.
 def capital(x, y):
     kit.lathe([(0.52, SHAFT[1]), (0.66, SHAFT[1] + 0.35)], WHITE, x, y, segments=16)
     kit.box(x - 0.72, y - 0.7, SHAFT[1] + 0.3, x + 0.72, y + 0.7, CAPITAL - 0.2, WHITE)
@@ -128,7 +126,6 @@ def pilaster(x, face):
         kit.prism(disc(x + sx * 0.72, SHAFT[1] + 0.3, 0.3, 10), face, face + 0.5, WHITE, axis="y")
 
 
-# The tablet over a flat opening: a white stone panel carrying a garland swag between two knots.
 def tablet(x, face):
     z0, z1 = PANEL
     kit.box(x - 1.55, face - 0.1, z0, x + 1.55, face + 0.1, z1, WHITE)
@@ -139,7 +136,6 @@ def tablet(x, face):
         kit.blob(0.3, 0.3, WHITE, x + sx * 1.0, face + 0.2, z1 - 0.55, segments=6, steps=3)
 
 
-# Two banners on poles fanning out from (x, y, z), their cloths hanging inward from the tips.
 def flags(x, y, z, spread, height, cloth=1.0):
     for k in (-1, 1):
         tip = (x + k * spread, y, z + height)
@@ -148,7 +144,6 @@ def flags(x, y, z, spread, height, cloth=1.0):
             kit.prism([(0.0, 0.05), (-k * 0.1, -cloth), (-k * 0.9 * cloth, -0.75 * cloth), (-k * 0.8 * cloth, 0.15)], -0.1, 0.1, WHITE, axis="y")
 
 
-# A child beside a trophy of arms: helmet, round shield and two banners.
 def child_group(x, y, z):
     kit.box(x - 1.0, y - 0.6, z, x + 1.0, y + 0.6, z + 0.35, WHITE)
     kit.statue(x - 0.45, y + 0.1, z + 0.35, 1.9, WHITE, squash=0.8, width=1.4, segments=8)
@@ -158,7 +153,6 @@ def child_group(x, y, z):
     flags(x + 0.45, y - 0.2, z + 1.6, 1.1, 1.5)
 
 
-# An empty armour raised as a trophy: the cuirass, the crested helmet and banners spread like wings.
 def armour(x, y, z):
     kit.box(x - 1.1, y - 0.75, z, x + 1.1, y + 0.75, z + 0.45, WHITE)
     kit.lathe([(0.7, z + 0.45), (0.55, z + 0.95), (0.75, z + 1.8), (0.5, z + 2.15), (0.0, z + 2.2)], WHITE, x, y, segments=10, squash=0.7)
@@ -167,7 +161,6 @@ def armour(x, y, z):
     flags(x, y - 0.25, z + 1.2, 1.5, 1.6, cloth=1.2)
 
 
-# The royal arms over the east pediment: the crowned shield on its cartouche between Fame and a child.
 def royal_arms(y):
     apex = ATTIC_CORNICE + PEDIMENT_RISE
     z0 = apex - 0.9
@@ -191,7 +184,6 @@ def royal_arms(y):
     kit.statue(child_x, y - 0.2, apex - slope * abs(child_x) - 0.2, 1.7, WHITE, squash=0.8, width=1.35, segments=8)
 
 
-# A warrior reclining on the slope of the west pediment, its head toward the middle (side = 1: the +x slope).
 def reclining(side, y):
     slope = PEDIMENT_RISE / PEDIMENT_X
 

@@ -8,7 +8,6 @@ EAVE, RIDGE = 17.4, 21.4
 PLINTH = 0.8
 BELTS = ((4.4, 4.7), (8.6, 8.9))
 PITCH = 4.4
-# (width, sill, head, arched)
 ROWS = ((1.5, 1.4, 3.4, False), (1.7, 5.0, 7.8, False), (1.8, 9.6, 13.6, True))
 FRIEZE = (1.2, 15.15, 15.95, False)
 
@@ -52,7 +51,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) / 2
 
 
-# Edges walked with the wall's open side on the left of a to b (kit.side's frame).
 def edges(points, outward=True):
     pts = list(points) if (area(points) < 0) == outward else list(points)[::-1]
     return list(zip(pts, pts[1:] + pts[:1]))
@@ -137,7 +135,6 @@ def mouldings():
             kit.sweep(path, section, WALL, closed=True, smooth=False)
 
 
-# An Ionic column from z0 to z1 facing local +y, its volutes at either side: black base and capital, red shaft.
 def column(x, y, z0, z1, r, turn=0.0):
     zc = z1 - 1.55 * r
     with kit.frame(x, y, turn=turn):

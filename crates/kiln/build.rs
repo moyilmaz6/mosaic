@@ -1,5 +1,3 @@
-// `BUILD_ID`, the engine's provenance: a hash of crates/**/*.rs, Cargo.lock and rust-toolchain.toml.
-
 use std::path::{Path, PathBuf};
 
 fn main() {

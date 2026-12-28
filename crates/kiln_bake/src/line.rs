@@ -18,7 +18,6 @@ use crate::unit::{
 };
 use crate::window::{CELLS, CellBox, DatasetWindow, WinCell, Window};
 
-// One thread's buffers for line units; nothing in them outlives a unit but capacity.
 #[derive(Default)]
 pub(crate) struct LineScratch {
     found: Vec<u32>,
@@ -52,7 +51,6 @@ pub(crate) struct Drawn {
     pub class: u8,
 }
 
-// Each vertex's along, and whether the stroke goes on before the first vertex and after the last.
 #[derive(Clone, Copy)]
 pub(crate) struct ChainRef<'a> {
     pub xy: &'a [GridXY],
@@ -60,7 +58,6 @@ pub(crate) struct ChainRef<'a> {
     pub goes_on: [bool; 2],
 }
 
-// Ordered so a stroke's pieces of one world copy follow the stroke.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Hit {
     src: u8,
@@ -85,7 +82,6 @@ struct ChainMeta {
     goes_on: [bool; 2],
 }
 
-// A range start: at kept vertex k, or at parameter `on` of the kept segment ending at k.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bound {
     pub range: u32,
@@ -123,7 +119,6 @@ impl<'s> Scan<'_, 's> {
     }
 }
 
-// One projected row: a class program over a range tuple, and the stroke when the rule reads it.
 pub(crate) fn row_key(prog: u32, src: u8, shard: u16, stroke: u32, tuple: u32) -> u128 {
     u128::from(prog) << 96
         | u128::from(src) << 88
@@ -163,7 +158,6 @@ pub(crate) fn unit(
     Ok(Unit::Data)
 }
 
-// In frame grid steps, the tile grown by the rule's buffer; false when no stroke meets it.
 pub(crate) fn gather(
     rule: &Rule<'_>,
     tile: Node,
@@ -207,7 +201,6 @@ pub(crate) fn gather(
     !s.line.metas.is_empty()
 }
 
-// One kept chain of `gather`: its stroke, the stroke's class program, and each kept vertex's position and along.
 pub(crate) struct Seen<'a> {
     pub src: u8,
     pub shard: u16,
@@ -469,7 +462,6 @@ fn stroke(
     }
 }
 
-// The range at the chain's first vertex and each later start inside `end`; `at` holds stroke vertex positions.
 pub(crate) fn locate(
     ranges: &[RangeRow],
     ix: &[u32],
@@ -514,7 +506,6 @@ pub(crate) fn locate(
     j0
 }
 
-// The parameter along a-b's longer axis, clamped to 0..=1.
 fn on_segment(p: GridXY, a: GridXY, b: GridXY) -> (i64, i64) {
     let d = |u: i32, v: i32| i64::from(u) - i64::from(v);
     let (dx, dy) = (d(b.x, a.x), d(b.y, a.y));
@@ -545,7 +536,6 @@ fn project(rule: &Rule<'_>, s: &mut UnitScratch, counts: &mut Counts) {
     fill_rows(rule, cols, frame, saved, counts, keys);
 }
 
-// The columns of rows `keys` (`row_key`s), row i being key i's.
 pub(crate) fn fill_rows(
     rule: &Rule<'_>,
     cols: &mut Columns,
@@ -675,7 +665,6 @@ fn spans(rule: &Rule<'_>, grid: &TileGrid, l: &mut LineScratch, counts: &mut Cou
 }
 
 impl Drawing {
-    // `first` is what the chain draws from its first vertex, each of `starts` from there on; None is hidden.
     pub(crate) fn chain(
         &mut self,
         grid: &TileGrid,
@@ -757,7 +746,6 @@ impl Drawing {
         lines.extend((before..clipped.lines.len()).map(|_| d));
     }
 
-    // The lines in tile order, each split at the shape cells, its along spread between its ends by drawn ground length.
     pub(crate) fn write(&mut self, tile: Node) -> Vec<LinePoint> {
         let Drawing {
             clipped,

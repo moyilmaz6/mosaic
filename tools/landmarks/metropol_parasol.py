@@ -4,7 +4,7 @@ import kit
 
 WOOD, WALK, RAIL, PAVING, WALL, GLASS, WHITE, STEP = "travertine", "concrete", "concrete", "concrete", "marble", "glass", "marble", "concrete"
 
-# The canopy's outline in the look's frame (OpenStreetMap way 138602581, "Setas de Sevilla"); +y is south.
+# OpenStreetMap way 138602581.
 CANOPY = [
     (38.6, -60.6), (36.1, -64.0), (33.5, -66.3), (30.4, -68.1), (26.8, -68.8), (23.2, -68.8), (18.9, -67.9),
     (15.1, -65.6), (12.5, -62.8), (10.8, -59.9), (9.1, -54.4), (6.9, -50.5), (3.9, -48.2), (-0.1, -47.0),
@@ -23,7 +23,7 @@ CANOPY = [
     (37.0, -43.8), (39.9, -49.3), (40.1, -55.5),
 ]
 
-# The market hall under the raised plaza (OpenStreetMap way 197560721, "Plaza de Abastos"), simplified.
+# OpenStreetMap way 197560721.
 PODIUM = [
     (9.3, 11.7), (4.1, 8.8), (0.4, 3.3), (-1.1, 2.6),
     (-3.7, 4.3), (-7.8, 7.1), (-11.7, 8.0), (-16.8, 6.9), (-21.3, 3.6), (-23.2, 0.4), (-26.1, -7.1), (-27.6, -15.2),
@@ -35,12 +35,12 @@ PODIUM = [
     (31.8, -32.9), (34.8, -25.0), (36.3, -20.9), (35.9, -18.1), (30.4, -17.8), (26.0, -15.6), (26.9, -11.1),
     (33.7, -9.2), (41.1, -8.5), (42.5, 5.8),
 ]
-# The great stair down from the plaza's south edge to the street (OpenStreetMap steps 22,27-19,10 and 33,25-30,8).
+# OpenStreetMap.
 STAIR_TOP, STAIR_DOWN, STAIR_STEPS = ((9.3, 11.7), (42.5, 5.8)), (3.0, 17.0), 12
 
 PLAZA_Z, SHOP_Z, SHOP_IN = 5.0, 3.6, 1.2
 
-# The walkway on the caps (OpenStreetMap footways on layers 4 to 6).
+# OpenStreetMap.
 WALKS = [
     [(11.0, 2.9), (9.6, 4.2), (6.0, 7.5), (3.6, 10.2), (1.5, 13.2), (0.5, 15.2), (-0.7, 19.5), (-1.1, 21.6),
      (-1.4, 24.5), (-2.1, 26.4), (-3.2, 27.9), (-4.7, 28.7), (-6.4, 28.9), (-8.1, 28.8), (-9.9, 27.9), (-12.4, 25.5),
@@ -64,7 +64,6 @@ WALKS = [
 ]
 WALK_W, WALK_T, WALK_UP, RAIL_W, RAIL_H = 2.8, 0.5, 1.2, 0.3, 0.8
 
-# The six parasols: trunk centre (x, y), foot z, waist radius, cap top z, cap reach.
 PARASOLS = [
     (-25.0, -62.0, PLAZA_Z, 4.5, 21.0, 16.0),
     (23.0, -53.0, PLAZA_Z, 4.5, 22.5, 16.0),
@@ -73,7 +72,6 @@ PARASOLS = [
     (-8.0, 16.0, 0.0, 4.5, 23.5, 16.0),
     (11.0, 60.0, 0.0, 4.5, 20.0, 16.0),
 ]
-# The sunken tops ringed by the walkway: centre (x, y), radius, depth.
 DISHES = [(-25.5, -61.0, 6.5, 3.5), (22.5, -53.0, 6.5, 3.5), (-8.0, 18.5, 6.0, 3.0)]
 RIM, THINNEST, LIFT, SWEEP = 3.0, 1.5, 2.5, 0.4
 CELL, PLATE, STEEP = 2.5, 0.5, 2.0
@@ -175,7 +173,6 @@ def _centre(points):
     return [sum(c) / len(points) for c in zip(*points)]
 
 
-# A deck along plan points (a loop when the last is the first), held `WALK_UP` over the caps, a low rail along each edge.
 def walkway(points):
     loop = points[0] == points[-1]
     if loop:

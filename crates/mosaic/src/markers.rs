@@ -21,7 +21,6 @@ const MOST_CIRCLES: usize = CLASSES / 2;
 const REBUILD: f64 = 0.02;
 const SIZE_ONE: u16 = tessera::SIZE_ONE;
 
-// One of the app's own things on the map; it never groups, and draws above pins and bubbles.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
     pub id: String,
@@ -33,9 +32,7 @@ pub struct Marker {
     pub metres: bool,
     // Degrees clockwise from north; `None`: it turns with the camera, so an image in points stays upright.
     pub heading: Option<f64>,
-    // A new place is reached in a short glide; otherwise at once.
     pub glides: bool,
-    // What assistive technology reads for it.
     pub accessibility_label: Option<String>,
 }
 
@@ -47,7 +44,6 @@ impl Marker {
         }
     }
 
-    // The two extents are of the same kind of shape in the same unit.
     fn measures_as(&self, other: &Marker) -> bool {
         match (&self.shape, &other.shape) {
             (MarkerShape::Circle { .. }, MarkerShape::Circle { .. }) => true,
@@ -61,9 +57,7 @@ impl Marker {
 // Colours are sRGB with straight alpha.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MarkerShape {
-    // An image of the image set, by name.
     Image(String),
-    // A model the app handed over, by name.
     Model(String),
     // A circle on the ground: radius in metres, outline width in points.
     Circle {
@@ -75,7 +69,6 @@ pub enum MarkerShape {
 }
 
 impl MarkerShape {
-    // The image's or the model's name; a circle has none.
     pub fn name(&self) -> Option<&str> {
         match self {
             MarkerShape::Image(name) | MarkerShape::Model(name) => Some(name),
@@ -109,9 +102,7 @@ pub enum MarkerError {
 #[derive(Clone, Copy)]
 struct Placed {
     place: Vec3,
-    // `None`: the camera's bearing.
     heading: Option<f64>,
-    // A circle's radius, else the size when it is given.
     extent: Option<f64>,
 }
 
@@ -124,11 +115,9 @@ struct Circle {
     marker: usize,
     mesh: Mesh,
     origin: [u32; 4],
-    // The outline's width on the ground, in metres, the mesh was built for.
     outline_m: f64,
 }
 
-// A circle the last frame drew: its centre, and its radius as an angle from the Earth's centre.
 struct Disc {
     place: Vec3,
     radius: f64,
@@ -183,7 +172,6 @@ impl Markers {
         }
     }
 
-    // Glides and size changes run on `transition`.
     pub(crate) fn set_feel(&mut self, feel: &Feel, transition: Ease) {
         self.glide = transition.time(feel.marker_glide);
         self.tap = feel.tap_target;
@@ -191,7 +179,6 @@ impl Markers {
         self.grows.set_feel(feel.marker_grow, transition);
     }
 
-    // The whole set; a refused set keeps the one before. A marker named again at a new place glides if it says so, and grows to a new size.
     pub(crate) fn set_markers(
         &mut self,
         markers: Vec<Marker>,
@@ -252,7 +239,6 @@ impl Markers {
         Ok(())
     }
 
-    // The whole set of models by name, binary glTF; one that cannot be read is reported and left out.
     pub(crate) fn set_models(&mut self, gpu: &Gpu, models: Vec<(String, Vec<u8>)>, pins: &Pins) {
         self.models.clear();
         for (name, bytes) in models {
@@ -277,7 +263,6 @@ impl Markers {
         self.check(pins);
     }
 
-    // Names the image set or the models lack, reported for the set now held.
     pub(crate) fn check(&mut self, pins: &Pins) {
         for m in &self.markers {
             match &m.shape {
@@ -302,7 +287,6 @@ impl Markers {
         std::mem::take(&mut self.reports)
     }
 
-    // Model markers are on screen, to be lit and cast shadows with the raised layers.
     pub(crate) fn raised(&self) -> bool {
         self.rows.is_some()
     }
@@ -311,17 +295,14 @@ impl Markers {
         !self.glides.is_empty() || self.grows.busy()
     }
 
-    // Screen boxes of image and model markers the last frame drew, for labels to give way.
     pub(crate) fn blocks(&self) -> &[[f64; 4]] {
         &self.blocks
     }
 
-    // Markers the last frame showed on screen, with their boxes in device pixels.
     pub(crate) fn shown(&self) -> impl Iterator<Item = (&Marker, [f64; 4])> {
         self.shown.iter().map(|&(i, rect)| (&self.markers[i], rect))
     }
 
-    // The topmost image or model marker.
     pub(crate) fn pick(&self, at: [f64; 2]) -> Option<String> {
         self.hits
             .iter()
@@ -330,7 +311,6 @@ impl Markers {
             .map(|&(_, i)| self.markers[i].id.clone())
     }
 
-    // The topmost circle, hit inside its radius on the ground.
     pub(crate) fn pick_circle(&self, view: &View, at: [f64; 2]) -> Option<String> {
         let (lon, lat) = view.unproject(at)?;
         let ground = point(lon.to_radians(), lat.to_radians());
@@ -341,7 +321,6 @@ impl Markers {
             .map(|d| self.markers[d.marker].id.clone())
     }
 
-    // Steps the glides and the size changes, rebuilds what changed, and returns the image sprites, drawn over the pins.
     pub(crate) fn frame(&mut self, gpu: &Gpu, pins: &Pins, view: &View, now: f64) -> Vec<Sprite> {
         self.now = now;
         let changing = self.busy();
@@ -419,7 +398,6 @@ impl Markers {
                     };
                     let wh = size.map(f64::from);
                     let pivot = [0, 1].map(|n| f64::from(image.anchor[n]) * wh[n]);
-                    // An upright picture starts on a whole pixel, as a pin's does.
                     let at = match axes {
                         [x, 0.0, 0.0, y] => [(0, x), (1, y)]
                             .map(|(n, k)| (at[n] - pivot[n] * k).round() + pivot[n] * k),
@@ -498,7 +476,6 @@ impl Markers {
         sprites
     }
 
-    // Circles with their outlines, drawn over the flat layers.
     pub(crate) fn circles<'a>(&'a self, out: &mut Vec<DrawCall<'a>>) {
         let Some(fills) = &self.fills else {
             return;
@@ -516,7 +493,6 @@ impl Markers {
         }
     }
 
-    // Models, drawn and lit with the raised layers.
     pub(crate) fn models<'a>(&'a self, out: &mut Vec<DrawCall<'a>>) {
         let Some((rows, uniforms)) = &self.rows else {
             return;
@@ -602,14 +578,12 @@ fn placed(m: &Marker) -> Placed {
     }
 }
 
-// Device pixels per metre on the ground at a place, along east, or along north near a pole.
 fn metre_pixels(view: &View, lon: f64, lat: f64) -> f64 {
     ground_axes(view, lon, lat).map_or(0.0, |(east, north)| {
         east[0].hypot(east[1]).max(north[0].hypot(north[1]))
     })
 }
 
-// Where a metre east and a metre north of a place go on screen, in device pixels; `None` out of sight.
 fn ground_axes(view: &View, lon: f64, lat: f64) -> Option<([f64; 2], [f64; 2])> {
     const STEP_M: f64 = 10.0;
     let a = view.project(lon, lat)?;
@@ -625,7 +599,6 @@ fn ground_axes(view: &View, lon: f64, lat: f64) -> Option<([f64; 2], [f64; 2])> 
     Some((along(view.project(lon + east, lat), 1.0), north))
 }
 
-// A circle's outline width on the ground, in metres, at its place in this view; 0 out of sight.
 fn outline_m(m: &Marker, p: Placed, view: &View) -> f64 {
     let MarkerShape::Circle { outline_width, .. } = m.shape else {
         return 0.0;
@@ -637,7 +610,6 @@ fn outline_m(m: &Marker, p: Placed, view: &View) -> f64 {
     }
 }
 
-// A model's widest side across the ground, in its own metres.
 fn width(data: &ModelData) -> f64 {
     let (lo, hi) = data.vertices.iter().fold(
         ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]),
@@ -653,7 +625,6 @@ fn width(data: &ModelData) -> f64 {
     if w.is_finite() && w > 0.0 { w } else { 1.0 }
 }
 
-// A circle's fan and outline ring in a frame centred on it; `rings` are the radius and outline width in radians.
 fn circle(
     gpu: &Gpu,
     marker: usize,

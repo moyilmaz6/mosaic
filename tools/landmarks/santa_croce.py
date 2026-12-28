@@ -56,7 +56,6 @@ def apse_points():
     return [(APSE_R * math.cos(math.radians(180 + 36 * k)), APSE_Y + APSE_R * math.sin(math.radians(180 + 36 * k))) for k in range(6)]
 
 
-# A pointed (or round) opening in the wall face through (x, y) that looks toward bearing `facing`.
 def window(x, y, facing, width, sill, spring, crown, depth=0.8, reveal=WALL, back=VOID):
     with kit.frame(x, y, turn=facing):
         kit.hole(kit.opening(width, sill, spring, crown), depth, reveal, back)
@@ -98,7 +97,6 @@ def front_cuts():
                     kit.hole(kit.opening(0.6, low, high - 0.3, high, u=s * x), 0.3, SHADE, SHADE)
 
 
-# A white band in front of the wall from z0 to z1 across the front, broken where gaps (x0, x1) open.
 def band(z0, z1, proud, colour, gaps=(), half=WING):
     cuts = sorted([(-half, -half)] + list(gaps) + [(half, half)])
     for (_, a), (b, _) in zip(cuts, cuts[1:]):
@@ -121,7 +119,6 @@ def hexagram(x, z, r):
              z + (r if k % 2 == 0 else r / math.sqrt(3)) * math.sin(math.radians(90 + 30 * k))) for k in range(12)]
 
 
-# A portal's gable framing its arch: a triangle to `apex` with the arch cut out, `proud` in front of the wall.
 def wimperg(u, half, spring, width, crown, apex, proud):
     arch = kit.opening(width, spring, spring, crown, u=u)[2:][::-1]
     outline = [(u - half, spring)] + arch + [(u + half, spring), (u, apex)]

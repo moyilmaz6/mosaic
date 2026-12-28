@@ -2,18 +2,14 @@ use std::ops::Range;
 
 use crate::labels::place::{Grid, NO_OWNER, Rect, grow, side};
 
-// A picture of a pin by its place in its list, largest first; `None` hides the pin.
 pub(crate) type Step = Option<usize>;
 
 pub(crate) struct Candidate {
-    // Its pictures' boxes, largest first.
     pub boxes: Range<usize>,
     pub last: Step,
-    // It always shows its largest picture.
     pub forced: bool,
 }
 
-// For each candidate in turn, the largest step free of `taken` and of those before it; one larger than its last needs a tenth of its box clear around it.
 pub(crate) fn choose(candidates: &[Candidate], boxes: &[Rect], taken: &mut Grid) -> Vec<Step> {
     candidates
         .iter()
@@ -30,7 +26,6 @@ pub(crate) fn choose(candidates: &[Candidate], boxes: &[Rect], taken: &mut Grid)
         .collect()
 }
 
-// The step a pin last took, and the fade its picture is in, which may still be on its way there.
 #[derive(Clone, Copy)]
 pub(crate) struct Showing {
     pub step: Step,
@@ -49,7 +44,6 @@ impl Showing {
         }
     }
 
-    // Heads for `step` over `time` seconds: back the way it came, or on once the fade under way is over. Gives how far along the fade is, from 0 to 1, or `None` at rest.
     pub(crate) fn turn(&mut self, step: Step, now: f64, time: f64) -> Option<f64> {
         if time <= 0.0 {
             *self = Showing::at(step);

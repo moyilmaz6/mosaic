@@ -4,7 +4,6 @@ import kit
 
 STONE, SHADE, WHITE, DARK, ROOF, TILE, RED = "honey", "honey_shade", "marble", "void", "lead", "brick_vermilion", "girder_red"
 
-# Alsancak Garı in the frame of turn 251: +y the front off Atatürk Caddesi, +x north-north-west, -y the platforms.
 SHED = (-64.8, 65.4, -30.6, -3.4)
 SHED_WALL, SHED_RISE = 8.0, 3.5
 ARCADE = (-64.8, 26.8, -35.4, -30.6)

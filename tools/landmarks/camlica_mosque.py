@@ -28,7 +28,6 @@ TALL = dict(foot=(4.2, 22.0), shaft=(2.5, 2.2), balconies=((38.6, 3.4), (56.8, 3
 SHORT = dict(foot=(4.0, 16.5), shaft=(2.4, 2.2), balconies=((41.6, 3.3), (59.6, 3.2)), cone=(82.0, 88.2), finial=2.1)
 
 
-# Pointed arches cut into the wall face from a to b (outside on the left): `count` equal bays, or bays at `us`, each `depth` deep.
 def arches(a, b, count, width, sill, spring, crown, depth, back=SHADE, us=None, skip=()):
     with kit.side(a, b) as length:
         for k, u in enumerate(us or [length * (i + 0.5) / count for i in range(count)]):

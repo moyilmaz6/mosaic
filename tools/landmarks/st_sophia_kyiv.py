@@ -42,14 +42,12 @@ def pear(x, y, z, r, h, colour):
     kit.lathe([(r * a, z + h * b) for a, b in PEAR] + [(0.0, z + h)], colour, x, y, segments=40)
 
 
-# A gilt cross `height` tall from z on (x, y), its arms across x.
 def cross(x, y, z, height, bar):
     t = 0.18 * bar
     kit.box(x - t, y - t, z, x + t, y + t, z + height, GOLD)
     kit.box(x - bar / 2, y - t, z + 0.62 * height, x + bar / 2, y + t, z + 0.62 * height + 2 * t, GOLD)
 
 
-# A gilt lantern r wide on z, an onion over it and the cross: the finial every green cupola carries.
 def finial(x, y, z, r, lantern, onion, cross_h):
     kit.lathe([(r, z - 0.1), (r, z + lantern), (1.2 * r, z + lantern), (1.2 * r, z + lantern + 0.2), (0.0, z + lantern + 0.2)], GOLD, x, y, segments=20)
     z += lantern + 0.2
@@ -129,7 +127,6 @@ def west_gable():
     kit.prism(points, CORE_W - 0.9, CORE_W + 0.1, WALL, axis="y", edges=[WALL, WALL] + [ROOF] * (len(arc) - 1) + [WALL])
 
 
-# Arched windows on the wall face from a to b, centred at plan coordinates `at` along it.
 def windows(a, b, at, width, sill, crown, depth=0.7):
     axis = 0 if abs(b[0] - a[0]) > abs(b[1] - a[1]) else 1
     with kit.side(a, b):
@@ -197,7 +194,6 @@ def buttresses():
         kit.box(x0 - 0.1, y0 - 0.1, 0.0, x1 + 0.1, y1 + 0.1, 0.6, PLINTH)
 
 
-# A half-round apse on the east wall: masonry to `masonry` with `tiers` rows of windows, a white band to `top`, a green conch.
 def apse(x, r, masonry, top, tiers):
     y = CORE_E + 0.6
     path = kit.Arc(r, start=-90.0, end=90.0, x=x, y=y)

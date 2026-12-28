@@ -9,7 +9,6 @@ use crate::{Level, Row, Slot, Type, Value};
 
 pub(crate) type Id = u32;
 
-// The static type of a node; Null is the type of the `null` literal, which fits anywhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ty {
     Null,
@@ -35,7 +34,6 @@ impl From<Type> for Ty {
 }
 
 impl Ty {
-    // The output type of a node; None for the untyped `null`.
     pub(crate) fn output(self) -> Option<Type> {
         match self {
             Ty::Null => None,
@@ -69,7 +67,6 @@ pub(crate) enum Const {
     Bool(bool),
     Int(i64),
     Float(f64),
-    // Offset and length in the program's string pool.
     Str(u32, u32),
 }
 
@@ -120,7 +117,6 @@ pub(crate) enum Op {
     InSet(Id, u32),
     InRange(Id, u32),
     Lookup(u32, Id),
-    // Function, first argument in `edges`, argument count.
     Call(u32, u32, u32),
 }
 
@@ -148,7 +144,6 @@ pub(crate) enum Bounds {
 pub(crate) struct Table {
     pub name: String,
     pub ty: Ty,
-    // Sorted by key bytes; values[i] belongs to keys[i].
     pub keys: Vec<(u32, u32)>,
     pub values: Vec<Const>,
 }
@@ -167,17 +162,13 @@ pub(crate) struct Literal {
     pub span: Range<usize>,
 }
 
-// A string literal compared with a schema slot, and where it was written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiteralSite {
-    // The unit item holding it, as in `ExprError::item`.
     pub item: String,
     pub value: String,
-    // Byte span in the item's source; 0..0 for a table key.
     pub span: Range<usize>,
 }
 
-// Where a table read takes its key: a schema slot, or the value read from another table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyFrom {
     Slot(Slot),
@@ -191,7 +182,6 @@ pub(crate) struct Out {
     pub root: Id,
 }
 
-// What every specialization of a unit shares.
 #[derive(Default)]
 pub(crate) struct Fixed {
     pub pool: Vec<u8>,
@@ -227,24 +217,20 @@ impl Fixed {
     }
 }
 
-// A compiled unit: typed nodes in an arena, with lets computed at most once per row.
 #[derive(Clone, Default)]
 pub struct Program {
     pub(crate) fixed: Arc<Fixed>,
     pub(crate) nodes: Vec<Node>,
     pub(crate) edges: Vec<Id>,
-    // Strings folded by `specialize`, addressed after the fixed pool.
     pub(crate) local: Vec<u8>,
     pub(crate) lets: Vec<LetDef>,
     pub(crate) outputs: Vec<Out>,
-    // Empty after `specialize`.
     pub(crate) literals: Vec<Literal>,
     pub(crate) keyed: Vec<(String, KeyFrom)>,
     pub(crate) passed: Vec<(String, String)>,
 }
 
 impl Program {
-    // The index of the named output, in the order the unit declared them.
     pub fn output(&self, name: &str) -> Option<usize> {
         self.outputs.iter().position(|o| o.name == name)
     }
@@ -253,12 +239,10 @@ impl Program {
         self.outputs[output].ty
     }
 
-    // The shared lets the unit read, directly or through each other, in the unit's order.
     pub fn shared_lets(&self) -> &[String] {
         &self.fixed.shared
     }
 
-    // String literals compared with `slot`, then keys of tables indexed by it; table keys have span 0..0.
     pub fn literals_for(&self, slot: Slot) -> Vec<LiteralSite> {
         self.literals
             .iter()
@@ -271,12 +255,10 @@ impl Program {
             .collect()
     }
 
-    // The tables read with a slot or another table's value as key, lets seen through.
     pub fn table_keys(&self) -> &[(String, KeyFrom)] {
         &self.keyed
     }
 
-    // The tables whose value is passed straight to `function` as its first argument, lets seen through.
     pub fn tables_into<'p>(&'p self, function: &'p str) -> impl Iterator<Item = &'p str> {
         self.passed
             .iter()
@@ -288,7 +270,6 @@ impl Program {
         self.nodes[self.outputs[output].root as usize].level
     }
 
-    // The output's value when it no longer depends on any row, as after `specialize`.
     pub fn constant(&self, output: usize) -> Option<Value<'_>> {
         match self.nodes[self.outputs[output].root as usize].op {
             Op::Const(c) => Some(self.value(c)),
@@ -371,7 +352,6 @@ impl Table {
     }
 }
 
-// One compiled expression, such as a conjunct split off an output.
 #[derive(Clone, Debug)]
 pub struct Expr(pub(crate) Program);
 

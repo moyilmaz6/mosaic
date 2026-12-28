@@ -35,7 +35,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) / 2
 
 
-# Plan points walked clockwise, so each edge a to b has the outside on its left (kit.side's frame).
 def clockwise(points):
     return list(points) if area(points) < 0 else list(points)[::-1]
 
@@ -62,7 +61,6 @@ HALL = [(HALL_X[0], HALL_FRONT), (HALL_X[1], HALL_FRONT), (HALL_X[1], -7.3), (HA
         (HALL_X[0], -56.0), (HALL_X[0], -15.2)]
 PLAIN = [(-1.3, -7.3), (14.9, -7.3), (14.9, -40.6), (7.2, -40.6), (7.2, -36.8), (-1.3, -36.8)]
 
-# (name, plan, wall colour, recess colour, top)
 BLOCKS = [
     ("selamlik", SELAMLIK, STONE, SHADE, RANGE_TOP),
     ("harem", HAREM, STONE, SHADE, RANGE_TOP),
@@ -71,14 +69,12 @@ BLOCKS = [
     ("plain", PLAIN, HALL_STONE, HALL_SHADE, PLAIN_TOP),
 ]
 
-# The two loggias under pediments on the water front: (centre x, front y), three bays between four columns.
 LOGGIAS = [(61.65, 1.0), (-127.3, 1.3)]
 LOGGIA_HALF = 7.0
 
 STAIR = (-42.7, -15.6, 3.5)
 STAIR_TOP = 2.6
 
-# The quay's railing in front of the palace and its garden, and the three sea gates on it (x, half-width, height).
 FENCE = ((-181.8, 29.7), (241.0, 26.3))
 QUAY = 3.0
 GATES = [(HALL_AXIS, 4.8, 9.6), (53.0, 3.6, 8.2), (-114.0, 3.6, 8.2)]
@@ -103,7 +99,6 @@ def facing(a, b):
     return "side"
 
 
-# The height up to which another block stands against the edge a to b (0.0 when the face is open).
 def party(a, b, own):
     top = 0.0
     for name, plan, _, _, other_top in BLOCKS:
@@ -150,7 +145,6 @@ def in_loggia(a, b, u):
     return False
 
 
-# The windows of one face: (outline, depth, reveal, back).
 def windows(name, a, b, shade):
     length = math.dist(a, b)
     side, hidden = facing(a, b), party(a, b, name)
@@ -215,7 +209,6 @@ def vase(x, y, z, colour, scale=1.0, profile=VASE):
     kit.lathe([(r * scale, z + h * scale) for r, h in profile], colour, x, y, segments=6)
 
 
-# Plan lines along the runs of a block's faces that `open` keeps, each walked with the outside on its left; a ring with no break starts and ends mid-face.
 def runs(plan, open_):
     es = edges(plan)
     keep = [open_(a, b) for a, b in es]
@@ -255,7 +248,6 @@ def range_bands(name, plan, colour, shade):
         rail_line(line, RANGE_TOP, 0.1, colour, shade)
 
 
-# Inside a side frame: a balustrade from z along the face, its front `out` from it.
 def rail(length, z, out, colour, shade, height=RAIL, extend=0.0, gaps=()):
     for u0, u1 in kit.spans(-extend, length + extend, gaps):
         kit.box(u0, out - 0.55, z, u1, out, z + 0.35, colour)
@@ -263,7 +255,6 @@ def rail(length, z, out, colour, shade, height=RAIL, extend=0.0, gaps=()):
         kit.box(u0, out - 0.6, z + height - 0.3, u1, out + 0.05, z + height, colour)
 
 
-# The stretch along the face a to b, in its own u, that a loggia's pediment takes.
 def pediment_gaps(a, b):
     gaps = []
     for x, y in LOGGIAS:

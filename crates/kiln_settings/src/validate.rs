@@ -13,7 +13,6 @@ fn zoom(key: &str, z: u8) -> Result<(), String> {
     Ok(())
 }
 
-// Checks that need more than the TOML shape; the message names the key.
 pub(crate) fn ingest(settings: &IngestSettings) -> Result<(), String> {
     let limits = &settings.limits;
     zoom("limits.max_zoom", limits.max_zoom)?;

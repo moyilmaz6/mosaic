@@ -18,7 +18,6 @@ pub struct Head {
     pub fact: f64,
 }
 
-// `features` excludes the closing row; ranges, along and tuples are optional sections.
 #[derive(Clone, Debug, Default)]
 pub struct ShardSizes {
     pub features: usize,
@@ -38,7 +37,6 @@ pub struct ShardSizes {
     pub tuple_attrs: Vec<AttrSize>,
 }
 
-// values: non-null rows. A column with no value has no section. List items of a map are its keys and values.
 #[derive(Clone, Copy, Debug)]
 pub enum AttrSize {
     Bool {
@@ -73,7 +71,6 @@ impl AttrSize {
     }
 }
 
-// One shard file in memory: header, section table and zeroed sections, filled through `ShardBuf::slices`.
 pub struct ShardBuf {
     words: Vec<u64>,
     sections: Vec<Section>,
@@ -83,13 +80,11 @@ pub struct ShardBuf {
 }
 
 pub struct ShardMut<'a> {
-    // features + 1 rows.
     pub features: &'a mut [FeatureRow],
     pub parts: &'a mut [PartRow],
     pub pieces: &'a mut [PieceRow],
     pub bbox: &'a mut [[i16; 4]],
     pub cell_keys: &'a mut [u64],
-    // cells + 1 rows.
     pub cells: &'a mut [CellRow],
     pub runs: &'a mut [ClassRun],
     pub blocks: &'a mut [[i16; 4]],
@@ -100,22 +95,18 @@ pub struct ShardMut<'a> {
     pub classes: &'a mut [ClassEntry],
     pub class_bytes: &'a mut [u8],
     pub wide: &'a mut [WideRow],
-    // features + 1 rows, or none without ranges.
     pub first_range: &'a mut [u32],
     pub ranges: &'a mut [RangeRow],
-    // Parallel to `xy`, or none without ranges.
     pub along: &'a mut [u32],
     pub attrs: Vec<AttrMut<'a>>,
     pub tuple_attrs: Vec<AttrMut<'a>>,
 }
 
-// valid: one bit per row; rank: non-null rows before each block of `RANK_ROWS` rows.
 pub struct SparseMut<'a> {
     pub valid: &'a mut [u64],
     pub rank: &'a mut [u32],
 }
 
-// Str offsets and List lists/items hold values + 1 and items + 1 offsets.
 pub enum AttrMut<'a> {
     Null,
     Bool(SparseMut<'a>, &'a mut [u64]),
@@ -356,7 +347,6 @@ impl ShardBuf {
         self.section(4, tag::CELL_KEYS)
     }
 
-    // min x, min y, max x, max y of every piece box in grid steps, inclusive.
     fn bounds(&self) -> [u32; 4] {
         const CELL_STEPS: u32 = 32 - GRID_SHIFT - BASE_LEVEL as u32;
         let (keys, cells) = (self.cell_keys(), self.section::<CellRow>(5, tag::CELLS));
@@ -391,7 +381,6 @@ impl ShardBuf {
     }
 }
 
-// The derived keeps of one shard: part keep per part, piece keep per piece, block keep per block row.
 pub struct KeepBuf {
     words: Vec<u64>,
     sections: Vec<Section>,
@@ -410,7 +399,6 @@ impl KeepBuf {
         KeepBuf { words, sections }
     }
 
-    // (part keep, piece keep, block keep).
     pub fn slices(&mut self) -> (&mut [KeepZoom], &mut [KeepZoom], &mut [KeepZoom]) {
         let mut c = Cutter {
             rest: bytemuck::cast_slice_mut(&mut self.words),
@@ -425,14 +413,12 @@ impl KeepBuf {
     }
 }
 
-// Writes shard files from any thread, then the manifest.
 pub struct StoreBuilder {
     dir: PathBuf,
     _lock: File,
 }
 
 impl StoreBuilder {
-    // Removes an earlier store at `dir`; refuses a non-empty directory that is not a store.
     pub fn create(dir: &Path, datasets: &[DatasetId]) -> Result<StoreBuilder> {
         std::fs::create_dir_all(dir).map_err(io_err(dir))?;
         let lock = File::open(dir).map_err(io_err(dir))?;
@@ -515,7 +501,6 @@ impl StoreBuilder {
         })
     }
 
-    // Sets id, tiebreak and fact in place on a shard nothing else maps; returns its new base hash.
     #[expect(unsafe_code)]
     pub fn patch_heads(&self, ds: DatasetId, name: &str, rows: &[(u32, Head)]) -> Result<u128> {
         let path = manifest::shard_path(&self.dir, ds, name);
@@ -544,7 +529,6 @@ impl StoreBuilder {
         Ok(hash(&mmap))
     }
 
-    // Fills in the roots and writes the manifest, last; returns its bytes.
     pub fn finish(self, manifest: &mut Manifest) -> Result<u64> {
         manifest.seal();
         let bytes = manifest::write(&self.dir, manifest)?;

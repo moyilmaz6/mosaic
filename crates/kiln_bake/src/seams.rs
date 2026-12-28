@@ -78,7 +78,6 @@ struct Corner {
     left: u8,
 }
 
-// A stored outline on a tile's border; `key` is a shape's class or a roof's `seam_key`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OnEdge {
     pub side: u8,
@@ -619,7 +618,6 @@ fn strip(
     out
 }
 
-// The stretch u..v less the excused stretches, in order along the edge, as `each(from, to)`.
 fn unexcused<'e>(
     excused: impl Iterator<Item = &'e Excuse>,
     u: u16,
@@ -658,7 +656,6 @@ fn neighbour(x: u32, y: u32, side: Side, across: u32) -> Option<(u32, u32)> {
     }
 }
 
-// Triangles touching the border, line cut points and relief posts along the sides.
 pub(crate) fn edges(manifest: &Manifest, tile: &Tile, on: &[OnEdge]) -> Edges {
     let mut out = Tile::default();
     let mut new = Vec::new();

@@ -92,7 +92,6 @@ impl Bounds {
         }
     }
 
-    // Points along the edges, for fitting a camera around the box.
     pub fn outline(&self) -> Vec<(f64, f64)> {
         const ALONG: u32 = 8;
         let mut out = Vec::new();
@@ -112,7 +111,6 @@ impl Bounds {
     }
 }
 
-// What the app lets the camera do: a zoom range, a box the centre may not leave, and the most tilt by zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub min_zoom: f64,
@@ -157,7 +155,6 @@ impl Limits {
     }
 }
 
-// What is on screen: a box that covers it, and whether the whole globe shows; a pole in view reaches ±90 all round.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
     pub bounds: Bounds,
@@ -243,7 +240,6 @@ impl View {
         self.camera
     }
 
-    // The same view held by other limits.
     pub fn within(&self, limits: Limits) -> View {
         View::sized(self.camera, self.width, self.height, self.scale, limits)
     }
@@ -269,7 +265,6 @@ impl View {
         self.hit(self.ray(at)).map(lon_lat)
     }
 
-    // The globe turns the grabbed place toward the pointer, north kept; a pointer past the globe holds its rim.
     pub fn pan(&self, from: [f64; 2], to: [f64; 2]) -> Camera {
         let (Some(a), Some(b)) = (self.grip(from), self.grip(to)) else {
             return self.camera;
@@ -288,7 +283,6 @@ impl View {
         view.camera
     }
 
-    // The camera zoomed in by `by` (out when negative), keeping the place under `at` there.
     pub fn zoom_about(&self, at: [f64; 2], by: f64) -> Camera {
         let moved = Camera {
             zoom: self.camera.zoom + by,
@@ -300,7 +294,6 @@ impl View {
         }
     }
 
-    // The camera turned clockwise by `by` degrees about the screen point `at`.
     pub fn rotate_about(&self, at: [f64; 2], by: f64) -> Camera {
         let moved = Camera {
             bearing: self.camera.bearing + by,
@@ -319,7 +312,6 @@ impl View {
         })
     }
 
-    // A box covering what is on screen: the edge, or where it leaves the globe, sampled; poles checked apart.
     pub fn region(&self) -> Region {
         let (w, h) = (self.width, self.height);
         let n = f64::from(REGION_SIDE);
@@ -379,8 +371,6 @@ impl View {
         }
     }
 
-    // The most zoomed camera showing every place inside `inset` (top, left, bottom, right px); `None` without room.
-    // Where no zoom does, as much of the inset is kept as still shows them all, or else their middle.
     pub fn fit(
         &self,
         places: &[(f64, f64)],
@@ -431,7 +421,6 @@ impl View {
                 })
             })
         };
-        // Too far out the globe is smaller than the inset leaves room beside, so a wider zoom may show less.
         let (least, most) = (self.limits.min_zoom, self.limits.max_zoom);
         let closest = |inset: [f64; 4]| {
             let steps = ((most - least) / FIT_ZOOM_STEP).ceil() as u32;
@@ -481,7 +470,6 @@ impl View {
         view
     }
 
-    // Carried `east` and `north` degrees of arc on a fixed heading, north kept, never past `MAX_LAT`.
     pub fn glide(&self, east: f64, north: f64) -> Camera {
         let arc = east.hypot(north);
         if arc <= 0.0 {
@@ -587,7 +575,6 @@ impl View {
         ])
     }
 
-    // The depth of flat ground at a screen point's row over its depth at the centre, at least 1; `None` above its horizon.
     pub(crate) fn depth_ratio(&self, at: [f64; 2]) -> Option<f64> {
         let rise = self.sin_tilt / self.cos_tilt * (self.height / 2.0 - at[1]) / self.focal;
         let below = 1.0 - rise;
@@ -644,14 +631,12 @@ impl View {
         out
     }
 
-    // Whether a ball around `p`, or what stands up to `rise_m` metres above it, may lie in the picture.
     pub(crate) fn meets(&self, p: Vec3, chord: f64, rise_m: f64) -> bool {
         let rel = p - self.eye();
         (self.sides().iter())
             .all(|side| side.dot(rel) + lift(*side, p, rise_m) >= -chord * side.length())
     }
 
-    // The planes through the eye and the picture's sides, pointing in.
     fn sides(&self) -> [Vec3; 4] {
         let (forward, right, up) = (self.forward(), self.right, self.up());
         let across = forward * (self.width / 2.0 / self.focal);
@@ -692,7 +677,6 @@ impl View {
         })
     }
 
-    // Least over the corners of 1 − the globe centre's distance to the corner ray in radii; away counts −1.
     pub(crate) fn edge_depth(&self) -> f64 {
         let (w, h) = (self.width, self.height);
         let to_centre = -self.eye();
@@ -708,28 +692,27 @@ impl View {
             .fold(f64::INFINITY, f64::min)
     }
 
-    // Eye to the tile's middle, in Earth radii.
+    // In Earth radii.
     pub(crate) fn distance(&self, key: TileKey) -> f64 {
         (bounds(key).0 - self.eye()).length()
     }
 
-    // Eye to the view's centre, in Earth radii.
+    // In Earth radii.
     pub(crate) fn eye_distance(&self) -> f64 {
         self.orbit
     }
 
-    // The view depth in Earth radii at which the ground is seen at `zoom`.
+    // In Earth radii.
     pub(crate) fn depth_at(&self, zoom: f64) -> f64 {
         self.orbit * (self.camera.zoom - zoom).exp2()
     }
 
-    // A lower bound on the view depth of any point of the tile, in Earth radii.
+    // In Earth radii.
     pub(crate) fn least_depth(&self, key: TileKey) -> f64 {
         let (mid, radius) = bounds(key);
         (mid - self.eye()).dot(self.forward()) - chord(radius)
     }
 
-    // Corners clockwise from top left in the centre's east, north, up frame; a far corner is held at `reach`.
     pub(crate) fn footprint(&self, reach: f64) -> [[f64; 3]; 4] {
         let (w, h) = (self.width, self.height);
         [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]].map(|at| {
@@ -818,7 +801,6 @@ fn covering_lons(mut lons: Vec<f64>) -> (f64, f64) {
     (gap.1, gap.2)
 }
 
-// How far inside a plane through the eye, pointing in, the top of `rise_m` metres above a place lies past the place.
 fn lift(inward: Vec3, at: Vec3, rise_m: f64) -> f64 {
     (inward.dot(at) * rise_m / EARTH_RADIUS_M).max(0.0)
 }
@@ -831,7 +813,6 @@ pub(crate) fn points_per_radian(zoom: f64) -> f64 {
     TILE_POINTS * zoom.exp2() / TAU
 }
 
-// Device pixels per point: a positive finite scale, else 1.
 pub fn points(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
         scale
@@ -844,7 +825,6 @@ pub fn points(scale: f32) -> f32 {
 mod tests {
     use super::*;
 
-    // Guards against a fit that spins the globe to a pole and shows none of its places: far apart, a card over the map.
     #[test]
     fn far_places_beside_a_card_stay_in_view() {
         let camera = Camera {

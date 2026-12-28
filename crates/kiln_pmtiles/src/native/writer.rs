@@ -20,8 +20,6 @@ const DEDUPE_SLOTS: usize = 1 << 20;
 const RECORD_LEN: usize = ENTRY_LEN + 1 + 16;
 const COPY_BUF: usize = 1 << 20;
 
-// Tasks spill as they arrive; finish places them in TileID order: each fill once, small tiles deduped by a
-// 24 MiB hash cache, contents clustered, directories gzipped last.
 pub struct ArchiveWriter {
     out: PathBuf,
     part: PathBuf,
@@ -30,7 +28,6 @@ pub struct ArchiveWriter {
     spill: Mutex<Spill>,
     spill_path: PathBuf,
     _spill_cleanup: RemoveOnExit,
-    // Locked until the archive is in place, so one run at a time writes it.
     spill_file: File,
 }
 
@@ -127,7 +124,6 @@ fn slot(hash: &[u8; 16]) -> usize {
 }
 
 impl ArchiveWriter {
-    // Creates `<out>.tmp` and `<out>.spill.tmp`.
     pub fn create(out: &Path) -> Result<ArchiveWriter> {
         let spill_path = suffixed(out, ".spill.tmp");
         let spill_file = File::options()
@@ -156,7 +152,6 @@ impl ArchiveWriter {
         })
     }
 
-    // `task` is its position in TileID order; the order of calls never reaches the archive.
     pub fn append(&self, task: usize, out: TaskOut) -> Result<()> {
         let mut records = Vec::with_capacity(out.entries.len() * RECORD_LEN);
         for e in &out.entries {
@@ -197,7 +192,6 @@ impl ArchiveWriter {
         write(&records, at + bytes)
     }
 
-    // Places the tiles, writes metadata, leaf directories, root and header, then renames the file into place.
     pub fn finish(self, meta: &ArchiveMeta, run: &mut Run) -> Result<()> {
         let mut stage = run.stage("bake.finish");
         let Spill { mut tasks, .. } = self
@@ -481,7 +475,6 @@ mod tests {
         bytes
     }
 
-    // The bake is deterministic and delivery from a CDN leans on it, so the order tasks finish in must not reach the bytes.
     #[test]
     fn the_order_tiles_are_appended_in_does_not_change_the_archive() {
         assert_eq!(archive("a", [0, 1, 2, 3]), archive("b", [3, 1, 0, 2]));

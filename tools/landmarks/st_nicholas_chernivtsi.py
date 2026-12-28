@@ -157,7 +157,6 @@ def walls_dress():
                 kit.surround(arched(w, crown - w / 2 - 0.05, crown, m + u), 0.22, 0.18, WALL)
 
 
-# A planar roof face, eave p0..p1 and top q0..q1, in `base` with chevron stripes (t0, t1, colour) between fractions of its height.
 def tiled(p0, p1, q0, q1, toward, bands, base):
     def point(u, t):
         return Vector(p0).lerp(Vector(q0), t).lerp(Vector(p1).lerp(Vector(q1), t), u)
@@ -187,7 +186,6 @@ def tiled(p0, p1, q0, q1, toward, bands, base):
 PATTERN = [(0.3, 0.44, GOLD), (0.6, 0.7, BLUE)]
 
 
-# A hipped roof over x0..x1, y0..y1 from eaves z, its ridge `rise` up along the longer side, in patterned tiles over a blue fascia.
 def hipped(x0, x1, y0, y1, z, rise, bands=PATTERN, base=ROOF):
     kit.box(x0, y0, z - 0.3, x1, y1, z, BLUE)
     along = x1 - x0 >= y1 - y0
@@ -288,7 +286,6 @@ def central_drum():
     cross(0.0, 0.0, top + 0.7, 2.4, 0.26)
 
 
-# The bell-shaped cornice under a dome: from radius r at z curving out by `out` over `rise`, then a lip.
 def flare(x, y, r, z, out, rise, lip, segments):
     profile = [(r - 0.1, z)] + [(r + out * (i / 5) ** 2, z + rise * i / 5) for i in range(1, 6)]
     kit.lathe(profile + [(r + out, z + rise + lip), (0.0, z + rise + lip)], WALL, x, y, segments=segments)
@@ -305,7 +302,6 @@ def knob(x, y, z, r):
     kit.lathe([(0.35 * r, z), (0.6 * r, z + 0.3 * r), (r, z + 0.9 * r), (0.85 * r, z + 1.35 * r), (0.35 * r, z + 1.6 * r), (0.0, z + 1.7 * r)], GOLD, x, y, segments=12)
 
 
-# Gilt stars on a revolved profile: rows of (profile index, count, phase).
 def stars(x, y, profile, rows, size, lift=0.1):
     for i, count, phase in rows:
         r, z = profile[i]
@@ -326,7 +322,6 @@ def stars(x, y, profile, rows, size, lift=0.1):
                 kit.face([p, q, tip], normal + (p + q - 2 * c).normalized(), GOLD)
 
 
-# An Orthodox cross h tall from z, its bars t thick, its arms across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.26 * h, y - t / 2, z + 0.66 * h - t / 2, x + 0.26 * h, y + t / 2, z + 0.66 * h + t / 2, GOLD)
@@ -334,7 +329,6 @@ def cross(x, y, z, h, t):
     kit.bar((x - 0.17 * h, y, z + 0.36 * h), (x + 0.17 * h, y, z + 0.26 * h), t / 2, GOLD)
 
 
-# A round drum whose `count` windows and the ribs between them run up a helix slanting `slant` degrees, `hand` +1 or -1.
 def twisted_drum(cx, cy, z0, z1, r, count, window, hand, slant=SLANT, depth=0.45, rib=(0.36, 0.2)):
     width, sill, spring = window
     lean = hand * math.tan(math.radians(slant)) / r

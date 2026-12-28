@@ -55,13 +55,10 @@ def mouth(t):
     return t > MOUTH
 
 
-# How far up the lower wall the open end's slanting leg is at t, from its foot to the lid's joint.
 def slant(t):
     return min(1.0, max(0.0, (t - MOUTH_FOOT) / (MOUTH - MOUTH_FOOT)))
 
 
-# One half section at t, base to spine: points (x, z) and the colour of the band above each; `inset` pulls the
-# lower wall in (the open end under the shell's hood).
 def section(t, inset=0.0):
     y = HALF * t
     sx, sz = half_width(t), height(t)
@@ -174,7 +171,6 @@ def beams():
             kit.tube(leg, [LEG] * len(leg), WHITE, segments=6)
 
 
-# White louvre slats across the open end, parallel to the hood's edge, from the slanting leg to the tip.
 def louvres():
     for side in (1, -1):
         with kit.frame(mirror=side < 0):

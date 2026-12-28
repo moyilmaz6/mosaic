@@ -14,7 +14,6 @@ impl Node {
         Node { z: 0, x: 0, y: 0 }
     }
 
-    // The node of level z that holds p: half-open, except that the east edge belongs to the last column.
     #[inline]
     pub fn at(z: u8, p: WorldXY) -> Node {
         let shift = 32 - u32::from(z);
@@ -25,7 +24,6 @@ impl Node {
         }
     }
 
-    // Index along the Hilbert curve at zoom z (= PMTiles order).
     pub fn hilbert(self) -> u64 {
         let n = 1u64 << self.z;
         let (mut x, mut y) = (u64::from(self.x), u64::from(self.y));
@@ -95,7 +93,6 @@ impl Node {
         })
     }
 
-    // In Hilbert order.
     pub fn children(self) -> [Node; 4] {
         let h = self.hilbert() * 4;
         std::array::from_fn(|i| Node::from_hilbert(self.z + 1, h + i as u64))
@@ -110,7 +107,6 @@ impl Node {
         }
     }
 
-    // Half-open: max is the next tile's min.
     pub fn rect(self) -> WorldRect {
         let size = 1i64 << (32 - u32::from(self.z));
         let (min_x, min_y) = (i64::from(self.x) * size, i64::from(self.y) * size);

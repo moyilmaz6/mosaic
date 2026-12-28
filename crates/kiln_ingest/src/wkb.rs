@@ -1,10 +1,8 @@
 use kiln_core::{Bbox, GeomKind, Pos, project_pos};
 
-// One decoded WKB geometry projected to the grid: rings and lines without consecutive repeats, points one each.
 #[derive(Debug)]
 pub(crate) struct Wkb {
     pub xy: Vec<Pos>,
-    // The end of each ring or line in `xy`, and of each polygon in `rings`.
     pub rings: Vec<u32>,
     pub polygons: Vec<u32>,
     pub coords: u64,
@@ -28,14 +26,12 @@ impl Default for Wkb {
 }
 
 impl Wkb {
-    // None for anything but finite (Multi)Point, (Multi)LineString and (Multi)Polygon.
     pub fn decode(&mut self, mut wkb: &[u8]) -> Option<GeomKind> {
         self.clear();
         self.geometry(&mut wkb, None)?;
         if wkb.is_empty() { self.kind } else { None }
     }
 
-    // Polygons, each of rings of finite (lon, lat), the first its outer ring; longitude is held to the world's edges.
     pub fn polygons<P, R>(&mut self, polygons: impl Iterator<Item = P>)
     where
         P: Iterator<Item = R>,
@@ -56,7 +52,6 @@ impl Wkb {
         self.kind = Some(GeomKind::Polygon);
     }
 
-    // Lines of finite (lon, lat); longitude is held to the world's edges.
     pub fn lines<L>(&mut self, lines: impl Iterator<Item = L>)
     where
         L: Iterator<Item = (f64, f64)>,
@@ -93,7 +88,6 @@ impl Wkb {
         }
     }
 
-    // The kind a WKB geometry claims in its header, read without decoding it.
     pub fn kind(wkb: &[u8]) -> Option<GeomKind> {
         let (&order, rest) = wkb.split_first()?;
         let code = *rest.first_chunk::<4>()?;
@@ -105,7 +99,6 @@ impl Wkb {
         base_kind((code & 0x0fff_ffff) % 1000)
     }
 
-    // Ring or line k.
     #[inline]
     pub fn part(&self, k: usize) -> &[Pos] {
         let start = if k == 0 { 0 } else { self.rings[k - 1] };

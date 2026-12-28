@@ -36,7 +36,6 @@ const VENUE_SPACING: Spacing = Spacing {
 };
 const SPLITS: u32 = 8;
 
-// The last pass's counts and work summed since `Map::stats`; times are 0 where there is no clock.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stats {
     pub candidates: usize,
@@ -47,7 +46,6 @@ pub struct Stats {
     pub placing_ms: f64,
 }
 
-// One tile's label layer, with each candidate's place and path points on the sphere.
 pub(crate) struct TileLabels {
     layer: LabelLayer,
     places: Vec<Vec3>,
@@ -162,7 +160,6 @@ fn grid_steps(every: u64, z: u8, at: Vec3) -> f64 {
     every as f64 * f64::from(GRID) * 2f64.powi(i32::from(z) - 28) / at.x.hypot(at.y)
 }
 
-// One label layer's look and its chosen tiles, deepest first.
 pub(crate) struct Source<'a> {
     pub look: &'a LabelLook,
     pub tiles: Vec<(Pick, &'a TileLabels)>,
@@ -171,18 +168,16 @@ pub(crate) struct Source<'a> {
 pub(crate) struct Scene<'a> {
     pub view: &'a View,
     pub sources: Vec<Source<'a>>,
-    // The manifest's languages, and the indices the app's order matched, most preferred first.
     pub languages: &'a [String],
     pub columns: &'a [usize],
     pub pins: &'a Pins,
-    // Screen boxes of markers, which labels give way to.
     pub blocks: &'a [[f64; 4]],
     pub titles: &'a [Arc<Title>],
     pub light: f32,
     pub landmarks: Vec<Landmark<'a>>,
 }
 
-// A landmark model where a row places it: `turn` in radians clockwise from north, `scale` in metres per model unit.
+// `turn` in radians clockwise from north, `scale` in metres per model unit.
 pub(crate) struct Landmark<'a> {
     pub anchor: Vec3,
     pub turn: f64,
@@ -191,7 +186,6 @@ pub(crate) struct Landmark<'a> {
 }
 
 impl Landmark<'_> {
-    // Each slab's outline on screen, as a convex polygon and its bounding box.
     fn silhouettes(&self, view: &View) -> Vec<(Vec<[f64; 2]>, Rect)> {
         let up = self.anchor;
         let east = Vec3::new(-up.y, up.x, 0.0).normalised();
@@ -363,7 +357,6 @@ impl Block {
     }
 }
 
-// A pin's title or its detail, in its look.
 #[derive(Clone)]
 struct Caption {
     block: Block,
@@ -451,7 +444,6 @@ struct State {
     draw: Draw,
 }
 
-// How long a label takes to fade in or out, and on which curve.
 #[derive(Clone, Copy)]
 struct Fade {
     time: f64,
@@ -507,7 +499,6 @@ struct Fit<'f> {
     icon: Option<&'f IconLook>,
     px: f64,
     pad: f64,
-    // The ground's depth here over its depth at the centre: the clear space around the label grows with it.
     far: f64,
     spacing: Spacing,
     side: Option<Side>,
@@ -564,7 +555,6 @@ pub(crate) struct Labels {
 }
 
 impl Labels {
-    // Seconds a label takes to fade in or out, on `ease`.
     pub(crate) fn set_fade(&mut self, time: f64, ease: Ease) {
         self.fade = Fade {
             time: ease.time(time),
@@ -572,12 +562,10 @@ impl Labels {
         };
     }
 
-    // Something placement reads changed: the next frame places again.
     pub(crate) fn invalidate(&mut self) {
         self.due = true;
     }
 
-    // A fade runs, a pass is due, or labels wait for budget or atlas room; a host answer makes a pass due.
     pub(crate) fn busy(&self) -> bool {
         self.fading || self.due || self.later || self.unfinished
     }
@@ -598,12 +586,10 @@ impl Labels {
         stats
     }
 
-    // The icons asked for since the last call, each once.
     pub(crate) fn icon_asks(&mut self) -> Vec<String> {
         std::mem::take(&mut self.icon_asks)
     }
 
-    // The host's answer to an icon asked for: now in the kind atlas, or missing, so labels draw without it.
     pub(crate) fn icon_answered(&mut self, name: &str, held: bool) {
         match held {
             true => self.icons.remove(name),
@@ -612,7 +598,6 @@ impl Labels {
         self.due = true;
     }
 
-    // The pin whose shown venue name the last frame drew at a point in device pixels.
     pub(crate) fn pick(&self, at: [f64; 2]) -> Option<String> {
         self.taps
             .iter()
@@ -621,7 +606,6 @@ impl Labels {
             .map(|(_, id)| id.clone())
     }
 
-    // The glyphs to draw, and the label icons, which draw under them.
     pub(crate) fn frame(
         &mut self,
         scene: &Scene,
@@ -1366,7 +1350,6 @@ impl Labels {
         shape
     }
 
-    // A pin's title and detail in their looks; a detail no font draws is left out.
     fn captions(
         &mut self,
         text: &mut Text,
@@ -1392,7 +1375,6 @@ impl Labels {
         Ok(captions)
     }
 
-    // What a label still showing drew last.
     fn before(&self, key: &Key) -> Option<Vec<Caption>> {
         match self.states.get(key)? {
             State {
@@ -1577,7 +1559,6 @@ fn along(
     true
 }
 
-// Each caption shown at this zoom, its em in device pixels and its box, down from the point `under` a pin.
 fn stack(
     captions: &[Caption],
     zoom: f32,

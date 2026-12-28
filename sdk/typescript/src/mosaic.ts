@@ -201,7 +201,6 @@ interface ImageColumns {
   pixels: Uint8Array;
 }
 
-// A Worker that decodes tiles and models, and the cores of its jobs still to be answered, oldest first.
 interface Decoder {
   worker: Worker;
   cores: MapViewCore[];
@@ -748,7 +747,6 @@ export class MapView {
     this.#sized();
   }
 
-  // Resolves once every Worker has its module; rejects when one cannot start.
   #startDecoders(module: WebAssembly.Module): Promise<unknown> {
     if (this.#decoders.length > 0) return Promise.resolve();
     this.#stopDecoders();
@@ -874,7 +872,6 @@ export class MapView {
       this.#buttons.delete(key);
     }
     if (ordered.every((b, i) => overlay.children[i] === b)) return;
-    // A button that is moved loses the focus, so the others are placed around the focused one.
     const { activeElement } = overlay.getRootNode() as Document | ShadowRoot;
     const at = ordered.findIndex((b) => b === activeElement);
     const focused = ordered[at];
@@ -1554,7 +1551,6 @@ export class MapView {
   }
 }
 
-// Compiled once, for the page's module and every decoding Worker.
 async function compile(): Promise<WebAssembly.Module> {
   const res = await fetch(new URL("mosaic_web_bg.wasm", import.meta.url));
   if (!res.ok) throw new Error(`the wasm module: ${res.status} ${res.statusText}`.trim());

@@ -5,8 +5,6 @@ import kit
 WALL, TRIM, SHADE, GLASS, ROOF, DOME, RIB = "honey", "marble", "honey_shade", "glass", "granite", "lead", "lead_shade"
 FIGURE = RIB
 
-# Odesa-Holovna (Leonid Chuprin, 1952) in the frame of turn 7: +y north onto Pryvokzalna Square, the track ends at -y,
-# the long wing along the west platform runs south.
 AX = -0.9
 CENTRAL = (-29.0, 27.2, 25.6, 58.4)
 CORNICE, ATTIC, CROWN = 21.9, 25.0, 26.8
@@ -147,7 +145,6 @@ def portico():
         kit.box(AX + a - 1.5, y1 - 2.4, CROWN, AX + b + 1.5, y1 + 0.3, CROWN + 1.4, TRIM)
 
 
-# Inside each portico arch: the transom with its balustrade between the doors below and the glazed lunette above.
 def transoms():
     x0, x1, y0, y1 = CENTRAL
     for d in ARCHES:
@@ -158,7 +155,6 @@ def transoms():
             kit.box(x + k * 1.35 - 0.25, y1 - 2.45, LANDING, x + k * 1.35 + 0.25, y1 - 2.0, 11.8, TRIM)
 
 
-# The group over the entrance: the woman raising the wreath, a sailor, a worker, a child with a bugle; two figures on the inner ressauts.
 def sculpture():
     x0, x1, y0, y1 = CENTRAL
     yc = y1 - 1.6
@@ -177,7 +173,6 @@ def sculpture():
         trophy(AX + (a + b) / 2, y1 - 1.0, CROWN + 1.4)
 
 
-# Arms and banners heaped on a pedestal: a cuirass on a drum, shields to either side, spears and furled flags fanning out.
 def trophy(x, y, z):
     kit.box(x - 1.6, y - 0.8, z, x + 1.6, y + 0.8, z + 0.9, FIGURE)
     kit.cylinder(0.75, z + 0.9, z + 2.6, FIGURE, x, y, segments=8, top=0.55)

@@ -53,8 +53,6 @@ def statue(x, y, z, height=2.6):
     kit.statue(x, y, z + 0.7, height, WALL, squash=0.8, segments=8)
 
 
-# --- the church body, its front and the bell tower, carved
-
 SOUTH = ((X1, FRONT), (X1, REAR))
 EAST = ((X1, REAR), (X0, REAR))
 LINKS = [((AX - BULGE_U - BULGE_R, FRONT), (X0, FRONT)), ((X1, FRONT), (AX + BULGE_U + BULGE_R, FRONT))]
@@ -229,14 +227,11 @@ def tower():
     cross(cx, cy, TOWER_LANTERN[-1][1] - 0.1, 2.4)
 
 
-# The choir's gable over the east end: a pediment with its carved tympanum and an urn (x01, x03).
 def choir_gable():
     kit.pediment(AX - CHOIR_HALF, AX + CHOIR_HALF, CHOIR_FROM, REAR + 0.3, PARAPET, CHOIR_RISE, WALL, ROOF, SHADE)
     z = PARAPET + CHOIR_RISE
     kit.lathe([(0.45, z - 0.2), (0.4, z + 0.3), (0.6, z + 0.8), (0.45, z + 1.3), (0.2, z + 1.5), (0.3, z + 1.8), (0.0, z + 2.1)], WALL, AX, REAR - 0.2, segments=12)
 
-
-# --- the drum, the dome and the lantern
 
 def drum_path(v=0.0):
     return kit.Ellipse(DA + v, DB + v, x=AX, y=DY)

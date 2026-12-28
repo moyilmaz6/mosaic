@@ -31,7 +31,6 @@ const MARINE: &str = "10m/physical/ne_10m_geography_marine_polys.zip";
 const REGIONS: &str = "10m/physical/ne_10m_geography_regions_polys.zip";
 const LAKES: &str = "10m/physical/ne_10m_lakes.zip";
 const RIVERS: &str = "10m/physical/ne_10m_rivers_lake_centerlines.zip";
-// Each archive and the BLAKE3 hash of its bytes.
 const FILES: [(&str, &str); 5] = [
     (
         PLACES,
@@ -54,7 +53,6 @@ const FILES: [(&str, &str); 5] = [
         "2a5def415e8de8e16185dc6b26c014066367b6ee4ade3cac51be2cdc1b166096",
     ),
 ];
-// The polygon files by their number in a feature's id; only the lakes' polygons are stored.
 const POLYGON_FILES: [(u32, &str); 3] = [(1, MARINE), (2, REGIONS), (3, LAKES)];
 const LAKES_FILE: u32 = 3;
 const RIVERS_FILE: u32 = 4;
@@ -63,10 +61,8 @@ const RUN: usize = 256;
 const SHARD: &str = "0000-0000";
 
 const PLACE_FIELDS: [&str; 5] = ["WIKIDATAID", "MIN_ZOOM", "POP_MAX", "SCALERANK", "NAME"];
-// Read before the names; lakes and rivers have `min_zoom` after them.
 const LABEL_FIELDS: [&str; 4] = ["featurecla", "name", "scalerank", "min_label"];
 const MIN_ZOOM: &str = "min_zoom";
-// Each `name_xx` field and the language tag its value is stored under in `names.common`.
 const LANGUAGES: [(&str, &str); 26] = [
     ("name_ar", "ar"),
     ("name_bn", "bn"),
@@ -95,10 +91,8 @@ const LANGUAGES: [(&str, &str); 26] = [
     ("name_zh", "zh-Hans"),
     ("name_zht", "zh-Hant"),
 ];
-// The scalerank at or under which a place no row took is named in the note.
 const NOTED_SCALERANK: f64 = 2.0;
 
-// Fetches the five archives not yet held in `dir`, checking that each is the pinned one and opens.
 pub fn fetch_natural_earth(base: &str, dir: &Path, run: &mut Run) -> Result<()> {
     let _stage = run.stage("ingest.natural_earth.fetch");
     let paths = FILES.map(|(path, _)| path);
@@ -125,7 +119,6 @@ pub fn fetch_natural_earth(base: &str, dir: &Path, run: &mut Run) -> Result<()> 
     Ok(())
 }
 
-// The index in `NE_PLACE` and the stored kind of a Natural Earth place column.
 pub(crate) fn place_column(name: &str) -> Option<(u8, AttrKind)> {
     let i = NE_PLACE.iter().position(|(n, _)| *n == name)?;
     let kind = match NE_PLACE[i].1 {
@@ -135,7 +128,6 @@ pub(crate) fn place_column(name: &str) -> Option<(u8, AttrKind)> {
     Some((i as u8, kind))
 }
 
-// Natural Earth's populated places with a Wikidata id, by its number.
 pub(crate) struct Places {
     by_id: HashMap<u64, Place>,
     pub source: SourceFile,
@@ -143,7 +135,6 @@ pub(crate) struct Places {
 
 pub(crate) struct Place {
     pub min_zoom: Option<f64>,
-    // Above 0.
     pub pop_max: Option<i64>,
     scalerank: Option<f64>,
     name: String,
@@ -153,7 +144,6 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    // Lower scalerank, then lower record number, wins a shared id.
     fn order(&self) -> (f64, u32) {
         (self.scalerank.unwrap_or(f64::INFINITY), self.number)
     }
@@ -201,7 +191,6 @@ impl Places {
         Ok(Places { by_id, source })
     }
 
-    // The place of Wikidata id `id`, marked as matched.
     pub fn get(&self, id: &[u8]) -> Option<&Place> {
         let place = self.by_id.get(&qid(id)?)?;
         if !place.matched.load(Ordering::Relaxed) {
@@ -210,7 +199,6 @@ impl Places {
         Some(place)
     }
 
-    // The places inside `bbox` that a row took, and the important ones none took.
     pub fn note(&self, bbox: Option<Bbox>) -> String {
         let inside = |(lon, lat): (f64, f64)| {
             bbox.is_none_or(|b| {
@@ -259,7 +247,6 @@ enum Column {
     MinZoom,
 }
 
-// Lakes as `polygon`, every named polygon as `label`, rivers as `line`, each when held.
 pub(crate) fn write(
     ctx: &IngestCtx,
     plan: &NaturalEarthPlan,
@@ -343,7 +330,6 @@ fn write_polygons(
     Ok(())
 }
 
-// The rivers joined into strokes as Overture's lines are, then rejoined across their line shards.
 fn write_lines(
     ctx: &IngestCtx,
     line: &LineDataset,
@@ -441,7 +427,6 @@ fn columns(ds: &MappedDataset) -> Vec<Option<Column>> {
         .collect()
 }
 
-// The class of a record's `featurecla`, refused when unknown; None when the dataset's `where` drops it.
 fn class_kept(ds: &MappedDataset, record: &Record) -> Result<Option<&'static str>, String> {
     let featurecla = record.text(0).unwrap_or_default();
     let class = class_of(featurecla).ok_or_else(|| {
@@ -458,7 +443,6 @@ fn class_kept(ds: &MappedDataset, record: &Record) -> Result<Option<&'static str
     Ok((!dropped).then_some(class))
 }
 
-// One run of polygon records: the polygon chunk and the label chunk, empty when labels are off.
 fn map_polygons(
     ctx: &IngestCtx,
     ds: &MappedDataset,
@@ -562,7 +546,6 @@ fn map_lines(
     Ok(state.finish(s))
 }
 
-// A lake is named by `name` alone, as its `name_xx` values drop the word for lake.
 fn put_attrs(
     cols: &mut [AttrColumn],
     i: usize,
@@ -611,7 +594,6 @@ fn put_attrs(
     }
 }
 
-// The class of a `featurecla`: lower case, with `/`, space and `-` as `_`, parentheses dropped.
 fn class_of(featurecla: &str) -> Option<&'static str> {
     let normal: Vec<u8> = (featurecla.bytes())
         .filter_map(|b| match b {

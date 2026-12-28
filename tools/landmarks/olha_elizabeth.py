@@ -151,7 +151,6 @@ def frames():
     frame_band(BIG_X0, BIG_Y, -90.0, 2.4, 5.0, 15.0, 17.4)
 
 
-# Inside a side frame: a band `band` wide and `proud` out round the jambs and head of an outline standing on its sill, open at its foot.
 def archivolt(outline, band, proud):
     outer = [tuple(p) for p in kit.offset(outline, band)]
     (x0, z0), (x1, _) = outline[0], outline[1]
@@ -165,7 +164,6 @@ def archivolt(outline, band, proud):
             kit.face([(a[0], -0.05, a[1]), (b[0], -0.05, b[1]), (b[0], proud, b[1]), (a[0], proud, a[1])], away, STONE)
 
 
-# A rose on the wall at (x, y) facing `turn`: its ring, hub and `spokes` radiating bars, centred z, radius r.
 def rose(x, y, turn, z, r, spokes):
     with kit.frame(x, y, turn=turn):
         kit.surround(kit.trace(kit.Polygon(r, 24, x=0.0, y=z)), 0.55, 0.3, STONE)
@@ -290,7 +288,6 @@ def quoins(x0, y0, x1, y1, z0, z1, inner=()):
             kit.box(xa, ya, z0, xb, yb, z1, STONE)
 
 
-# A square tower's crown at (cx, cy): gallery, octagonal belfry, corner turrets, gablets and the spire.
 def crown(cx, cy, half, shaft, gallery, lantern, spire_top, cross, r, turret, spire_colour, band=0.0):
     h = half + 0.3
     kit.box(cx - h, cy - h, shaft - 0.6, cx + h, cy + h, gallery, STONE)
@@ -315,7 +312,6 @@ def crown(cx, cy, half, shaft, gallery, lantern, spire_top, cross, r, turret, sp
     kit.box(cx - 0.2, cy - 0.9, cross - 1.4, cx + 0.2, cy + 0.9, cross - 0.95, SLATE)
 
 
-# An octagonal spire on (x, y) from z0 to z1, base radius r0, its top `band` metres in copper, crockets up its edges and four lucarnes at its foot.
 def spire(x, y, z0, z1, r0, colour, band=0.0):
     corners = [math.pi / 8 + k * math.pi / 4 for k in range(8)]
     levels = [z0, z1 - band, z1] if band else [z0, z1]

@@ -1,5 +1,3 @@
-// Strokes across join cells: border ends of a dataset's line shards paired and the written shards patched in place.
-
 use std::collections::BTreeMap;
 
 use kiln_core::{DatasetId, Pos};
@@ -9,7 +7,7 @@ use rayon::prelude::*;
 use crate::strokes::{LineShard, NONE, pair_group, straightness};
 use crate::{Result, check};
 
-// A stroke end on a join-cell border: `end` bit 0 = last vertex, bit 1 = cut end; `shard`, `row` = its feature.
+// `end`: bit 0 = last vertex, bit 1 = cut end.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct CutEnd {
     pub class: u64,

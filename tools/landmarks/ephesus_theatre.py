@@ -27,7 +27,6 @@ START, END = 76.0, 288.5
 ORCHESTRA = 12.3
 PODIUM, PROEDRIA = 2.0, 1.3
 WALK, WALL = 2.6, 1.6
-# rows, tread depth, rise, wedges between the stairways, samples per wedge
 TIERS = [(19, 0.90, 0.40, 11, 4), (20, 0.90, 0.43, 21, 2), (23, 0.90, 0.47, 21, 2)]
 STAIR_W, BROAD = 1.3, 5.0
 BANDS = (20.0, 12.0, 6.0, 2.5, 0.0)
@@ -54,7 +53,6 @@ def tangent(t):
     return Vector((math.cos(t), -math.sin(t), 0.0))
 
 
-# Sweeps a section of (r, z, colour) points round the cavea's centre through bearings ts; each band faces away from the solid below it.
 def revolve(section, ts, weld=True):
     with kit.welded() if weld else contextlib.nullcontext():
         for (r0, z0, colour), (r1, z1, _) in itertools.pairwise(section):
@@ -65,7 +63,6 @@ def revolve(section, ts, weld=True):
                 kit.face(quad, toward, colour, smooth=abs(z1 - z0) > 1e-6)
 
 
-# A vertical panel in the radial plane at bearing t from z = low up to the edge (r0, z0)..(r1, z1), cut level a metre under its top and at the bands, so its baked shading stays even.
 def pane(t, sign, r0, z0, r1, z1, colour, low=0.0):
     under = min(z0, z1) - 1.0
     levels = sorted({low, *(h for h in BANDS if low < h < under), *([under] if under > low else [])})
@@ -82,7 +79,6 @@ def end(section, t, sign, colour):
                 pane(t, sign, r0, z0, r1, z1, colour)
 
 
-# Each tier's section, its wedges, samples per wedge and its row noses.
 def tiers():
     out = []
     r, z = ORCHESTRA, 0.0
@@ -133,7 +129,6 @@ def cavea(sections):
             stair(START + step * k, noses, width, width / 2 * (1 if k == 0 else -1 if k == wedges else 0))
 
 
-# A ruined analemma at the cavea's end `edge` (sign: +1 at END, -1 at START): a rubble mass over the upper tier's last wedge, a vaulted passage in its end at the upper walkway.
 def analemma(sections, edge, sign):
     r0, z0, _ = sections[2][0][0]
     top = max(z for _, z, _ in sections[2][0])

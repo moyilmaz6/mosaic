@@ -6,7 +6,7 @@ import kit
 
 WALL, BEAST, PANEL, GLASS, ROOF, METAL = "granite", "granite", "khaki", "glass", "lead", "anthracite"
 
-# The plan in the model's frame (turn 126: +y toward Bankova Street), from OpenStreetMap's way 23708614 (Bankova 10).
+# OpenStreetMap way 23708614.
 CHORD = ((12.92, -2.39), (5.38, -8.08))
 BULGE = 2.0
 STAIR_FRONT, PORCH_FRONT, CABINET_FRONT = 14.2, 21.3, 23.62
@@ -177,14 +177,12 @@ def dome():
     kit.lathe([(0.35, ROOF_TOP + 4.1), (0.5, ROOF_TOP + 4.6), (0.0, ROOF_TOP + 5.2)], BEAST, x, y, segments=10)
 
 
-# A figure `h` tall seated on a rock at (x, y, z), facing `turn`.
 def seated(x, y, z, h, turn):
     with kit.frame(x, y, z, turn):
         kit.clumps([(0.0, 0.0, 0.2 * h, 0.35 * h, 0.3 * h, 0.22 * h), (0.0, 0.12 * h, 0.35 * h, 0.22 * h, 0.25 * h, 0.15 * h)], BEAST, frequency=2)
         kit.lathe([(0.2 * h, 0.35 * h), (0.17 * h, 0.7 * h), (0.07 * h, 0.78 * h), (0.11 * h, 0.85 * h), (0.0, h)], BEAST, segments=8, squash=0.75)
 
 
-# A nereid riding a dolphin at (x, y, z), the dolphin's head toward `turn`, the woman `h` tall with her arms up.
 def nereid(x, y, z, h, turn, arms=True):
     s = h / 3.0
     with kit.frame(x, y, z, turn):
@@ -197,7 +195,6 @@ def nereid(x, y, z, h, turn, arms=True):
                 kit.tube([(sx * 0.3 * s, -0.1 * s, 2.45 * s), (sx * 0.55 * s, 0.0, 2.9 * s), (sx * 0.5 * s, 0.1 * s, 3.4 * s)], [0.14 * s, 0.12 * s, 0.1 * s], BEAST, segments=6, cap=True)
 
 
-# A giant frog crouching at (x, y, z), `s` long, facing `turn`.
 def frog(x, y, z, s, turn):
     with kit.frame(x, y, z, turn):
         lobes = [
@@ -213,7 +210,6 @@ def frog(x, y, z, s, turn):
         kit.clumps(lobes, BEAST, frequency=2)
 
 
-# An elephant's head on a wall face (inside kit.side), at u and z, `s` x life: ears out, trunk hanging, tusks forward.
 def elephant(u, z, s):
     with kit.frame(u, 0.0, z):
         kit.clumps(
@@ -226,14 +222,12 @@ def elephant(u, z, s):
             kit.tube([(sx * 0.22 * s, 0.75 * s, -0.35 * s), (sx * 0.28 * s, 1.15 * s, -0.5 * s), (sx * 0.3 * s, 1.4 * s, -0.25 * s)], [0.09 * s, 0.07 * s, 0.03 * s], BEAST, segments=5)
 
 
-# A rhinoceros head on a wall face at u and z, `s` x life, its horn up.
 def rhino(u, z, s):
     with kit.frame(u, 0.0, z):
         kit.clumps([(0.0, 0.5 * s, 0.0, 0.42 * s, 0.6 * s, 0.4 * s), (0.25 * s, 0.25 * s, 0.4 * s, 0.1 * s, 0.08 * s, 0.18 * s), (-0.25 * s, 0.25 * s, 0.4 * s, 0.1 * s, 0.08 * s, 0.18 * s)], BEAST, frequency=2)
         kit.tube([(0.0, 0.85 * s, 0.2 * s), (0.0, 1.05 * s, 0.6 * s), (0.0, 0.98 * s, 0.95 * s)], [0.2 * s, 0.11 * s, 0.0], BEAST, segments=6)
 
 
-# An antelope's head on a wall face at u and z, `s` x life, its long horns swept up and back.
 def antelope(u, z, s):
     with kit.frame(u, 0.0, z):
         kit.clumps([(0.0, 0.4 * s, 0.0, 0.3 * s, 0.35 * s, 0.4 * s), (0.0, 0.65 * s, -0.35 * s, 0.2 * s, 0.25 * s, 0.25 * s)], BEAST, frequency=2)
@@ -241,7 +235,6 @@ def antelope(u, z, s):
             kit.tube([(sx * 0.15 * s, 0.35 * s, 0.3 * s), (sx * 0.3 * s, 0.3 * s, 0.9 * s), (sx * 0.4 * s, 0.15 * s, 1.5 * s)], [0.12 * s, 0.09 * s, 0.0], BEAST, segments=5)
 
 
-# An eagle with spread wings standing at (x, y, z), facing `turn`, `span` across.
 def eagle(x, y, z, span, turn):
     s = span / 4.0
     with kit.frame(x, y, z, turn):
@@ -251,7 +244,6 @@ def eagle(x, y, z, span, turn):
             kit.prism([(sx * u, w) for u, w in wing], -0.12 * s, 0.12 * s, BEAST, axis="y")
 
 
-# The great corner group over the Bankova front's south-west corner: a heap of sea beasts under a nereid, a fish's tail hanging down the corner.
 def corner_group():
     x, y = CABINET_X[1], CABINET_FRONT
     kit.box(x - 2.8, y - 2.8, ROOF_TOP, x, y, ATTIC + 0.4, WALL)
@@ -264,7 +256,6 @@ def corner_group():
         kit.prism([(-1.0, -0.7), (1.0, -0.7), (0.0, 0.3)], -0.2, 0.2, BEAST, axis="x")
 
 
-# Frogs `s` long crouching on blocks along the parapet of face i, at each u.
 def frogs(i, us, s, z=PARAPET):
     with kit.side(*FACES[i]):
         for u in us:

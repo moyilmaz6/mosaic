@@ -178,7 +178,6 @@ private struct Run {
     let light: Double
 }
 
-// Flies down into streets whose tiles are not read yet.
 private let dive = View(
     key: "dive", camera: Camera(lon: 12.4550, lat: 41.9050, zoom: 12.5, bearing: 0, tilt: 0),
     end: Camera(lon: 12.4924, lat: 41.8898, zoom: 17, bearing: 0, tilt: 58))

@@ -23,16 +23,11 @@ use crate::rule::{
 
 type ClassKey<'s> = [Option<&'s [u8]>; 2];
 
-// A profile bound to one store: names resolved, class codes mapped, programs specialized per zoom.
 pub struct BoundProfile<'s> {
     pub(crate) layers: Vec<LayerOut>,
-    // The profile's language tags: a label's name columns and its local language index them.
     pub(crate) languages: Vec<String>,
-    // zooms[z]: the rules of zoom z in layer order.
     pub(crate) zooms: Vec<Vec<Rule<'s>>>,
-    // Per layer, what `explain` prints; empty unless bound for it.
     pub(crate) notes: Vec<LayerNote>,
-    // The datasets the layers shown at the bound zooms read and the store lacks; their names bind as null.
     pub(crate) missing: Vec<DatasetId>,
     pub(crate) relief: Option<ReliefRule>,
 }
@@ -46,7 +41,6 @@ impl<'s> BoundProfile<'s> {
         self.relief.filter(|r| r.at(z))
     }
 
-    // The manifest's layers: every layer, then relief.
     pub(crate) fn layer_count(&self) -> usize {
         self.layers.len() + usize::from(self.relief.is_some())
     }
@@ -63,7 +57,6 @@ impl<'s> BoundProfile<'s> {
         }
     }
 
-    // The layers of `zooms`, the same in every part; rules only at the part's own zooms.
     pub(crate) fn within(&mut self, zooms: ZoomRange, part: ZoomRange) {
         let listed: Vec<bool> = self
             .layers
@@ -111,7 +104,6 @@ impl<'s> BoundProfile<'s> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum BindError {
-    // A limit the profile asks to go below: the key to change and the value it needs.
     #[error("layer {layer}: needs {key} = {needed} in the ingest settings ({reason})")]
     Limit {
         layer: String,
@@ -125,7 +117,6 @@ pub enum BindError {
     Profile { layer: String, message: String },
 }
 
-// Per (layer, zoom) within `zooms`: binds against the store, drops class keys no row can pass, specializes per class key; every layer is listed.
 pub fn bind<'s>(
     profile: &Profile,
     store: &'s Store,
@@ -135,7 +126,6 @@ pub fn bind<'s>(
     bind_with(profile, store, registry, zooms, false)
 }
 
-// Per layer and zoom within `zooms`: the classes kept, the residual expressions and the output columns.
 pub fn explain(
     profile: &Profile,
     store: &Store,
@@ -881,7 +871,6 @@ impl Knobs {
     }
 }
 
-// A label cell is a quadtree node inside the tile: 256 / size_px must be a power of two.
 fn label_cells(size: f64, limit: f64) -> Result<LabelCells, String> {
     if !(1.0..=256.0).contains(&size) || size.fract() != 0.0 || !(size as u32).is_power_of_two() {
         return Err(format!(

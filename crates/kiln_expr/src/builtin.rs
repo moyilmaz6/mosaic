@@ -202,7 +202,6 @@ pub(crate) const BUILTINS: &[Builtin] = &[
     },
 ];
 
-// The kinds and weights of a `choose` mix in written order; None for an entry that is not a kind and a finite positive weight.
 pub fn mix_entries(mix: &[u8]) -> impl Iterator<Item = Option<(&str, f64)>> {
     mix.split(|&b| b == b',').map(|entry| {
         let entry = std::str::from_utf8(entry).ok()?.trim();
@@ -293,7 +292,6 @@ mod tests {
 
     #[test]
     fn hash_is_fixed_in_unit_range_and_keeps_arguments_apart() {
-        // Pins the bake's tree kinds, turns and sizes across releases and machines.
         assert_eq!(hash(&[""]), 0.309_291_187_457_575_67);
         assert_eq!(hash(&["a"]), 0.098_618_514_995_022_39);
         let id = "0f3c2a51-7d4e-4b8a-9c61-2e5f8a1d3b70";
@@ -310,7 +308,6 @@ mod tests {
 
     #[test]
     fn choose_walks_the_running_total_in_written_order() {
-        // Pins how a regional mix becomes a tree kind, and that a broken mix yields null.
         fn pick(mix: &str, x: f64) -> Option<&str> {
             choose(mix.as_bytes(), x).map(|k| str::from_utf8(k).unwrap())
         }

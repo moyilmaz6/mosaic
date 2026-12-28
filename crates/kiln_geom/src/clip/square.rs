@@ -116,7 +116,6 @@ impl Square {
         less(t0, t1).then_some((c, t0, t1))
     }
 
-    // A polygon edge counts only where it runs through the open square.
     pub(super) fn inside(&self, a: GridXY, b: GridXY) -> Option<Chord> {
         let x = i64::from(a.x);
         let y = i64::from(a.y);
@@ -125,14 +124,12 @@ impl Square {
         self.chord(a, b).filter(|_| !along)
     }
 
-    // Along a min edge a segment is in, along a max edge out.
     pub(super) fn line(&self, a: GridXY, b: GridXY) -> Option<(Chord, Ratio, Ratio)> {
         let along_max =
             (a.x == b.x && i64::from(a.x) == self.x1) || (a.y == b.y && i64::from(a.y) == self.y1);
         self.span(a, b).filter(|_| !along_max)
     }
 
-    // How far past the rounded crossing the exact one lies, clockwise along the boundary: (num, den), den > 0.
     pub(super) fn past(&self, a: GridXY, b: GridXY, side: Option<Side>) -> (i64, i64) {
         let Some(side) = side else {
             return (0, 1);
@@ -214,7 +211,6 @@ impl Square {
         c.leave.map_or(b, |side| self.crossing(a, b, side))
     }
 
-    // From the end points in canonical order, so a segment and its twin give the same point.
     pub(super) fn crossing(&self, a: GridXY, b: GridXY, side: Side) -> GridXY {
         let (p, q) = if a <= b { (a, b) } else { (b, a) };
         let c = self.cut(p, q, side);

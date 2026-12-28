@@ -11,7 +11,6 @@ use crate::rule::{EXTENT, LayerOut, Rule};
 use crate::unit::{OutFeat, Probe, Unit, UnitScratch, scan_blocks, tile_frame};
 use crate::window::{CellBox, WinCell, Window};
 
-// A label layer's point candidates: each point of the tile, half-open, is one, its id the feature id of its GERS id.
 pub(crate) fn unit(
     lu: LabelUnit<'_>,
     window: &Window<'_>,

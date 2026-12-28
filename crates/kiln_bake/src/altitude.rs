@@ -49,7 +49,6 @@ impl Altitudes {
         self.pixels.len() as u64 * 2
     }
 
-    // The height in whole metres of the pixel under the tiebreak's position; None outside the box.
     #[inline]
     pub fn at(&self, tiebreak: u64) -> Option<i64> {
         let n = Node::from_hilbert(31, tiebreak);

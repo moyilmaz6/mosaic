@@ -8,7 +8,6 @@ pub const END_CUT: u8 = 4;
 pub const NO_LANGUAGE: u8 = 255;
 pub const MAX_CANDIDATES: usize = 65535;
 
-// One shape layer, as the three arrays the GPU takes as they are.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShapeLayer {
     // Index into the manifest's layer list.
@@ -57,7 +56,6 @@ pub struct Texts {
 }
 
 impl Texts {
-    // The text of the `i`th entry, if the columns are consistent.
     pub fn get(&self, i: usize) -> Option<&[u8]> {
         let end = *self.ends.get(i)? as usize;
         let start = match i {
@@ -137,7 +135,6 @@ pub struct ReliefEdges {
 }
 
 impl ReliefLayer {
-    // Empty lines when the heights are not a `cells` grid.
     pub fn edges(&self, cells: u16) -> ReliefEdges {
         let side = relief_side(cells);
         let mut edges = ReliefEdges {

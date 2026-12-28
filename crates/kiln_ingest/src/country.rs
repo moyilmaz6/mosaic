@@ -81,7 +81,6 @@ struct Candidate {
 }
 
 impl Countries {
-    // Codes always, the territorial areas' geometry only when `areas`.
     pub fn load(ctx: &IngestCtx, run: &Run, areas: bool) -> Result<Countries> {
         let Divisions {
             codes,
@@ -120,14 +119,12 @@ impl Countries {
         Ok(countries)
     }
 
-    // None for a division that is no country or dependency, or lies outside the extent's row groups.
     pub fn code_of(&self, division_id: &[u8]) -> Option<[u8; 2]> {
         let id = GersId::parse(division_id)?.0;
         let i = self.codes.binary_search_by_key(&id, |c| c.0).ok()?;
         Some(self.codes[i].1)
     }
 
-    // A code's place in `[disputes] prefer`; past every listed one when not listed.
     pub fn preference(&self, code: [u8; 2]) -> usize {
         place(&self.prefer, code)
     }
@@ -182,7 +179,6 @@ impl Countries {
     }
 }
 
-// With `codes`, the codes of every country and dependency in the extent's row groups; with `areas`, the shapes of those meeting the extent whose `flag` is true; `unflagged` names a file without `flag`.
 pub(crate) fn divisions(
     ctx: &IngestCtx,
     flag: &str,
@@ -263,7 +259,6 @@ fn read_areas(reads: &Reads, files: &[OpenFile], found: &[Row]) -> Result<Vec<([
         .collect())
 }
 
-// Row group reads under one memory budget, the remote ones fetched ahead on the I/O threads, at most `cap` bytes.
 struct Reads {
     budget: Budget,
     cap: u64,
@@ -467,7 +462,6 @@ pub(crate) fn cell(level: u8, p: Pos) -> [u32; 2] {
     [n.x, n.y]
 }
 
-// The finest level <= 14 whose cells over lo..=hi number at most 2^24.
 pub(crate) fn grid_level(lo: Pos, hi: Pos) -> u8 {
     let fits = |z: u8| {
         let (a, b) = (cell(z, lo), cell(z, hi));
@@ -658,7 +652,6 @@ mod tests {
 
     use super::*;
 
-    // `country` must give exactly `holds_point`'s one answer per point, also on edges, vertices and cell boundaries.
     #[test]
     fn grid_lookup_matches_holds_point_on_edges_vertices_and_cell_lines() {
         const C: i64 = 1 << (32 - GRID_SHIFT - MAX_LEVEL as u32);

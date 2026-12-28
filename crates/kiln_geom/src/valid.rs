@@ -5,13 +5,11 @@ use kiln_core::GridXY;
 
 use crate::Rings;
 
-// No crossings, no self-touch, no spikes, correct winding, in every feature.
 pub fn is_valid(rings: &Rings) -> bool {
     let mut s = ValidScratch::default();
     (0..rings.features.len()).all(|f| feature_valid(rings, f, &mut s))
 }
 
-// One thread's buffers for `feature_valid`.
 #[derive(Default)]
 pub struct ValidScratch {
     segs: Vec<Seg>,
@@ -43,13 +41,11 @@ pub(crate) enum Meet {
     Overlap,
 }
 
-// Up to this many segments every pair is tested in place.
 const PAIRS: usize = 48;
-// Above this many segments candidate pairs come from a uniform grid instead of the x-sweep.
 const GRID: usize = 256;
 const CELLS_PER_SEG: u64 = 2;
 const ENTRIES_PER_SEG: usize = 8;
-// Coordinates below this magnitude keep every product of the predicate in i64.
+// Below this magnitude every product of the predicate fits i64.
 pub(crate) const SMALL: u32 = 1 << 29;
 
 pub(crate) fn ring_xy(rings: &Rings, r: u32) -> &[GridXY] {
@@ -63,7 +59,6 @@ fn ring_ids(rings: &Rings, f: usize) -> impl Iterator<Item = u32> + '_ {
         .flat_map(|p| rings.polygons[p as usize].clone())
 }
 
-// `is_valid` for feature `f`.
 pub fn feature_valid(rings: &Rings, f: usize, s: &mut ValidScratch) -> bool {
     let Some(small) = ring_checks(rings, f) else {
         return false;
@@ -288,7 +283,6 @@ fn pairs_free<T: Wide>(rings: &Rings, f: usize) -> bool {
     true
 }
 
-// Every pair of segments whose closed boxes meet is tested; the result does not depend on the order.
 fn crossing_free<T: Wide>(segs: &mut [Seg], active: &mut Vec<u32>) -> bool {
     segs.sort_unstable_by_key(|s| s.min_x);
     active.clear();
@@ -310,7 +304,6 @@ fn crossing_free<T: Wide>(segs: &mut [Seg], active: &mut Vec<u32>) -> bool {
     true
 }
 
-// The integer the predicate computes in: i64 for small coordinates, i128 otherwise.
 pub(crate) trait Wide:
     Copy + Ord + Default + From<i32> + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self>
 {
@@ -369,7 +362,6 @@ pub(crate) fn meet<T: Wide>(s: &Seg, t: &Seg) -> Meet {
     .map_or(Meet::None, |(_, p, _, _)| Meet::Touch(p))
 }
 
-// Two rings that touch at `p` cross there when the second ring's rays lie on both sides of the first's.
 fn crosses_at<T: Wide>(s: &Seg, t: &Seg, p: GridXY) -> bool {
     let (u, v) = rays::<T>(s, p);
     let (q1, q2) = rays::<T>(t, p);
@@ -439,7 +431,6 @@ pub(crate) fn orient<T: Wide>(a: GridXY, b: GridXY, c: GridXY) -> T {
     cross2(vec2(a, b), vec2(a, c))
 }
 
-// Orders directions by their angle from `r`, turning from +x towards +y, in [0, 360).
 pub(crate) fn turn_order(r: [i64; 2], a: [i64; 2], b: [i64; 2]) -> Ordering {
     let half = |d| {
         let c = cross(r, d);
@@ -468,7 +459,6 @@ pub(crate) fn flat(ring: &[GridXY]) -> bool {
     })
 }
 
-// Twice the signed area; positive for an outer ring (clockwise with y down).
 pub(crate) fn area2(ring: &[GridXY]) -> i128 {
     let n = ring.len();
     if ring

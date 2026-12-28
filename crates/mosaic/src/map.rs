@@ -42,7 +42,6 @@ const SHADOW_GROWTH: f64 = 0.5;
 const COARSE: u8 = 2;
 const INSTALL_BYTES: usize = 1 << 19;
 
-// What the last frame drew of the raised layers: tile parts, triangles in the main pass, and model rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Raised {
     pub tiles: usize,
@@ -50,7 +49,6 @@ pub struct Raised {
     pub models: u64,
 }
 
-// A pin, bubble or marker on screen for the accessibility tree; `rect` in device pixels, `id` `bubble-` + top pin's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Accessible {
     pub id: String,
@@ -59,7 +57,6 @@ pub struct Accessible {
     pub rect: [f64; 4],
 }
 
-// A bubble holds `count` venues and opens by flying to its split.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Accessed {
     Pin,
@@ -84,7 +81,6 @@ pub struct Map {
     view: Option<String>,
     light: f32,
     ground: [f32; 4],
-    // The ground as a paint, once the app has set one.
     loading: Option<Table>,
     camera: Camera,
     limits: Limits,
@@ -106,10 +102,8 @@ pub struct Map {
     columns: Vec<usize>,
     asked: Vec<Ask>,
     models: HashMap<String, ModelSlot>,
-    // The ground plans of the landmarks whose models are read, in list order.
     footprints: Vec<Footprint>,
     split: landmarks::Scratch,
-    // This frame's drawn footprints, their keys, and the stale tiles chosen outside the fetch list.
     shown: Vec<usize>,
     drawn_keys: HashSet<u64>,
     stand_ins: Vec<TileKey>,
@@ -127,7 +121,6 @@ enum ModelSlot {
 struct Held {
     slot: Slot,
     used: u64,
-    // The keys of every landmark footprint that met the tile when it was read, if it holds volumes or lines.
     seen: Option<Vec<u64>>,
 }
 
@@ -141,7 +134,6 @@ struct Cache {
     tiles: HashMap<TileKey, Held>,
     below: HashMap<TileKey, u32>,
     relief_bytes: u64,
-    // Held tiles a landmark's model met after they were read, asked for again.
     stale: HashSet<TileKey>,
 }
 
@@ -159,7 +151,6 @@ struct Plan {
     bare: Vec<TileKey>,
     layers: Vec<Vec<TileKey>>,
     fetch: Vec<TileKey>,
-    // The deepest zoom every shapes layer reaches: a tile held there or above, or all of them below, leaves none out.
     shapes: u8,
 }
 
@@ -229,7 +220,6 @@ impl Map {
         }
     }
 
-    // Refused and reported if it misses the tileset, keeping the old look; a new look asks again for its files.
     pub fn set_style(&mut self, text: &str) {
         let look = Style::parse(text).and_then(|style| {
             let mut look = Look::new(&self.gpu, style);
@@ -254,12 +244,10 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // Changes with every look taken, and with `clear_look`; look asks carry it.
     pub fn look_generation(&self) -> u64 {
         self.generation
     }
 
-    // No look: the map draws as it does before any style is set.
     pub fn clear_look(&mut self) {
         self.generation = crate::generation();
         self.text.set_faces(Vec::new(), self.generation);
@@ -273,14 +261,12 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // The app's language order, most preferred first; empty shows every label's local name.
     pub fn set_languages(&mut self, order: &[String]) {
         self.languages = order.to_vec();
         self.match_languages();
         self.labels.invalidate();
     }
 
-    // A look font the map asked for; `None`: it could not be read.
     pub fn set_font(&mut self, file: &LookFile, data: Option<FontData>) {
         if file.generation == self.generation {
             self.text.set_font(&file.name, data);
@@ -288,13 +274,11 @@ impl Map {
         }
     }
 
-    // The device font for an ask by its id; `None`: the device has none.
     pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
         self.text.set_device_font(id, font);
         self.labels.invalidate();
     }
 
-    // An image as for pins, drawn centred; `None`: it could not be read, which the host reports.
     pub fn set_icon(&mut self, file: &LookFile, image: Option<Image>) {
         if file.generation != self.generation {
             return;
@@ -309,7 +293,6 @@ impl Map {
         }
     }
 
-    // Copied; `None`: it could not be read, which the host reports; one not asked for is dropped.
     pub fn set_model(&mut self, file: &LookFile, bytes: Option<&[u8]>) {
         let name = file.name.as_str();
         if file.generation != self.generation
@@ -340,7 +323,6 @@ impl Map {
         self.raised
     }
 
-    // Each asked once since the last call: own pictures, look fonts, icons and models, device fonts.
     pub fn asks(&mut self) -> Vec<Ask> {
         self.gather();
         let mut out: Vec<Ask> = self.pins.wanted().into_iter().map(Ask::Picture).collect();
@@ -355,7 +337,6 @@ impl Map {
         out
     }
 
-    // The label work since the last call.
     pub fn stats(&mut self) -> Stats {
         Stats {
             glyphs: self.text.made(),
@@ -363,7 +344,6 @@ impl Map {
         }
     }
 
-    // By country code; `None`, or a code the tileset has no table for (reported), draws disputed borders.
     pub fn set_border_view(&mut self, country: Option<&str>) {
         self.view = country.map(str::to_owned);
         if let Some(manifest) = &self.manifest {
@@ -375,12 +355,10 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // 0 is night and 1 is day; between them the colours blend.
     pub fn set_light(&mut self, light: f32) {
         self.light = if light >= 0.0 { light.min(1.0) } else { 0.0 };
     }
 
-    // The sRGB colour drawn while there is no look, and then where no tile has come yet; until set, black and then the look's globe.
     pub fn set_ground(&mut self, [r, g, b]: [u8; 3]) {
         self.ground = self.gpu.colour_bytes([r, g, b, 255]);
         let loading = (self.loading).get_or_insert_with(|| self.gpu.table(TableKind::Palette));
@@ -391,12 +369,10 @@ impl Map {
         self.camera
     }
 
-    // Clamped to the limits.
     pub fn set_camera(&mut self, camera: Camera) {
         self.camera = self.limits.clamp(camera);
     }
 
-    // Limits that are not valid are reported and ignored; the camera is clamped to new ones. The most tilt is the feel's.
     pub fn set_limits(&mut self, limits: Limits) {
         if !limits.is_valid() {
             return self.reports.push(Report::Camera(format!(
@@ -410,7 +386,6 @@ impl Map {
         self.camera = self.limits.clamp(self.camera);
     }
 
-    // A feel that is not valid is reported and ignored; true when taken.
     pub fn set_feel(&mut self, feel: &Feel) -> bool {
         if let Err(why) = feel.check() {
             self.reports
@@ -437,7 +412,6 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // Device pixels per point; style pixels, the 512 of a tile and pin grouping are in points.
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = points(scale);
         self.pins.set_scale(f64::from(self.scale));
@@ -454,7 +428,6 @@ impl Map {
         )
     }
 
-    // The whole set of kind pictures by name; a refused set is reported and keeps the one before.
     pub fn set_images(&mut self, images: Vec<(String, Image)>) {
         match self.pins.set_images(&mut self.gpu, images) {
             Ok(true) => self.labels.invalidate(),
@@ -464,33 +437,28 @@ impl Map {
         self.markers.check(&self.pins);
     }
 
-    // The whole set of markers; a refused set is reported and keeps the one before.
     pub fn set_markers(&mut self, markers: Vec<Marker>) {
         if let Err(e) = self.markers.set_markers(markers, &self.pins) {
             self.reports.push(Report::Markers(e));
         }
     }
 
-    // The markers' models by name, binary glTF read as the look's are; one that cannot be read is reported.
     pub fn set_marker_models(&mut self, models: Vec<(String, Vec<u8>)>) {
         self.markers.set_models(&self.gpu, models, &self.pins);
     }
 
-    // The whole set of glows; a refused set is reported and keeps the one before.
     pub fn set_glows(&mut self, glows: Vec<Glow>) {
         if let Err(e) = self.glows.set_glows(&self.gpu, glows) {
             self.reports.push(Report::Glows(e));
         }
     }
 
-    // Times every glow's size by the camera's zoom; no stops: 1. Refused stops are reported and keep the ones before.
     pub fn set_glow_scale(&mut self, stops: Vec<GlowStop>) {
         if let Err(e) = self.glows.set_scale(stops) {
             self.reports.push(Report::Glows(e));
         }
     }
 
-    // The whole set of pins; a refused set is reported and keeps the one before.
     pub fn set_pins(&mut self, pins: Vec<Pin>) {
         self.labels.invalidate();
         if let Err(e) = self.pins.set_pins(pins) {
@@ -502,12 +470,10 @@ impl Map {
         self.pins.set_bubble(bubble);
     }
 
-    // Pins and bubbles fade in and out across this camera zoom; one not finite is reported and ignored.
     pub fn set_pins_from_zoom(&mut self, zoom: f64) {
         self.pins.set_from(zoom);
     }
 
-    // The zoom at placed models from which they cast, over the look's; `None` takes the look's. Refused outside 0 to 24.
     pub fn set_placed_shadows_from(&mut self, zoom: Option<f64>) {
         if let Some(z) = zoom
             && !(0.0..=24.0).contains(&z)
@@ -519,12 +485,10 @@ impl Map {
         self.placed_shadows_from = zoom;
     }
 
-    // The most triangles a frame draws of the tiles' raised layers, nearest first.
     pub fn set_raised_triangle_limit(&mut self, limit: u32) {
         self.raised_triangle_limit = u64::from(limit);
     }
 
-    // One own picture, held or quietly dropped; one refused for its size is reported.
     pub fn set_picture(&mut self, name: &str, width: u32, height: u32, pixels: &[u8]) {
         if let Err(e) = self
             .pins
@@ -534,12 +498,10 @@ impl Map {
         }
     }
 
-    // The archive's credits, one per source its bake used; none before its manifest arrives.
     pub fn credits(&self) -> &[tessera::Credit] {
         self.manifest.as_ref().map_or(&[], |m| &m.credits)
     }
 
-    // Everything the last frame drew, uncapped: markers first, then pins and bubbles by importance.
     pub fn accessibles(&self) -> Vec<Accessible> {
         let [w, h] = self.size.map(f64::from);
         let on_screen = |r: &[f64; 4]| r[2] > 0.0 && r[0] < w && r[3] > 0.0 && r[1] < h;
@@ -588,7 +550,6 @@ impl Map {
         markers.chain(pins).collect()
     }
 
-    // Topmost in the last frame at a point in device pixels, or the pin of a venue name drawn there.
     pub fn pick(&self, at: [f64; 2]) -> Option<Picked> {
         let circle = || self.markers.pick_circle(&self.view(), at);
         (self.markers.pick(at).map(Picked::Marker))
@@ -597,7 +558,6 @@ impl Map {
             .or_else(|| circle().map(Picked::Marker))
     }
 
-    // A slide, a fade or a placement is running, so another frame is wanted.
     pub fn busy(&self) -> bool {
         self.pins.busy()
             || self.markers.busy()
@@ -605,18 +565,15 @@ impl Map {
             || (self.look.is_some() && self.labels.busy())
     }
 
-    // A tile or model is being decoded: keep calling `install` until this is false.
     pub fn decoding(&self) -> bool {
         self.work.pending()
     }
 
-    // The jobs for the host's workers since the last call, in order.
     #[cfg(target_arch = "wasm32")]
     pub fn jobs(&mut self) -> Vec<HostJob> {
         self.work.jobs()
     }
 
-    // A host worker's result for one of `jobs`; `install` takes it in.
     #[cfg(target_arch = "wasm32")]
     pub fn done(&mut self, bytes: &[u8]) {
         if !self.work.done(bytes) {
@@ -627,12 +584,10 @@ impl Map {
         }
     }
 
-    // Forgets the tiles; `wanted` starts again from the archive's first bytes.
     pub fn reset_archive(&mut self) {
         self.reset(Source::archive());
     }
 
-    // Forgets the tiles; `wanted` starts again from the tile set's manifest.
     pub fn reset_tile_set(&mut self) {
         self.reset(Source::tile_set());
     }
@@ -651,7 +606,6 @@ impl Map {
         self.labels.invalidate();
     }
 
-    // Parts the view lacks, most important first: directories or manifest, the cover two zooms up, then centre out.
     pub fn wanted(&mut self) -> Wanted {
         let needs = self.source.needs();
         if !needs.is_empty() || self.manifest.is_none() {
@@ -701,7 +655,6 @@ impl Map {
         }
     }
 
-    // The bytes of a part `wanted` listed, now or before; a short range means the archive ends early, no bytes for a tile set's tile an empty tile.
     pub fn deliver(&mut self, part: Part, bytes: &[u8]) {
         for got in self.source.deliver(part, bytes) {
             match got {
@@ -720,7 +673,6 @@ impl Map {
         }
     }
 
-    // What went wrong since the last call; the map keeps drawing what it has.
     pub fn reports(&mut self) -> Vec<Report> {
         let pins = self.pins.reports().into_iter().map(Report::Pins);
         self.reports.extend(pins);
@@ -733,7 +685,6 @@ impl Map {
         std::mem::take(&mut self.reports)
     }
 
-    // `now` in seconds on the host's clock; `target`, sized by `resize`, is taken after the CPU work; `None` draws nothing.
     pub fn render(&mut self, now: f64, target: impl FnOnce() -> Option<wgpu::TextureView>) {
         self.frame += 1;
         let view = self.view();
@@ -1125,8 +1076,6 @@ impl Map {
         self.labels.frame(&scene, &mut self.text, &self.gpu, now)
     }
 
-    // The footprints of the landmarks drawn this frame: at or past their zoom, their models read, in view, and
-    // every chosen volume or line tile they meet read with them.
     fn shown_landmarks(&self, chosen: &[Vec<Pick>], shown: &mut Vec<usize>) {
         shown.clear();
         let Some(look) = &self.look else {
@@ -1220,7 +1169,6 @@ impl Map {
         }
     }
 
-    // Takes in what the workers decoded, up to about `INSTALL_BYTES` a call so no frame is long; true when anything changed, so a frame is wanted.
     pub fn install(&mut self) -> bool {
         let mut installed = false;
         let mut bytes = 0;
@@ -1397,7 +1345,6 @@ impl Cache {
         }
     }
 
-    // Marks each held volume or line tile the footprint meets and was not read with.
     fn mark_stale(&mut self, footprint: &Footprint) {
         for (&key, held) in &self.tiles {
             let unread = held
@@ -1484,7 +1431,6 @@ impl Cache {
         out
     }
 
-    // The parts of a view tile whose tiles have come: all of it under a held tile, else the held tiles below it.
     fn come(&mut self, tile: TileKey, deepest: u8, frame: u64) -> Vec<TileKey> {
         let key = tile.ancestor(deepest);
         let mut up = Some(key);
@@ -1595,13 +1541,10 @@ fn plan(view: &View, manifest: Option<&Manifest>, max_zoom: Option<u8>) -> Plan 
     }
 }
 
-// The deepest zoom baked over a tile: its detail box's or the base's, at most the archive's.
 fn baked(manifest: &Manifest, t: TileKey, max_zoom: u8) -> u8 {
     manifest.deepest(t.z, t.x, t.y).min(max_zoom)
 }
 
-// The zoom a view tile is asked at: what is baked over it, but outside every box at least the boxes' first zoom, so no
-// base tile drawn whole straddles a box; `choose` draws such a key from its baked ancestor, clipped, and it is never fetched.
 fn asked(manifest: &Manifest, t: TileKey, max_zoom: u8) -> u8 {
     let deepest = baked(manifest, t, max_zoom);
     let first = manifest.detail.iter().map(|d| d.r#box.zoom).min();
@@ -1642,8 +1585,6 @@ fn raised_tiles<'a>(
     out
 }
 
-// Which raised layers of which tiles a frame draws after the landmarks in `first`: layers later in the style first,
-// each from its nearest tile.
 fn budget(
     view: &View,
     look: &Look,
@@ -1697,7 +1638,6 @@ fn budget(
     (kept, raised)
 }
 
-// The landmarks drawn, with their outlines.
 fn landmarks<'a>(
     look: &Look,
     footprints: &[Footprint],
@@ -1734,7 +1674,6 @@ fn ready<'a>(
     }
 }
 
-// A model draw, floodlit where its paint is lit.
 fn model_call<'a>(
     geometry: Geometry<'a>,
     top: f32,
@@ -1828,7 +1767,6 @@ mod tests {
     use super::*;
     use crate::landmarks::tests::{TILE, footprint};
 
-    // Guards against a landmark that never shows, and against a tile read again forever.
     #[test]
     fn a_tile_read_before_a_model_is_read_again_once() {
         let landmark = footprint(0, [4096, 4096], 100.0);
@@ -1850,7 +1788,6 @@ mod tests {
         assert!(cache.stale.is_empty());
     }
 
-    // Guards against land still on its way drawn in the globe's colour, a sea's.
     #[test]
     fn only_a_tile_that_has_come_bares_the_globe() {
         let mut cache = Cache::default();
@@ -1876,7 +1813,6 @@ mod tests {
         }
     }
 
-    // Guards against a tile decoded off the map's thread that is installed but never drawn, the host having stopped ticking.
     #[test]
     fn a_decoded_tile_keeps_the_host_ticking_until_it_is_drawn() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

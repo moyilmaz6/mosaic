@@ -68,7 +68,6 @@ pub(crate) struct Ring {
     pub start: u32,
     pub end: u32,
     pub outer: bool,
-    // Planar area in world units^2.
     pub size: f64,
 }
 
@@ -78,7 +77,6 @@ pub(crate) struct Polygon {
     pub hi: Pos,
 }
 
-// Rings cleaned in place and grouped by polygon (a polygon without its outer ring is dropped); false when none is left.
 pub(crate) fn clean(wkb: &mut Wkb, rings: &mut Vec<Ring>, polygons: &mut Vec<Polygon>) -> bool {
     rings.clear();
     polygons.clear();
@@ -117,7 +115,6 @@ pub(crate) fn clean(wkb: &mut Wkb, rings: &mut Vec<Ring>, polygons: &mut Vec<Pol
     !rings.is_empty()
 }
 
-// Unclosed, outer rings clockwise in y-down: length, planar size and extent; None under 3 distinct vertices.
 fn clean_ring(xy: &mut [Pos], outer: bool) -> Option<(usize, f64, Pos, Pos)> {
     let mut n = xy.len();
     while n > 1 && xy[n - 1] == xy[0] {
@@ -145,7 +142,6 @@ fn clean_ring(xy: &mut [Pos], outer: bool) -> Option<(usize, f64, Pos, Pos)> {
     Some((n, size, lo, hi))
 }
 
-// Twice the signed shoelace area in grid steps^2, exact while T holds every term.
 fn shoelace<T>(ring: &[Pos]) -> T
 where
     T: Copy + Default + From<u32> + Add<Output = T> + Sub<Output = T> + Mul<Output = T>,
@@ -160,7 +156,6 @@ where
         })
 }
 
-// Flat area times cos^2(lat) at the mid Mercator y; the log error is bounded by dpsi * min(1, |psi|max).
 pub(crate) fn polygon_area(xy: &[Pos], rings: &[Ring], polygon: &Polygon) -> f64 {
     let psi = |y: u32| PI * (1.0 - f64::from(y) / f64::from(1u32 << (31 - GRID_SHIFT)));
     let (north, south) = (psi(polygon.lo[1]), psi(polygon.hi[1]));

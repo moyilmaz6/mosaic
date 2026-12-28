@@ -37,7 +37,6 @@ def chapel_box(sx, sy):
     return x0, x1, y0, y1
 
 
-# A chapel's two outer wall faces, each walked with the outside on its left.
 def chapel_faces(sx, sy):
     x0, x1, y0, y1 = chapel_box(sx, sy)
     side = ((SIDE, y1), (SIDE, y0)) if sx > 0 else ((-SIDE, y0), (-SIDE, y1))
@@ -307,7 +306,6 @@ def stone_rail(length, z, h, t=0.45):
         kit.box(u - 0.22, -t, z + 0.3, u + 0.22, 0.05, z + h - 0.2, STONE)
 
 
-# One of the two flights running down from the landing to the ground at x = s * FLIGHT_X, its sloped parapet on the open side.
 def flight(s):
     x0, x1 = LANDING, FLIGHT_X
     n = 14

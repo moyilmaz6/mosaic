@@ -24,11 +24,9 @@ const STAMP: &str = ".kiln-ingest";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
-    // False when no part has [ingest], or every store was already current.
     pub ingested: bool,
     pub archive: PathBuf,
     pub bake_report: PathBuf,
-    // One per part whose ingest ran.
     pub ingest_reports: Vec<PathBuf>,
 }
 
@@ -40,13 +38,11 @@ pub fn run(job: &Job) -> Result<Outcome> {
     run_with(job, &Registry::builtin())
 }
 
-// Runs on a thread pool of its own sized by the job's resources, so calls may repeat or overlap.
 pub fn run_with(job: &Job, registry: &Registry) -> Result<Outcome> {
     let pool = Pool::new(job.resources.threads())?;
     pool.install(|| execute(job, registry))
 }
 
-// Per layer and zoom of the job's profile: the classes kept, the residual expressions and the output columns.
 pub fn explain(job: &Job) -> Result<String> {
     explain_with(job, &Registry::builtin())
 }
@@ -230,7 +226,6 @@ fn store_lacks(
     lacks
 }
 
-// Per part, its ingest's settings.
 fn settings(job: &Job) -> Result<Vec<Option<IngestSettings>>> {
     job.parts
         .iter()
@@ -250,7 +245,6 @@ fn zooms_of(part: &JobPart, profile: &Profile) -> ZoomRange {
     })
 }
 
-// Against the keys of the first part's settings, else of its store.
 fn resolve<'a>(
     job: &'a Job,
     settings: &[Option<IngestSettings>],
@@ -448,7 +442,6 @@ fn io(path: &Path, source: std::io::Error) -> Error {
     }
 }
 
-// `sources`: the land cover's and Natural Earth's base URLs, each while the settings read it.
 fn ingest_fingerprint(opts: &IngestOptions, sources: [Option<&str>; 2]) -> Result<blake3::Hash> {
     let source = match &opts.source {
         Source::Url(url) => url.clone(),

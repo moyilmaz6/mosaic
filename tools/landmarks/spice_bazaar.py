@@ -2,7 +2,7 @@ import kit
 
 STONE, SHADE, BRICK, VOID, LEAD, GILT = "marble", "marble_shade", "brick_red", "void", "lead", "gilt"
 
-# The outline from OpenStreetMap way 24234971 in the frame turned 124.4: arm A along y, arm B along x, the corner at (+x, -y).
+# OpenStreetMap way 24234971.
 OUT = [
     (29.3, 77.3), (59.5, 77.3), (59.5, -6.9), (60.5, -55.6), (61.9, -55.6), (61.9, -72.3), (1.8, -72.3), (1.8, -77.0),
     (-55.6, -77.0), (-55.6, -63.3), (-60.0, -63.3), (-60.0, -44.2), (34.3, -44.2), (34.3, 67.1), (29.3, 67.1),
@@ -12,14 +12,13 @@ ROW, CLER, CORNICE, RISE = 7.0, 12.4, 0.35, 2.2
 GROUND, UPPER, BAND, COURSE = 7.0, 12.4, 0.4, 1.35
 BAY = 4.7
 
-# Plan boxes (x0, x1, y0, y1). The streets run between the shop rows; the gates are those in OpenStreetMap.
+# OpenStreetMap.
 STREET_A = (40.0, 49.0, -51.0, 67.1)
 STREET_B = (-49.0, 40.0, -60.0, -51.0)
 FISH = (-60.0, -49.0, -63.3, -44.2)
 HASEKI = (29.3, 59.5, 67.1, 77.3)
 CORNER = (40.0, 61.9, -72.3, -51.0)
 CROSS = (33.7, 60.1, -10.6, -1.8)
-# Where the pavilions stand the rows' body is cut away, out past the outline on their outer sides.
 CLEARS = ((-61.0, -49.0, -64.3, -43.2), (28.3, 60.5, 67.1, 78.3), (40.0, 62.9, -73.3, -51.0), (32.7, 61.1, -10.6, -1.8))
 ROWS_A = ((34.3, 40.0), (49.0, 54.25), (54.25, 59.5))
 ROWS_B = ((-77.0, -68.5), (-68.5, -60.0))
@@ -56,7 +55,6 @@ def bays(a, b, pitch, clear=(), margin=0.5):
     return [u for u in us if not any(inside(along(a, b, u), box, margin) for box in clear)]
 
 
-# A solid on plan points from z0 to z1 in courses of brick parted by stone bands, closed below so a boolean can cut it.
 def banded(points, z0, z1):
     rings, z = [], z0
     while z1 - z > 0.6:
@@ -66,7 +64,6 @@ def banded(points, z0, z1):
     kit.loft(rings, BRICK, cap=BRICK, smooth=False, base=STONE)
 
 
-# A lead dome of radius r on a low octagonal drum from z, with a gilt finial.
 def domed(x, y, z, r, rise, drum, finial=0.0, segments=16):
     kit.prism(kit.trace(kit.Polygon(r * 1.08, 8, start=22.5, x=x, y=y)), z, z + drum, LEAD)
     kit.dome(r, z + drum, rise, LEAD, x, y, segments=segments, steps=5)

@@ -63,7 +63,6 @@ def tunnels(half, width, sill, spring):
     kit.prism(outline, -half - 0.5, half + 0.5, WHITE_SHADE, axis="y")
 
 
-# Inside a side frame: a moulded band round an arch centred on u, springing at z, from radius r0 to r1, standing `proud` off the face.
 def arch_band(u, z, r0, r1, proud, colour, steps=12):
     ring = [(math.pi * i / steps) for i in range(steps + 1)]
 
@@ -107,7 +106,6 @@ def tier(half, depth, r, z, lift):
     kit.carve(body, cuts)
 
 
-# The piers' bases and capitals, the archivolt and keystone on each face of the main arches.
 def dress():
     top = TERRACE + IMPOST
     r = HALF - PIER
@@ -158,7 +156,6 @@ def inside(p, poly):
     return hit
 
 
-# A balustrade along the platform's edge: plinth, square balusters, rail, and pedestals at the ends and every 2.4 m.
 def balustrade(run):
     a, b = run[0], run[1]
     d = (b[0] - a[0], b[1] - a[1])
@@ -194,7 +191,6 @@ def flight(x0, x1, top, bottom):
     kit.prism(profile, x0, x1, GRANITE, axis="x")
 
 
-# The cascade: the slot under the pavilion's west arch, the water stepping down through the wall into the half-round basin.
 def cascade():
     x0, x1, y0, y1 = NICHE
     kit.box(x0, y0, 0.0, x1, y1, 0.3, GRANITE)

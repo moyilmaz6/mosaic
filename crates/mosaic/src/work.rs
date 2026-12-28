@@ -44,7 +44,6 @@ pub(crate) enum Done {
 }
 
 impl Done {
-    // About how much installing it sends to the GPU.
     pub(crate) fn bytes(&self) -> usize {
         match self {
             Done::Tile {
@@ -89,12 +88,10 @@ impl Decoded {
 
 pub(crate) struct Read {
     pub(crate) data: ModelData,
-    // Only for a model a landmark stands as.
     pub(crate) plan: Option<model::Plan>,
     pub(crate) outline: Outline,
 }
 
-// Decodes on `WORKERS` threads, or on the calling thread where none start; on wasm32 the host's workers decode.
 pub(crate) struct Work {
     run: Run,
     done: Receiver<Done>,
@@ -110,7 +107,6 @@ enum Run {
     Host(Host),
 }
 
-// An encoded job for the host's workers; `all`: every worker takes it, in order before the jobs after it.
 #[cfg(target_arch = "wasm32")]
 pub struct HostJob {
     pub bytes: Vec<u8>,
@@ -169,7 +165,6 @@ impl Work {
         std::mem::take(&mut host.jobs)
     }
 
-    // False when the reply cannot be read; its job then counts as finished.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn done(&mut self, bytes: &[u8]) -> bool {
         let Run::Host(host) = &self.run;
@@ -255,7 +250,6 @@ fn work(queue: &Mutex<Receiver<(Job, Vec<u8>)>>, finished: &Sender<Done>) {
     }
 }
 
-// One host worker's decoder: takes encoded jobs, returns encoded results.
 #[cfg(target_arch = "wasm32")]
 #[derive(Default)]
 pub struct HostWorker {
@@ -269,7 +263,6 @@ impl HostWorker {
         HostWorker::default()
     }
 
-    // The encoded result, none for a job every worker takes; empty bytes for a job that cannot be read.
     pub fn run(&mut self, job: &[u8]) -> Option<Vec<u8>> {
         let done = match wire::incoming(job) {
             None => return Some(Vec::new()),

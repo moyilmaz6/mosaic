@@ -9,7 +9,6 @@ struct Change {
     start: Option<f64>,
 }
 
-// Numbers of at least 0 the app set by id, that run to a new value instead of jumping; a run starts on the first frame that asks for it.
 #[derive(Default)]
 pub(crate) struct Changes {
     time: f64,
@@ -18,13 +17,11 @@ pub(crate) struct Changes {
 }
 
 impl Changes {
-    // `time` in seconds on `ease`; 0 is at once.
     pub(crate) fn set_feel(&mut self, time: f64, ease: Ease) {
         self.time = ease.time(time);
         self.ease = ease;
     }
 
-    // The number of `id` was set to `was` before and to `to` now; the same again leaves a run as it is.
     pub(crate) fn set(&mut self, id: &str, was: f64, to: f64, now: f64) {
         if was == to {
             return;
@@ -46,7 +43,6 @@ impl Changes {
         self.running.retain(|id, _| ids.contains(id.as_str()));
     }
 
-    // The value a run of `id` has at `now`; `None` when none runs.
     pub(crate) fn at(&mut self, id: &str, now: f64) -> Option<f64> {
         let change = self.running.get_mut(id)?;
         let start = *change.start.get_or_insert(now);

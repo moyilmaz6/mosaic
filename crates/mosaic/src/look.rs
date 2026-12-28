@@ -18,10 +18,8 @@ pub(crate) struct Look {
     sky: Table,
     pub layers: Vec<LayerLook>,
     pub labels: Vec<LabelLook>,
-    // One row per landmark at [0, 0], each its own run; `None` for an empty list.
     landmark_rows: Option<Rows>,
     landmark_paints: Vec<ModelPaint>,
-    // The zoom, light and scale of the tables as last painted, and the colours at that light.
     painted: Option<(f64, f32, f32)>,
     colours: Vec<Rgb>,
 }
@@ -32,18 +30,13 @@ pub(crate) struct LayerLook {
     plain: Vec<Option<usize>>,
     shows: Vec<Option<usize>>,
     pub edges: bool,
-    // A volume or model layer, drawn after every ground layer.
     pub raised: bool,
     pub hidden: bool,
-    // `None` in a model layer, whose draws each carry their tint.
     pub table: Option<Table>,
-    // A model layer's paint per style entry.
     models: Vec<ModelPaint>,
-    // Per tile class, whether a line is hidden where a drawn landmark covers it; empty outside line layers.
     pub under_landmark: Vec<bool>,
 }
 
-// A model entry's colours as last painted, in the target's space: its tint, and its floodlight where it is lit.
 #[derive(Clone, Copy)]
 pub(crate) struct ModelPaint {
     pub tint: [f32; 4],
@@ -90,7 +83,6 @@ pub(crate) struct LabelLook {
 }
 
 impl LabelLook {
-    // The look a candidate's class shows with under the border view; `None` is hidden.
     pub(crate) fn class(&self, class: u8) -> Option<&Arc<LabelStyle>> {
         let entry = (*self.shows.get(usize::from(class))?)?;
         self.entries.get(entry)
@@ -131,7 +123,6 @@ impl Look {
         self.landmark_rows.as_ref()
     }
 
-    // A landmark's paint as last painted.
     pub(crate) fn landmark_paint(&self, entry: usize) -> Option<ModelPaint> {
         self.landmark_paints.get(entry).copied()
     }
@@ -171,12 +162,10 @@ impl Look {
         &self.style.titles
     }
 
-    // The light at the camera's zoom, its tints as last painted.
     pub(crate) fn light(&self, zoom: f64) -> Light {
         Light::new(&self.style.light, zoom as f32, &self.colours)
     }
 
-    // The haze colour as last painted, in the target's space, and its strength at the camera's tilt, 0 untilted.
     pub(crate) fn haze(&self, gpu: &Gpu, camera: Camera) -> [f32; 4] {
         let z = camera.zoom as f32;
         let haze = &self.style.haze;
@@ -185,7 +174,6 @@ impl Look {
         [r, g, b, haze.strength.at(z) * tilted as f32]
     }
 
-    // The model file a model layer's class draws and its paint as last painted, when it is shown.
     pub(crate) fn model(&self, layer: &LayerLook, class: u32) -> Option<(&str, ModelPaint)> {
         let Paint::Model(models) = &self.style.layers[layer.style].paint else {
             return None;
@@ -195,7 +183,6 @@ impl Look {
         Some((&models[entry].file, paint))
     }
 
-    // The zoom at a model layer's trees from which they cast; `None` casts at every distance.
     pub(crate) fn shadows_from(&self, layer: &LayerLook) -> Option<f32> {
         self.style.layers[layer.style].shadows_from
     }
@@ -244,7 +231,6 @@ impl Look {
         Ok(())
     }
 
-    // Applies the country's view table to every layer with view classes; `None` shows each as its no-view class.
     pub(crate) fn set_view(&mut self, manifest: &Manifest, view: Option<&str>) {
         self.painted = None;
         let tables = view.and_then(|c| manifest.views.get(c));
@@ -280,7 +266,6 @@ impl Look {
         }
     }
 
-    // Writes the sky, and every table when the zoom, light, scale or view changed, and gives the clear colour.
     pub(crate) fn paint(
         &mut self,
         gpu: &Gpu,
@@ -329,7 +314,6 @@ impl Look {
         gpu.colour(s.space.colour(z, colours))
     }
 
-    // Style pixels are points.
     fn paint_tables(&mut self, gpu: &Gpu, zoom: f64, scale: f32) {
         let z = zoom as f32;
         let (s, colours) = (&self.style, &self.colours);

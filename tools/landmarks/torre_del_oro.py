@@ -39,7 +39,6 @@ def dodecagon(profile):
     kit.lathe(profile, STONE, segments=12, smooth=False)
 
 
-# Square merlons with pyramid tops, `per` to each face of the dodecagon of corner radius r, their fronts flush with it.
 def pointed(r, per, z, body, tip, width):
     for k, (a, b) in enumerate(faces(r)):
         for i in range(per):

@@ -6,7 +6,6 @@ use crate::{Row, Value};
 
 const SLOTS: usize = 16;
 
-// Append-only strings for one row; `reset` returns buffers to a pool, so a warm arena does not allocate.
 pub struct Scratch {
     slots: Box<[OnceCell<Vec<u8>>]>,
     used: Cell<usize>,
@@ -34,7 +33,6 @@ impl Scratch {
         }
     }
 
-    // Builds a string in a fresh buffer and keeps it until the next `reset`.
     pub fn write(&self, build: impl FnOnce(&mut Vec<u8>)) -> &[u8] {
         let i = self.used.get();
         let Some(slot) = self.slots.get(i) else {
@@ -72,7 +70,6 @@ impl Scratch {
     }
 }
 
-// Per-thread evaluation state: the scratch arena and the reusable let cache and argument stack.
 #[derive(Default)]
 pub struct Frame {
     scratch: Scratch,
@@ -91,7 +88,6 @@ fn recycle<T, U>(mut v: Vec<T>) -> Vec<U> {
     v.into_iter().filter_map(|_| None).collect()
 }
 
-// One row being evaluated: every output read through it shares the row's let cache.
 pub struct Eval<'a> {
     program: &'a Program,
     row: &'a dyn Row,
@@ -103,7 +99,6 @@ pub struct Eval<'a> {
 }
 
 impl Program {
-    // Starts a row: resets the frame's scratch and let cache.
     pub fn row<'a>(&'a self, row: &'a dyn Row, frame: &'a mut Frame) -> Eval<'a> {
         let Frame {
             scratch,
@@ -125,7 +120,6 @@ impl Program {
     }
 }
 
-// Let values kept past their `Eval`, for `Program::resume` on the same program and row.
 #[derive(Default)]
 pub struct Saved {
     rows: Vec<u32>,
@@ -155,7 +149,6 @@ impl Saved {
 }
 
 impl Program {
-    // As `row`, with the lets that `Eval::save` kept as `id` already computed.
     pub fn resume<'a>(
         &'a self,
         row: &'a dyn Row,
@@ -189,7 +182,6 @@ impl Drop for Eval<'_> {
     }
 }
 
-// `v` as a `ty`, else null; a float zero is +0.0, as `min` and `max` may return either zero.
 #[inline]
 pub(crate) fn conform(v: Value<'_>, ty: Ty) -> Value<'_> {
     match (ty, v) {
@@ -256,7 +248,6 @@ impl<'a> Eval<'a> {
         self.node(self.program.outputs[output].root)
     }
 
-    // Keeps the lets computed so far in `saved`; returns the id `Program::resume` takes.
     pub fn save(&self, saved: &mut Saved) -> u32 {
         let id = saved.rows.len() as u32;
         saved.rows.push(saved.entries.len() as u32);

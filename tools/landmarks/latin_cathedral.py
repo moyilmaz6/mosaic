@@ -46,7 +46,6 @@ def square(width, sill, head, u):
     return kit.opening(width, sill, head, head, u=u)
 
 
-# Holes on the wall face from a to b (outside on the left), each outline made by shape(u) at distance u from a.
 def holes(a, b, us, shape, depth=0.8, reveal=SHADE, back=GLASS):
     with kit.side(a, b):
         for u in us:
@@ -225,7 +224,6 @@ def dormers():
                 kit.box(g0, y - 0.35, z + 0.3, g1, y + 0.35, z + 1.2, GLASS)
 
 
-# A gilt cross `height` tall from z on (x, y), its arm across x.
 def cross(x, y, z, height, bar):
     t = 0.14 * bar + 0.05
     kit.box(x - t, y - t, z, x + t, y + t, z + height, GOLD)

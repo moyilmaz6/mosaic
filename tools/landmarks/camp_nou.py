@@ -27,7 +27,6 @@ BOWL = [
 ]
 TIERS = [(BOWL[3], BOWL[4]), (BOWL[8], BOWL[9]), (BOWL[13], BOWL[14])]
 
-# Terrace rings round the outside: (z, thickness, reach beyond the facade).
 TERRACES = [(13.0, 2.2, 4.0), (24.0, 2.2, 7.0), (35.0, 2.2, 10.0)]
 RING_Z, RING_TOP, RING_OUT = 44.0, 49.6, 15.0
 
@@ -62,7 +61,6 @@ def posts():
             kit.prism([(CORE, RING_Z), (RING_OUT - 0.5, RING_Z), (RING_OUT - 0.5, RING_Z - 0.6), (CORE, RING_Z - 3.0)], -0.4, 0.4, DARK, axis="x")
 
 
-# A stair aisle down a tier's rake and, every other one, a vomitory mouth halfway down.
 def aisles():
     for k in range(AISLES):
         p, bearing = station((k + 0.25) * FACE.length / AISLES)
@@ -78,7 +76,6 @@ def aisles():
                     kit.prism(hood, 0.8, 3.6, CONCRETE, axis="x", edges=[DARK, CONCRETE, CONCRETE, CONCRETE])
 
 
-# The main stand's double ring of boxes, a second glazed row under the first along the west side.
 def boxes():
     arc = kit.Superellipse(110.0, 125.0, 2.6, start=MAIN[0], end=MAIN[1])
     kit.sweep(arc, BOXES, CONCRETE, closed=True)

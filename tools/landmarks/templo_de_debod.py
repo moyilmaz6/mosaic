@@ -23,7 +23,6 @@ PANELS = ((1.6, 2.95), (3.2, 4.45))
 ANNEX_X, ANNEX_Y = (HALF + AXIS - 0.2, 9.6), (4.1, 8.6)
 ANNEX_TOP, ANNEX_COPING = 3.1, 3.7
 
-# (y0, y1, width, passage top, cornice from, cornice flare, top), as measured from the photographs.
 GATES = [
     (38.3, 40.7, 3.6, 4.0, 5.0, 0.25, 6.0),
     (58.3, 61.4, 3.9, 4.5, 5.6, 0.45, 7.0),
@@ -36,7 +35,6 @@ def rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-# The cavetto: a torus roll (unless roll=False), the concave flare `flare` out to the top slab, `height` from z.
 def cavetto(z, height, flare, roll=True, steps=5):
     section, z0 = [(0.0, z)], z
     if roll:
@@ -66,7 +64,6 @@ def gate_rings(y0, y1, width, z):
     return base, top
 
 
-# A battered block from its base ring to its top ring at z, closed below so a boolean can cut it.
 def block(base, top, z):
     kit.loft([(0.0, base), (z, top)], STONE, cap=STONE, base=STONE, smooth=False)
 

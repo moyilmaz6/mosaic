@@ -6,14 +6,13 @@ MARBLE, MARBLE_SHADE = "honey", "honey_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 BRICK, VOID = "brick_red", "void"
 
-# The frame: +y along 14 degrees, the square's own axes from OpenStreetMap way 183304725; the gate of Mazeus and Mithridates at -y.
+# OpenStreetMap way 183304725.
 WEST, EAST, SOUTH, NORTH = -73.6, 73.0, -70.9, 71.0
 COURT = (-55.5, 55.5, -53.5, 56.5)
 SLAB = 0.2
 STYLOBATE = (2.2, 0.45)
 COLUMN_H, COLUMN_R = 6.4, 0.5
 
-# The corner left to `library_of_celsus`: the gate stands at x 49..57, y -71..-68.
 CORNER_X, CORNER_Y = 46.0, -58.0
 
 SOUTH_FRONT = (-64.0, -62.5)
@@ -63,7 +62,6 @@ def stylobates():
     kit.box(x0 - w, y1, SLAB, x1, y1 + w, h, MARBLE, top=MARBLE_SHADE)
 
 
-# Columns standing today, from the photographs: the east hall's two rows are fullest toward the library, the south row's west of it.
 EAST_FULL = set(range(0, 13)) - {5} | {15, 18, 22, 26}
 EAST_STUMPS = {14: 1.6, 17: 2.2, 20: 1.2, 24: 1.8, 28: 1.4, 30: 2.4, 32: 1.1}
 EAST_INNER = set(range(1, 10)) - {4}
@@ -204,7 +202,6 @@ def east_block():
         kit.box(x0, y0_, PODIUM_Z, x1, y1_, 3.2, RUBBLE)
 
 
-# A pile of salvaged blocks where our data has a small piece in the court, on its own floor the piece's size.
 def pile(x, y, w, d, turn):
     with kit.frame(x, y, turn=turn):
         slab(-w / 2, w / 2, -d / 2, d / 2)

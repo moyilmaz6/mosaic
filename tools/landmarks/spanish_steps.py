@@ -44,7 +44,6 @@ def between(table, lo, hi):
     return [k for k, _ in table if lo + 1e-6 < k < hi - 1e-6]
 
 
-# A plan region about C from radius r0 out to r1 in (r0 > r1), its sides bearings given by (r, bearing) tables.
 def region(r0, r1, left, right):
     pts = [polar(r0, t) for t in sweep(lookup(left, r0), lookup(right, r0))]
     pts += [polar(r, lookup(right, r)) for r in reversed(between(right, r1, r0))]
@@ -59,7 +58,6 @@ def radial_flight(r0, r1, left, right, z0, z1, n):
         kit.prism(region(r0 - k * d, r0 - (k + 1) * d, left, right), 0.0, z0 + (k + 1) * rise, "travertine")
 
 
-# Steps climbing along the wall from bearing t0 to t1, between the wall and an outer edge (bearing, r) table.
 def wall_flight(t0, t1, outer, z0, z1, n):
     rise = (z1 - z0) / n
     for k in range(n):
@@ -69,7 +67,6 @@ def wall_flight(t0, t1, outer, z0, z1, n):
         kit.prism(inner + outside, 0.0, z0 + (k + 1) * rise, "travertine")
 
 
-# A solid rail along (x, y, top) points, `width` across, from `base` up to each point's top.
 def rail(points, colour="marble", width=RAIL_W, base=0.0):
     pts = [Vector((x, y)) for x, y, _ in points]
     tops = [z for _, _, z in points]
@@ -209,7 +206,6 @@ BACK = [(23.5, 45.5), (22.0, 43.2), (2.1, 42.3), (-7.9, 41.3), (-15.2, 39.6), (-
 BACK_STEPS, BACK_RUN = 20, 0.75
 
 
-# The terrace steps down to the road behind it over BACK_RUN of its depth, front at TOP, back at the ground.
 def back_steps():
     front = [polar(34.0, LEFT_END)] + [polar(WALL_R - 0.3, t) for t in sweep(LEFT_END, RIGHT_END)] + [polar(34.0, RIGHT_END), BACK[0]]
     back = [polar(34.0, LEFT_END)] + BACK[::-1]

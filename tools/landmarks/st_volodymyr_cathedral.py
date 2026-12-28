@@ -120,7 +120,6 @@ def apse_frame(x, r, bearing):
     return kit.frame(x + r * math.sin(t), YN + r * math.cos(t), turn=bearing)
 
 
-# The outward front edge (a, b) of a porch rectangle, walked with the outside on the left.
 def front_edge(plan):
     (x0, y0), (x1, _), (_, y1) = plan[0], plan[1], plan[2]
     if abs(x0 + x1) < 1.0:
@@ -179,7 +178,6 @@ def dress():
         pier(x, y, bearing, kind)
 
 
-# The facade's arched gables: the high vault's in the middle, the aisles' low ones either side.
 def gables(a, length):
     mid, aisle = length / 2, (HX - NX) / 2
     if a in (SOUTH[0], NORTH[0]):
@@ -209,7 +207,6 @@ def porch(plan):
         kit.relief(u - 0.9, u + 0.9, PORTAL[3] + 0.9, PORCH_TOP - 0.9, 0.2, TRIM)
 
 
-# Buttress piers: (x, y) on the wall, the outward bearing, and the kind ("corner", "side", "porch").
 def piers():
     out = []
     for sx in (-1, 1):
@@ -251,7 +248,6 @@ def helmet(x, y, z, r, rise, colour, segments=40):
     return profile
 
 
-# A neck, a ball and a three-barred cross standing on (x, y, z), sized for a dome of radius r.
 def finial(x, y, z, r):
     neck = max(0.9, 0.36 * r)
     kit.lathe([(0.2 * r, z - 0.2), (0.13 * r, z + 0.3 * neck), (0.09 * r + 0.03, z + 0.6 * neck), (0.13 * r + 0.03, z + 0.85 * neck), (0.1 * r + 0.03, z + neck), (0.0, z + neck)], GOLD, x, y, segments=12)
@@ -271,7 +267,6 @@ def cross(x, y, z, height):
         kit.prism([(-h, -0.45 * h), (h, 0.45 * h), (h, 0.45 * h + 2 * w), (-h, -0.45 * h + 2 * w)], -w, w, GOLD, axis="y")
 
 
-# Gilt stars on a revolved profile: rows of (profile index, count, phase).
 def stars(x, y, profile, rows, size=0.3, lift=0.12):
     for i, count, phase in rows:
         r, z = profile[i]
@@ -292,7 +287,6 @@ def stars(x, y, profile, rows, size=0.3, lift=0.12):
                 kit.face([p, q, tip], normal + (p + q - 2 * c).normalized(), GOLD)
 
 
-# A drum of `sides` flat faces at (x, y) from z0 to z1, its arched windows, the scalloped arches round its top.
 def drum(x, y, z0, z1, apothem, sides, window, colour=TRIM):
     half = 180.0 / sides
     poly = kit.Polygon(apothem / math.cos(math.radians(half)), sides, start=half, x=x, y=y)

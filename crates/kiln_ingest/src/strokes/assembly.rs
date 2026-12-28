@@ -12,15 +12,11 @@ use crate::{IngestError, Result};
 
 pub(crate) const EARTH_RADIUS_M: f64 = 6_371_008.8;
 
-// One worker's stroke buffers, reused across strokes.
 #[derive(Default)]
 pub(crate) struct Assembly {
     pub xy: Vec<Pos>,
-    // (start in stroke numbering, cell tuple id).
     pub ranges: Vec<(u32, u32)>,
-    // Where each chain entry's vertices start in `xy`.
     pub entries: Vec<u32>,
-    // Per range, the tag `number` adds fields by: a split zoom on strokes, a centre line's index on centre lines.
     pub tags: Vec<u32>,
     cuts: Vec<u32>,
     starts: Vec<u32>,
@@ -28,7 +24,6 @@ pub(crate) struct Assembly {
 }
 
 impl Assembly {
-    // One stroke copied once into stroke order, its ranges coalesced.
     pub(crate) fn gather(&mut self, c: &Ctx, ct: &CellTuples, chain: &[u32]) {
         self.xy.clear();
         self.ranges.clear();
@@ -111,7 +106,6 @@ impl Assembly {
         }
     }
 
-    // The line in `xy` with its ranges and tags, simplified and cut into `chunk` as one feature.
     pub(crate) fn put(
         &mut self,
         key: (u64, u64, u32, u32),
@@ -225,7 +219,6 @@ fn emit(out: &mut Vec<Pos>, xy: &[Pos], ins: &[Ins], drop_first: bool, drop_last
     }
 }
 
-// Geodesic length on the sphere, by haversine; each vertex unprojected once.
 fn length_m(xy: &[Pos]) -> f64 {
     let at = |p: Pos| {
         let (lon, lat) = unproject(world(p));

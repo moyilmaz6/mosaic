@@ -1,5 +1,3 @@
-# Rome to zoom 15, from the region's store: `kiln run examples/jobs/rome.toml`.
-
 store = "rome-region"
 
 [ingest]

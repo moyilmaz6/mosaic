@@ -28,7 +28,6 @@ def ring(r, z, x=0.0, y=0.0, sides=16, start=0.0):
     ]
 
 
-# A surface of revolution through rings (z, r) round (x, y), `sides` faces round; slot(i, j) sinks a dark slot `depth` into the cell above ring i, side j.
 def shell(x, y, rings, sides, colour, slot=None, depth=0.45, width=0.42, height=0.76, start=0.0, cap=None):
     grid = [ring(r, z, x, y, sides, start) for z, r in rings]
 
@@ -68,7 +67,6 @@ def shell(x, y, rings, sides, colour, slot=None, depth=0.45, width=0.42, height=
             kit.face(grid[-1], (0, 0, 1), cap)
 
 
-# Rings (z, r) up a parabolic spire from r0 at z0 to r1 at z1, about `step` apart.
 def parabola(z0, z1, r0, r1, step=3.0):
     apex = (z1 * r0 * r0 - z0 * r1 * r1) / (r0 * r0 - r1 * r1)
     n = max(2, round((z1 - z0) / step))
@@ -80,7 +78,6 @@ def arm(p, q, r0, r1, colour):
     kit.tube([p, q], [r0, r1], colour, segments=4, cap=True, smooth=False)
 
 
-# Gaudí's cross of four arms and a head on a stem, `height` tall from z0 on (x, y), its arms `span` across, flaring to their ends.
 def cross(x, y, z0, height, span, thick, colour):
     zc = z0 + 0.6 * height
     h = thick / 2
@@ -126,7 +123,6 @@ def finial_passion(x, y, z, f, rn):
     kit.prism(disc, x - 0.25 * rn, x + 0.25 * rn, WHITE, axis="x", cap=WHITE, base=WHITE, edges=[GOLD] * 12)
 
 
-# An apostle's spire on (x, y): a round body r0 to `free`, the pierced parabolic shaft to its neck, then the mosaic finial to `top`.
 def apostle(x, y, r0, top, free, passion):
     neck = 0.85 * top
     rn = 0.42 * r0
@@ -256,7 +252,6 @@ def nativity():
         apostle(NATIVITY_X, y, NATIVITY_R, top, 28.0, False)
 
 
-# A chevron in (y, z) across the Passion front, extruded x0 to x1: from z_end at both ends to z_mid on the axis, `thick` deep.
 def chevron(x0, x1, z_end, z_mid, thick, colour):
     for s in (-1, 1):
         y = PORTICO_Y + s * PORTICO_HALF

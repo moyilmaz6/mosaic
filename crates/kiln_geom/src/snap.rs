@@ -5,7 +5,6 @@ use kiln_core::{Frame, GRID_SHIFT, GridXY, Node};
 use crate::Rings;
 use crate::valid::flat;
 
-// Frame grid steps to the tile grid by `TileGrid::shape_point`, from feature `first`, dropping collapses.
 pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
     let Rings {
         xy,
@@ -50,7 +49,6 @@ pub fn snap(rings: &mut Rings, first: usize, grid: &TileGrid) {
     polygons.truncate(n_polygons);
 }
 
-// Reduces the snapped ring at `start..` in place as `snap` does; false (and truncated) when it collapses.
 pub fn reduce_ring(xy: &mut Vec<GridXY>, start: usize) -> bool {
     let end = xy.len();
     let n = reduce(xy, start..end, start);
@@ -62,12 +60,10 @@ pub fn reduce_ring(xy: &mut Vec<GridXY>, start: usize) -> bool {
     false
 }
 
-// The same coordinate mapping for points as they are; removes nothing.
 pub fn snap_xy(xy: &mut [GridXY], grid: &TileGrid) {
     grid.apply(xy);
 }
 
-// The map from a unit frame's grid steps to a tile's extent units, to the nearest unit with ties up.
 #[derive(Clone, Copy, Debug)]
 pub struct TileGrid {
     x: i64,
@@ -101,7 +97,6 @@ impl TileGrid {
         }
     }
 
-    // As `point`, but a coordinate inside the tile stays off its edges, so neighbours meet only where cut.
     #[inline]
     pub fn shape_point(&self, p: GridXY) -> GridXY {
         GridXY {
@@ -140,7 +135,6 @@ fn to_usize(r: Range<u32>) -> Range<usize> {
     r.start as usize..r.end as usize
 }
 
-// Writes the ring at `src` to `at..` without repeated points or spikes, starting at its smallest vertex.
 fn reduce(xy: &mut [GridXY], src: Range<usize>, at: usize) -> usize {
     let mut len = 0;
     for r in src {

@@ -11,11 +11,8 @@ pub const HEIGHT_STEP_M: f32 = 0.1;
 pub const SIZE_ONE: u16 = 64;
 pub const MAX_LANGUAGES: usize = 255;
 pub const GRID: u16 = 8192;
-// The most classes a layer has; a model layer names any number of models.
 pub const MAX_CLASSES: usize = 256;
-// The most cells a relief tile's edge has.
 pub const MAX_CELLS: u16 = 256;
-// A path reaches `spacing_px` past its anchor, which lies in the tile, and its points are `i16`.
 pub const MAX_SPACING_PX: u16 = (i16::MAX as u16 + 1 - GRID) / (GRID / 256);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +69,6 @@ pub struct Manifest {
     pub views: Views,
     // The profile's language tags; a label layer has one text column per entry.
     pub languages: Vec<String>,
-    // One per source the bake used.
     pub credits: Vec<Credit>,
     // The deepest zoom outside every detail box.
     pub base_zoom: u8,
@@ -97,7 +93,6 @@ pub struct TileBox {
 }
 
 impl TileBox {
-    // Whether tile z/x/y lies in the box; a tile above the box's zoom never does.
     pub fn holds(&self, z: u8, x: u32, y: u32) -> bool {
         let Some(up) = z.checked_sub(self.zoom).filter(|&up| up < 32) else {
             return false;
@@ -115,7 +110,6 @@ pub struct Credit {
 }
 
 impl Credit {
-    // Refuses an empty text or a link that is not https.
     pub fn check(&self) -> Result<(), Error> {
         if self.text.trim().is_empty() || !self.link.starts_with("https://") {
             return Err(Error::ManifestCredit {
@@ -147,7 +141,6 @@ impl Manifest {
         }
     }
 
-    // The deepest zoom baked over tile z/x/y: its detail box's, else `base_zoom`.
     pub fn deepest(&self, z: u8, x: u32, y: u32) -> u8 {
         self.detail
             .iter()
@@ -155,13 +148,11 @@ impl Manifest {
             .map_or(self.base_zoom, |d| d.max_zoom)
     }
 
-    // Runs the checks `from_json` runs, so a refused manifest is never written.
     pub fn to_json(&self) -> Result<Vec<u8>, Error> {
         self.check()?;
         Ok(serde_json::to_vec(self)?)
     }
 
-    // Refuses a version other than `VERSION` before reading on, then a bad layer or view table.
     pub fn from_json(bytes: &[u8]) -> Result<Manifest, Error> {
         let probe: Probe = serde_json::from_slice(bytes)?;
         if probe.version != VERSION {
@@ -260,7 +251,6 @@ impl Manifest {
 }
 
 impl LayerInfo {
-    // The layer's cells, refused unless this is a relief layer with a valid count.
     pub(crate) fn relief_cells(&self) -> Result<u16, Error> {
         match self.cells {
             Some(c) if self.kind == Kind::Relief && c.is_power_of_two() && c <= MAX_CELLS => Ok(c),
@@ -414,7 +404,6 @@ mod tests {
 
     #[test]
     fn manifest_class_limit_holds_for_shapes_but_not_models() {
-        // A model layer's four-byte index lifts the 256-class limit for it alone.
         let layer = |kind: Kind, classes: usize| LayerInfo {
             name: "layer".to_owned(),
             kind,

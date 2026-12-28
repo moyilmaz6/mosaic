@@ -29,7 +29,6 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-# An oval tube through points, `widths` across x and `heights` square to the path in its upright plane; a zero end closes to a point.
 def hull(points, widths, heights, colour, segments=14):
     pts = [Vector(p) for p in points]
     n = len(pts)
@@ -80,7 +79,6 @@ def pedestal():
         slab(lambda u, z: (-s * u, s * face_at(z, shaft_lo[1], shaft_hi[1]), z), (0.0, s, 0.0), -0.75, 0.75, 4.2, 4.95)
 
 
-# A relief panel 0.06 proud of a sloping shaft face: wall(u, z) gives the face's point, out its outward direction.
 def slab(wall, out, u0, u1, z0, z1, proud=0.06):
     o = Vector(out) * proud
     back = [Vector(wall(u, z)) for u, z in ((u0, z0), (u1, z0), (u1, z1), (u0, z1))]
@@ -134,7 +132,6 @@ def horse():
     kit.tube([(0.0, -1.45, 2.38), (0.0, -1.8, 2.45), (0.0, -2.1, 2.2), (0.0, -2.2, 1.6), (0.0, -2.08, 1.0)], [0.1, 0.15, 0.17, 0.15, 0.06], BRONZE, segments=8, cap=True)
 
 
-# Atatürk upright in the saddle facing +y: greatcoat, peaked cap, both hands low at the reins.
 def rider():
     kit.lathe([(0.5, 2.28), (0.42, 2.55), (0.36, 2.8), (0.4, 3.05), (0.42, 3.32), (0.36, 3.46), (0.14, 3.55), (0.12, 3.64)], BRONZE, 0.0, 0.06, segments=14, squash=0.8)
     kit.blob(0.19, 0.23, BRONZE, 0.0, 0.1, 3.8, segments=12, steps=6)
@@ -148,7 +145,6 @@ def rider():
         kit.blob(0.09, 0.08, BRONZE, sx * 0.14, 0.68, 2.73, segments=8, steps=4)
 
 
-# A soldier 1.8 m tall at life size, `s` x that, facing +y; pose "watch" shades his eyes, "call" raises his left arm.
 def soldier(s, pose):
     def p(x, y, z):
         lean = 0.08 * z / 1.8 if pose == "watch" else 0.0
@@ -177,7 +173,6 @@ def soldier(s, pose):
     kit.bar(p(*rifle[0]), p(*rifle[1]), s * 0.04, BRONZE, sides=6)
 
 
-# The Turkish woman on her rocks, facing +y here, a shell carried across her shoulders behind her head.
 def woman(s):
     kit.blob(1.0, 0.55, BRONZE, 0.0, 0.0, 0.0, segments=7, steps=3, smooth=False)
     kit.blob(0.7, 0.75, BRONZE, 0.35, -0.3, 0.0, segments=6, steps=3, smooth=False)

@@ -4,7 +4,7 @@ import kit
 
 WALL, CREAM, STONE, ROOF, TEAL, GLASS, IRON = "brick_ochre", "ochre", "travertine", "brick_vermilion", "turquoise", "glass", "lead"
 
-# The outline (OpenStreetMap way 1360403893) in the frame of turn 308: the land end at -y, the NE side at +x.
+# OpenStreetMap way 1360403893.
 X0, X1, Y0, Y1 = -16.2, 15.2, -102.5, 101.0
 XL, XH = -4.5, 1.0
 HALL0, HALL1 = -92.5, 12.0
@@ -26,7 +26,6 @@ def window(p, width, sill, spring, crown=None):
     return p, width, sill, spring, spring + width / 2 if crown is None else crown
 
 
-# A walled block carved with openings: holes maps a face ("+x", "-y", ...) to (along, width, sill, spring, crown).
 def block(x0, x1, y0, y1, top, colour, holes, body=None, depth=0.6):
     def walls():
         if body:
@@ -54,7 +53,6 @@ def rows(lo, hi, count, *row):
     return [window(lo + step * (k + 0.5), *spec) for k in range(count) for spec in row]
 
 
-# The (a, z) outline of a curved Dutch gable from a0 to a1, its scrolls rising from z to a crown at top.
 def dutch(a0, a1, z, top, base, steps=6):
     mid, half = (a0 + a1) / 2, (a1 - a0) / 2
     neck = 0.32 * half
@@ -126,7 +124,6 @@ def link():
     kit.gable(XL, XH, Y0, Y0 + 9.0, 7.6, 1.4, GLASS, GLASS, front=GLASS)
 
 
-# Iron posts, round arches and a transom on the SW glass wall from y0 to y1, top high.
 def ironwork(y0, y1, top, crown, count):
     bay = (y1 - y0) / count
     x = X0 - 0.2

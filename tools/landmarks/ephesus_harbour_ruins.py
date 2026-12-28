@@ -28,7 +28,6 @@ BACK_TOPS = [(0.0, 4.2), (0.15, 5.6), (0.4, 6.2), (0.55, 5.0), (0.7, 6.0), (1.0,
 SIDE_TOPS = [(0.0, 5.8), (0.3, 6.4), (0.5, 4.8), (0.75, 4.0), (1.0, 3.2)]
 FRONT_TOPS = [(0.0, 3.4), (0.45, 5.2), (1.0, 6.6)]
 
-# Standing masses: (name, centre x, y, turn, across, along, top profile, arch (u, width, spring, crown) or None, brick band z).
 MASSES = [
     ("harbour_baths_16068653", -77.8, 218.1, 106.0, 4.6, 9.4, [(0.0, 8.0), (0.3, 10.5), (0.65, 9.6), (1.0, 7.2)], (0.0, 3.6, 4.6, 6.4), 3.4),
     ("harbour_baths_512b30dd", -82.8, 171.0, 15.0, 4.2, 7.5, [(0.0, 6.4), (0.5, 8.2), (1.0, 7.0)], (0.2, 3.2, 3.8, 5.4), 2.8),
@@ -45,7 +44,6 @@ def floor(x0, y0, x1, y1):
     kit.box(x0, y0, 0.0, x1, y1, SLAB, FLOOR)
 
 
-# A wall from a to b in plan, `thick` across its line, its top (fraction along, height) rising from z0.
 def ragged(a, b, thick, tops, z0, colour=RUBBLE):
     with kit.side(a, b) as length:
         profile = [(0.0, z0), (length, z0)] + [(f * length, h) for f, h in reversed(tops)]

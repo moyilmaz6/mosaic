@@ -23,7 +23,6 @@ GALLERY_EAVE, GALLERY_TOP, PAVILION_EAVE = 5.6, 7.0, 8.0
 PEINADOR = (23.65, 30.35, -14.4)
 
 
-# The faces of a box (x0, x1, y0, y1) as plan segments, each with its outside on the left: n, e, s, w.
 def faces(box):
     x0, x1, y0, y1 = box
     c = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
@@ -38,7 +37,6 @@ def window(u, width, sill, spring, crown, depth, reveal=WALL):
     kit.hole(kit.opening(width, sill, spring, crown, u=u), depth, reveal, VOID)
 
 
-# A walled block to its eaves under a hipped tile roof; `white` names the faces (of "nesw") that are court fronts; windows are (faces, count, width, sill, spring, crown, depth).
 def block(box, eave, rise, white="", windows=(), over=OVER):
     x0, x1, y0, y1 = box
     edges = [WHITE if s in white else WALL for s in "senw"]
@@ -62,14 +60,12 @@ def block(box, eave, rise, white="", windows=(), over=OVER):
         kit.hip(x0 - over, x1 + over, y0 - over, y1 + over, eave, rise, ROOF)
 
 
-# A block along the plan segment a to b, `width` wide.
 def band(a, b, width, eave, rise):
     dx, dy = b[0] - a[0], b[1] - a[1]
     with kit.frame(a[0], a[1], turn=math.degrees(math.atan2(dx, dy))):
         block((-width / 2, width / 2, 0.0, math.hypot(dx, dy)), eave, rise)
 
 
-# A lean-to tile roof over a gallery: low at the arcade line a..b (outside on the left), rising `depth` back.
 def shed(a, b, depth, z0, z1, over=0.6, ends=0.0):
     with kit.side(a, b) as length:
         kit.prism([(over, z0 - 0.25), (over, z0), (-depth, z1), (-depth, z1 - 0.25)], -ends, length + ends, ROOF, axis="x")
@@ -79,7 +75,6 @@ def arcade(a, b, count, z1, width, head, depth, back=0.3, colour=WHITE, shade=SH
     kit.openings(kit.Line(a, b), count, z0, z1, width, sill, head, colour, shade, depth=depth, back=back, arch=True)
 
 
-# An arcade of a wide middle arch between two runs of `side` arches, on the line a..b.
 def triple(a, b, side, middle, z1, width, head, wide, high, depth):
     (ax, ay), (bx, by) = a, b
     length = math.hypot(bx - ax, by - ay)

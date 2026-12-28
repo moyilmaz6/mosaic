@@ -11,7 +11,7 @@ PROUD, PARAPET, RIM = 0.7, 0.6, 0.4
 PITCH, PIER, FACE = 3.0, 0.6, 0.65
 STEP, PROBE, EPS = 0.5, 0.4, 1e-3
 
-# The building's parts (OpenStreetMap relation 1558382: 58 parts, and the mast's cabin; the mast is built below), in the look's frame: (from, to, plan).
+# OpenStreetMap relation 1558382.
 PARTS = [
     (0.0, 5.0, [(4.1, 1.9), (5.5, 1.9), (5.6, -2.3), (4.0, -2.3)]),
     (0.0, 5.0, [(4.1, 15.8), (5.6, 15.8), (5.5, 11.0), (4.1, 11.0)]),
@@ -102,7 +102,6 @@ def covered(p, za, zb, me):
     return any(q is not me and q[0] <= za + 0.01 and q[1] >= zb - 0.01 and inside(p, q[2]) for q in PLANS)
 
 
-# The stretches (u0, u1) of the edge a to b whose outside no other part covers from za to zb.
 def runs(part, a, b, za, zb):
     length = math.dist(a, b)
     dx, dy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
@@ -141,7 +140,6 @@ def exposure(part, za, zb):
     return [runs(part, a, b, za, zb) for a, b in edges(part[2])]
 
 
-# The open stretches of a plan's edges joined round its corners into chains of plan points, and whether the whole ring is open.
 def chains(plan, per):
     sides = edges(plan)
     if all(len(r) == 1 and r[0][0] < EPS and r[0][1] > math.dist(a, b) - EPS for r, (a, b) in zip(per, sides)):
@@ -184,7 +182,6 @@ def band(part, za, zb, inner):
         kit.strip(chain, -inner, PROUD, za, zb, WALL)
 
 
-# Glass from sill to lintel in each storey; between them, the concrete bands.
 def windows(z0, z1):
     out, f = [], z0
     while f + STOREY <= z1 + 0.01:
@@ -195,7 +192,6 @@ def windows(z0, z1):
     return out
 
 
-# The piers between the windows: on each edge, through every run of storeys whose band is open there.
 def piers(part, glass):
     plan = part[2]
     per = [exposure(part, za, zb) for za, zb in glass]

@@ -38,7 +38,6 @@ def toward(bearing, v):
     return on_ring(CENTRE + d, v)
 
 
-# Where the ray from the ring's centre through p meets the ring v out from the barrier.
 def on_ring(p, v):
     d = Vector(p) - CENTRE
     t = math.radians(ROT)
@@ -111,7 +110,6 @@ def top(p):
     return RIDGE[1] - PITCH * (Vector(p) - on_ring(p, RIDGE[0])).length
 
 
-# The ring's outer walls along the block's outline, their tops following one roof pitch down from the gallery's ridge.
 def outer():
     feet = densify(OUTLINE)
     eaves = [Vector(p) for p in kit.offset([tuple(p) for p in feet], OVERHANG)]

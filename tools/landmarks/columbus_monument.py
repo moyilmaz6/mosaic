@@ -46,7 +46,6 @@ def platform():
                     lion()
 
 
-# A standing lion facing +y, about 3.6 m long, its feet at z = 0.
 def lion():
     kit.box(-0.75, -1.7, 0.0, 0.75, 1.9, 0.25, BRONZE)
     kit.tube([(0.0, -1.55, 1.35), (0.0, -1.3, 1.4), (0.0, -0.3, 1.4), (0.0, 0.7, 1.55), (0.0, 1.1, 1.75), (0.0, 1.3, 1.8)], [0.0, 0.48, 0.5, 0.62, 0.55, 0.0], BRONZE, segments=8)
@@ -114,7 +113,6 @@ def buttress(k):
         victory()
 
 
-# A seated figure facing +y on z = 0, about 3.4 m high: lap and drapery forward, a shield at its side.
 def seated():
     kit.prism([(-0.7, 0.0), (0.95, 0.0), (0.95, 1.2), (0.35, 1.45), (-0.7, 1.45)], -0.85, 0.85, STONE, axis="x")
     kit.lathe([(0.62, 1.3), (0.58, 2.35), (0.42, 2.7), (0.18, 2.8), (0.25, 3.0), (0.2, 3.3), (0.0, 3.45)], STONE, 0.0, -0.3, segments=10, squash=0.7)
@@ -122,7 +120,6 @@ def seated():
     kit.tube([(0.5, -0.3, 2.45), (0.75, 0.0, 3.0), (0.8, 0.1, 3.9)], [0.0, 0.13, 0.08], STONE, segments=6, cap=True)
 
 
-# A winged figure facing +y on z = 0, about 3.4 m high, one arm raised with a wreath.
 def victory():
     kit.statue(0.0, 0.0, 0.0, 3.4, BRONZE, squash=0.65, width=0.9, segments=10)
     for sx in (1, -1):
@@ -170,7 +167,6 @@ def crown():
     kit.cylinder(0.85, GLOBE_Z + GLOBE_R - 0.4, SOCLE, IRON, segments=16)
 
 
-# Columbus on the socle facing +y: the right arm raised forward and pointing `POINTING` degrees to his right.
 def columbus():
     s = STATUE / kit.FIGURE[-1][1]
     kit.statue(0.0, 0.0, SOCLE, STATUE, IRON, squash=0.72, width=1.0, segments=12)

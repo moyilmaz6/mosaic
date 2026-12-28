@@ -14,10 +14,8 @@ use crate::profile::{Keys, Layer, Table, layer_unit, zoom_unit};
 use crate::source::Scalar;
 use crate::zoom::{ClassSchema, ZoomRow, ZoomSchema};
 
-// A layer's program compiled against the union of its datasets' Overture schemas, as one of them sees it.
 pub(crate) struct Compiled {
     pub dataset: DatasetId,
-    // The dataset's own names: a name only another dataset has is not in it.
     pub schema: LogicalSchema,
     pub program: Program,
     pub reads: BTreeSet<&'static str>,
@@ -26,7 +24,6 @@ pub(crate) struct Compiled {
 }
 
 impl Compiled {
-    // False where the zoom alone already fails `where` or a feature zoom for every row of the dataset.
     pub(crate) fn shows_at(&self, z: u8) -> bool {
         let p = self.program.specialize(&ZoomRow(z), Level(0));
         [
@@ -73,7 +70,6 @@ impl Schema for Recording<'_> {
     }
 }
 
-// Literals compared with the key or another closed column must be in the Overture vocabulary.
 pub(crate) fn compile(
     tables: &[Table],
     shared: &[(String, String)],
@@ -210,7 +206,6 @@ fn checked(c: &Compiled) -> Vec<LiteralSite> {
         .collect()
 }
 
-// "where: message (bytes a..b)" under the profile key the error's item came from, and its source line.
 pub(crate) fn render(layer: &Layer, shared: &[(String, String)], e: &ExprError) -> String {
     let item = e.item.as_deref().unwrap_or("");
     match origin(layer, shared, item) {

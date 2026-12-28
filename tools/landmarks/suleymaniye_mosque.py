@@ -35,7 +35,6 @@ SULEYMAN, HURREM = (-2.3, 85.0), (-20.7, 106.6)
 OCTAGON_START = 21.5
 
 
-# Pointed arches cut into the wall face from a to b (outside on the left): `count` equal bays, or bays at `us`, each `depth` deep.
 def arches(a, b, count, width, sill, spring, crown, depth, back=SHADE, us=None, skip=()):
     with kit.side(a, b) as length:
         for k, u in enumerate(us or [length * (i + 0.5) / count for i in range(count)]):

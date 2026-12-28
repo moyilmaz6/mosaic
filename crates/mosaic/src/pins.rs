@@ -28,35 +28,25 @@ pub struct Pin {
     pub id: String,
     pub lon: f64,
     pub lat: f64,
-    // The kind's picture, an entry of the image set.
     pub image: String,
     pub picture: Option<String>,
-    // The venue's name, drawn under its pin.
     pub title: Option<String>,
-    // A second text right under the title; none is drawn without a title.
     pub detail: Option<String>,
-    // Draws its texts in the look's quiet colours.
     pub quiet: bool,
     pub importance: f32,
-    // What assistive technology reads for it, in place of the title and the detail.
     pub accessibility_label: Option<String>,
-    // Drawn this many times its picture's size, about its anchor; a change animates on the pin curve.
     pub scale: f32,
-    // False keeps it out of bubbles and crowding: it is always drawn on its own, with `image`.
     pub groups: bool,
-    // Smaller pictures of the image set, largest first, for when there are no bubbles and `image` has no room.
     pub smaller: Vec<String>,
 }
 
 impl Pin {
-    // The texts drawn under it: its title, then its detail.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
         let title = self.title.as_deref().filter(|t| !t.is_empty());
         let detail = self.detail.as_deref().filter(|d| !d.is_empty());
         title.into_iter().chain(title.and(detail))
     }
 
-    // Its texts as assistive technology reads them, or none.
     pub(crate) fn read(&self) -> Option<String> {
         let texts: Vec<&str> = self.texts().collect();
         (!texts.is_empty()).then(|| texts.join(", "))
@@ -75,7 +65,6 @@ pub struct Image {
 }
 
 impl Image {
-    // The device pixels it is drawn at.
     fn drawn(&self, scale: f64) -> [u32; 2] {
         let own = [self.width, self.height];
         self.size.map_or(own, |size| {
@@ -85,7 +74,6 @@ impl Image {
     }
 }
 
-// Image-set names of the bubble and digits 0 to 9; `label` is read aloud, `{count}` replaced, else the count alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bubble {
     pub image: String,
@@ -176,7 +164,6 @@ impl Kind {
         body(self.size, self.margin, scale)
     }
 
-    // The picture's corner on screen, drawn `k` times its size for a place at `at`.
     fn corner(&self, at: [f64; 2], k: f64) -> [f64; 2] {
         corner(at, self.anchor, self.size.map(|v| f64::from(v) * k))
     }
@@ -239,16 +226,13 @@ struct Move {
     start: f64,
 }
 
-// A pin or bubble the last frame drew: its box in device pixels, and the place it stands for on screen.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shown {
     pub rect: [f64; 4],
     pub at: [f64; 2],
     pub pin: u32,
     pub count: u32,
-    // A single pin drawn at its own place, not sliding.
     pub settled: bool,
-    // Which of a pin's pictures it is, 0 the largest.
     pub step: usize,
     // Where a tap on it flies: longitude, latitude and zoom.
     pub split: [f64; 3],
@@ -264,7 +248,6 @@ struct Hit {
     tap: Tap,
 }
 
-// The feel's values for pins: times in seconds on their curves, the tap target in points.
 #[derive(Clone, Copy)]
 struct PinFeel {
     slide: f64,
@@ -300,9 +283,7 @@ pub(crate) struct Pins {
     cells: Vec<u32>,
     rank: Vec<u32>,
     kind_of: Vec<Option<u16>>,
-    // Per pin, its pictures that are in the image set, largest first; none without its own kind's.
     steps: Vec<Vec<u16>>,
-    // The pins drawn or nearly so in the last frame without bubbles.
     showing: HashMap<u32, Showing>,
     best: HashMap<String, u32>,
     bubble: Option<Bubble>,
@@ -423,7 +404,6 @@ impl Pins {
         Ok(true)
     }
 
-    // One icon by name, packed into the kind atlas beside the images; a refused icon keeps the one before.
     pub(crate) fn set_icon(
         &mut self,
         gpu: &mut Gpu,
@@ -457,12 +437,10 @@ impl Pins {
         Some(&self.kinds[usize::from(*self.names.get(name)?)])
     }
 
-    // An icon's rect in the kind atlas; its size is the rect's.
     pub(crate) fn icon(&self, name: &str) -> Option<[u16; 4]> {
         self.icon_rects.get(name).copied()
     }
 
-    // The bubble slide on `transition`, and scale changes on `pin`, from the feel.
     pub(crate) fn set_feel(&mut self, feel: &Feel, transition: Ease, pin: Ease) {
         if feel.bubble_hysteresis != self.feel.hysteresis {
             self.stale = true;
@@ -562,7 +540,6 @@ impl Pins {
         self.pictures.take_asked()
     }
 
-    // Every pin and bubble the last frame drew, topmost last.
     pub(crate) fn drawn(&self) -> &[Shown] {
         &self.drawn
     }
@@ -583,7 +560,6 @@ impl Pins {
         }
     }
 
-    // Importance, higher first, then id.
     pub(crate) fn rank(&self, p: u32) -> u32 {
         self.rank[p as usize]
     }
@@ -607,7 +583,6 @@ impl Pins {
         })
     }
 
-    // `blocks` are the boxes of markers, which pins give way to when there are no bubbles.
     pub(crate) fn frame(&mut self, view: &View, now: f64, blocks: &[Rect]) -> Vec<Sprite> {
         if self.stale {
             self.rebuild();
@@ -686,7 +661,6 @@ impl Pins {
         sprites
     }
 
-    // The fraction of a slide `start` began, 1 once it is over.
     fn along(&self, start: f64, now: f64) -> f64 {
         match self.feel.slide > 0.0 {
             true => (now - start) / self.feel.slide,
@@ -743,7 +717,6 @@ impl Pins {
         self.want(found);
     }
 
-    // Asks for the own pictures of these pins, each with its rank, as many as fit.
     fn want(&mut self, mut found: Vec<(u32, u32)>) {
         found.sort_unstable();
         found.dedup();
@@ -1085,7 +1058,6 @@ impl Pins {
         }
     }
 
-    // The box of the whole picture drawn for a pin or bubble, and its body's, in device pixels.
     fn boxes(&self, g: Group, at: [f64; 2]) -> Option<[Rect; 2]> {
         let (kind, width) = if g.count == 1 {
             let kind = &self.kinds[usize::from(self.kind_of[g.pin as usize]?)];
@@ -1165,7 +1137,6 @@ impl Pins {
         sprites
     }
 
-    // Every pin near the screen with its largest picture that has room: markers come first, then pins out of crowding, then the rest by rank.
     fn crowd(
         &mut self,
         view: &View,
@@ -1244,7 +1215,6 @@ impl Pins {
         sprites
     }
 
-    // The pins whose largest picture meets `area`, in the order they take room.
     fn near(&self, view: &View, cells: &[u32], area: Rect) -> Vec<(Group, [f64; 2])> {
         let mut near: Vec<(Group, [f64; 2])> = cells
             .iter()
@@ -1267,7 +1237,6 @@ impl Pins {
         near
     }
 
-    // The step each pin has room for beside the markers' `blocks` and the pins before it.
     fn room(&self, near: &[(Group, [f64; 2])], area: Rect, blocks: &[Rect]) -> Vec<Step> {
         let mut boxes = Vec::with_capacity(near.len());
         let mut candidates = Vec::with_capacity(near.len());
@@ -1302,7 +1271,6 @@ impl Pins {
         self.drawn.push(shown);
     }
 
-    // A pin's own picture once it is held, else its kind's: its rect and texture.
     fn texture(&mut self, p: usize, kind: &Kind) -> ([u16; 4], u32) {
         self.pins[p]
             .picture
@@ -1312,7 +1280,6 @@ impl Pins {
             .map_or((kind.rect, 0), |(rect, _)| (rect, 1))
     }
 
-    // Starts the scale changes, and hands what each pin shows on to the pin with its id.
     fn restate(&mut self, pins: &[Pin], ids: &HashSet<&str>) {
         let old: HashMap<&str, u32> = self.pins.iter().map(|p| p.id.as_str()).zip(0..).collect();
         let mut showing = HashMap::with_capacity(self.showing.len());
@@ -1331,7 +1298,6 @@ impl Pins {
         self.showing = showing;
     }
 
-    // A drawn pin's scale, stepped to `now`.
     fn grow(&mut self, p: usize) -> f64 {
         let pin = &self.pins[p];
         let Some(scale) = self.grows.at(&pin.id, self.now) else {
@@ -1478,7 +1444,6 @@ impl Pins {
     }
 }
 
-// A picture less its margin in points, never below 1 px a side: a box in its own pixels.
 pub(crate) fn body(size: [u32; 2], margin: [f32; 4], scale: f64) -> Rect {
     let [top, left, bottom, right] = margin.map(|m| f64::from(m) * scale);
     let span = |size: u32, before: f64, after: f64| {
@@ -1507,7 +1472,6 @@ fn check_image(name: &str, image: &Image) -> Result<(), PinError> {
     Ok(())
 }
 
-// The columns with ink, the first and how many, of an image drawn `drawn` device pixels wide.
 fn inked(image: &Image, drawn: u32) -> [u32; 2] {
     let width = image.width as usize;
     let mut columns = (0..width).filter(|&x| {
@@ -1609,13 +1573,11 @@ fn same(a: &[Cluster], b: &[Cluster]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| pins(a) == pins(b))
 }
 
-// A box in a picture's own pixels, drawn `k` times its size with its corner at `corner`.
 fn placed(corner: [f64; 2], r: Rect, k: f64) -> Rect {
     let [x, y] = corner;
     [x + r[0] * k, y + r[1] * k, x + r[2] * k, y + r[3] * k]
 }
 
-// The tap target about a box, at least `least` a side.
 pub(crate) fn around(r: Rect, least: f64) -> Rect {
     let centre = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
     let half = [
@@ -1652,7 +1614,6 @@ fn sized(at: [f32; 2], size: [f64; 2], rect: [u16; 4], opacity: f32, texture: u3
     }
 }
 
-// A kind atlas picture of `size` device pixels, drawn `width` wide from `at` by repeating its middle column.
 pub(crate) fn widened(
     out: &mut Vec<Sprite>,
     at: [f32; 2],

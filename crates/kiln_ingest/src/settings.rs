@@ -8,11 +8,9 @@ use kiln_settings::{AttrKind, DatasetSettings, IngestSettings, SettingsError};
 use crate::filter::ClassFilter;
 use crate::{Result, filter};
 
-// The tuple fields a centre line dataset derives, after its source's.
 pub(crate) const SPLIT: (&str, AttrKind) = (SPLIT_ZOOM, AttrKind::Int);
 pub(crate) const GAP: (&str, AttrKind) = (GAP_M, AttrKind::Float);
 
-// None = the embedded default; keys, `where` and centre classes checked against the Overture vocabulary.
 pub fn load_settings(path: Option<&Path>) -> Result<IngestSettings, SettingsError> {
     IngestSettings::load_with(path, |settings| {
         for (&id, ds) in &settings.datasets {

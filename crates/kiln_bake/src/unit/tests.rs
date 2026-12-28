@@ -438,7 +438,6 @@ fn neighbouring_tiles_agree_exactly_with_no_excuse() {
 
 #[test]
 fn yielding_footprints_meet_their_neighbours_whichever_tile_finds_the_border() {
-    // A yielding building cut by a grounded volume on a tile border must pass the seam check whichever tile's scan finds that border.
     const Z: u8 = 15;
     let manifest = Manifest::new(
         1,

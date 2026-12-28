@@ -9,7 +9,6 @@ use crate::profile::Layer;
 use crate::source::ExampleSource;
 use crate::typed::Compiled;
 
-// Runs each example through the layer's program, logically: a mock row from `feature`, no store.
 pub(crate) fn check(
     layer: &Layer,
     compiled: &[Compiled],
@@ -113,7 +112,6 @@ fn show(v: Value<'_>) -> String {
     }
 }
 
-// The first dataset whose schema knows every key of the example's feature, with the row it makes.
 fn mock<'c>(
     compiled: &'c [Compiled],
     example: &ExampleSource,

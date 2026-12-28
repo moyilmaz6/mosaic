@@ -1,6 +1,5 @@
 import { DecodeWorker, initSync } from "./mosaic_web.js";
 
-// The first message is the compiled module, answered with null once ready; each one after is a job, answered when it has a result.
 let decoder: DecodeWorker | null = null;
 
 addEventListener("message", (e: MessageEvent<WebAssembly.Module | Uint8Array>) => {

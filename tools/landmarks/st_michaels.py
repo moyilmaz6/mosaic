@@ -61,7 +61,6 @@ def roundel(u, z, r):
     return kit.trace(kit.Polygon(r, 16, x=u, y=z))
 
 
-# Faces (a, b) with windows (u along the face or None for its middle, (width, sill, spring, crown)); planar first, then curved.
 def windows():
     yield (PYLON1, FRONT), (PYLON0, FRONT), [(None, LOWER), (None, UPPER)]
     yield (PYLON1, WEST), (PYLON1, FRONT), [(None, LOWER), (None, UPPER)]
@@ -173,7 +172,6 @@ def column(x, y, z0, z1, r=0.36):
     kit.lathe([(0.9 * r, z1), (1.45 * r, z1 + 0.4), (1.6 * r, z1 + 0.6), (0.0, z1 + 0.6)], GOLD, x, y, segments=12)
 
 
-# An Orthodox cross h tall from z, its bars t thick, its arms across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.26 * h, y - t / 2, z + 0.66 * h - t / 2, x + 0.26 * h, y + t / 2, z + 0.66 * h + t / 2, GOLD)

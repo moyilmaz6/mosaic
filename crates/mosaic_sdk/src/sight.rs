@@ -1,6 +1,5 @@
 use mosaic::{Camera, Feel, Limits, Tilts, View, points};
 
-// What a view shows from a camera, with or without a GPU: screen points to places and back, and fitting.
 #[derive(Clone, Copy, Debug)]
 pub struct Sight {
     view: View,
@@ -23,7 +22,6 @@ impl Sight {
         }
     }
 
-    // The view as drawn; only what `camera_for` finds is held to `limits`.
     pub(crate) fn of(view: View, limits: Limits, scale: f64) -> Sight {
         Sight {
             view,
@@ -64,7 +62,6 @@ impl Sight {
     }
 }
 
-// The most tilt by zoom of a feel written as `Feel` writes one; the default feel's when the numbers are refused.
 pub fn max_tilt(feel: &[f64]) -> Tilts {
     Tilts::of(&Feel::from_numbers(feel).unwrap_or_default().max_tilt)
 }

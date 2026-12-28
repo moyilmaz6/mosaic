@@ -64,7 +64,7 @@ pub(super) fn common(p: &PieceRef<'_>, vertex_t: KeepZoom, at: &At<'_>, out: &mu
     Common::Ring
 }
 
-// Twice a ring's signed area, exact while coordinates stay under 2^29.
+// Exact while coordinates stay under 2^29.
 #[derive(Default)]
 struct Shoelace {
     first: Option<GridXY>,

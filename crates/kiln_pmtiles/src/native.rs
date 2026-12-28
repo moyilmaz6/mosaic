@@ -15,18 +15,14 @@ pub struct ArchiveMeta {
     pub min_zoom: u8,
     pub max_zoom: u8,
     pub bounds: Bbox,
-    // The deepest zoom at which `bounds` fits one tile, held to the archive's zooms; the archive opens at its middle.
     pub center_zoom: u8,
-    // The profile's [metadata] table, passed through as is.
     pub extra: serde_json::Map<String, serde_json::Value>,
     pub engine_build: [u8; 32],
     pub store_roots: Vec<u128>,
 }
 
-// One task's tiles in TileID order and the bytes they point into; a fill is held once per task.
 #[derive(Debug, Default)]
 pub struct TaskOut {
-    // A tile is appended here, then `push`ed.
     pub bytes: Vec<u8>,
     entries: Vec<Entry>,
     fills: Vec<Fill>,
@@ -50,7 +46,6 @@ struct Fill {
 }
 
 impl TaskOut {
-    // The tile is `bytes[start..]` for `run` tiles from `tile_id`; `fill` when every layer is a fill.
     pub fn push(&mut self, tile_id: u64, run: u64, start: usize, fill: bool) {
         let len = (self.bytes.len() - start) as u32;
         if len == 0 {

@@ -2,7 +2,6 @@ use std::ops::Range;
 
 use kiln_core::GridXY;
 
-// Rings or stretches of one feature in a unit's frame, for `clip_close`.
 #[derive(Clone, Debug, Default)]
 pub struct Chains {
     pub xy: Vec<GridXY>,
@@ -18,13 +17,10 @@ impl Chains {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chain {
-    // Indexes Chains.xy, in ring direction.
     pub xy: Range<u32>,
-    // True: a whole ring (unclosed); false: a stretch that enters and leaves the region.
     pub closed: bool,
 }
 
-// features -> polygons (first ring outer) -> unclosed rings -> xy; frame grid until `snap`, tile units after.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rings {
     pub xy: Vec<GridXY>,
@@ -42,7 +38,6 @@ impl Rings {
     }
 }
 
-// Union input: each group is a range of `rings.features`; `union` writes one feature per group.
 #[derive(Clone, Debug, Default)]
 pub struct RingGroups {
     pub rings: Rings,
@@ -56,7 +51,6 @@ impl RingGroups {
     }
 }
 
-// Lines in tile units: each point's along, and whether each line's first and last points are cuts at the tile edge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lines {
     pub xy: Vec<GridXY>,

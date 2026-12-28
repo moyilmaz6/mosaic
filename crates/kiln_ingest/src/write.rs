@@ -23,13 +23,10 @@ pub(crate) const DROPPED: u32 = u32::MAX;
 pub(crate) struct Written {
     pub entry: Option<ShardEntry>,
     pub counts: Counts,
-    // The order-independent checksum of what the chunks hold, when verifying.
     pub check: u128,
-    // The feature row of each wanted (chunk, feature), or DROPPED.
     pub rows: Vec<u32>,
 }
 
-// The tuple row of every chunk's first local tuple: chunks with a tuple table start one, the rest share the one before.
 pub(crate) fn tuple_bases(chunks: &[Chunk]) -> (Vec<u32>, usize) {
     let (mut base, mut total) = (0u32, 0u32);
     let bases = chunks
@@ -285,7 +282,6 @@ struct FeatureOut<'a> {
     rows: &'a mut [FeatureRow],
     parts: &'a mut [PartRow],
     keep: &'a mut [KeepZoom],
-    // Empty without ranges.
     first_range: &'a mut [u32],
     ranges: &'a mut [RangeRow],
 }
@@ -382,7 +378,6 @@ struct PieceOut<'a> {
     block_keep: &'a mut [KeepZoom],
 }
 
-// Returns the first vertex of every GATHER pieces.
 fn walk_pieces(
     chunks: &[Chunk],
     f: &FeatureOrder,

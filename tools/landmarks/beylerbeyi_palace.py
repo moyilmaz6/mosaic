@@ -6,7 +6,7 @@ STONE, SHADE, GLASS, VOID, ROOF, GILT = "travertine", "travertine_shade", "glass
 
 BASEMENT, FLOOR, FLOOR_TOP, ENT, CORNICE, PARAPET = 4.3, 12.0, 13.3, 20.0, 23.0, 25.4
 
-# The palace's plan (OpenStreetMap, cleaned), walked clockwise from the sea front's west corner.
+# OpenStreetMap.
 OUTLINE = [
     (-32.1, 20.4), (-18.2, 20.4), (-18.2, 23.5), (-6.3, 23.5), (-6.3, 20.4), (5.9, 20.4), (5.9, 23.5), (17.7, 23.5),
     (17.7, 20.4), (31.4, 20.4), (31.4, 9.4), (36.7, 9.4), (36.7, -11.8), (31.4, -11.8), (31.4, -20.2), (14.0, -20.2),
@@ -36,7 +36,6 @@ def square(u, width, sill, head):
     return kit.opening(width, sill, head, head, u=u)
 
 
-# One bay group round u: an arched window between two square ones above, a lunette window between two below, a basement window.
 def group(u, flanks=True):
     out = [(arched(u, 2.4, 13.9, 19.6), "arch"), (square(u, 2.4, 4.8, 9.0), "lunette"), (square(u, 1.6, 1.3, 3.1), "base")]
     if flanks:
@@ -138,7 +137,6 @@ def parapet():
                 kit.prism(crest, -0.45, 0.25, STONE, axis="y")
 
 
-# The quay wall, its two water gates and the two sea pavilions, symmetric about the palace as photographed from the water.
 CX = -0.3
 QUAY = ((CX - 91.0, 31.5), (CX + 91.0, 30.9))
 GATES = (CX - 54.0, CX + 54.0)
@@ -164,7 +162,6 @@ def pavilion_body():
                 kit.box(min(s * KIOSK, s * (KIOSK + WING)), -WING_DEPTH, 0.0, max(s * KIOSK, s * (KIOSK + WING)), 0.0, WING_TOP, STONE, top=ROOF)
 
 
-# The kiosk's windows and the wings' arches, each face as (a, b, openings, back) in the pavilion's frame.
 def pavilion_faces():
     k, w, d, e = KIOSK, KIOSK + WING, KIOSK_DEPTH, WING_DEPTH
     windows = lambda n: [arched(n / 2, 1.8, 0.9, 4.4)] + [arched(n / 2 + s, 1.0, 1.4, 3.9) for s in (-2.0, 2.0)]
@@ -250,7 +247,6 @@ def quay():
                 kit.needle(u, -0.7, 5.4, 6.3, 0.35, STONE, sides=6)
 
 
-# A flight of n steps falling from z_top at a to z_bottom along the unit plan vector `toward`, `width` across.
 def flight(a, toward, n, z_top, tread, width, z_bottom=0.0):
     dx, dy = toward
     px, py = -dy * width / 2, dx * width / 2
@@ -260,7 +256,6 @@ def flight(a, toward, n, z_top, tread, width, z_bottom=0.0):
         kit.prism(corners, 0.0, z_top - j * (z_top - z_bottom) / n, STONE)
 
 
-# The sea porch's paired columns and balcony, and the double stair: one wide flight to a landing that branches both ways.
 def porch():
     x0, x1, wall, front = -6.3, 5.9, 20.4, 23.5
     mid = (x0 + x1) / 2
@@ -288,7 +283,6 @@ def porch():
         kit.box(0.0, -0.55, FLOOR_TOP + 0.9, length, 0.05, FLOOR_TOP + 1.15, STONE)
 
 
-# A low hip behind the parapet crossed by three gables whose stone ends show above it on both fronts.
 def roof():
     kit.hip(-30.6, 29.9, -18.7, 18.9, CORNICE + 0.1, 3.2, ROOF)
     for x in (-19.2, -0.2, 18.8):

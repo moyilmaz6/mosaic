@@ -4,8 +4,7 @@ import kit
 
 MEMBRANE, PANELS, RUBBLE, FLOOR, BRICK, VOID, MARBLE = "trencadis", "concrete", "travertine", "travertine_shade", "brick_red", "void", "honey"
 
-# Outlines in the look's frame (+y bearing 16, toward Curetes Street; the hill rises toward -y), from OpenStreetMap
-# ways 183304708 (Terrace House 2), 183304726 (Terrace House 1) and 760906290 (Alytarch's Stoa).
+# OpenStreetMap ways 183304708, 183304726 and 760906290.
 HOUSE2 = [
     (1.7, -40.1), (-17.1, -40.0), (-54.2, -40.2), (-52.8, 49.9), (-49.7, 49.9), (-49.6, 56.7), (-31.6, 50.0),
     (-26.7, 50.2), (-15.7, 44.9), (2.2, 34.4), (2.2, 29.4),
@@ -13,7 +12,6 @@ HOUSE2 = [
 HOUSE1 = [(51.4, -41.0), (1.7, -40.1), (2.2, 29.4), (46.3, 10.1), (46.9, 4.0)]
 STOA = [(2.2, 34.4), (2.2, 29.4), (46.3, 10.1), (48.9, 13.9)]
 
-# The protective roof's bays: 4 across, 7 down the slope, in three stepped blocks (rows from the hill down).
 X0, BX, NX = -54.2, 14.1, 4
 Y0, Y1, NY = -40.1, 56.7, 7
 BY = (Y1 - Y0) / NY
@@ -21,7 +19,7 @@ BLOCKS = [(0, 2, 12.0), (2, 4, 10.0), (4, 7, 8.0)]
 RISE, FASCIA, OVERHANG, VALLEY = 1.8, 0.5, 0.8, 0.6
 LOUVRE, CHAMFER, POST_EVERY = 1.2, 0.35, 5.0
 
-# Terrace House 1's shops on the street: the front line, the back line and the cross walls (OpenStreetMap).
+# OpenStreetMap.
 SHOP_FRONT = ((2.2, 29.4), (46.3, 10.1))
 SHOP_BACK = [(13.2, 18.2), (16.0, 17.0), (19.4, 15.5), (22.9, 14.1), (27.2, 12.3), (30.9, 10.7), (34.8, 9.1), (38.6, 7.5), (46.9, 4.0)]
 SHOP_WALLS = [
@@ -89,7 +87,6 @@ def row_y(j):
     return Y0 + j * BY
 
 
-# The roof's height over a block's rows: a low pyramid tent on each bay, flat at the eave outside them.
 def surface(x, y, j0, j1, eave):
     i, j = math.floor((x - X0) / BX), math.floor((y - Y0) / BY)
     if not (0 <= i < NX and j0 <= j < j1):
@@ -154,7 +151,6 @@ def roof(plan, j0, j1, eave, step):
             kit.box(x0, y - VALLEY / 2, eave - 0.1, x1, y + VALLEY / 2, eave + 0.35, PANELS)
 
 
-# The stretches of the line a -> b inside a polygon, as coordinates along the line's own axis (x or y).
 def spans_inside(points, a, b):
     k = 1 if a[0] == b[0] else 0
     c = a[1 - k]
@@ -187,7 +183,6 @@ def louvres(plan, z0, z1):
                 kit.box(-0.3, -0.2, z0, 0.3, CHAMFER + 0.3, z1, PANELS)
 
 
-# Walls rise in tiers, each block's from the eave of the block below; roofs overhang every side but the step up.
 def enclosure():
     under = 0.0
     for j0, j1, eave in sorted(BLOCKS, key=lambda b: b[2]):
@@ -255,7 +250,6 @@ def rooms():
                 k += 1
 
 
-# A wall along a straight run, broken into lengths with doorways between them and ragged tops.
 def walls(run, k):
     if len(run) < 3:
         return

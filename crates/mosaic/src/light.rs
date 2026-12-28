@@ -7,13 +7,12 @@ use crate::vec::Vec3;
 pub(crate) const SHADOW_SIDE: u32 = 2048;
 pub(crate) const COVER_SIDE: u32 = 2048;
 const REACH: f64 = 2.0;
-// The shader's own.
+// Must match the shader.
 const OCCLUSION_M: f64 = 10.0;
 const DEPTH_STEPS: f64 = 65_536.0;
 const ANCHOR_DEG: f64 = 360.0 / 4096.0;
 const UP: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
-// The one light at a zoom, in the centre's east, north, up frame.
 pub(crate) struct Light {
     sun: Vec3,
     elevation: f64,
@@ -47,14 +46,12 @@ impl Light {
         self.shadow.max(self.landmark_shadow)
     }
 
-    // Toward the light, and the strongest shadow strength when something casts, else 0.
     pub(crate) fn sun(&self, casts: bool) -> [f32; 4] {
         let s = self.sun;
         let strength = if casts { self.strongest() } else { 0.0 };
         [s.x as f32, s.y as f32, s.z as f32, strength]
     }
 
-    // The box over the view's ground, from the lowest ground to `RAISED_M` above the highest.
     pub(crate) fn rows(&self, view: &View) -> [[f32; 4]; 3] {
         let ground = Ground::of(view);
         let w = self.sun;
@@ -69,12 +66,10 @@ impl Light {
         ]
     }
 
-    // How far from its foot something `rise_m` metres high darkens the ground.
     pub(crate) fn darkens_m(&self, rise_m: f64) -> f64 {
         rise_m / self.elevation.tan() + OCCLUSION_M
     }
 
-    // Tints at `shadow` and at `landmark_shadow`, each in the light's hue; cover rows seen from above.
     pub(crate) fn lighting(&self, view: &View, gamma: f32) -> Lighting {
         let [sun, sky] = self.tints(self.shadow);
         let [landmark_sun, landmark_sky] = self.tints(self.landmark_shadow);
@@ -92,7 +87,6 @@ impl Light {
         }
     }
 
-    // The sun's and the sky's tints at a shadow strength, scaled so a roof in full sun keeps its brightness.
     fn tints(&self, shadow: f32) -> [[f32; 4]; 2] {
         let ambient = 1.0 - shadow;
         let direct = shadow / self.elevation.sin() as f32;

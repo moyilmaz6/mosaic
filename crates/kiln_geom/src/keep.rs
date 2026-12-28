@@ -19,7 +19,6 @@ pub struct KeepRule {
     pub store: KeepZoom,
 }
 
-// Appends one keep-zoom per vertex: pins MIN or ANCHOR, exact where present at `rule.store`, else maybe NEVER.
 pub fn keep_zooms(
     rule: KeepRule,
     xy: &[Pos],

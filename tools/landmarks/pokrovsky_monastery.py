@@ -10,7 +10,6 @@ BASE = [(-4.5, -6.6), (4.5, -6.6), (4.5, -1.1), (6.5, 1.9), (6.5, 7.6), (4.6, 10
         (-1.9, 18.3), (-4.6, 15.5), (-4.6, 10.4), (-6.5, 7.6), (-6.5, 1.9), (-4.5, -1.1)]
 ARCADE, GALLERY, EAVES, PENT = 8.0, 10.4, 10.8, 11.9
 
-# Each tier: (z0, z1, apothem, window (width, sill, head)), then its bania: (rise, colour, next apothem).
 CENTRE = (4.8, [(11.4, 20.0, 4.65, (1.3, 13.6, 18.4), (2.2, GREEN)),
                 (22.2, 27.8, 3.7, (1.1, 23.4, 26.8), (2.0, GREEN)),
                 (29.8, 33.6, 2.75, (0.85, 30.5, 32.9), (3.0, GOLD))], "lantern")
@@ -40,13 +39,11 @@ def octagon(apothem, y, x=0.0):
     return kit.Polygon(circum(apothem), 8, start=22.5, x=x, y=y)
 
 
-# An eight-sided revolved profile of (apothem, z) points with its flats square to the axes.
 def octo(profile, colour, y, x=0.0):
     with kit.frame(x, y, turn=22.5):
         kit.lathe([(circum(a), z) for a, z in profile], colour, segments=8, smooth=False)
 
 
-# An Orthodox cross h tall from z, its bars t thick, its arms across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.26 * h, y - t / 2, z + 0.66 * h - t / 2, x + 0.26 * h, y + t / 2, z + 0.66 * h + t / 2, GOLD)
@@ -198,7 +195,6 @@ OZ_X = 30.3
 NAVE, AISLE, OZ_WEST, OZ_EAST, OZ_END, PORCH_W, PORCH_Y = 5.35, 11.7, -19.6, 9.4, 15.8, 3.4, -22.8
 AISLE_TOP, AISLE_RIDGE, NAVE_TOP, NAVE_RISE, APSE_TOP, APSE_RISE, SIDE_TOP, PORCH_TOP = 9.0, 11.0, 13.0, 5.0, 12.0, 4.5, 8.0, 6.0
 GABLE = [(-NAVE, NAVE_TOP), (-3.6, NAVE_TOP + 1.8), (-3.6, NAVE_TOP + 2.8), (-1.6, NAVE_TOP + 4.6), (0.0, NAVE_TOP + 5.2)]
-# Onion turrets (x, y, shaft top, onion scale): the west front's, the nave's east corners, the aisles' and the east end's.
 TURRETS = [(sx * 4.3, -19.1, 16.8, 1.15) for sx in (-1, 1)] + [(sx * 4.3, 8.6, 16.4, 1.0) for sx in (-1, 1)] + \
           [(sx * 10.9, -18.9, 10.0, 0.78) for sx in (-1, 1)] + [(sx * 10.9, 8.6, 10.0, 0.78) for sx in (-1, 1)] + \
           [(sx * 11.0, 14.2, 8.4, 0.7) for sx in (-1, 1)]
@@ -298,7 +294,6 @@ def house_body():
     kit.box(-WING0 - 0.2, -CORE_V, 0.0, WING0 + 0.2, CORE_V, HOUSE_TOP, YELLOW)
 
 
-# Window bays (u along the face) on each face of the house, the outside on the left of a to b.
 def house_faces():
     for sx in (-1, 1):
         with kit.frame(mirror=sx < 0):

@@ -6,7 +6,6 @@ use tessera::Manifest;
 
 use crate::globe::TileKey;
 
-// A span of the archive's bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Range {
     pub offset: u64,
@@ -14,7 +13,6 @@ pub struct Range {
     pub generation: u64,
 }
 
-// What the map needs from the tiles' host: an archive's bytes, or a tile set's manifest or tile; one for an older `generation` is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
     Range(Range),
@@ -22,7 +20,6 @@ pub enum Part {
     Tile { key: TileKey, generation: u64 },
 }
 
-// The first `structure` parts are the archive's header, root, metadata and leaf directories, or the tile set's manifest.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wanted {
     pub parts: Vec<Part>,
@@ -174,7 +171,6 @@ impl Source {
         }
     }
 
-    // Past `ASKED` remembered parts, forgets those not wanted now; a fetch the host dropped is never delivered.
     pub(crate) fn settle(&mut self, wanted: &HashSet<Part>) {
         if self.asked.len() > ASKED {
             self.asked.retain(|part, _| wanted.contains(part));

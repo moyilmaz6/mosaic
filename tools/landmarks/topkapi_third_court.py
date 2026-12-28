@@ -10,7 +10,6 @@ def rect(box):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-# The faces of a box (x0, x1, y0, y1) as plan segments, each with its outside on the left: n, e, s, w.
 def faces(box):
     x0, x1, y0, y1 = box
     c = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
@@ -22,7 +21,6 @@ def hip(box, z, rise, over=OVER):
     kit.hip(x0 - over, x1 + over, y0 - over, y1 + over, z, rise, LEAD)
 
 
-# A low lead skirt from the eaves of `box` (out by `over`) rising `rise` to a flat top drawn in by `inset`: a kiosk's wide eaves.
 def skirt(box, z, rise, over, inset, thick=0.35):
     x0, x1, y0, y1 = box
     outer = rect((x0 - over, x1 + over, y0 - over, y1 + over))
@@ -41,7 +39,6 @@ def bays(a, b, count):
     return [a + (k + 0.5) * step for k in range(count)]
 
 
-# A walled block under a hipped lead roof; windows are (faces, count, width, sill, head, depth) rows cut into it.
 def block(box, eave, rise, windows=(), over=OVER, colour=WALL):
     def body():
         kit.box(box[0], box[2], 0.0, box[1], box[3], eave, colour)
@@ -62,7 +59,6 @@ def block(box, eave, rise, windows=(), over=OVER, colour=WALL):
         hip(box, eave, rise, over)
 
 
-# A court portico along a to b (the court on its left): `count` arches `depth` deep under the range's roof.
 def portico(a, b, count, top, depth, width, head, colour=WALL, shade=SHADE, z0=0.0, pointed=0.0):
     kit.openings(kit.Line(a, b), count, z0, top, width, z0, head, colour, shade, depth=depth - 0.4, back=0.4, arch=True, pointed=pointed)
 
@@ -178,7 +174,6 @@ def privy():
     hip(SOFA_PORTICO, 7.5, 1.8, 0.8)
 
 
-# The Privy Chamber's dormitory along the court's north-west side, its portico on the court.
 def dormitory_west():
     north, south = (-57.9, -34.9, -14.6, 10.2), (-57.9, -37.6, -28.0, -14.6)
     block(north, 8.5, 0.0, windows=[("w", 8, 1.0, 2.2, 5.2, 0.5)])
@@ -253,7 +248,6 @@ def seferli():
 KIOSK_EAVE = 6.0
 
 
-# A kiosk's drum and lead dome over its eaves skirt, with its alem.
 def kiosk_dome(x, y, z, r, rise, drum, finial, sides=8):
     kit.prism(kit.trace(kit.Polygon(r + 0.3, sides, start=180.0 / sides, x=x, y=y)), z, z + drum, WALL)
     kit.prism(kit.trace(kit.Polygon(r + 0.6, sides, start=180.0 / sides, x=x, y=y)), z + drum, z + drum + 0.4, WALL)

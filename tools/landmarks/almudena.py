@@ -93,7 +93,6 @@ def outer_chapel(s):
     return [(s * x, y) for x, y in plan]
 
 
-# The faces carrying openings: (x, y, outward bearing, half length, kind) in the model frame.
 def wing_faces():
     for s, inner, pav, end, back, front, pav_back, pav_front in WINGS:
         mid = (inner + pav) / 2

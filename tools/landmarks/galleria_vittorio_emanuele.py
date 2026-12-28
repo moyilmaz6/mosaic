@@ -32,7 +32,6 @@ def arc(a, b, z=SPRING, steps=ARC):
     return [(a * math.cos(math.pi * i / steps), z + b * math.sin(math.pi * i / steps)) for i in range(steps + 1)]
 
 
-# A closed iron band along surface points: centres, outward normals and side directions per point.
 def band(points, outs, sides, width, height, colour):
     rows = []
     for c, out, side in zip(points, outs, sides):
@@ -51,7 +50,6 @@ def rib(y, width=RIB, proud=PROUD, colour=IRON):
     kit.prism(ring, y - width / 2, y + width / 2, colour, axis="y", smooth=True)
 
 
-# A half-dome closing a vault at y: semi-axes HALF across, depth along +y, RISE up.
 def hood(y, depth, steps=6):
     def at(u, phi):
         return Vector((HALF * math.cos(phi) * math.cos(u), y + depth * math.sin(u), SPRING + RISE * math.sin(phi) * math.cos(u)))

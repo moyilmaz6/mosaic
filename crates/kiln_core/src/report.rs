@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Counter, Counts, Usage};
 
-// One command's measurements; stages may be opened while `&mut Run` is passed on.
 pub struct Run {
     state: Arc<Mutex<State>>,
 }
@@ -33,7 +32,6 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl Run {
-    // `build`: the engine build id, computed by the binary's build script.
     pub fn new(command: &str, build: [u8; 32]) -> Run {
         let state = State {
             command: command.to_owned(),
@@ -76,7 +74,6 @@ impl Run {
         }
     }
 
-    // A stage measured by its caller, for stages that overlap in time.
     pub fn add_stage(&self, stage: StageReport) {
         lock(&self.state).stages.push(stage);
     }
@@ -142,7 +139,6 @@ impl Run {
     }
 }
 
-// On drop records wall time, CPU time, page faults, peak RSS and bytes written into its Run.
 #[must_use = "a stage ends when its guard drops"]
 pub struct StageGuard {
     state: Arc<Mutex<State>>,
@@ -209,7 +205,6 @@ pub struct StageReport {
     pub cores: f64,
     pub peak_rss_bytes: u64,
     pub bytes_written: u64,
-    // Null where the stage is not one stretch of process time (stages measured by their caller).
     #[serde(default)]
     pub user_cpu_s: Option<f64>,
     #[serde(default)]
@@ -221,7 +216,6 @@ pub struct StageReport {
 }
 
 impl StageReport {
-    // A stage with only the figures its caller measured.
     pub fn measured(name: &str, wall_s: f64, cpu_s: f64, peak_rss_bytes: u64) -> StageReport {
         StageReport {
             name: name.to_owned(),
@@ -238,14 +232,12 @@ impl StageReport {
     }
 }
 
-// Bake only: the counters of one zoom's tasks, every listed counter present.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ZoomReport {
     pub zoom: u8,
     pub counters: BTreeMap<String, u64>,
 }
 
-// Bake only: one row per (zoom, layer) that ran a unit, every phase present, in thread nanoseconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PhaseReport {
     pub zoom: u8,
@@ -254,7 +246,6 @@ pub struct PhaseReport {
     pub ns: BTreeMap<String, u64>,
 }
 
-// Ingest only: one row per dataset, its stage times and its counters.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatasetReport {
     pub dataset: String,
@@ -262,7 +253,6 @@ pub struct DatasetReport {
     pub counters: BTreeMap<String, u64>,
 }
 
-// Bake only: one row per (layer, zoom), over the data units (a fill unit has no key row; `units.fill` counts them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LayerReport {
     pub layer: String,
@@ -273,7 +263,6 @@ pub struct LayerReport {
     pub bytes_p99: u64,
 }
 
-// Bake only: per label layer and zoom, summed over its tiles.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelReport {
     pub layer: String,
@@ -287,7 +276,6 @@ pub struct LabelReport {
     pub bytes: u64,
 }
 
-// Bake only: per layer, summed over zooms and units, what each profile stage dropped.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DropReport {
     pub layer: String,

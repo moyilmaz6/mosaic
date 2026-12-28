@@ -66,7 +66,6 @@ def arc_point(r, bearing):
     return (r * math.sin(t), CURVE_Y + r * math.cos(t))
 
 
-# The stretches (u0, u1) of the face a to b lying inside any of the rectangles: where another block covers it.
 def covered(a, b, rects, pad=0.05):
     length = math.dist(a, b)
     out = []
@@ -109,7 +108,6 @@ def shapes(row, u):
     return [outline(kind, size, low, high, u)]
 
 
-# Window rows cut into the face a to b, bays about `pitch` wide on the stretches no other block covers.
 def cut_face(a, b, rows, rects, pitch=PITCH, least=3.5, depth=DEPTH):
     length = math.dist(a, b)
     with kit.side(a, b):
@@ -120,7 +118,6 @@ def cut_face(a, b, rows, rects, pitch=PITCH, least=3.5, depth=DEPTH):
                         kit.hole(shape, depth, SHADE, GLASS)
 
 
-# Pilasters at the bay edges and stone sills under the middle row of the face a to b.
 def dress_face(a, b, rows, rects, top, pitch=PITCH, least=3.5):
     length = math.dist(a, b)
     with kit.side(a, b):
@@ -343,7 +340,6 @@ def dome():
     ribs(dome_profile(), 16, 0.35, 0.22, squash)
 
 
-# Ribs over the squashed dome: `count` bands `width` wide standing `height` proud along the profile's meridians.
 def ribs(profile, count, width, height, squash):
     for k in range(count):
         t = 2 * math.pi * (k + 0.5) / count

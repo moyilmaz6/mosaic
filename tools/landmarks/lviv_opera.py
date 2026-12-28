@@ -53,7 +53,6 @@ def ring_of(points):
     return pts + pts[:1]
 
 
-# The stretches (u0, u1) of the face a to b lying inside any of the rectangles: where another block covers it.
 def covered(a, b, rects, pad=0.05):
     length = math.dist(a, b)
     out = []
@@ -252,7 +251,6 @@ def figure(height):
     kit.statue(0.0, 0.0, 0.0, height, FIG, squash=0.72, width=1.2, segments=10)
 
 
-# A winged bronze standing on (x, y, z) facing -y, about 4.2 m to the head; with palm, the right arm raises a gilt palm.
 def winged(x, y, z, palm=False, spread=22.0):
     with kit.frame(x, y, z):
         figure(4.2)
@@ -266,7 +264,6 @@ def winged(x, y, z, palm=False, spread=22.0):
             kit.tube([(-0.42, -0.05, 3.35), (-0.7, -0.4, 2.8), (-0.55, -0.75, 2.4)], [0.2, 0.17, 0.15], FIG, segments=6, cap=True)
 
 
-# A corner group on its pedestal top: the winged figure and a smaller seated companion on the outer side.
 def group(x, y, z, s):
     kit.box(x - 1.35, y - 1.35, z, x + 1.35, y + 1.35, z + 0.4, FIG)
     winged(x - s * 0.2, y + 0.1, z + 0.4)
@@ -368,7 +365,6 @@ def stage_dress():
         muses(s * 13.6, DOME_Y, STAGE_TOP + 3.4, s)
 
 
-# Podhorski's bronze pair seated on a side pediment's apex, facing outward along x.
 def muses(x, y, z, s):
     with kit.frame(x, y, z - 0.6, turn=90.0 * s):
         kit.box(-1.6, -0.9, 0.0, 1.6, 0.9, 0.6, FIG)

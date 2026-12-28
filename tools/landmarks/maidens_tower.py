@@ -25,13 +25,11 @@ BEACON = (10.6, -16.6)
 QUAY = [(-23.76, 2.28), (-23.78, 19.05), (10.09, 20.25), (13.49, 17.07), (15.23, 14.31), (11.34, -14.11), (9.72, -15.29), (-16.47, -14.89), (-21.0, -4.55)]
 
 
-# Octagon corners round the tower's axis, its flats facing the square's sides.
 def octagon(apothem):
     r = apothem / math.cos(math.radians(22.5))
     return [(CX + r * math.sin(math.radians(22.5 + 45.0 * k)), CY + r * math.cos(math.radians(22.5 + 45.0 * k))) for k in range(8)]
 
 
-# The square's corner under each octagon corner, so a loft between them flares from the shaft to the balcony.
 def square_under():
     out = []
     for k in range(8):
@@ -40,7 +38,6 @@ def square_under():
     return out
 
 
-# The four faces of a rectangle as (a, b) with the outside on the left, by the axis they face.
 def faces(x0, x1, y0, y1):
     corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
     return {side: (corners[k], corners[(k + 1) % 4]) for k, side in enumerate(("+y", "+x", "-y", "-x"))}
@@ -110,7 +107,6 @@ def block():
         kit.merlons(kit.Line(a, b), 2.0, PARAPET, MERLON, 1.1, 0.7, STONE)
 
 
-# The pavilion's walls with their windows' u along each: three each side of the portico on the front, two on each end.
 def pavilion_walls():
     mid = (PY0 + PY1) / 2 - PY0
     front = [mid + s * d for d in (3.6, 5.7, 7.8) for s in (-1.0, 1.0)]

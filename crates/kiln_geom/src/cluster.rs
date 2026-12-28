@@ -30,7 +30,6 @@ struct Query {
     shell: u32,
 }
 
-// cluster[i]: the least member within one step of or nested in member i; valid[i]: i is valid and nests.
 pub fn clusters(
     rings: &Rings,
     members: &[u32],

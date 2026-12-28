@@ -1,5 +1,3 @@
-// A store is a manifest and, per dataset, self-contained shard files read by cast; the format is private to this crate.
-
 mod build;
 mod format;
 mod manifest;
@@ -21,7 +19,6 @@ pub use view::{
     Attr, CellView, Column, DatasetView, Lists, ShardView, Sparse, Store, StrList, Strs, Value,
 };
 
-// Section tags the writer's byte accounting groups by.
 pub mod section {
     pub use crate::format::tag::*;
 }

@@ -223,7 +223,6 @@ class DemoActivity : Activity() {
     }
 }
 
-// Spread over about a phone's screen at the camera, closer together in the middle.
 private fun scattered(count: Int, camera: Camera): List<Glow> {
     val colours = listOf(0xFFFF9E40.toInt(), 0xFFFF5973.toInt(), 0xFF66A6FF.toInt(), 0xFFFFD98C.toInt())
     val point = 360 / (512 * 2.0.pow(camera.zoom))

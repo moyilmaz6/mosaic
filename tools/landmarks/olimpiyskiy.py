@@ -8,7 +8,7 @@ import kit
 MEMBRANE, SKYLIGHT, STRUCTURE, DARK, BLUE, YELLOW = "marble", "marble", "concrete", "anthracite", "seat_blue", "seat_yellow"
 FACADE, MAST, TRACK = "glass_pale", MEMBRANE, "seat_blue_deep"
 
-# The roof's outer edge and the podium (OpenStreetMap way 4319883), in the look's frame.
+# OpenStreetMap way 4319883.
 OUTER = [
     (101.5, -70.4), (103.5, -63.0), (106.4, -52.3), (108.0, -33.7), (108.3, -24.4), (108.3, -17.9), (108.4, 23.9),
     (108.0, 35.6), (106.1, 54.2), (100.9, 72.2), (92.7, 89.0), (81.6, 104.1), (68.4, 117.2), (52.9, 127.8),
@@ -20,11 +20,9 @@ OUTER = [
     (-27.5, -137.4), (-17.9, -139.9), (0.7, -141.4), (14.3, -140.1), (19.4, -139.6), (37.4, -134.7), (53.1, -127.3),
     (69.6, -115.9), (82.8, -102.6), (93.5, -87.3),
 ]
-# The stands' front, the running track's outer edge (way 166555280): straights at x0 +- half from y0 to y1, ends half ellipses `end` deep; and the grass (way 119390033).
 TRACK_EDGE = (-0.6, 56.6, -41.7, 47.9, 52.8)
 PITCH = [(-36.1, 56.8), (-35.7, -51.0), (35.4, -50.8), (35.1, 57.0)]
 
-# The roof's opening, measured from the aerials: an ellipse round the track's centre.
 OPENING = (52.0, 71.5, -0.5, 3.0)
 
 MASTS = 80
@@ -41,7 +39,6 @@ TENT, SWELL, LIGHT, LIGHT_RISE = 0.3, (0.5, 0.8), 0.2, 0.45
 BANDS_Z, BAND = (15.5, 21.5, 27.5), 0.7
 APRON, TRACK_Z = 3.5, 0.12
 
-# The bowl from the podium's foot up the façade, under the roof and down the two tiers to the track: (fraction from the front to the outline, offset out, z, colour).
 UPPER, LOWER = "upper", "lower"
 BOWL = [
     (1.0, 0.0, 0.0, STRUCTURE),
@@ -61,7 +58,6 @@ BOWL = [
     (0.0, 0.0, 1.4, STRUCTURE),
     (0.0, 0.0, 0.0, None),
 ]
-# Share of yellow seats in each band of a tier, from its back to its front.
 BANDS = {UPPER: [0.2, 0.3, 0.4, 0.5, 0.6], LOWER: [0.6, 0.7, 0.75, 0.8, 0.85]}
 
 
@@ -83,7 +79,6 @@ def walk(s):
     return OUT[i].lerp(OUT[(i + 1) % len(OUT)], (s - EDGES[i]) / (EDGES[i + 1] - EDGES[i]))
 
 
-# Arc length along the outline where it crosses the axis at the north end, so mast 0 stands on the axis.
 def north():
     for i, (a, b) in enumerate(zip(OUT, OUT[1:] + OUT[:1])):
         if a.y > 0 and (a.x <= 0.0 < b.x):
@@ -120,7 +115,6 @@ def nearest(polygon, p):
     return best
 
 
-# Faces between closed rings of 3D points, each ring a row of the section walked up the outside with the solid on its left; `outward[j]` is station j's horizontal direction out, colour(i, j) paints the cell above row i.
 def skin(rows, outward, colour, smooth=True):
     n = len(rows[0])
     with kit.welded():

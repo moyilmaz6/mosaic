@@ -30,7 +30,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) / 2
 
 
-# Plan points walked clockwise, so each edge a to b has the outside on its left (kit.side's frame).
 def clockwise(points):
     return list(points) if area(points) < 0 else list(points)[::-1]
 
@@ -57,7 +56,6 @@ NE_WING = rect(2.3, 38.3, 42.4, 49.4)
 NE_BACK = rect(7.6, 45.0, 31.0, 51.8)
 NE_PAVILION = rect(30.6, 49.4, 45.0, 79.4)
 
-# (name, plan, z0, top, kind)
 BLOCKS = [
     ("main", MAIN, 0.0, TOP, "two"),
     ("salon", SALON, 0.0, TOP, "salon"),
@@ -104,7 +102,6 @@ def outward(a, b, d=0.6):
     return (ax + bx) / 2 - (by - ay) / length * d, (ay + by) / 2 + (bx - ax) / length * d
 
 
-# The height up to which other ground blocks stand against the face a to b, sampled just outside its middle.
 def cover(a, b, own):
     p = outward(a, b)
     return max([top for name, plan, z0, top, _ in BLOCKS if name != own and z0 == 0.0 and inside(p, plan)] + [0.0])
@@ -152,7 +149,6 @@ def ground(u):
     return seg(1.2, 0.9, 2.4, 0.25, u)
 
 
-# The openings of one face: (outline, depth, reveal, back, dress) where dress names the trim it takes.
 def windows(name, kind, a, b):
     length = math.dist(a, b)
     hidden = cover(a, b, name)
@@ -219,7 +215,6 @@ def cuts():
                     kit.hole(outline, depth, reveal, back)
 
 
-# Plan lines along the runs of a block's faces that `open_` keeps, each walked with the outside on its left.
 def runs(plan, open_):
     es = edges(plan)
     keep = [open_(a, b) for a, b in es]
@@ -254,7 +249,6 @@ def rail_line(line, z, out=0.1, height=RAIL):
     kit.strip(line, out - 0.55, out + 0.05, z + height - 0.25, z + height, WHITE)
 
 
-# Inside a side frame: a balustrade from z along the face, its front `out` from it.
 def rail(u0, u1, z, out, height=RAIL):
     kit.box(u0, out - 0.5, z, u1, out, z + 0.3, WHITE)
     kit.box(u0, out - 0.42, z + 0.3, u1, out - 0.18, z + height - 0.25, WHITE)
@@ -295,7 +289,6 @@ def balcony(u0, u1, z, depth):
     kit.box(u1 - 0.55, -0.05, z + RAIL - 0.25, u1 + 0.05, depth + 0.05, z + RAIL, WHITE)
 
 
-# Inside a side frame: kit.surround's band round an outline, without the back face the wall hides.
 def trim(outline, band, proud, colour, back=-0.05):
     inner = [p for i, p in enumerate(outline) if math.dist(p, outline[i - 1]) > 1e-6]
     inner = inner if area(inner) > 0 else inner[::-1]

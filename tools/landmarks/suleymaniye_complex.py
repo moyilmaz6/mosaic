@@ -41,7 +41,6 @@ def windows(outline, rows, pitch, street=None, shop=3.8):
                     kit.hole(kit.opening(width, sill, head, head, u=length * (k + 0.5) / count), 0.6, SHADE, VOID)
 
 
-# The domed portico round a court: the ranges on `sides` lowered to `low` for `depth`, an open gallery behind pointed arches about `bay` apart.
 def portico(court, depth, sides, low, top, bay=4.2):
     ring = corners(court)
     for i, name in enumerate(SIDES):
@@ -90,7 +89,6 @@ def chimney(x, y, z, size=0.8, height=2.4):
     kit.needle(x, y, z + height, z + height + 0.8 * size, h * math.sqrt(2.0), STONE, sides=4)
 
 
-# A row of domed cells over x0..x1, y0..y1 along its longer side, roofs at z; chimneys between the cells on the `out` side ("-x", "+x", "-y", "+y").
 def cells(x0, x1, y0, y1, count, z, out=None):
     along_x = x1 - x0 >= y1 - y0
     length, width = (x1 - x0, y1 - y0) if along_x else (y1 - y0, x1 - x0)
@@ -112,7 +110,6 @@ def cells(x0, x1, y0, y1, count, z, out=None):
                 chimney(edge, y0 + (y1 - y0) * t, z)
 
 
-# A classroom: a block to `top` over x0..x1, y0..y1 with a row of arched windows above `sill` and its dome of radius r on a low drum.
 def classroom(x0, x1, y0, y1, top, r, sill):
     def body():
         kit.box(x0, y0, 0.0, x1, y1, top, STONE)
@@ -127,7 +124,6 @@ def classroom(x0, x1, y0, y1, top, r, sill):
     kit.domed((x0 + x1) / 2, (y0 + y1) / 2, top, r, 0.85 * r, 0.9, STONE, LEAD, segments=24)
 
 
-# A range building: the outline (with any extra blocks) to `top`, its courts cut through, porticoes round them, windows in the outside walls.
 def building(outline, top, courts=(), blocks=(), rows=WINDOW, pitch=6.5, street=None):
     def body():
         kit.prism(outline, 0.0, top, STONE)

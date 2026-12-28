@@ -4,7 +4,6 @@ import kit
 
 STONE, SHADE, GLASS, ROOF, GLAZE = "marble", "marble_shade", "glass", "lead", "glass_light"
 
-# The front faces the look's turn, 308.4, onto the plaza; the frame's origin is under the central tower.
 FRONT_FRAME = dict(x=2.537, y=12.32)
 PASAJE_TURN = 50.6
 
@@ -45,7 +44,6 @@ INTERIOR = [(-40.0, 16.4), (40.0, 16.4), (42.9, 21.7), (75.6, -7.3), (76.7, -6.4
 HALL_SIDE = [(10.2, -5.6), (24.1, -5.6), (27.8, -2.2), (27.8, 3.0), (24.3, 6.7), (10.2, 6.7)]
 HALL_REAR = [(-6.95, -9.85), (-6.95, -17.6), (-2.7, -21.4), (2.7, -21.4), (6.95, -17.6), (6.95, -9.85)]
 
-# In the pasaje frame: +y north along the Pasaje de Alarcon, +x east to the party wall.
 GALERIA = [(1.6, -21.8), (5.3, -24.8), (18.6, -23.8), (25.8, -15.3), (25.8, -0.6), (21.8, 2.7), (25.9, 7.8), (32.4, 2.6),
            (32.5, 36.3), (47.8, 36.3), (47.9, -64.2), (0.3, -60.6), (2.7, -32.1), (-3.1, -27.4)]
 PASAJE = (32.5, 47.8, -64.0, 36.3)
@@ -72,7 +70,6 @@ def inward(a, b, depth):
     return ((b[1] - a[1]) / d * depth, -(b[0] - a[0]) / d * depth)
 
 
-# The block behind a face from a to b (the outside on its left), `depth` deep.
 def block(a, b, depth):
     dx, dy = inward(a, b, depth)
     return [a, b, (b[0] + dx, b[1] + dy), (a[0] + dx, a[1] + dy)]

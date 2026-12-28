@@ -38,7 +38,6 @@ pub(crate) struct Spacing {
     pub wrap: Option<u16>,
 }
 
-// `Waiting` for a font the host was asked for; `Later` for this frame's budget.
 #[derive(Clone, Debug)]
 pub(crate) enum Shape {
     Ready(Arc<Shaped>),
@@ -141,7 +140,6 @@ impl Text {
         self.cache.clear();
     }
 
-    // Starts this frame's budget for shaping and distance fields: about 4 ms of work, estimated.
     pub(crate) fn begin(&mut self) {
         self.budget = BUDGET;
         self.atlas.begin();
@@ -220,7 +218,6 @@ impl Text {
         Shape::Ready(shaped)
     }
 
-    // None: not made yet, for this frame's budget or a full atlas; ask again next frame.
     pub(crate) fn glyph(&mut self, queue: &wgpu::Queue, key: GlyphKey) -> Option<AtlasGlyph> {
         if let Some(glyph) = self.atlas.get(key) {
             return Some(glyph);
@@ -269,7 +266,6 @@ impl Text {
         Some(glyph)
     }
 
-    // Glyph images made since the last call.
     pub(crate) fn made(&mut self) -> usize {
         std::mem::take(&mut self.made)
     }
@@ -306,7 +302,6 @@ impl Text {
         self.glyphs.upload(device, queue, glyphs);
     }
 
-    // Every outline, then every fill, inside the map's pass.
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
         self.glyphs.draw(pass, frame);
     }

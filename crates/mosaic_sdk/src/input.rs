@@ -230,7 +230,6 @@ impl Input {
         };
     }
 
-    // Lets the map turn once the fingers have twisted by `turn_slop` since the pair started.
     fn unlock(&mut self, feel: &Feel) {
         if let (Pair::Locked { angle: start, .. }, [a, b, ..]) = (self.pair, &self.down[..])
             && turn(start, angle(sub(a.1, b.1))).to_degrees().abs() >= feel.turn_slop
@@ -239,7 +238,6 @@ impl Input {
         }
     }
 
-    // Follows a pointer without moving the camera, so that a press that strays is no tap.
     pub(crate) fn track(&mut self, pointer: u32, to: [f64; 2], scale: f64, feel: &Feel) {
         if let Some(at) = self.down.iter().position(|&(i, _)| i == pointer) {
             self.down[at].1 = to;
@@ -393,7 +391,6 @@ impl Input {
     }
 }
 
-// Fingers that rise or fall together tilt; one that leads waits `tilt_wait` for the other, unless they pinch or part.
 fn decide(
     starts: [[f64; 2]; 2],
     now: [[f64; 2]; 2],
@@ -431,7 +428,6 @@ fn decide(
     }
 }
 
-// A start that read as a slide still becomes a tilt once both fingers clearly rise or fall together.
 fn tilts_late(from: [[f64; 2]; 2], now: [[f64; 2]; 2], scale: f64, feel: &Feel) -> bool {
     let slop = feel.tilt_slop * scale;
     let d = [sub(now[0], from[0]), sub(now[1], from[1])];
@@ -526,7 +522,6 @@ mod tests {
         matches!(input.pair, Pair::Locked { .. })
     }
 
-    // Guards the two-finger rules that are easy to break quietly: only an upright drag tilts, and a small twist never turns.
     #[test]
     fn two_fingers_tell_tilt_pinch_and_turn_apart() {
         let cases: [(&str, Path, Decision); 4] = [

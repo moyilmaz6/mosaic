@@ -5,7 +5,6 @@ use memmap2::Mmap;
 use super::{Result, format_err, map_file};
 use crate::format::{DirEntry, Header, decode_dir, find, unpack};
 
-// An archive, memory-mapped.
 pub struct Archive {
     map: Mmap,
     head: Header,
@@ -46,13 +45,11 @@ impl Archive {
         })
     }
 
-    // Every stored tile as (first tile id, run length, bytes), in TileID order.
     pub fn tiles(&self) -> impl Iterator<Item = (u64, u64, &[u8])> + '_ {
         self.entries()
             .filter_map(|e| Some((e.tile_id, u64::from(e.run), self.bytes(&e)?)))
     }
 
-    // Every stored tile as (tile id, bytes), in TileID order, runs expanded.
     pub fn each_tile(&self) -> impl Iterator<Item = (u64, &[u8])> + '_ {
         self.tiles()
             .flat_map(|(first, run, bytes)| (first..first + run).map(move |id| (id, bytes)))
@@ -70,7 +67,6 @@ impl Archive {
         &self.metadata
     }
 
-    // The file's bytes from `offset`, at most `len` of them; empty past the end.
     pub fn range(&self, offset: u64, len: u64) -> &[u8] {
         let from = offset.min(self.map.len() as u64);
         let to = offset.saturating_add(len).min(self.map.len() as u64);

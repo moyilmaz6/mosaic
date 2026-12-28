@@ -64,7 +64,6 @@ def hall_plan():
     return [(x0, y0), (x1, y0), (x1, y1 + 0.3), (x0, y1 + 0.3)]
 
 
-# A kokoshnik gable on a wall face: a block GABLE_HALF each side of u, round-headed, `thick` deep behind the face.
 def gable_outline(u):
     arc = [(u - GABLE_HALF * math.cos(math.pi * i / 12), GABLE_SPRING + GABLE_HALF * math.sin(math.pi * i / 12)) for i in range(13)]
     return [(u - GABLE_HALF, CORNICE - 0.6), (u + GABLE_HALF, CORNICE - 0.6)] + arc[::-1]
@@ -87,7 +86,6 @@ def church():
             kit.prism(gable_outline(length / 2), -1.0, 0.2, WALL, axis="y")
 
 
-# Window rows of a wall face: lower (u, width, head) and upper (u, width) openings.
 def windows(lower, upper, sill=1.2, upper_sill=8.8, upper_head=12.2, depth=0.8):
     for u, width, head in lower:
         kit.hole(arched(width, 0.0 if width >= 3.0 else sill, head, u), depth, SHADE, GLASS)
@@ -253,7 +251,6 @@ def cross(x, y, z, height, colour=GOLD):
         kit.prism([(-0.5 * arm, -0.25 * arm), (0.5 * arm, 0.25 * arm), (0.5 * arm, 0.25 * arm + 2 * w), (-0.5 * arm, -0.25 * arm + 2 * w)], -w, w, colour, axis="y")
 
 
-# A pear cupola on (x, y) from z: `height` tall, `r` at its widest, a ball and a cross `top` tall.
 def cupola(x, y, z, height, r, top):
     k = r / max(p[0] for p in PEAR)
     kit.lathe([(p[0] * k, z + p[1] * height) for p in PEAR], GOLD, x, y, segments=24)
@@ -283,7 +280,6 @@ def dome_profile():
     return [(DOME_R * math.cos(math.pi / 2 * i / DOME_STEPS), WINDOW_TOP + DOME_RISE * math.sin(math.pi / 2 * i / DOME_STEPS)) for i in range(DOME_STEPS + 1)]
 
 
-# Gilt rays down the dome from its crown: `count` wedges a fixed share of the circle wide, long and short in turn, `lift` proud.
 def rays(profile, count, share, long, short, lift=0.12):
     for k in range(count):
         t0 = 2 * math.pi * k / count

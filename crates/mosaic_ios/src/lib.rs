@@ -505,7 +505,6 @@ pub unsafe extern "C" fn mosaic_camera_for(
         .is_some()
 }
 
-// The view's own sight when there is a view, else the one the platform describes.
 unsafe fn sight_of(view: *const MosaicView, sight: *const MosaicSight) -> Option<Sight> {
     if let Some(view) = unsafe { view.as_ref() } {
         return Some(view.map.sight());

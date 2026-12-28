@@ -52,7 +52,6 @@ def rect(x0, z0, x1, z1):
     return [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
 
 
-# A recess `depth` into the long faces (end=False) or the end faces, of an elevation outline (across, z); its back face in `back`.
 def sunk(points, depth, back="marble_shade", end=False):
     half = HALF_W if end else HALF_D
     for s in (1, -1):

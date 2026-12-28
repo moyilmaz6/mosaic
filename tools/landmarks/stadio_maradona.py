@@ -94,7 +94,6 @@ def pylon(k):
         kit.box(-2.0, -0.6, roof_z(ROOF_IN) - 3.0, 2.0, 0.6, roof_z(ROOF_IN) + 1.6, WHITE)
 
 
-# One bay's roof section across its width, as (fraction of the bay, height above the roof line, colour of the strip after it).
 def profile(width):
     f0 = BARREL / width
     out = [(f0 * math.cos(math.pi / 2 * (1 - i / 4)), BARREL * math.sin(math.pi / 2 * (1 - i / 4)), WHITE) for i in range(4)]

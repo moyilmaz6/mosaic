@@ -24,7 +24,6 @@ pub enum SettingsError {
     Invalid { origin: String, message: String },
 }
 
-// Reads `path`, or takes the embedded default when None; returns (origin, text).
 fn read_text(
     path: Option<&Path>,
     default: &'static str,

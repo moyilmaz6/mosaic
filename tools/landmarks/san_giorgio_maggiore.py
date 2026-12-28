@@ -27,7 +27,6 @@ LANTERN_R, LANTERN_TOP = 1.9, 40.8
 
 TURRETS = [(7.1, -21.4), (-7.1, -21.4)]
 
-# Blocks beside the choir in our data (x0, y0, x1, y1, eaves, hip rise), model metres.
 BLOCKS = [
     (-28.4, -22.3, -11.5, -6.8, 16.0, 2.0),
     (-28.7, -32.4, -15.1, -22.3, 14.0, 1.5),

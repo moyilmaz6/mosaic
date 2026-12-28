@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Köppen–Geiger 1991–2020 at 0.1° (Beck et al. 2023) to the bake's grid: python3 -I tools/climate/make.py <zip>
+# Köppen–Geiger 1991–2020 at 0.1° (Beck et al. 2023), CC BY 4.0.
 import struct
 import sys
 import zipfile

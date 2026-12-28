@@ -5,11 +5,9 @@ import kit
 STONE, SHADE, VOID = "travertine", "travertine_shade", "void"
 PANE, IRON, RIDGE = "glass_light", "anthracite", "lead"
 
-# The crossing in the look's frame (turn 54); inside, +y runs down the San Carlo arm (bearing 182.95), +x down Toledo's.
 CROSSING = (8.85, 10.32)
 TURN = 182.95 - 54.0
 
-# The height of the block the cross sits on: 25.0 is the Galleria's own, 15.0 the map's corner blocks round it.
 BLOCK = 15.0
 NEIGHBOURS = 15.0
 CORNICE, TOP = 25.0, 26.0
@@ -25,7 +23,6 @@ PROUD, RIB = 0.35, 0.8
 CLERESTORY, EAVES, LIFT, SLAB = 1.2, 1.5, 0.6, 0.25
 END_WALL, END_PROUD = 1.2, 0.9
 
-# Arms as (turn in the crossing's frame, length to the portal, portal depth); the San Carlo arm's portal is the exedra's.
 ARMS = [(0.0, 47.8, 0.0), (90.0, 84.3, 5.6), (180.0, 61.2, 6.2), (270.0, 56.5, 2.8)]
 
 DRUM_TOP = BLOCK + 9.6
@@ -52,7 +49,6 @@ def turned(theta, x, y):
     return (x * math.cos(t) + y * math.sin(t), -x * math.sin(t) + y * math.cos(t))
 
 
-# The cross of arms and ranges walked clockwise, each side as (a, b, windowed).
 def outline():
     sides = []
     corners = []
@@ -148,7 +144,6 @@ def dome():
     kit.needle(0.0, 0.0, hat[-1][1] - 0.1, SPIRE, 0.35, IRON, sides=6)
 
 
-# A portal on the face a to b (outside on the left), `depth` deep: the great arch, paired columns with figures, and as asked a loggia, flank windows and a sculpted attic.
 def portal(a, b, depth, arch, spring, loggia=False, flank=0.0, attic=None):
     crown = spring + arch / 2
     with kit.side(a, b) as length:

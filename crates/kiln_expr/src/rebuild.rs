@@ -23,7 +23,6 @@ impl Row for Nothing {
 }
 
 impl Program {
-    // Partial evaluation: every node whose level is at most `upto` is folded using `known`.
     pub fn specialize(&self, known: &dyn Row, upto: Level) -> Program {
         let mut frame = Frame::new();
         let mut eval = self.row(known, &mut frame);
@@ -40,7 +39,6 @@ impl Program {
         b.finish(outputs)
     }
 
-    // The top-level `&&` operands of an output, each with its level, for conservative hoisting.
     pub fn conjuncts(&self, output: usize) -> Vec<(Level, Expr)> {
         let mut parts = Vec::new();
         self.and_parts(self.outputs[output].root, &mut parts);
@@ -70,7 +68,6 @@ impl Program {
         }]))
     }
 
-    // Conjuncts at or below `upto` stay; the rest become a new last output, whose index is returned.
     pub fn split(&mut self, output: usize, upto: Level) -> usize {
         let mut parts = Vec::new();
         self.and_parts(self.outputs[output].root, &mut parts);
@@ -87,7 +84,6 @@ impl Program {
         self.outputs.len() - 1
     }
 
-    // Whether the output depends on `slot`, through its lets too.
     pub fn reads(&self, output: usize, slot: Slot) -> bool {
         let mut seen = vec![false; self.nodes.len()];
         let mut todo = vec![self.outputs[output].root];

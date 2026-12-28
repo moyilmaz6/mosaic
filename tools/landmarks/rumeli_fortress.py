@@ -7,14 +7,13 @@ STONE, SHADE, VOID, TILE, LEAD, WHITE = "travertine", "travertine_shade", "void"
 THICK, WALK, PARAPET, LIP = 3.0, 8.0, 1.0, 0.9
 MERLON_H, MERLON_W, MERLON_D, MERLON_PITCH, MERLON_CAP = 1.3, 1.4, 0.9, 2.5, 0.3
 
-# (x, y, radius, walk, parapet inset): the round towers' centres from OpenStreetMap, their girths and heights from Wikipedia.
+# OpenStreetMap.
 SARICA = (-48.2, 113.1, 11.65, 25.4, 1.3)
 ZAGANOS = (-45.4, -112.0, 13.35, 18.4, 1.8)
 HALIL = (41.75, 3.3, 11.65)
 HALIL_LOW, HALIL_DRUM, HALIL_TOP = 15.0, 7.9, 19.4
 
 SMALL_R = 5.7
-# (x, y, walk, sides): sides 0 is round.
 SMALL = [
     (24.7, 19.3, 11.0, 0),
     (1.5, 98.2, 11.5, 8),
@@ -28,7 +27,7 @@ SMALL = [
 ]
 CORNER = (54.0, -104.9, 16.5)
 
-# The curtain walls' outer faces from OpenStreetMap, each walked with the courtyard on its left, tower to tower.
+# OpenStreetMap.
 WALLS = [
     [(37.3, 10.1), (28.7, 15.2)],
     [(18.5, 21.3), (6.5, 37.4), (7.5, 84.8), (7.0, 99.1)],
@@ -53,7 +52,6 @@ MOSQUE_TURN = 152.3
 MOSQUE_L, MOSQUE_W, EAVES, RIDGE = 13.2, 9.7, 5.4, 2.6
 
 
-# One merlon on z, its outer face on y = 0 facing +y, under a tile cap.
 def merlon(u, z):
     w = MERLON_W / 2
     kit.box(u - w, -MERLON_D, z, u + w, 0.0, z + MERLON_H, STONE)
@@ -83,7 +81,6 @@ def curtain(points):
             straight(b, a, WALK + PARAPET)
 
 
-# Slits (bearing, z) in a round drum of radius r round (x, y), inside carve's cuts.
 def slits(x, y, r, rows, count, start=0.0, width=0.9, height=1.6):
     for z in rows:
         for k in range(count):
@@ -92,7 +89,6 @@ def slits(x, y, r, rows, count, start=0.0, width=0.9, height=1.6):
                 kit.hole(kit.opening(width, z, z + height, z + height), 1.2, SHADE, VOID, proud=0.6)
 
 
-# A round tower of radius r from z0, its parapet `inset` in from the face at walk, crenellated, open on top.
 def drum(x, y, r, z0, walk, rows=(), count=8, segments=48, start=0.0, inset=0.0):
     floor = walk - 0.4
     crown = r - inset

@@ -1,5 +1,3 @@
-// Divided roads: opposite one-way sides of one class pair into one centre line; both keep the split zoom.
-
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -15,23 +13,18 @@ use crate::write::class_keys;
 
 pub(crate) const NO_TAG: u32 = u32::MAX;
 const SAMPLES_PER_GAP: f64 = 4.0;
-// Two sides travel within 30° of opposite directions: cos 30°.
+// cos 30°
 const ANTI_PARALLEL: f64 = 0.866_025_403_784_438_6;
-// A foot may move along the other side at most this many times the sample step, and back by a tenth of it.
 const MAX_STRIDE: f64 = 3.0;
 const MAX_BACKSTEP: f64 = 0.1;
-// Sides draw apart once their mean gap is this many px (256 px tiles).
 const SPLIT_PX: f64 = 1.5;
-// px per grid step at zoom z: 2^(z - 20).
 const STEP_PX_SHIFT: i32 = 20;
 const WORLD_STEPS: f64 = (1u64 << 28) as f64;
 const CUT_REACH: f64 = 4.0;
 
 type BorderEnd = (Pos, (u64, u64, u32));
 
-// The settings in shard class codes, with the shaping parameters the strokes are stored with.
 pub(crate) struct Rules {
-    // Per class code: its name and widest gap in metres, None when the class has no centre lines.
     classes: Vec<Option<(String, f64)>>,
     min_run_m: f64,
     keep: KeepRule,
@@ -54,7 +47,6 @@ impl Rules {
     }
 }
 
-// A matched stretch of a stroke: vertices from..to (kept at the store zoom) draw from `zoom`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Split {
     pub stroke: u32,
@@ -95,7 +87,6 @@ impl CentreLine {
 }
 
 pub(crate) struct Matched {
-    // By stroke, then vertex.
     splits: Vec<Split>,
     pub centres: Vec<CentreLine>,
     pub tally: Tally,
@@ -108,7 +99,6 @@ impl Matched {
     }
 }
 
-// Per class: one-way length, the length of both sides of matched stretches, stretches and their zooms.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tally(pub BTreeMap<String, ClassTally>);
 
@@ -134,28 +124,23 @@ impl Tally {
     }
 }
 
-// Per segment, its travel along the stroke: 1, -1, or 0 both ways or on a ramp.
 struct Cand {
     stroke: u32,
     key: (u64, u64, u32, u32),
     class: u16,
     border: [Option<(u64, u64, u32)>; 2],
-    // The class gap in grid steps.
     gap: f64,
     xy: Vec<Pos>,
-    // Arc length in grid steps at each vertex.
     cum: Vec<f64>,
     ranges: Vec<(u32, u32)>,
     entries: Vec<u32>,
     sign: Vec<i8>,
     line: Vec<u32>,
-    // Per line of the stroke: its name hash and the end of its route refs in `refs`.
     names: Vec<u64>,
     ref_ends: Vec<u32>,
     refs: Vec<u64>,
 }
 
-// Tells two sides of one road from two roads: the name hash (0 unnamed) and the sorted route refs.
 #[derive(Clone, Copy)]
 struct Label<'a> {
     name: u64,
@@ -163,7 +148,6 @@ struct Label<'a> {
 }
 
 impl Label<'_> {
-    // Named alike: equal names, either unnamed, or a route ref in common.
     fn alike(&self, other: &Label<'_>) -> bool {
         if self.name == 0 || other.name == 0 || self.name == other.name {
             return true;
@@ -225,7 +209,6 @@ impl Cand {
         }
     }
 
-    // Segment i's direction of travel, scaled by its length; zero when it is two-way.
     fn travel(&self, i: usize) -> [f64; 2] {
         let (a, b) = (self.at(i), self.at(i + 1));
         let t = f64::from(self.sign[i]);
@@ -233,7 +216,6 @@ impl Cand {
     }
 }
 
-// Where a sample's nearest opposite side lies: the candidate, its segment, the foot and its distance.
 #[derive(Clone, Copy)]
 struct Foot {
     cand: u32,
@@ -242,10 +224,8 @@ struct Foot {
     d: f64,
 }
 
-// No smaller than the widest gap, so a foot within the gap lies in the point's bucket or a neighbour's.
 struct Buckets {
     size: f64,
-    // (bucket, candidate, segment), sorted.
     entries: Vec<(u64, u32, u32)>,
 }
 
@@ -315,7 +295,6 @@ struct Matcher<'a> {
 }
 
 impl Matcher<'_> {
-    // Against `travel` and named alike, within `gap`; ties by distance, stroke id, segment.
     fn nearest(
         &mut self,
         p: [f64; 2],
@@ -373,7 +352,6 @@ impl Matcher<'_> {
     }
 }
 
-// One sample of a stretch: its arc position on the lower-id side, its foot's on the other, and the gap.
 #[derive(Clone, Copy)]
 struct Sample {
     s: f64,
@@ -387,7 +365,6 @@ struct Run {
     samples: Vec<Sample>,
 }
 
-// The strokes of one join cell (`join` = (level, Hilbert index)) paired where they are the two sides of one road.
 pub(crate) fn match_cell(
     c: &Ctx,
     w: &Walked,
@@ -503,7 +480,6 @@ fn class_name(rules: &Rules, class: u16) -> String {
         .map_or_else(String::new, |(name, _)| name.clone())
 }
 
-// The cell's strokes of a class with centre lines that are one-way anywhere, in stroke order.
 fn candidates(
     c: &Ctx,
     w: &Walked,
@@ -572,7 +548,6 @@ fn candidates(
     cands
 }
 
-// Where `ai` and one higher-id candidate are each other's nearest side, its foot moving steadily one way.
 fn stretches(m: &mut Matcher, ai: u32) -> Vec<Run> {
     let cands = m.cands;
     let a = &cands[ai as usize];
@@ -632,14 +607,12 @@ fn stretches(m: &mut Matcher, ai: u32) -> Vec<Run> {
     runs
 }
 
-// The first zoom at which a gap of `steps` grid steps is SPLIT_PX wide.
 fn split_zoom(steps: f64) -> u8 {
     (0..=31u8)
         .find(|&z| steps * f64::from(1u32 << z) >= SPLIT_PX * f64::from(1u32 << STEP_PX_SHIFT))
         .unwrap_or(31)
 }
 
-// The vertices kept at the store zoom that bound the widest stretch inside arc positions lo..hi.
 fn snap(cand: &Cand, keep: &[KeepZoom], store: KeepZoom, lo: f64, hi: f64) -> Option<(u32, u32)> {
     let kept = |&v: &usize| keep[v].present(store);
     let from = (cand.cum.partition_point(|&c| c < lo)..cand.xy.len()).find(kept)?;
@@ -649,7 +622,6 @@ fn snap(cand: &Cand, keep: &[KeepZoom], store: KeepZoom, lo: f64, hi: f64) -> Op
     (from < to).then_some((from as u32, to as u32))
 }
 
-// The polyline of `cand` from arc position `from` to `to`, reversed when `to` is before `from`.
 fn portion(cand: &Cand, from: f64, to: f64) -> Vec<[f64; 2]> {
     let (lo, hi) = (from.min(to), from.max(to));
     let mut out = vec![cand.point(lo)];

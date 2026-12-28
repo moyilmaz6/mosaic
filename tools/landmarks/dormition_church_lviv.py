@@ -44,14 +44,12 @@ def arched(width, sill, crown, u):
     return kit.opening(width, sill, crown - width / 2, crown, u=u)
 
 
-# A gilt cross `height` tall from z on (x, y), its arms across the church's axis.
 def cross(x, y, z, height, bar):
     t = 0.12 * bar + 0.06
     kit.box(x - t, y - t, z, x + t, y + t, z + height, GOLD)
     kit.box(x - bar / 2, y - t, z + 0.66 * height, x + bar / 2, y + t, z + 0.66 * height + 2 * t, GOLD)
 
 
-# Faces of the square of half-width a round (x, y), each as (a, b) with the outside on the left.
 def faces(a, x=TX, y=TY):
     c = [(x - a, y + a), (x + a, y + a), (x + a, y - a), (x - a, y - a)]
     return [(c[k], c[(k + 1) % 4]) for k in range(4)]
@@ -61,7 +59,6 @@ def square(a, z0, z1, colour, cap=None, x=TX, y=TY):
     kit.box(x - a, y - a, z0, x + a, y + a, z1, colour, top=cap)
 
 
-# A dome of `profile` (r, z) points on (x, y) with a glazed lantern, a ribbed cupola, a gilt ball and cross.
 def lantern_dome(x, y, profile, lantern_r, lantern_h, cross_h, ribs=0):
     kit.lathe(profile + [(0.0, profile[-1][1])], GREEN, x, y, segments=40)
     if ribs:
@@ -123,7 +120,6 @@ def triglyphs(length):
         kit.relief(u - 0.25, u + 0.25, FRIEZE + 0.1, EAVES - 0.6, 0.22, STONE)
 
 
-# The arcaded gallery along the church's north wall in the court, between the annex and the chapel.
 def gallery():
     x0, x1, y0, y1 = GALLERY
     kit.openings(kit.Line((x0, y0), (x0, y1)), 3, 0.0, GALLERY_EAVES, 2.4, 0.0, 3.7, STONE, PALE, depth=x1 - x0 - 0.5, back=0.5, arch=True)

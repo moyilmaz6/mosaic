@@ -23,7 +23,6 @@ use crate::{
     IngestCtx, IngestError, Result, Shard, centre, io_error, map, plan, rejoin, shared, strokes,
 };
 
-// Peak bytes a held row-group job holds per estimated raw vertex (map::vertices_in).
 const HELD_BYTES_PER_VERTEX: u64 = 64;
 const SEG_BYTES: u64 = size_of::<SegRec>() as u64;
 const VER_BYTES: u64 = size_of::<VerRec>() as u64;
@@ -33,15 +32,11 @@ pub(crate) fn held_bytes(plan: &plan::IngestPlan, h: &Held, index: usize) -> u64
     map::vertices_in(&plan.files[f], rg) * HELD_BYTES_PER_VERTEX
 }
 
-// The files of one type with a shared polygon or a line dataset, each row group mapped once into work files.
 pub(crate) struct Held<'p> {
     mains: &'p [plan::MappedDataset],
     line: Option<&'p plan::LineDataset>,
-    // The main whose rings share stretches.
     shared: Option<usize>,
-    // Group numbering: (plan file, row group), files in plan order.
     pub(crate) rgs: Vec<(usize, usize)>,
-    // The main datasets' shards: name and range of group numbering.
     shards: Vec<(&'p str, Range<usize>)>,
     chunks: Frames,
     lines: Frames,
@@ -49,7 +44,6 @@ pub(crate) struct Held<'p> {
     segs: Option<Buckets>,
     verify: Option<Buckets>,
     lines_read: AtomicU64,
-    // Points some ring of the main dataset passes more than once.
     touches: Mutex<Vec<u64>>,
     centre: Mutex<centre::Tally>,
     cut_ends: Mutex<BTreeMap<DatasetId, Vec<CutEnd>>>,
@@ -61,7 +55,6 @@ impl Held<'_> {
     }
 }
 
-// joins: its lines' (join cell, vertices); counts: its line dataset's, reported once.
 #[derive(Default)]
 struct HeldRg {
     chunks: Vec<(Frame, u64)>,
@@ -323,7 +316,6 @@ pub(crate) fn remove_dir(dir: &Path) -> Result<()> {
     }
 }
 
-// The held types in type order, their work files in `spill`; and per plan file whether it is held.
 pub(crate) fn held_groups<'p>(
     ctx: &IngestCtx,
     plan: &'p plan::IngestPlan,
@@ -391,7 +383,6 @@ pub(crate) fn held_groups<'p>(
     Ok((held, is_held))
 }
 
-// One held row group read once: its main chunks and line records into the work files, its ring segments into buckets.
 fn map_held(
     ctx: &IngestCtx,
     plan: &plan::IngestPlan,
@@ -474,7 +465,6 @@ struct Slot {
     main: usize,
 }
 
-// One shard of a held type's main dataset: its chunks decoded, shaped from its marks when shared, and written.
 fn write_held(
     ctx: &IngestCtx,
     builder: &StoreBuilder,

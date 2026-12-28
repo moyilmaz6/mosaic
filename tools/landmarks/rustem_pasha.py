@@ -31,7 +31,6 @@ BALCONY, BALCONY_R = T + 27.5, 1.95
 CONE_BASE, CONE_TIP = T + 33.1, T + 42.3
 
 
-# Arches cut `depth` into the wall face from a to b (outside on the left), `count` equal bays.
 def arches(a, b, count, width, sill, spring, crown, depth, reveal=SHADE, back=SHADE):
     with kit.side(a, b) as length:
         for u in [length * (i + 0.5) / count for i in range(count)]:

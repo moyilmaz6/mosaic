@@ -22,7 +22,6 @@ pub(super) struct Ins {
     pub(super) p: Pos,
 }
 
-// A line prepared for strokes; ins_end and range_end close its entries in the block.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Prep {
     ins_end: u32,
@@ -32,7 +31,6 @@ pub(super) struct Prep {
     pub(super) away: [[i32; 2]; 2],
 }
 
-// Per range its start in line numbering and its tuple in `table`.
 #[derive(Default)]
 pub(super) struct PrepBlock {
     pub(super) lines: Vec<Prep>,
@@ -78,13 +76,10 @@ pub(super) struct PrepScratch {
     tuple: Vec<u8>,
 }
 
-// The tuples of one join cell, interned by bytes in PARTS partitions by hash; equal bytes have equal ids.
 pub(crate) struct CellTuples {
     first_block: usize,
-    // Per block from `first_block`: where its tuples start in `ids`.
     base: Vec<u32>,
     ids: Vec<u32>,
-    // Ids of partition p start at starts[p].
     starts: Vec<u32>,
     parts: Vec<Table>,
 }
@@ -139,7 +134,6 @@ pub(super) fn number_cells(
         .sum()
 }
 
-// Partition p takes the tuples hashing to p, in block order, so ids do not depend on the thread count.
 pub(super) fn cell_tuples(
     blocks: &[PrepBlock],
     first_block: usize,
@@ -193,7 +187,6 @@ pub(super) fn cell_tuples(
     }
 }
 
-// Tuple rows in order of first use, one per distinct (tuple, tag) past `base`; the first chunk holds the table.
 fn number(
     cell: &mut [(Chunk, Vec<u32>)],
     ct: &CellTuples,
@@ -416,7 +409,6 @@ pub(crate) fn on_border(p: Pos, level: u8) -> bool {
     p[0].is_multiple_of(side) || p[1].is_multiple_of(side)
 }
 
-// A boundary on an existing vertex or an earlier boundary reuses it; returns the vertex count.
 fn insert_boundaries(xy: &[Pos], s: &mut PrepScratch, ins: &mut Vec<Ins>) -> usize {
     s.at.clear();
     if s.fractions.is_empty() {

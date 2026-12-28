@@ -24,7 +24,6 @@ static GRID: LazyLock<Vec<u8>> = LazyLock::new(|| {
     cells
 });
 
-// The Köppen symbol at the tiebreak's position: a point's own, a line's or a polygon's first vertex.
 pub(crate) fn climate(tiebreak: u64) -> &'static str {
     let node = Node::from_hilbert(31, tiebreak);
     let (lon, lat) = unproject(WorldXY {
@@ -44,7 +43,6 @@ mod tests {
 
     #[test]
     fn climate_grid_reads_true_in_both_hemispheres_and_both_longitude_signs() {
-        // Pins the grid's orientation: a flipped row or column order would plant the wrong trees everywhere.
         let at = |lon: f64, lat: f64| climate(tiebreak(project_pos(lon, lat)));
         assert_eq!(at(12.4924, 41.8902), "Csa", "Rome");
         assert_eq!(at(103.8198, 1.3521), "Af", "Singapore");

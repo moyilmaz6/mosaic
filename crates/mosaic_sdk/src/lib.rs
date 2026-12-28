@@ -1,5 +1,3 @@
-// One map on one surface, shared by every platform's binding: the frame, gestures, the animated move and the events.
-
 mod columns;
 mod input;
 mod load;
@@ -30,14 +28,12 @@ use crate::motion::{Fling, Fly, Motion, Zoom, moved};
 
 const RECENT: f64 = 0.1;
 
-// Who moved the camera: the person, with a gesture or a tap, or the app, by setting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
     Person,
     App,
 }
 
-// A camera a frame showed, what it shows, why it moved, and whether the move has stopped, glide included.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraMove {
     pub camera: Camera,
@@ -140,7 +136,6 @@ pub struct MapView {
 }
 
 impl MapView {
-    // `size` in device pixels, `scale` in device pixels per point; an error when the device has no GPU for the surface.
     pub async fn new(
         instance: wgpu::Instance,
         surface: wgpu::Surface<'static>,
@@ -239,7 +234,6 @@ impl MapView {
         &self.instance
     }
 
-    // `None` drops the surface and keeps the map; a surface the device cannot draw on is reported and dropped.
     pub fn set_surface(&mut self, surface: Option<wgpu::Surface<'static>>) {
         self.surface = surface.filter(|s| {
             let caps = s.get_capabilities(&self.adapter);
@@ -286,7 +280,6 @@ impl MapView {
         }
     }
 
-    // Steps and draws when anything changed; true while another display frame is wanted, and after every draw.
     pub fn frame(&mut self, now: f64) -> bool {
         self.now = now;
         self.load.stamp(now);
@@ -356,7 +349,6 @@ impl MapView {
                 || self.map.decoding())
     }
 
-    // The earliest time, on the clock of `frame`, at which the map wants a frame even with no input.
     pub fn wake_at(&self) -> Option<f64> {
         match self.gone {
             true => None,
@@ -364,7 +356,6 @@ impl MapView {
         }
     }
 
-    // Most important first, at most 8 in flight; each is answered by `deliver` or `fail` unless cancelled.
     pub fn fetches(&mut self) -> Vec<Fetch> {
         match self.gone {
             true => Vec::new(),
@@ -372,54 +363,45 @@ impl MapView {
         }
     }
 
-    // Fetches no longer wanted: the platform aborts them and reports nothing more of them.
     pub fn cancels(&mut self) -> Vec<u64> {
         self.load.cancels()
     }
 
-    // For a ranged fetch, fewer bytes than asked means the archive ends early; `tag` is the answer's ETag header.
     pub fn deliver(&mut self, id: u64, bytes: &[u8], tag: Option<&str>) {
         self.load.deliver(&mut self.map, id, bytes, tag);
         self.dirty = true;
     }
 
-    // The decoding jobs for the host's workers since the last call, in order.
     #[cfg(target_arch = "wasm32")]
     pub fn jobs(&mut self) -> Vec<HostJob> {
         self.map.jobs()
     }
 
-    // A host worker's result for one of `jobs`; the next frame takes it in.
     #[cfg(target_arch = "wasm32")]
     pub fn done(&mut self, bytes: &[u8]) {
         self.map.done(bytes);
     }
 
-    // `retry`: asked again later; otherwise not until `tiles` or `look` is set again.
     pub fn fail(&mut self, id: u64, retry: bool, why: &str) {
         self.load.fail(&mut self.map, id, retry, why);
         self.dirty = true;
     }
 
-    // The host has no such file (HTTP 404, or no local file): a tile set's tile is empty, anything else fails for good.
     pub fn missing(&mut self, id: u64, why: &str) {
         self.load.missing(&mut self.map, id, why);
         self.dirty = true;
     }
 
-    // A ranged fetch answered with the whole file: a replaced archive starts again, else the server is refused.
     pub fn whole(&mut self, id: u64) {
         self.load.whole(&mut self.map, id);
         self.dirty = true;
     }
 
-    // The archive's absolute URL, or a tile set's ending in "/"; setting it, even to the same one, starts it again.
     pub fn set_tiles(&mut self, url: Option<&str>) {
         self.load.set_tiles(&mut self.map, url);
         self.dirty = true;
     }
 
-    // The look folder's absolute URL; setting it, even to the same one, loads it again; `None` draws without a look.
     pub fn set_look(&mut self, url: Option<&str>) {
         if url.is_none() {
             self.map.clear_look();
@@ -428,7 +410,6 @@ impl MapView {
         self.dirty = true;
     }
 
-    // A country code; `None` or an empty code draws every disputed border as disputed.
     pub fn set_border_view(&mut self, country: Option<&str>) {
         self.map.set_border_view(country.filter(|c| !c.is_empty()));
         self.dirty = true;
@@ -451,7 +432,6 @@ impl MapView {
         self.map.camera()
     }
 
-    // Moves at once, stopping any move; a camera that is not finite is reported and ignored.
     pub fn set_camera(&mut self, camera: Camera) {
         if !self.finite(camera) {
             return;
@@ -462,7 +442,6 @@ impl MapView {
         self.dirty = true;
     }
 
-    // Animated move to `camera` clamped to the limits; `duration` in seconds, at most the feel's longest move, 0 at once, `None` by distance; `curve` for this move, else the feel's.
     pub fn fly_to(&mut self, camera: Camera, duration: Option<f64>, curve: Option<Curve>) {
         if !self.finite(camera) {
             return;
@@ -486,7 +465,6 @@ impl MapView {
         }
     }
 
-    // Every gesture, inertia, camera-move and transition value, set whole; one that is not valid is reported and ignored.
     pub fn set_feel(&mut self, feel: Feel) {
         if self.map.set_feel(&feel) {
             self.ease = Ease::new(feel.move_curve);
@@ -499,14 +477,12 @@ impl MapView {
         &self.feel
     }
 
-    // The zoom range and the box the camera's centre stays in; refused limits are reported.
     pub fn set_limits(&mut self, limits: Limits) {
         self.cause = Cause::App;
         self.map.set_limits(limits);
         self.dirty = true;
     }
 
-    // Off: the camera ignores the person; taps still reach pins, bubbles, markers and the map.
     pub fn set_interactive(&mut self, on: bool) {
         self.interactive = on;
         if !on {
@@ -514,17 +490,14 @@ impl MapView {
         }
     }
 
-    // Off: gestures keep the bearing as it is.
     pub fn set_rotates(&mut self, on: bool) {
         self.input.fixed_bearing = !on;
     }
 
-    // Off: gestures keep the tilt as it is.
     pub fn set_tilts(&mut self, on: bool) {
         self.input.fixed_tilt = !on;
     }
 
-    // Screen points to places and back, and fitting, with the camera the last frame drew; fits keep to the limits.
     pub fn sight(&self) -> Sight {
         Sight::of(self.map.view(), self.map.limits(), self.scale)
     }
@@ -554,7 +527,6 @@ impl MapView {
         self.dirty = true;
     }
 
-    // Times every glow's size by the camera's zoom; no stops: 1.
     pub fn set_glow_scale(&mut self, stops: Vec<GlowStop>) {
         self.map.set_glow_scale(stops);
         self.dirty = true;
@@ -565,31 +537,26 @@ impl MapView {
         self.dirty = true;
     }
 
-    // Pins and bubbles show from this camera zoom; one that is not finite is reported and ignored.
     pub fn set_pins_from_zoom(&mut self, zoom: f64) {
         self.map.set_pins_from_zoom(zoom);
         self.dirty = true;
     }
 
-    // Placed models cast from this zoom at them; `None` takes the look's. One outside 0 to 24 is reported and ignored.
     pub fn set_placed_shadows_from(&mut self, zoom: Option<f64>) {
         self.map.set_placed_shadows_from(zoom);
         self.dirty = true;
     }
 
-    // The most triangles a frame draws of the tiles' raised layers.
     pub fn set_raised_triangle_limit(&mut self, limit: u32) {
         self.map.set_raised_triangle_limit(limit);
         self.dirty = true;
     }
 
-    // The language order, most preferred first; empty shows every label's local name.
     pub fn set_languages(&mut self, order: &[String]) {
         self.map.set_languages(order);
         self.dirty = true;
     }
 
-    // What the last frame shows of pins, bubbles and markers, boxes in points; `None` when unchanged since the last call.
     pub fn accessibles(&mut self) -> Option<Vec<Accessible>> {
         let scale = self.scale;
         let now: Vec<Accessible> = self
@@ -607,7 +574,6 @@ impl MapView {
         })
     }
 
-    // The archive's credits, read-only, for the app to show as it likes; `None` when unchanged since the last call.
     pub fn credits(&mut self) -> Option<Vec<Credit>> {
         let now = self.map.credits();
         (now != self.credits).then(|| {
@@ -616,7 +582,6 @@ impl MapView {
         })
     }
 
-    // Activating a bubble: the camera flies to where it splits, as a tap on it does.
     pub fn open_bubble(&mut self, lon: f64, lat: f64, zoom: f64) {
         let Camera { bearing, tilt, .. } = self.map.camera();
         let to = Camera {
@@ -631,12 +596,10 @@ impl MapView {
         }
     }
 
-    // The device fonts the map wants, each asked once; the platform answers each with `set_device_font`.
     pub fn device_font_asks(&mut self) -> Vec<DeviceAsk> {
         std::mem::take(&mut self.device_font_asks)
     }
 
-    // The answer to a device font ask, by its id; `None`: the device has none.
     pub fn set_device_font(&mut self, id: u64, font: Option<DeviceFont>) {
         self.map.set_device_font(id, font);
         self.dirty = true;
@@ -648,12 +611,11 @@ impl MapView {
         self.dirty = true;
     }
 
-    // A refusal by the platform's binding, such as columns that do not add up; it arrives as a report event.
     pub fn report(&mut self, kind: ReportKind, message: String) {
         self.events.push(Event::Report { kind, message });
     }
 
-    // Device pixels; `turning` makes a one-pointer drag turn the map; a press that stops a move is no tap.
+    // Device pixels.
     pub fn press(&mut self, pointer: u32, at: [f64; 2], turning: bool, now: f64) {
         let stops = self.interactive && self.motion.is_some();
         if stops {
@@ -690,7 +652,6 @@ impl MapView {
         }
     }
 
-    // The pointer left without a release: no tap and no fling.
     pub fn cancel(&mut self, pointer: u32) {
         self.input.cancel(pointer);
     }
@@ -708,7 +669,6 @@ impl MapView {
         }
     }
 
-    // Safari's gesture events: a start, then changes with the scale and rotation since the start, then an end.
     pub fn gesture_start(&mut self) {
         if self.interactive {
             self.input.gesture_start();
@@ -735,7 +695,6 @@ impl MapView {
         std::mem::take(&mut self.events)
     }
 
-    // "metal", "vulkan", "gles", "webgpu" or "webgl2": what the device gave.
     pub fn backend(&self) -> &'static str {
         self.backend
     }
@@ -787,7 +746,6 @@ impl MapView {
         self.motion = Some(Motion::Fly(fly.keeping(velocity)));
     }
 
-    // The camera's velocity while a move is in flight, as `moved` measures it per second.
     fn velocity(&self) -> Option<[f64; 3]> {
         let [Some((t0, c0)), Some((t1, c1))] = self.trace else {
             return None;

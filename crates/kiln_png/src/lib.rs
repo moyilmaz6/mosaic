@@ -35,7 +35,6 @@ const ADAM7: [[usize; 4]; 7] = [
 ];
 const WHOLE: [[usize; 4]; 1] = [[0, 0, 1, 1]];
 
-// Any standard PNG, at most `most` pixels a side, to straight 8-bit RGBA rows top first.
 pub fn decode(bytes: &[u8], most: u32) -> Result<(u32, u32, Vec<u8>), String> {
     let mut rest = bytes.strip_prefix(SIGNATURE).ok_or("not a PNG file")?;
     let (mut head, mut palette, mut clear) = (None, None, None);

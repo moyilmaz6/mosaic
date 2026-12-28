@@ -11,7 +11,6 @@ use crate::country::{self, Divisions, cell, grid_level};
 use crate::map::{Polygon, Ring, Scratch};
 use crate::{IngestCtx, IngestError, Result, map};
 
-// Overture's land: country and dependency areas with `is_land`, indexed by a cell grid over their bounds.
 pub(crate) struct Land {
     xy: Vec<Pos>,
     ends: Vec<u32>,
@@ -43,7 +42,6 @@ struct Kept {
     polygons: Vec<u32>,
 }
 
-// Whether a cleaned polygon feature of a dataset with `on_land` stays: false when wholly off land; a failed cut stays uncut and is counted.
 pub(crate) fn keep(
     land: Option<&Land>,
     on_land: bool,
@@ -214,7 +212,6 @@ impl Land {
         start..self.ends[r]
     }
 
-    // One cleaned polygon feature cut to land in place, polygon by polygon: `Empty` when wholly off land, `Failed` when left uncut.
     pub fn cut(&self, s: &mut Scratch) -> Status {
         let Scratch {
             wkb,

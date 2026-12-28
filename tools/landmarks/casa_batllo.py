@@ -6,7 +6,7 @@ MOSAIC, STONE, GLASS, SCALE, SCALE_TOP, TILE, BEAD = (
     "steel", "travertine", "glass", "seat_blue", "seat_violet", "tile", "copper",
 )
 
-# The plot in the model's frame (turn 45: +y toward Passeig de Gràcia), from OpenStreetMap's outline (relation 9427554) and its parts.
+# OpenStreetMap relation 9427554.
 FRONT_A, FRONT_B = (-7.36, 26.40), (7.29, 25.90)
 REAR_A, REAR_B = (7.36, -8.75), (-7.39, -8.54)
 EAST = [(7.31, 14.63), (7.31, 13.91), (5.05, 14.00), (5.16, 7.24), (7.34, 7.08), (7.35, 2.80), (7.36, 1.11),
@@ -31,7 +31,6 @@ GROUND, PODIUM, TERRACE, FILL = 4.9, 5.0, 24.4, 22.0
 SLAB, STONE_PROUD = 1.2, 0.2
 STRIP, RIDGE_BACK, LIP = 6.0, 3.0, 0.3
 
-# Along the front, u in metres from the corner by Carrer d'Aragó (north-west) to Casa Amatller (south-east).
 EAVE = [(0.0, 28.0), (2.0, 27.6), (6.0, 27.3), (8.6, 27.0), (10.4, 25.6), (12.2, 23.6), (14.66, 22.8)]
 RIDGE = [(0.0, 29.6), (1.5, 31.0), (3.5, 31.8), (5.0, 32.1), (7.0, 31.6), (8.6, 30.4), (9.6, 29.4), (10.6, 27.9),
          (12.2, 26.4), (14.66, 25.0)]
@@ -58,8 +57,6 @@ SIDE_OVALS = [(1.95, 2.1), (12.9, 1.8)]
 REAR_FLOORS = [(5.6, 8.6), (9.9, 12.5), (13.6, 16.2), (17.3, 19.9), (21.0, 23.5)]
 
 
-# The front's frame, square to the party walls and halfway between the outline's front corners (0.5 m apart in y):
-# x runs along the front from its north-west corner, y out of it, z up.
 FRONT = (FRONT_A[0], (FRONT_A[1] + FRONT_B[1]) / 2)
 L = FRONT_B[0] - FRONT_A[0]
 
@@ -121,7 +118,6 @@ def face_strip(rows, colour, toward, smooth=False):
                 kit.face(unique, toward, colour, smooth)
 
 
-# The plain body behind the front: the main block to the terrace, the courtyard wing, the patios' floors, the skylights.
 def body():
     a = on_front(0.0, -STRIP)
     b = on_front(L, -STRIP)
@@ -233,7 +229,6 @@ def facade_trim():
         kit.box(u - 0.85, 0.55, z, u + 0.85, 0.65, z + 0.9, STONE)
 
 
-# A mask balcony on the front at u, its floor at z: a bowl under it, a rim round it with two eyes.
 def mask(u, z, a=0.85, b=0.7, c=0.75):
     steps, rings = 10, 4
     with kit.welded():
@@ -281,7 +276,6 @@ def scale_colour(u, s):
     return SCALE_TOP if s > 0.62 else SCALE
 
 
-# The dragon's back: diamond scales on the front slope, each a low pyramid, then the ridge's beads and the smooth back.
 def dragon():
     cols, rows, bump = 16, 8, 0.16
 

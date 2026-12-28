@@ -5,7 +5,6 @@ import kit
 
 STONE, SHADE, VOID, DIAL, IRON = "travertine", "travertine_shade", "void", "trencadis", "anthracite"
 
-# Faces k quarter turns clockwise from +y: 0 the Bosphorus, 1 the mosque, 2 the land, 3 the palace's Treasury Gate.
 DOOR = 2
 TUGHRA = (0, 2)
 
@@ -49,7 +48,6 @@ CAP = [(1.35, 26.5), (1.35, 26.65), (1.2, 26.85), (0.9, 27.05), (0.5, 27.2), (0.
 MAST_TOP = 28.8
 
 
-# Inside: u along face k from its centre, y out of it, z up.
 @contextmanager
 def face(k, half):
     with kit.frame(turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):
@@ -77,7 +75,6 @@ def turned(points, k):
     return [(u * math.cos(a) + v * math.sin(a), -u * math.sin(a) + v * math.cos(a)) for u, v in points]
 
 
-# A square of half-width outer, each side's middle (|u| < notch) set back to inner.
 def notched(outer, inner, notch):
     side = [(-outer, outer), (-notch, outer), (-notch, inner), (notch, inner), (notch, outer)]
     return [p for k in range(4) for p in turned(side, k)]
@@ -88,7 +85,6 @@ def finial(x, y, z, height):
     kit.lathe([(0.2 * s, z), (0.2 * s, z + 0.12 * s), (0.08 * s, z + 0.2 * s), (0.22 * s, z + 0.45 * s), (0.24 * s, z + 0.6 * s), (0.12 * s, z + 0.82 * s), (0.0, z + s)], STONE, x, y, segments=10)
 
 
-# On each face, a pair of blocks u0..u1 either side of the middle, v0..v1 out from the centre, from z to top, each with a finial.
 def blocks(u0, u1, v0, v1, z, top, height, medallion=False):
     for k in range(4):
         with kit.frame(turn=90.0 * k):

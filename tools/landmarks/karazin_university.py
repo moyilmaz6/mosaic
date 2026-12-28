@@ -4,7 +4,6 @@ import kit
 
 WALL, SHADE, GLASS, ROOF, STEEL = "honey", "honey_shade", "glass", "granite", "steel"
 
-# (height, plan) from the outline's building parts; x across the building (-x the front on Freedom Square), y along it.
 PARTS = [
     (65.0, [(-18.7, -8.3), (24.6, -8.7), (24.1, 6.1), (-19.0, 6.9)]),
     (43.0, [(-11.4, -8.4), (-11.0, -29.2), (12.2, -33.0), (14.0, -8.6)]),
@@ -30,7 +29,6 @@ PARTS = [
     (17.0, [(13.6, -14.4), (57.3, -14.3), (56.7, 11.5), (14.2, 10.9), (14.3, 8.4), (54.4, 7.8), (54.6, -9.8), (13.9, -10.3)]),
 ]
 
-# Gate passages through the low range at the west-north-west end: (from, to, plan).
 GATES = [
     (6.0, 7.7, [(-33.3, -92.4), (-30.5, -90.0), (-38.4, -83.6), (-40.5, -86.6)]),
     (6.0, 7.7, [(-11.2, -109.7), (-8.8, -107.0), (-16.4, -100.7), (-18.7, -103.6)]),
@@ -71,7 +69,6 @@ def inside(p, poly):
     return hit
 
 
-# Faces of part i walked with the outside on the left of a to b (kit.side's frame).
 def faces(i):
     plan = PARTS[i][1]
     pts = plan if area(plan) < 0 else plan[::-1]
@@ -89,7 +86,6 @@ def narrow(a, b):
     return math.dist(a, b) < 20.0
 
 
-# Bays of every face: (part, a, b, u, half-width, z0, z1), the strip running from above whatever stands against it to below the crown; the tower's narrow ends carry three slits.
 def bays():
     out = []
     for i, (h, _) in enumerate(PARTS):

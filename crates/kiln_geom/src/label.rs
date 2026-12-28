@@ -6,12 +6,9 @@ use kiln_core::{GRID_SHIFT, Node, Pos};
 use crate::interior::{InteriorScratch, holds_cell, interior_nodes};
 
 const WORLD_BITS: u32 = 32 - GRID_SHIFT;
-// Interior cells are at most 1/16 of the polygon's extent, and at least 2 grid steps so a centre is a grid point.
 const CELLS_ACROSS: u32 = 16;
 const MAX_LEVEL: u8 = WORLD_BITS as u8 - 1;
-// The polylabel fallback evaluates at most this many cells.
 const MAX_PROBES: usize = 1024;
-// Above this many vertices, polylabel searches a simplified copy, its tolerance this fraction of the extent.
 const SIMPLIFY_ABOVE: usize = 1024;
 const SIMPLIFY_SHARE: f64 = 1.0 / 2048.0;
 
@@ -24,7 +21,6 @@ pub struct LabelScratch {
     simple: Simplified,
 }
 
-// Inside the polygon and off its holes: the largest interior cell's centre, else bounded polylabel.
 pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     let outer = &xy[..ends[0] as usize];
     let (lo, hi) = outer.iter().fold(([u32::MAX; 2], [0; 2]), |(lo, hi), p| {
@@ -63,7 +59,6 @@ pub fn label_anchor(xy: &[Pos], ends: &[u32], s: &mut LabelScratch) -> Pos {
     found.unwrap_or_else(|| widest_span(xy, ends, lo, hi, &mut s.xs))
 }
 
-// Even-odd over every unclosed ring; p reads as nudged right, then far less down, so an edge point has one answer.
 pub fn holds_point(xy: &[Pos], ends: &[u32], p: Pos) -> bool {
     let (px, py) = (i64::from(p[0]), i64::from(p[1]));
     let mut inside = false;

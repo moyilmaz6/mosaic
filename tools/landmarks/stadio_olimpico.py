@@ -44,7 +44,6 @@ def _power(s, e):
     return math.copysign(abs(s) ** e, s)
 
 
-# The stands' outer face as a superellipse, offset `v` along its normal (out positive); u is arc length on the face.
 class Oval:
     closed = True
 
@@ -97,7 +96,6 @@ def at(t, v, z):
     return Vector((p.x, p.y, z))
 
 
-# A section of (v, z[, colour]) points swept round the oval through ts; each segment faces right of its walk.
 def sweep(section, ts=RING, closed=False):
     pts = [(p[0], p[1], p[2] if len(p) > 2 else STEEL) for p in section]
     pairs = list(itertools.pairwise(pts + pts[:1] if closed else pts))
@@ -116,7 +114,6 @@ def tube(v, z, r, colour=STEEL, sides=8):
     sweep([(a, b, colour) for a, b in ring], closed=True)
 
 
-# A flat strip from p to q, `width` across and `thick` along `up`, its faces flat.
 def strip(p, q, width, thick, up, colour):
     p, q, up = Vector(p), Vector(q), Vector(up).normalized()
     d = (q - p).normalized()

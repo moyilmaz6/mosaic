@@ -10,7 +10,6 @@ use crate::{Result, StoreError, io_err, write_synced};
 
 pub const FORMAT: u32 = 7;
 pub(crate) const FILE: &str = "manifest.toml";
-// In a store from the start of its ingest until its manifest is in place.
 pub(crate) const PARTIAL: &str = ".partial";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,11 +20,9 @@ pub struct Manifest {
     pub release: String,
     #[serde(with = "extent")]
     pub extent: Extent,
-    // The box of every stored vertex, lon/lat; None when the store holds no geometry.
     #[serde(default, skip_serializing_if = "Option::is_none", with = "bounds")]
     pub bounds: Option<Bbox>,
     pub base_level: u8,
-    // blake3 of every dataset's id and roots; set by `StoreBuilder::finish`.
     #[serde(with = "hex128")]
     pub root: u128,
     pub limits: Limits,
@@ -51,13 +48,10 @@ pub struct SourceFile {
 pub struct DatasetManifest {
     pub features: u64,
     pub attributes: Vec<AttributeSpec>,
-    // The columns read as the subtype and the class; unset when not recorded.
     #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
     pub key: KeyColumns,
-    // Listed paths missing from the source.
     #[serde(default)]
     pub absent: Vec<String>,
-    // blake3 of the shards' base (keep) hashes in shard order.
     #[serde(with = "hex128")]
     pub base_root: u128,
     #[serde(with = "hex128")]
@@ -94,7 +88,6 @@ pub struct ShardEntry {
 }
 
 impl ShardEntry {
-    // Whether any cell of the shard may lie in the z13 Hilbert range `h`.
     #[inline]
     pub fn overlaps(&self, h: &std::ops::Range<u64>) -> bool {
         h.start <= self.hilbert[1] && self.hilbert[0] < h.end
@@ -116,7 +109,6 @@ fn root(parts: impl IntoIterator<Item = impl AsRef<[u8]>>) -> u128 {
 }
 
 impl Manifest {
-    // The manifest of the store at `dir`, without opening its shards.
     pub fn read(dir: &Path) -> Result<Manifest> {
         read(dir)
     }

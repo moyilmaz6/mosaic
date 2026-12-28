@@ -7,12 +7,10 @@ use rayon::prelude::*;
 use crate::bind::BoundProfile;
 use crate::rule::{Rule, Source};
 
-// World units per base cell side, and base cells across the world.
 pub(crate) const CELL_SHIFT: u32 = 32 - BASE_LEVEL as u32;
 pub(crate) const CELLS: i64 = 1 << BASE_LEVEL;
 const WORLD: i64 = 1 << 32;
 
-// Base cells as unwrapped columns x (another world copy outside 0..CELLS) and rows y, inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CellBox {
     pub x0: i64,
@@ -22,7 +20,6 @@ pub(crate) struct CellBox {
 }
 
 impl CellBox {
-    // The base cells sharing area with `r` (y already clamped to the world).
     pub fn of(r: WorldRect) -> CellBox {
         CellBox {
             x0: r.min_x.div_euclid(1 << CELL_SHIFT),
@@ -33,17 +30,14 @@ impl CellBox {
     }
 }
 
-// One base cell of a shard at one world copy.
 #[derive(Clone, Copy)]
 pub(crate) struct WinCell<'s> {
     pub y: u32,
-    // Unwrapped column: copy = x div CELLS.
     pub x: i64,
     pub shard: u16,
     pub view: CellView<'s>,
 }
 
-// An interior node of a shard at one world copy.
 #[derive(Clone, Copy)]
 pub(crate) struct WinInterior {
     pub shard: u16,
@@ -52,7 +46,6 @@ pub(crate) struct WinInterior {
     pub row: InteriorRow,
 }
 
-// Every cell of the task's node and margin by (y, x, shard), and every interior node sharing area with it.
 pub(crate) struct DatasetWindow<'s> {
     pub ds: DatasetId,
     pub cells: Vec<WinCell<'s>>,
@@ -61,15 +54,12 @@ pub(crate) struct DatasetWindow<'s> {
 
 pub(crate) struct Window<'s> {
     pub datasets: Vec<DatasetWindow<'s>>,
-    // Shards whose cells were read, summed over datasets and world copies.
     pub shards: u64,
 }
 
-// The level of the shard directory: a z8 Hilbert index fits the 16 bits above a shard index.
 const DIR_LEVEL: u8 = 8;
 const _: () = assert!(DIR_LEVEL <= BASE_LEVEL && 2 * DIR_LEVEL as u32 <= 16);
 
-// Built once per bake: shards holding cells under each level-8 node; interiors by level, then Hilbert index.
 pub(crate) struct Interiors {
     datasets: Vec<DatasetIndex>,
 }
@@ -85,7 +75,6 @@ struct LevelIndex {
     hilbert: Vec<u32>,
     rows: Vec<InteriorRow>,
     shards: Vec<u16>,
-    // Level l is `starts[l]..starts[l + 1]`.
     starts: [usize; BASE_LEVEL as usize + 2],
 }
 
@@ -95,7 +84,6 @@ struct ShardIndex {
 }
 
 impl Interiors {
-    // Shard indexes are positions in `Source::shards`, which every rule lists in store order.
     pub fn new(rules: &BoundProfile<'_>) -> Interiors {
         let mut sources: Vec<&Source<'_>> = Vec::new();
         for src in rules.zooms.iter().flatten().flat_map(|r| &r.sources) {
@@ -214,7 +202,6 @@ struct CopyRanges {
 }
 
 impl<'s> Window<'s> {
-    // The cells of `region` for every dataset a rule of `rules` reads.
     pub fn new(rules: &[Rule<'s>], region: WorldRect, interiors: &Interiors) -> Window<'s> {
         let copies: Vec<CopyRanges> = (region.min_x.div_euclid(WORLD)
             ..=(region.max_x - 1).div_euclid(WORLD))
@@ -314,7 +301,6 @@ impl<'s> Window<'s> {
         self.datasets.iter().find(|d| d.ds == ds)
     }
 
-    // Whether any cell in `b` holds a piece, in any dataset.
     pub fn busy(&self, b: CellBox) -> bool {
         self.datasets.iter().any(|d| {
             (b.y0..=b.y1).any(|y| d.row(y, b.x0, b.x1).any(|(_, c)| !c.view.pieces.is_empty()))
@@ -335,7 +321,6 @@ fn coarsen(cells: &[Range<u64>], up: u32) -> Vec<Range<u64>> {
 }
 
 impl<'s> DatasetWindow<'s> {
-    // The interior records of every level whose node has a base row in y0..=y1, by index.
     pub fn interiors_in_rows(
         &self,
         y0: u32,
@@ -357,7 +342,6 @@ impl<'s> DatasetWindow<'s> {
         .flatten()
     }
 
-    // The cells of row y from column x0 to x1, inclusive.
     #[inline]
     pub fn row(&self, y: u32, x0: i64, x1: i64) -> impl Iterator<Item = (usize, &WinCell<'s>)> {
         let start = self.cells.partition_point(|c| (c.y, c.x) < (y, x0));

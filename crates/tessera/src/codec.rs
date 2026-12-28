@@ -15,7 +15,6 @@ pub const HEADER_LEN: usize = 20;
 const LAYER_HEAD_LEN: usize = 6;
 const DEFLATE_RATIO: u64 = 1032;
 
-// Checks the tile, then writes header and Deflate body into `out`, replacing what it held.
 pub fn encode(manifest: &Manifest, tile: &Tile, out: &mut Vec<u8>) -> Result<(), Error> {
     check_tile(manifest, tile)?;
     let layer_count = u16::try_from(tile.layers.len()).map_err(|_| Error::TooLarge)?;
@@ -155,7 +154,7 @@ fn write_shapes(body: &mut Vec<u8>, layer: &ShapeLayer) -> Result<(), Error> {
     Ok(())
 }
 
-// One field of `W` bytes: each value's zigzagged difference from the one before, all lowest bytes first.
+// `W` bytes a value: each one's zigzagged difference from the one before, all lowest bytes first.
 fn put<const W: usize>(body: &mut Vec<u8>, values: impl Iterator<Item = u64>) {
     let spare = 64 - 8 * W;
     let mut prev = 0u64;
@@ -177,7 +176,6 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    // Every check of a tile: header, stamp, size, structure and content. `tile` is unspecified after an error.
     pub fn decode(
         &mut self,
         bytes: &[u8],
@@ -434,7 +432,6 @@ fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"))
 }
 
-// Reads back what `put` wrote, one value per `next`; only its low `W` bytes are the value.
 struct Field<'a, const W: usize> {
     planes: [&'a [u8]; W],
     at: usize,
@@ -760,7 +757,6 @@ mod tests {
 
     #[test]
     fn model_rows_golden_bytes_and_round_trip_past_one_byte_indices() {
-        // Pins the 12-byte model row and its four-byte model index, which Mosaic reads as they are.
         let classes = (0..=70_000).map(|i| format!("m{i}")).collect();
         let m = Manifest::new(
             9,
@@ -822,7 +818,6 @@ mod tests {
 
     #[test]
     fn checker_refuses_model_rows_outside_the_format() {
-        // Pins the shared checker, run by both encode and decode, to the format's model rows.
         let m = manifest();
         let fault = |edit: fn(&mut Vec<ModelRow>)| {
             let mut l = models();

@@ -4,7 +4,6 @@ import kit
 
 WALL, RED, ROOF, GLASS, GOLD, BLUE, YELLOW = "marble", "crimson", "granite", "glass", "gold", "seat_blue_deep", "seat_yellow"
 
-# Frame: turn 233, so +x is the boulevard front (bearing 323) and -y the sea side (bearing 53).
 BACK, FRONT, PAV, LOGGIA = -3.7, 33.7, 40.0, 29.4
 Y0, Y1, PY0, PY1 = -24.5, 24.1, -16.2, 15.8
 WING = (-39.0, -15.6)
@@ -15,7 +14,6 @@ ARCHITRAVE, CORNICE = (9.8, 10.4), (11.0, TOP)
 PARAPET, PAV_TOP = 12.9, 14.0
 FLOOR = 1.0
 PITCH = 3.6
-# (width, sill, head)
 ROWS = ((1.5, 1.4, 4.2), (1.6, 6.3, 9.0))
 WING_ROWS = ((1.3, 1.3, 3.5), (1.3, 4.7, 7.1), (1.2, 8.2, 9.9))
 WING_TOP = 11.0
@@ -35,7 +33,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1])) / 2
 
 
-# Edges walked with the outside on the left of a to b (kit.side's frame).
 def edges(points):
     pts = list(points) if area(points) < 0 else list(points)[::-1]
     return list(zip(pts, pts[1:] + pts[:1]))
@@ -142,7 +139,6 @@ def mouldings():
     kit.sweep(wing, [(-0.4, 10.4), (0.1, 10.4), (0.1, 10.7), (0.45, 10.7), (0.45, WING_TOP), (-0.4, WING_TOP)], WALL, closed=True, smooth=False)
 
 
-# Window dress on the long fronts: a frame and a cornice cap over each.
 def dressing():
     for a, b in edges(OUTER):
         nx, ny = normal(a, b)
@@ -169,7 +165,6 @@ def pilasters():
                           (length / 2 + PLAQUE[0] / 2, PLAQUE[2]), (length / 2 - PLAQUE[0] / 2, PLAQUE[2])], 0.2, 0.1, WALL)
 
 
-# A Corinthian column from z0 to z1: a moulded base, a tapering shaft, a flared bell capital under its abacus.
 def column(x, y, z0, z1, r, colour=WALL):
     zc = z1 - 2.5 * r
     kit.lathe([(1.3 * r, z0), (1.3 * r, z0 + 0.3 * r), (1.08 * r, z0 + 0.5 * r), (1.15 * r, z0 + 0.7 * r), (r, z0 + 0.9 * r),
@@ -221,7 +216,6 @@ def statues():
         kit.statue(PAV - 0.45, y, NICHE[1] + 0.35, 3.3, WALL, squash=0.7, width=1.25)
 
 
-# A reclining figure lying along `side` (+1 or -1 in y) from the clock: legs out, torso raised toward the middle.
 def reclining(side, z):
     s = side
     body = [(33.0, s * 3.3, z + 0.25), (33.05, s * 2.3, z + 0.35), (33.1, s * 1.5, z + 0.5), (32.95, s * 1.15, z + 1.2),

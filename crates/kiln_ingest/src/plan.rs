@@ -14,34 +14,26 @@ use crate::natural_earth::place_column;
 use crate::source::{OpenFile, SourceFile, list_files};
 use crate::{IngestCtx, IngestError, Result, Source};
 
-// The files and row groups map reads and the shards they make, fixed before map.
 pub(crate) struct IngestPlan {
     pub release: String,
     pub files: Vec<PlannedFile>,
     pub shards: Vec<PlannedShard>,
-    // Per dataset, the listed attribute paths no file has.
     pub absent: BTreeMap<DatasetId, Vec<String>>,
-    // Per type, the columns read as the subtype and the class.
     pub keys: BTreeMap<DataType, [&'static str; 2]>,
     pub countries: Need,
     pub land: bool,
-    // The land cover dataset when the settings hold it; written from its own files, not from the source.
     pub landcover: Option<MappedDataset>,
-    // Natural Earth's datasets when the settings hold any; from its own files.
     pub natural_earth: Option<NaturalEarthPlan>,
 }
 
-// Natural Earth's polygon, label and line datasets, each when written, at least one.
 pub(crate) struct NaturalEarthPlan {
     pub polygon: Option<MappedDataset>,
     pub label: Option<MappedDataset>,
     pub line: Option<LineDataset>,
 }
 
-// A file is read once for every dataset of its type; map routes each row to the dataset of its geometry kind.
 pub(crate) struct PlannedFile {
     pub open: OpenFile,
-    // The point and polygon datasets, polygon first, then the polygon's label dataset.
     pub mains: Vec<MappedDataset>,
     pub line: Option<LineDataset>,
     pub row_groups: Vec<usize>,
@@ -49,7 +41,6 @@ pub(crate) struct PlannedFile {
 }
 
 impl PlannedFile {
-    // The dataset that takes the file's map time and the rows no dataset maps: the first main, else the line.
     pub fn lead(&self) -> DatasetId {
         self.mains
             .first()
@@ -59,12 +50,9 @@ impl PlannedFile {
     }
 }
 
-// A run of consecutive row groups of one file, cut where its compressed bytes reach `shard_bytes`.
 pub(crate) struct PlannedShard {
     pub file: usize,
-    // Indexes of `PlannedFile::row_groups`.
     pub row_groups: Range<usize>,
-    // `<file ordinal>-<first row group>`: a function of the source only.
     pub name: String,
 }
 
@@ -72,14 +60,12 @@ pub(crate) struct PlannedShard {
 pub(crate) struct MappedDataset {
     pub id: DatasetId,
     pub attrs: Vec<AttrPath>,
-    // The subtype and class columns, read as string dictionaries.
     pub key: [AttrPath; 2],
     pub filter: Option<ClassFilter>,
     pub simplify: Simplify,
     pub on_land: bool,
 }
 
-// Tuple fields are `ds.attrs` then `ranged`, then with centre lines the split zoom.
 #[derive(Clone, Debug)]
 pub(crate) struct LineDataset {
     pub ds: MappedDataset,
@@ -87,7 +73,6 @@ pub(crate) struct LineDataset {
     pub centre: Option<CentrePlan>,
 }
 
-// The columns centre matching reads per row; see `kiln_overture::Divided`.
 #[derive(Clone, Debug)]
 pub(crate) struct CentrePlan {
     pub id: DatasetId,
@@ -122,7 +107,6 @@ const HIERARCHY: [&str; 4] = [
 ];
 const NE_JOIN: [&str; 2] = ["subtype", "wikidata"];
 
-// Files, footers, row groups by bbox statistics, attribute paths; every enabled dataset of a type reads its files.
 pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     let types: BTreeSet<DataType> = ctx.opts.settings.datasets.keys().map(|ds| ds.ty).collect();
     let mut files = Vec::new();
@@ -380,7 +364,6 @@ pub(crate) fn build(ctx: &IngestCtx, run: &Run) -> Result<IngestPlan> {
     })
 }
 
-// The release id: the last URL segment, or the nearest directory named like `2026-10-21.0`.
 pub(crate) fn release(source: &Source) -> String {
     let id = match source {
         Source::Url(url) => url.rsplit('/').next(),
@@ -400,7 +383,6 @@ pub(crate) fn is_release(name: &str) -> bool {
     digits(patch) && date.split('-').count() == 3 && date.split('-').all(digits)
 }
 
-// Returns the file and, per listed path after REQUIRED, whether the file has it.
 fn plan_file(
     ctx: &IngestCtx,
     file: SourceFile,

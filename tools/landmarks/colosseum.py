@@ -111,7 +111,6 @@ def at(d, t, z):
     return (p.x, p.y, z)
 
 
-# Revolves (d, z, colour) points round the ellipse family from t start to end; the solid lies right of the walk.
 def sweep(profile, start=0.0, end=360.0, segments=SEGMENTS):
     ts = grid(start, end, segments)
     for (d0, z0, colour), (d1, z1, _) in itertools.pairwise(profile):
@@ -121,7 +120,6 @@ def sweep(profile, start=0.0, end=360.0, segments=SEGMENTS):
             mesh.face([at(d0, ta, z0), at(d0, tb, z0), at(d1, tb, z1), at(d1, ta, z1)], toward, colour, smooth=True)
 
 
-# A solid band between rings d0 and d1 from t start to end, its top sloping from z_start to z_end.
 def band(d0, d1, start, end, z_start, z_end, colour):
     ts = grid(start, end)
 

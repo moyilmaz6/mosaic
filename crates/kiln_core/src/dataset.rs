@@ -15,7 +15,6 @@ pub enum ParseError {
     Zooms(String),
 }
 
-// Overture's types but Connector, which is never ingested; Daylight's land cover; Natural Earth's polygons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DataType {
     Address,
@@ -56,7 +55,6 @@ impl DataType {
         DataType::NaturalEarth,
     ];
 
-    // The Overture `type=` partition name; Daylight's and Natural Earth's own names otherwise.
     pub fn name(self) -> &'static str {
         match self {
             DataType::Address => "address",
@@ -78,7 +76,6 @@ impl DataType {
         }
     }
 
-    // The Overture `theme=` partition name; `daylight` and `natural_earth` for the other sources.
     pub fn theme(self) -> &'static str {
         match self {
             DataType::Address => "addresses",
@@ -110,7 +107,6 @@ impl DataType {
     }
 }
 
-// A provider whose data a bake may use; the profile's `credits` key, in the archive's credit order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DataSource {
@@ -150,18 +146,14 @@ impl GeomKind {
     }
 }
 
-// What a dataset holds: the source rows, or one derived row per source feature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Role {
     Native,
-    // One anchor point per polygon feature, with its row and area.
     Label,
-    // One centre line per matched stretch of a divided road, with one side's row and the stretch's length.
     Centre,
 }
 
 impl Role {
-    // The id suffix; None for native rows.
     pub fn name(self) -> Option<&'static str> {
         match self {
             Role::Native => None,
@@ -171,27 +163,22 @@ impl Role {
     }
 }
 
-// Centre-line columns: the zoom a stretch draws its two sides from, and the mean gap between them.
 pub const SPLIT_ZOOM: &str = "split_zoom";
 pub const GAP_M: &str = "gap_m";
 
-// Every dataset's per-feature Mercator scale, 1 / cos(lat), at its tiebreak position.
 pub const MERCATOR_SCALE: &str = "mercator_scale";
 
-// Every feature's Köppen–Geiger climate at its tiebreak position, one of `KOPPEN`.
 pub const CLIMATE: &str = "climate";
 
-// Every feature's regional ground height above sea level in whole metres: the `ALTITUDE_ZOOM` elevation pixel under its tiebreak position, not the ground under the exact point.
 pub const ALTITUDE: &str = "altitude_m";
 
-// The Köppen–Geiger symbols in the legend order of Beck et al. (2023): class k is `KOPPEN[k - 1]`.
+// In the legend order of Beck et al. (2023): class k is `KOPPEN[k - 1]`.
 pub const KOPPEN: [&str; 30] = [
     "Af", "Am", "Aw", "BWh", "BWk", "BSh", "BSk", "Csa", "Csb", "Csc", "Cwa", "Cwb", "Cwc", "Cfa",
     "Cfb", "Cfc", "Dsa", "Dsb", "Dsc", "Dsd", "Dwa", "Dwb", "Dwc", "Dwd", "Dfa", "Dfb", "Dfc",
     "Dfd", "ET", "EF",
 ];
 
-// Written "segment.line" or "water.polygon.label"; `kind` is the source geometry, `geom()` what is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct DatasetId {
@@ -209,7 +196,6 @@ impl DatasetId {
         }
     }
 
-    // The label dataset derived from this polygon dataset; None for other kinds.
     pub fn label(self) -> Option<DatasetId> {
         (self.kind == GeomKind::Polygon).then_some(DatasetId {
             role: Role::Label,
@@ -217,7 +203,6 @@ impl DatasetId {
         })
     }
 
-    // The centre line dataset derived from this line dataset; None for other kinds.
     pub fn centre(self) -> Option<DatasetId> {
         (self.kind == GeomKind::Line).then_some(DatasetId {
             role: Role::Centre,
@@ -225,7 +210,6 @@ impl DatasetId {
         })
     }
 
-    // The native dataset whose rows this one is made from.
     pub fn source(self) -> DatasetId {
         DatasetId::new(self.ty, self.kind)
     }
@@ -237,7 +221,6 @@ impl DatasetId {
         }
     }
 
-    // The name of the stored per-feature number: a polygon's area, a line stroke's or centre line's length.
     pub fn fact(self) -> Option<&'static str> {
         match self.kind {
             GeomKind::Polygon => Some("area_m2"),
@@ -315,7 +298,6 @@ const HEX: [u8; 256] = {
     t
 };
 
-// Overture UUID; FromStr ignores dashes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GersId(pub u128);
 

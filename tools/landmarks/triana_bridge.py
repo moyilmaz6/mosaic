@@ -62,7 +62,6 @@ def extrados(a0, a1, y):
     return SPRING + RIB + r - radius + math.sqrt(radius * radius - (y - (a0 + a1) / 2) ** 2)
 
 
-# A ring standing across x0..x1, centred (y, z) in the bridge's elevation: outer radius r, `width` from rim to hole.
 def ring(y, z, r, width, x0, x1, colour, segments=16):
     inner = r - width
     angles = [2 * math.pi * k / segments for k in range(segments + 1)]

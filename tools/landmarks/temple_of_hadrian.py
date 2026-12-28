@@ -32,14 +32,12 @@ DOOR_WALL_TOP, FRIEZE_BAND = 4.2, 3.65
 LUNETTE = 1.3
 CELLA_TOPS = ((DOOR - 0.45, 3.9, ABACUS), (-2.0, DOOR - 0.45, 4.6), (BACK, -2.0, 3.6))
 
-# The baths in their own grid: a across (0 on Bath Street, falling west), b along the long axis into the hill.
 BATHS_AT, BATHS_TURN = (-35.3, 3.6), 149.7
 BATHS = [
     (0.0, 0.0), (0.8, 16.2), (0.55, 35.5), (0.0, 78.4), (-22.8, 78.2), (-22.9, 84.3), (-38.1, 83.6),
     (-37.6, 60.0), (-37.3, 35.6), (-17.0, 35.4), (-16.8, 30.2), (-16.5, 9.6),
 ]
 
-# Outline corners i to j, thickness inward, top steps (fraction, height), openings (fraction, width, sill, spring, crown), end extensions.
 OUTER = [
     (0, 1, 1.0, [(0.45, 2.2), (1.0, 2.8)], [], (0.0, 0.0)),
     (1, 2, 1.0, [(0.6, 3.0), (1.0, 3.6)], [], (0.0, 0.0)),
@@ -175,7 +173,6 @@ def elevation(length, top, e0, e1):
     return [p for i, p in enumerate(points) if p != points[i - 1]]
 
 
-# A straight wall a to b, y0..y1 across it (+y is left of a to b), its top stepped as `top`, its openings cut through.
 def wall(a, b, y0, y1, top, openings=(), ends=(0.0, 0.0), colour=STONE, reveal=BRICK):
     with kit.side(a, b) as length:
         outline = elevation(length, top, *ends)

@@ -7,12 +7,9 @@ use crate::window::{CELL_SHIFT, CELLS};
 
 const CELL_STEPS: u32 = CELL_SHIFT - GRID_SHIFT;
 
-// 2 grid steps per unit from the cell centre: `meets` is conservative, `inside` exact.
 pub(crate) struct Probe {
-    // A box meets the square when its max x, min x, max y, min y are >=, <=, >=, <= these.
     meet: [i16; 4],
     inside: [i32; 4],
-    // Added to a stored position of the cell, it is in frame grid steps.
     pub(crate) ox: i64,
     pub(crate) oy: i64,
     pub(super) rect: GridRect,
@@ -23,7 +20,6 @@ impl Probe {
         Probe::at(at.frame, at.square, x, y)
     }
 
-    // Cell (x, y) against `square` in the grid steps of `frame`.
     pub(crate) fn at(frame: Frame, square: GridRect, x: i64, y: u32) -> Probe {
         let (ox, oy) = cell_offset(frame, x);
         let gx = (x.rem_euclid(CELLS) << CELL_STEPS) + ox;
@@ -57,14 +53,12 @@ impl Probe {
         }
     }
 
-    // For lines: a box touching a min edge of the square meets it (a stretch along a min edge is inside, `clip_lines`).
     pub(crate) fn with_min_edges(mut self) -> Probe {
         self.meet[0] = self.meet[0].saturating_sub(1);
         self.meet[2] = self.meet[2].saturating_sub(1);
         self
     }
 
-    // The piece box shares area with the open square, or may.
     #[inline]
     pub(crate) fn meets(&self, b: [i16; 4]) -> bool {
         let m = &self.meet;
@@ -106,7 +100,6 @@ impl Probe {
     }
 }
 
-// Added to a stored position of a cell in unwrapped column x, it is in the grid steps of `frame`.
 #[inline]
 pub(crate) fn cell_offset(frame: Frame, x: i64) -> (i64, i64) {
     copy_offset(frame, x.div_euclid(CELLS))

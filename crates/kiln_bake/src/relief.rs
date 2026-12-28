@@ -6,7 +6,6 @@ use tessera::{ReliefLayer, relief_side};
 
 use crate::BakeError;
 
-// Decoded source tiles a bake thread holds at once.
 pub(crate) const RELIEF_SOURCES: usize = 32;
 const SOURCE_SIDE: i64 = 256;
 pub(crate) const SOURCE_PIXELS: usize = 256 * 256;
@@ -54,7 +53,6 @@ fn reach(tile: Node, cells: u16) -> Reach {
     }
 }
 
-// The source tiles the posts of relief tile `tile` read, sorted and without repeats.
 pub(crate) fn sources(tile: Node, cells: u16) -> Vec<Node> {
     let r = reach(tile, cells);
     let across = 1i64 << r.zs;
@@ -76,7 +74,6 @@ pub(crate) fn sources(tile: Node, cells: u16) -> Vec<Node> {
         .collect()
 }
 
-// The decoded source tiles, least recently used first out, and the window of source pixels one relief tile reads.
 #[derive(Default)]
 pub(crate) struct ReliefScratch {
     held: Vec<Held>,
@@ -119,7 +116,6 @@ impl ReliefScratch {
     }
 }
 
-// The 256 by 256 heights of the elevation file of `tile`, row-major, in 1/256 m.
 pub(crate) fn terrarium(dir: &Path, tile: Node) -> Result<Vec<i32>, BakeError> {
     let path = elevation_file(dir, tile);
     let refused = |message: String| BakeError::Elevation {
@@ -143,7 +139,6 @@ pub(crate) fn terrarium(dir: &Path, tile: Node) -> Result<Vec<i32>, BakeError> {
         .collect())
 }
 
-// Heights in whole metres, half away from zero, clamped to i16.
 pub(crate) fn unit(
     dir: &Path,
     rule: ReliefRule,
@@ -194,7 +189,6 @@ pub(crate) fn unit(
     })
 }
 
-// `sum` over `whole`, rounded half away from zero and clamped to i16.
 pub(crate) fn metres(sum: i64, whole: i64) -> i16 {
     let q = (2 * sum.abs() + whole) / (2 * whole) * sum.signum();
     q.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16

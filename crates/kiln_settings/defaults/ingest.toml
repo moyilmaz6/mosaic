@@ -1,12 +1,10 @@
-# Kiln ingest settings (embedded default).
-
 [store]
-shard_bytes = 134217728                 # compressed input bytes per store shard (128 MiB); re-ingest
+shard_bytes = 134217728                 # compressed input bytes per store shard (128 MiB)
 
-[limits]                                # part of the map; copied into the manifest
+[limits]
 max_zoom = 15
 finest_tolerance_px = 0.0625            # re-ingest to change
-size_floor_px = 0.25                    # ring area >= s^2 px^2, stroke length >= s px; derive re-run
+size_floor_px = 0.25                    # ring area >= s^2 px^2, stroke length >= s px
 stroke_join_level = 8                   # re-ingest
 stroke_max_deflection_deg = 60.0        # re-ingest
 shared_stretches = [
@@ -50,7 +48,7 @@ attributes = [
   { path = "roof_color", kind = "string" },
   { path = "roof_height", kind = "float" },
   { path = "version", kind = "int" },
-  { path = "sources.dataset", kind = "string_list" }, # provenance: OSM or an ML footprint
+  { path = "sources.dataset", kind = "string_list" },
 ]
 
 [dataset."building_part.polygon"]

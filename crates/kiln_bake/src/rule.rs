@@ -20,7 +20,6 @@ pub(crate) enum OutType {
     Str,
 }
 
-// What a layer shows at every zoom.
 #[derive(Clone)]
 pub(crate) struct LayerOut {
     pub name: String,
@@ -29,7 +28,6 @@ pub(crate) struct LayerOut {
     pub raised: Option<Raised>,
     pub min_zoom: u8,
     pub max_zoom: u8,
-    // The profile's classes, then in a layer with views each base's disputed class and the view classes.
     pub classes: Vec<String>,
     pub disputed: BTreeMap<String, String>,
     pub views: Option<LayerViews>,
@@ -39,7 +37,6 @@ pub(crate) struct LayerOut {
 #[derive(Clone, Default)]
 pub(crate) struct LayerViews {
     pub bases: usize,
-    // By view code (0 plain, 1 disputed, 2 + i combo i), then base class; None where no range has the pair.
     pub classes: Vec<Option<u8>>,
 }
 
@@ -53,49 +50,36 @@ impl LayerViews {
     }
 }
 
-// The effective rule of one (layer, zoom), limits applied.
 pub(crate) struct Rule<'s> {
     pub layer: u16,
     pub zoom: u8,
     pub kind: GeomKind,
     pub raised: Option<Raised>,
-    // Volume layers: the column of `yields`.
     pub yields: Option<usize>,
-    // Volume layers: how near, in tile grid steps, a yielding footprint and its cutters weld before the cut.
     pub weld: i64,
     pub buffer: i64,
-    // The read margin beyond the clip square, in world units: the widest of any class.
     pub margin: i64,
-    // Polygon features with equal output attributes are unioned.
     pub merge: bool,
-    // Every union result is checked with `feature_valid`, and dropped when it fails.
     pub check_union: bool,
-    // Polygon layers only; applied before the clip.
     pub smooth: Option<Smooth>,
     pub sources: Vec<Source<'s>>,
-    // The layer's program specialized to this zoom and one class key each; shards point into it.
     pub programs: Vec<ClassProgram>,
     pub outputs: Outputs,
-    // Per-range outputs read length_m, mercator_scale, id, climate or altitude_m here: rows are (stroke, tuple), not tuples.
     pub stroke_rows: bool,
     pub grid: Option<LabelCells>,
     pub label: Option<LabelRule>,
-    // When the bake reads altitude_m: the bake's elevation files of ALTITUDE_ZOOM.
     pub altitudes: Option<Arc<Altitudes>>,
 }
 
-// A label layer's columns, as indexes of `Outputs::columns`: the class is column 0, the rank after the attributes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LabelRule {
     pub name: usize,
-    // The names in each manifest language follow `name`.
     pub languages: usize,
     pub language: Option<usize>,
     pub code: Option<usize>,
     pub anchors: Option<Anchors>,
 }
 
-// An anchor every `every` along units and at each run's middle, its path `reach` grid steps each way.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Anchors {
     pub every: u64,
@@ -103,20 +87,17 @@ pub(crate) struct Anchors {
     pub path: bool,
 }
 
-// Corner rounding in frame grid steps: the radius, and how far a curve may stray from its segments.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Smooth {
     pub radius: f64,
     pub tol: f64,
 }
 
-// Output indexes of the layer's program, the same in every specialization.
 #[derive(Clone, Debug)]
 pub(crate) struct Outputs {
     pub filter: Option<usize>,
     pub min_zoom: Option<usize>,
     pub max_zoom: Option<usize>,
-    // The attribute columns in field order, then the rank's.
     pub columns: Vec<(usize, OutType)>,
     pub attrs: usize,
 }
@@ -127,23 +108,18 @@ pub(crate) struct ClassProgram {
     pub cut: Cut,
 }
 
-// What the class's geometry is cut to at this zoom.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Cut {
     pub part_t: KeepZoom,
     pub vertex_t: KeepZoom,
 }
 
-// The gate outputs a row still has to pass, by where they are checked; the others pass for every row of the class.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Gate {
-    // Per feature row, or per stroke in a line layer.
     pub row: Checks,
-    // Line layers: per range tuple.
     pub range: Checks,
 }
 
-// At most one output each for `where`, the feature min zoom and the feature max zoom, in that order.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Checks(pub [Option<(usize, Check)>; 3]);
 
@@ -158,30 +134,23 @@ impl Checks {
     }
 }
 
-// The label grid at one zoom: 2^level cells across a tile, at most `limit` points each.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LabelCells {
     pub level: u32,
     pub limit: u32,
 }
 
-// One dataset of the layer with a class taken at this zoom.
 pub(crate) struct Source<'s> {
     pub ds: DatasetId,
-    // Ingest pins the junctions of its shared stretches at KeepZoom::MIN.
     pub pins: bool,
     pub shards: Vec<ShardRule<'s>>,
 }
 
 pub(crate) struct ShardRule<'s> {
     pub view: ShardView<'s>,
-    // Per shard class code: its program in `Rule::programs`, or NONE when the rule does not take it.
     pub class_program: Vec<u32>,
-    // Per store path of the layer: the shard's column, by feature row; in a line layer by tuple row.
     pub columns: Vec<Column<'s>>,
-    // A layer with views: each tuple's view code (`LayerViews`), or each feature's in a label layer; empty otherwise.
     pub views: Arc<[u16]>,
-    // A label layer from lines: the along of each stroke's range starts and end.
     pub alongs: Arc<crate::paths::Alongs>,
 }
 
@@ -197,7 +166,6 @@ impl ShardRule<'_> {
     }
 }
 
-// The tolerance of vertex threshold `t` in world units, rounded up to whole grid steps plus one step.
 pub(crate) fn margin(finest_tolerance_px: f64, t: KeepZoom) -> i64 {
     let effective = finest_tolerance_px * kiln_math::exp2_sixteenths(384 - i32::from(t.0));
     let step = 1i64 << GRID_SHIFT;
@@ -210,7 +178,6 @@ impl Rule<'_> {
         self.smooth.is_some() && self.sources[si].pins
     }
 
-    // The cut of the row's class (the first program's for a class the rule does not take).
     #[inline]
     pub fn cut(&self, shard: &ShardRule<'_>, row: u32) -> Cut {
         let p = shard.program(shard.view.feature(row).class).unwrap_or(0);
@@ -222,7 +189,6 @@ impl Rule<'_> {
         shard.program(class).map(|p| self.programs[p as usize].cut)
     }
 
-    // The class program when the row passes the per-row gate, with the gate's lets id in `saved`, or NONE.
     #[inline]
     pub fn select(
         &self,
@@ -253,7 +219,6 @@ impl Rule<'_> {
         Some((p, saved.map_or(NONE, |s| e.save(s))))
     }
 
-    // A failing row adds one failed evaluation of `where` or of a feature zoom to the tallies.
     #[inline]
     pub fn passes(&self, checks: &Checks, e: &mut Eval<'_>, counts: &mut Counts) -> bool {
         for &(i, check) in checks.0.iter().flatten() {

@@ -1,6 +1,5 @@
-#![allow(unsafe_code)] // the getrusage and sysconf calls
+#![allow(unsafe_code)]
 
-// What getrusage(RUSAGE_SELF) says about the whole process so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Usage {
     pub user_s: f64,
@@ -16,7 +15,6 @@ impl Usage {
     }
 }
 
-// All zero when the call fails.
 pub fn usage() -> Usage {
     let mut ru = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: `ru` is a valid out pointer for one rusage, and RUSAGE_SELF is always valid.
@@ -53,7 +51,6 @@ pub fn thread_cpu_s() -> f64 {
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }
 
-// Installed RAM in bytes; 8 GiB when the system does not say.
 pub(crate) fn physical_memory_bytes() -> u64 {
     // SAFETY: sysconf takes a plain integer name and has no memory effects.
     let (pages, size) = unsafe {
