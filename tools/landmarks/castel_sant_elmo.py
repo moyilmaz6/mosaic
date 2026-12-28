@@ -50,7 +50,6 @@ def centre(points):
     return (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
 
 
-# Faces of the ring `points` (counter-clockwise), each as (a, b) walked with the outside on the left.
 def faces(points):
     return [(points[(i + 1) % len(points)], points[i]) for i in range(len(points))]
 
@@ -119,7 +118,6 @@ def cuts():
         kit.hole(kit.opening(3.8, 0.0, 5.4, 7.3, u=GATE), 3.0, CUT, VOID)
 
 
-# Inside a side frame: a door's frame `band` wide up its jambs and round its arch, from y = back out to proud; nothing under the sill.
 def jambs(width, sill, spring, crown, u, band, back, proud, colour):
     inner = kit.opening(width, sill, spring, crown, u=u)
     outer = kit.opening(width + 2 * band, sill, spring, crown + band, u=u)

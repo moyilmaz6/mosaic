@@ -6,7 +6,6 @@ use crate::eval::Scratch;
 use crate::lex::is_ident;
 use crate::{ExprError, Type, Value};
 
-// Number is Int or Float; one Float Number argument widens every Number argument and the return.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Param {
     Type(Type),
@@ -16,12 +15,10 @@ pub enum Param {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature {
     pub params: Vec<Param>,
-    // The last parameter may repeat any number of extra times.
     pub variadic: bool,
     pub returns: Param,
 }
 
-// Pure and cheap; arguments typed per the signature or Null, a mistyped result reads as Null.
 pub trait Function: Send + Sync {
     fn name(&self) -> &str;
     fn signature(&self) -> Signature;

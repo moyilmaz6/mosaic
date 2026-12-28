@@ -5,7 +5,6 @@ import kit
 
 FIELD, NICHE, STUCCO, SHADE, GOLD, VOID, PLINTH = "aqua", "aqua_shade", "marble", "marble_shade", "gold", "void", "anthracite"
 
-# Tiers bottom up: (half-width along x, the passage axis; half-width along y; chamfer; foot; wall top; cornice top).
 T1 = (9.4, 10.7, 0.0, 0.0, 12.2, 13.3)
 T2 = (8.95, 10.3, 0.0, 13.3, 27.0, 28.6)
 T3 = (8.15, 9.25, 2.0, 28.6, 38.4, 39.8)
@@ -46,7 +45,6 @@ def circle(r, z, sides=24, u=0.0):
     return [(u + r * math.cos(2 * math.pi * i / sides), z + r * math.sin(2 * math.pi * i / sides)) for i in range(sides)]
 
 
-# Inside: u along the face from its middle, y out of it, z up; n is the outward normal, d the face's distance, half its half-length.
 @contextmanager
 def face(n, d, half):
     t = (n[1], -n[0])
@@ -56,7 +54,6 @@ def face(n, d, half):
         yield
 
 
-# The main faces of a tier: (gate front, outward normal, distance, half-length); the gate fronts face along x.
 def mains(tier):
     hx, hy, c = tier[:3]
     return [(True, (1, 0), hx, hy - c), (True, (-1, 0), hx, hy - c), (False, (0, 1), hy, hx - c), (False, (0, -1), hy, hx - c)]
@@ -78,7 +75,6 @@ def body(tier):
     kit.prism(plan(hx, hy, c), foot - 0.05 if foot else 0.0, top, STUCCO)
 
 
-# A through cut along the face's normal, the arch outline in the face: a passage or a bell opening seen through the tier.
 def through(tier, along_x, width, sill, spring):
     hx, hy = tier[:2]
     n, d, half = ((1, 0), hx, hy) if along_x else ((0, 1), hy, hx)
@@ -114,7 +110,6 @@ def pilaster(u, w, z0, z1, out=0.3):
     kit.relief(u - w / 2, u + w / 2, z0, z1, out, STUCCO)
 
 
-# An arch's band in a face: jambs from z0 and the archivolt round an opening `width` wide springing at `spring`.
 def archivolt(width, z0, spring, band, proud):
     b, crown = width / 2, spring + width / 2
     inner = kit.opening(width, z0, spring, crown, steps=8)[2:]
@@ -135,7 +130,6 @@ def ring(r, z, band, proud, u=0.0):
     kit.surround(circle(r, z, 24, u), band, proud, STUCCO, back=BACK)
 
 
-# A chain of stucco lozenges down a field: the white scrollwork that fills the turquoise.
 def lozenges(u, w, z0, z1, proud=0.1):
     lw, lh = min(0.6 * w, 1.1), min(1.1, 1.8 * w)
     count = max(1, round((z1 - z0) / (lh + 0.4)))

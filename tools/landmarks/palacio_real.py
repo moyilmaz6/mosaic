@@ -36,12 +36,10 @@ SW_BLOCK = rect(62.0, -9.2, 82.5, 52.8)
 SW_LOW = rect(62.0, 92.6, 81.7, 137.7)
 COURT = (-24.7, 26.2, -102.3, -51.5)
 
-# (plan, top): True is granite to BASE under white stone to ENT; a number is granite alone to that height.
 MASSES = [(NORTH, True), (EAST_RANGE, True), (WEST_RANGE, True), (SOUTH, True), (SAN_GIL, True),
           (EAST_GALLERY, EAST_TOP), (WEST_END, EAST_TOP), (WEST_GALLERY, WEST_TOP), (SW_BLOCK, SW_TOP),
           (SW_LOW, LOW_TOP)]
 
-# Each wall face (a, b, kind, columns), the outside on the left of a to b; columns "all" or the lines (k0, k1).
 FACES = [
     ((65.6, -138.0), (42.1, -138.0), "palace", "all"),
     ((42.1, -138.0), (42.1, -132.6), "palace", None),
@@ -124,7 +122,6 @@ def granite_floors(u):
     return [square(u, 2.0, 1.4, 4.6, reveal=REVEAL), square(u, 1.6, 6.4, 8.4, 0.5, REVEAL)]
 
 
-# The openings of a face: (outline, depth, reveal colour, back colour).
 def openings(kind, length):
     n = count(kind, length)
     us = [length * (k + 0.5) / n for k in range(n)]
@@ -185,7 +182,6 @@ def column(u, z0, z1):
     kit.relief(u - 1.4, u + 1.4, ENT, CORNICE, 1.6, STONE, bottom=True)
 
 
-# Inside a side frame: a balustrade on z along the face, its front `out` from it.
 def rail(length, z, out, height=2.0, extend=0.0):
     kit.box(-extend, out - 0.55, z, length + extend, out, z + 0.4, STONE)
     kit.box(-extend, out - 0.45, z + 0.4, length + extend, out - 0.12, z + height - 0.35, SHADE)

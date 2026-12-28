@@ -288,7 +288,6 @@ fn run(shot: &Shot) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-// A leg's camera from its start, 0, to its end, 1.
 type Move = fn(At, f64) -> Camera;
 
 const MOVES: [(&str, Move); 5] = [
@@ -398,7 +397,6 @@ fn target(on: wgpu::InstanceDescriptor, size: Size) -> Result<Target, Box<dyn Er
     Ok((device, queue, texture))
 }
 
-// What an app does for the map: reads its tiles, its look's files and its pins' pictures.
 struct Host {
     archive: Archive,
     look: PathBuf,
@@ -802,7 +800,6 @@ fn check(reports: Vec<Report>) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-// Installs every decode in flight, so a shot draws what was asked for before its next frame.
 fn settle(map: &mut Map) {
     while map.decoding() {
         if !map.install() {

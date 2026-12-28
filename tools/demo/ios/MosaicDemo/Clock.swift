@@ -47,7 +47,6 @@ final class Clock: @unchecked Sendable {
 
     func collect() -> Sample { lock.withLock { sample } }
 
-    // Wraps the SDK's frame tick, Metal's command buffers and the layer's drawables; returns what could not be wrapped.
     func install() -> [String] {
         var missing: [String] = []
         if let ticker = tickerClass(), wrapTick(ticker) {} else { missing.append("tick") }

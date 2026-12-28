@@ -1,11 +1,7 @@
 import kit
 
-# Ring heights and radii of the stout trunk, flared at the foot.
 TRUNK = [(0.0, 1.5), (0.5, 1.15), (1.4, 0.95), (3.0, 0.88), (4.4, 0.92), (5.4, 0.75)]
-# The three strong limbs under the crown.
 LIMBS = [(-4.4, -0.6, 7.9), (4.3, -0.5, 7.8), (0.3, 2.0, 8.8)]
-# Two-tone bark, band by band from the foot, side by side from the front: which of each quad's two triangles take
-# the patch colour (B both, L lower, U upper).
 PATCHES = ["BBBBBB", "BBU.LB", "....U.", ".U.LB.", "LB...."]
 
 
@@ -18,7 +14,6 @@ kit.tube([(0.0, 0.0, z) for z, _ in TRUNK], [r for _, r in TRUNK], "bark_pale", 
 for end in LIMBS:
     mid = (0.5 * end[0], 0.5 * end[1], 4.4 + 0.55 * (end[2] - 4.4))
     kit.tube([(0.0, 0.0, 4.2), mid, end], [0.6, 0.48, 0.36], "bark_pale", segments=5)
-# Five big clumps in two tiers, two-lobed on top, round a hidden core.
 kit.clumps(
     [
         (-2.6, 2.7, 14.9, 4.6, 4.0, 3.4),

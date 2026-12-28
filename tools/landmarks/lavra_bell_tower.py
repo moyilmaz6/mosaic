@@ -52,7 +52,6 @@ def solid(a, z0, z1, colour, cap=None):
     kit.prism(ring(a), z0, z1, colour, cap=cap)
 
 
-# Inside: u along face k (its centre at bearing 22.5 + 45k, apothem a) from the face's middle, y out of it, z up.
 @contextmanager
 def face(k, a):
     half = a * TAN
@@ -65,7 +64,6 @@ def on_face(k, u, a):
     return (a * math.sin(phi) + u * math.cos(phi), a * math.cos(phi) - u * math.sin(phi))
 
 
-# The plan of the corner between faces k and k + 1: from a_in out to a, reaching d along each face.
 def corner(k, a, a_in, d):
     return [
         on_face(k, a * TAN - d, a_in),
@@ -89,7 +87,6 @@ def oculus():
     return kit.trace(kit.Ellipse(0.9, 0.65, x=0.0, y=OCULUS_Z), step=0.3)
 
 
-# Eight curved facets meeting in crisp corners: (apothem, z) points walked up the outside, each facet welded on its own.
 def facets(profile, colour, sides=8):
     k = 1.0 / math.cos(math.pi / sides)
     for j in range(sides):

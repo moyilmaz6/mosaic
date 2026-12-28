@@ -48,7 +48,6 @@ def hy(z):
     return HY + swell(z, SWELL_Y)
 
 
-# The crown's top falls across the width from CROWN on the -x side to LOW on the +x side.
 def top(x):
     return CROWN + (LOW - CROWN) * (x + HX) / (2 * HX)
 

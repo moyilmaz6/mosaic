@@ -4,7 +4,7 @@ import kit
 
 WALL, WALL_SHADE, VOID, ROOF, STONE, TILE = "marble", "marble_shade", "void", "lead", "travertine", "brick_red"
 
-# The roofed outline in the look's frame: OpenStreetMap way 303807317 less the hans and shops our data has inside it.
+# OpenStreetMap way 303807317.
 PLAN = [
     (61.6, -148.7), (56.9, -149.1), (55.6, -153.0), (38.4, -154.3), (34.8, -154.0), (34.8, -149.4), (34.7, -138.0),
     (34.6, -128.4), (34.5, -122.4), (24.8, -103.4), (4.7, -90.6), (-4.8, -98.3), (-9.3, -111.9), (-30.7, -121.4),
@@ -18,7 +18,7 @@ PLAN = [
     (69.6, -128.7), (69.9, -136.5), (65.9, -144.0),
 ]
 
-# Covered streets (OpenStreetMap's building passages) clipped inside the plan: (main street, centreline).
+# OpenStreetMap.
 STREETS = [
     (True, [(61.5, -143.2), (61.4, -140.1), (62.4, -123.9), (63.7, -103.5), (64.1, -96.6), (65.9, -79.0), (64.9, -59.7), (64.7, -42.0), (64.8, 64.7)]),
     (True, [(29.7, -66.2), (29.5, -55.4), (29.4, -42.3), (29.2, -28.9), (29.0, -13.5), (27.9, 62.8)]),
@@ -95,12 +95,10 @@ STREETS = [
     (False, [(-74.7, 59.4), (-71.5, 60.7), (-64.9, 62.7)]),
 ]
 
-# Street roofs: half width, where the shop roofs meet the street wall, clerestory windows; the pitch is exaggerated to read at tilt.
 MAIN = (3.2, 6.6, True)
 LANE = (2.2, 6.2, False)
 FLOOR, GUTTER, MAX_SHOP, PITCH = 4.0, 1.5, 9.0, 38.0
 
-# The share of a shop roof, from the street out, under the street's tile; the rest down to the gutter is lead.
 TILED = 0.5
 
 INNER = [(-17.5, 2.9), (14.8, 2.9), (14.8, 50.8), (-17.5, 50.8)]
@@ -129,7 +127,6 @@ def hit(p, d, a, b):
     return t if t > 0.01 and 0.0 <= u <= 1.0 else None
 
 
-# How far from a street's centreline at p its shop roofs reach along d: to a wall, or to the gutter halfway to the next street.
 def room(p, d, hw, own):
     best = hw + MAX_SHOP
     for poly in WALLS:
@@ -202,7 +199,6 @@ def bedesten(x0, x1, y0, y1, nx, ny, arch):
     domes(x0, x1, y0, y1, nx, ny)
 
 
-# A gate front 7.5 m wide facing +y: the pointed arch framing the round-headed door, the cornice and the parapet.
 def gate(x, y, turn):
     with kit.frame(x, y, turn=turn):
         def body():

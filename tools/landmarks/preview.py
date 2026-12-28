@@ -27,7 +27,6 @@ def compass(bearing, elevation):
     return Vector((math.sin(b) * math.cos(e), math.cos(b) * math.cos(e), math.sin(e)))
 
 
-# preview.py -- <name> [out folder, default work/landmarks-pilot/<name>]
 args = sys.argv[sys.argv.index("--") + 1 :]
 name = args[0]
 model = ROOT / "examples/look/models" / f"{name}.glb"

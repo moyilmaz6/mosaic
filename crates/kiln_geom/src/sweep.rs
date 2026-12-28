@@ -2,7 +2,6 @@ use kiln_core::GridXY;
 
 const MAX_BANDS: usize = 1024;
 
-// An x-sweep over closed boxes in y-bands: add by non-decreasing lo.x, stab between adds.
 #[derive(Default)]
 pub(crate) struct Sweep {
     y0: i64,

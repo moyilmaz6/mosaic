@@ -3,7 +3,6 @@ use kiln_expr::{LiteralSite, Program, Schema, Type};
 
 use crate::{LogicalSchema, TypeSpec};
 
-// The known values of a string column and whether others may occur; None when the type has no such column.
 pub(crate) fn vocabulary(spec: &TypeSpec, path: &str) -> Option<(Vec<&'static str>, bool)> {
     match path {
         "subtype" => (!spec.subtypes.is_empty()).then(|| (spec.subtypes.to_vec(), false)),
@@ -20,7 +19,6 @@ pub(crate) fn vocabulary(spec: &TypeSpec, path: &str) -> Option<(Vec<&'static st
     }
 }
 
-// Checks `value` against the vocabulary of column `path`; a class vocabulary of any subtype is accepted.
 pub(crate) fn check_value(spec: &TypeSpec, path: &str, value: &str) -> Result<(), String> {
     let name = spec.name;
     let Some((known, open)) = vocabulary(spec, path) else {
@@ -42,7 +40,6 @@ pub(crate) fn check_value(spec: &TypeSpec, path: &str, value: &str) -> Result<()
     })
 }
 
-// Checks that the type has a column at `path` that holds `ty`.
 pub fn check_column(spec: &TypeSpec, path: &str, ty: Type) -> Result<(), String> {
     let name = spec.name;
     match spec.columns.iter().find(|c| c.path == path) {
@@ -57,7 +54,6 @@ pub fn check_column(spec: &TypeSpec, path: &str, ty: Type) -> Result<(), String>
     }
 }
 
-// The literals compared with a name that has a vocabulary that the vocabulary rejects, with the reason; of table keys, only climate's.
 pub fn rejected_literals(schema: &LogicalSchema, program: &Program) -> Vec<(LiteralSite, String)> {
     let climate = schema.slot(CLIMATE).map(|(slot, ..)| slot);
     let mut out = Vec::new();
@@ -79,7 +75,6 @@ pub fn rejected_literals(schema: &LogicalSchema, program: &Program) -> Vec<(Lite
     out
 }
 
-// The candidate closest to `value` by edit distance, when it is close enough to be a typo.
 pub(crate) fn nearest<'k>(
     candidates: impl Iterator<Item = &'k str>,
     value: &str,

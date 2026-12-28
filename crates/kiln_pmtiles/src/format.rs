@@ -32,7 +32,7 @@ pub(crate) fn le_u32(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(b[at..at + 4].try_into().expect("4 bytes"))
 }
 
-// A directory entry; `run` is 0 for a pointer to a leaf directory.
+// `run` is 0 for a pointer to a leaf directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirEntry {
     pub tile_id: u64,
@@ -163,7 +163,6 @@ pub struct Header {
     pub addressed: u64,
     pub entries: u64,
     pub contents: u64,
-    // Contents in TileID order of first use, a repeat pointing back to its first place.
     pub clustered: bool,
     pub min_zoom: u8,
     pub max_zoom: u8,
@@ -208,7 +207,6 @@ impl Header {
         b
     }
 
-    // A PMTiles v3 header with plain tiles of type other.
     pub fn decode(b: &[u8]) -> Result<Header, FormatError> {
         if b.len() < HEADER_LEN || &b[..7] != b"PMTiles" || b[7] != 3 || b[96] > 1 {
             return Err(FormatError::NotPmtiles);
@@ -253,7 +251,6 @@ pub(crate) fn gzip(bytes: &[u8]) -> Vec<u8> {
     z.finish().expect("writing to memory")
 }
 
-// A directory or the metadata as stored, unpacked; None when corrupt or past Deflate's ratio.
 pub fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
     if !gzipped {
         return Some(Cow::Borrowed(bytes));
@@ -267,7 +264,6 @@ pub fn unpack(gzipped: bool, bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
     (out.len() as u64 <= most).then_some(Cow::Owned(out))
 }
 
-// The tile entry whose run holds `tile_id`, or the leaf pointer (`run == 0`) to look in next.
 pub fn find(entries: &[DirEntry], tile_id: u64) -> Option<DirEntry> {
     let i = entries.partition_point(|e| e.tile_id <= tile_id);
     let e = *entries.get(i.checked_sub(1)?)?;

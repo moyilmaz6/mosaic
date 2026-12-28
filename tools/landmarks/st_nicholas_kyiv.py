@@ -115,7 +115,6 @@ def roofs():
         kit.box(s * (AISLE - 0.4), BACK, AISLE_TOP, s * (AISLE + 0.2), CROSS_W, AISLE_TOP + 1.2, STONE)
 
 
-# Diamonds of `colour` on the roof slope from eave a..b up to ridge d..c, `cols` across in `rows`, alternate rows offset, standing `proud`.
 def diamonds(a, b, c, d, cols, rows, colour, proud=0.08):
     def at(u, v):
         return [a[n] + (b[n] - a[n]) * u + (d[n] - a[n]) * v for n in range(3)]
@@ -138,7 +137,6 @@ def diamonds(a, b, c, d, cols, rows, colour, proud=0.08):
                 kit.face([base[m], base[q], top[q], top[m]], mid, colour)
 
 
-# A gabled dormer on the slope facing `turn`, its front at (x, y) on the roof at height z.
 def dormer(x, y, z, turn):
     with kit.frame(x, y, turn=turn):
         kit.box(-0.7, -1.4, z - 0.6, 0.7, 0.0, z + 1.1, ROOF)
@@ -208,7 +206,6 @@ def tower_dress(s):
     spire(cx, cy)
 
 
-# An octagonal spire on (x, y) from LANTERN to SPIRE: flat faces pierced in rows of dark slots, crocketed edges, the cross.
 def spire(x, y, r0=3.0, rows=7):
     corners = [math.pi / 8 + k * math.pi / 4 for k in range(8)]
     zs = [LANTERN + (SPIRE - LANTERN) * i / rows for i in range(rows + 1)]
@@ -238,7 +235,6 @@ def spire(x, y, r0=3.0, rows=7):
     kit.lathe([(0.0, SPIRE - 0.6), (0.55, SPIRE - 0.3), (0.5, SPIRE + 0.2), (0.0, SPIRE + 0.45)], PALE, x, y, segments=8)
 
 
-# One spire face a b c d (corners round from the bottom left) with a pointed slot sunk into it.
 def cell(a, b, c, d, out, width=0.5, height=0.72, depth=0.35):
     def at(u, v):
         lo = [a[n] + (b[n] - a[n]) * u for n in range(3)]

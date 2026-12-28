@@ -38,7 +38,6 @@ pub struct Level(pub u8);
 pub struct Slot(pub u32);
 
 impl Slot {
-    // A name the schema knows that has no value here: rows read null from slots they do not hold.
     pub const NULL: Slot = Slot(u32::MAX);
 }
 
@@ -51,7 +50,6 @@ pub enum Value<'a> {
     Str(&'a [u8]),
 }
 
-// Parses `source` without resolving names or types, as a loader does before any schema is known.
 pub fn check_syntax(source: &str) -> Result<(), ExprError> {
     parse::parse(source).map(drop)
 }
@@ -59,7 +57,6 @@ pub fn check_syntax(source: &str) -> Result<(), ExprError> {
 pub trait Schema {
     fn slot(&self, name: &str) -> Option<(Slot, Type, Level)>;
 
-    // Why `name` has no slot, where the schema can say more than that the name is unknown.
     fn missing(&self, _name: &str) -> Option<String> {
         None
     }
@@ -69,15 +66,12 @@ pub trait Row {
     fn get(&self, slot: Slot) -> Value<'_>;
     fn map_get(&self, slot: Slot, key: &[u8]) -> Value<'_>;
     fn list_first(&self, slot: Slot) -> Value<'_>;
-    // None when the list itself is null.
     fn list_contains(&self, slot: Slot, needle: &[u8]) -> Option<bool>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExprError {
-    // The unit item at fault, as "table civic", "let name" or "output kind"; None for a function.
     pub item: Option<String>,
-    // Byte span in the item's source.
     pub span: Range<usize>,
     pub message: String,
 }
@@ -91,7 +85,6 @@ impl ExprError {
         }
     }
 
-    // "message (bytes a..b)" then the source line with carets; the span 0..0 adds nothing.
     pub fn render(&self, source: &str) -> String {
         let mut out = self.message.clone();
         if self.span != (0..0) {

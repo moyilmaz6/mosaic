@@ -27,7 +27,6 @@ pub struct JobPart {
     pub zooms: Option<ZoomRange>,
     // None = the store's extent.
     pub bbox: Option<Bbox>,
-    // A [[part]] with an ingest bbox: `bbox` and the ingest's are that bbox grown to the tile edges of its first zoom.
     pub detail: bool,
 }
 
@@ -94,7 +93,6 @@ pub struct JobIngest {
     pub natural_earth: Option<String>,
 }
 
-// Which of the settings' datasets and columns ingest reads: those the profile can read, or all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IngestColumns {
@@ -106,7 +104,6 @@ pub enum IngestColumns {
 #[derive(Clone, Debug, PartialEq)]
 pub struct JobBake {
     pub out: PathBuf,
-    // A job file names a path; the other forms are for code.
     pub profile: BakeProfile,
     pub check_union: bool,
     pub check_seams: bool,
@@ -119,9 +116,7 @@ fn on() -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub enum BakeProfile {
     Path(PathBuf),
-    // Compiled against the registry the run binds with.
     Source(ProfileSource),
-    // Already compiled; its functions must exist in the run's registry.
     Compiled(Profile),
 }
 
@@ -251,9 +246,6 @@ fn from_file(file: JobFile, path: &Path, home: &Path) -> Result<Job, String> {
     })
 }
 
-// One part is a plain bake, as the single form. Of several, exactly one base part, with no ingest bbox, from zoom 0;
-// every detail part from one past the base's last zoom, its bbox snapped out to that zoom's tile grid, apart from
-// every other.
 fn parts(mut file: Vec<PartFile>) -> Result<Vec<JobPart>, String> {
     if let [_] = file[..] {
         let p = file.remove(0);
@@ -336,7 +328,6 @@ fn parts(mut file: Vec<PartFile>) -> Result<Vec<JobPart>, String> {
     Ok(out)
 }
 
-// The tiles x0, y0, x1, y1 of zoom `z` the box covers, and the box grown out to their edges.
 fn snap(b: Bbox, z: u8) -> ([u32; 4], Bbox) {
     let shift = 32 - u32::from(z);
     let last = (1u64 << z) - 1;
@@ -446,8 +437,6 @@ fn apart(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-// Every part that ingests reads one settings file and one elevation, land cover and Natural Earth source: the profile
-// resolves against one set of keys and the bake reads one elevation.
 fn alike(job: &Job) -> Result<(), String> {
     let mut ingests = job
         .parts

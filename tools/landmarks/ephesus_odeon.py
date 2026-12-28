@@ -60,7 +60,6 @@ LOWER, DIAZ, UPPER, TOP = rows()
 CREST = TOP[2] + PARAPET
 
 
-# The cavea's section, v out from the outer wall, walked from the outer foot over the crest down to the orchestra.
 def section():
     out = [(0.0, 0.0, RUBBLE), (0.0, CREST, RUBBLE), (TOP[1] - R, CREST, RUBBLE), (TOP[1] - R, TOP[2], RUBBLE)]
     for r0, r1, z in [TOP] + UPPER[::-1]:
@@ -143,7 +142,6 @@ def doric(x, y, z0, shaft, r):
     return z0 + shaft + 0.6
 
 
-# The site board's plan of the Prytaneion and the Rhodian Peristyle, in its pixels (10 to the metre, north up), as model metres.
 def plan(px, py):
     return (PLAN_X - (px - 15) / PLAN_M, PLAN_Y - (490 - py) / PLAN_M)
 

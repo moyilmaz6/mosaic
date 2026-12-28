@@ -33,7 +33,6 @@ def _round(a, power):
     return math.copysign(abs(c) ** e, c), math.copysign(abs(s) ** e, s)
 
 
-# A tube along y through upright sections (y, z, half-width, half-height) centred on x, squared by `power` (2: an ellipse); a zero section closes it to a point.
 def hull(sections, colour, x=0.0, segments=12, power=2.0):
     corners = [_round(2 * math.pi * j / segments, power) for j in range(segments)]
     rings = [[(x + w * c, y, z + h * s) for c, s in corners] for y, z, w, h in sections]
@@ -51,10 +50,8 @@ def rounded(cx, cy, rx, ry, power=3.0, n=16):
     return [(cx + rx * c, cy + ry * s) for c, s in (_round(2 * math.pi * k / n, power) for k in range(n))]
 
 
-# The mane's plan rings (z, front, back, half-width): its front near upright behind the face, its back falling to the shoulders.
 MANE = [(0.08, 0.92, 0.5, 0.4), (0.3, 0.98, 0.36, 0.45), (0.55, 1.0, 0.3, 0.47), (0.75, 1.0, 0.36, 0.46), (0.88, 0.99, 0.46, 0.44), (0.96, 0.97, 0.55, 0.4), (1.0, 0.93, 0.62, 0.33)]
 
-# The body's sections (y, top, half-width) on the slab, the rump blunt and the haunch high, the back dipping to the mane.
 BODY = [(-1.3, 0.72, 0.43), (-1.1, 0.76, 0.47), (-0.85, 0.74, 0.46), (-0.55, 0.63, 0.36), (-0.2, 0.58, 0.32), (0.1, 0.6, 0.35), (0.35, 0.64, 0.41)]
 RUMP = [(-1.42, 0.36, 0.0, 0.0), (-1.415, 0.36, 0.2, 0.2), (-1.395, 0.36, 0.32, 0.3), (-1.36, 0.36, 0.38, 0.345)]
 FORELEG = [(0.45, 0.11, 0.0, 0.0), (0.55, 0.11, 0.15, 0.11), (1.3, 0.11, 0.15, 0.11), (1.4, 0.105, 0.14, 0.1), (1.43, 0.1, 0.11, 0.08), (1.445, 0.1, 0.0, 0.0)]
@@ -66,7 +63,6 @@ def _risen(sections):
     return [(y, z * LION_RISE, w, h * LION_RISE) for y, z, w, h in sections]
 
 
-# A couchant lion on its slab top at z = 0, facing +y: the long body widening to its haunch, the square face framed by its mane, the open mouth dark, the forelegs flat before it.
 def lion():
     hull(_risen(RUMP + [(y, top / 2, w, top / 2) for y, top, w in BODY] + [(0.45, 0.33, 0.0, 0.0)]), LION, segments=14, power=2.5)
     for sx in (1, -1):
@@ -110,7 +106,6 @@ def _jitter(i, j):
     return math.sin(i * 12.9898 + j * 78.233) * 43758.5453 % 1.0
 
 
-# A belt of conical crowns over x0..x1, y0..y1 in staggered rows `spacing` apart, about `height` tall, sampled every `step`, its sides upright.
 def canopy(x0, x1, y0, y1, height, spacing, colour, step=1.0):
     y0, y1 = sorted((y0, y1))
     rows = max(1, round((y1 - y0) / spacing))
@@ -161,7 +156,6 @@ def paving():
     kit.prism(steps + [(JOIN, 0.0)], -ROAD, ROAD, WHITE, axis="y")
 
 
-# The road's two sides: lawn strips with roses along the low wall and the lions' paved bays, the wall, the junipers beyond.
 def verges():
     edges = [COURT_END] + [e for c in PAIRS for e in (c - PAIR_HALF, c + PAIR_HALF)] + [JOIN]
     for s in (1, -1):
@@ -195,7 +189,6 @@ BODIES = {
 }
 
 
-# A mourner `height` tall facing +y at the origin (its right at +x): soldier, youth (a book held to the chest), peasant (felt cloak, staff in the left hand), woman, weeping (a hand to her face), offering (a bowl held out); `wreath` 1 or -1 lowers the hand on that side to hold the garland.
 def figure(kind, height, wreath=0):
     s = height / 1.8
     dress = {"soldier": "greatcoat", "youth": "coat", "peasant": "cloak"}.get(kind, "dress")
@@ -240,7 +233,6 @@ def figure(kind, height, wreath=0):
             limb([(sx * shoulder, 0.0, 1.4 if dress != "dress" else 1.37), (sx * 0.27, 0.04, 1.15), hand], [0.072, 0.064, 0.056])
 
 
-# A group's figures on their slab, facing +y with the viewer's left at +x: (kind, x, y, wreath); the women's garland of wheat hangs between the side women's inner hands.
 GROUPS = {
     "men": [("youth", 1.3, 0.25, 0), ("peasant", 0.0, -0.4, 0), ("soldier", -1.3, 0.25, 0)],
     "women": [("offering", 1.4, 0.25, -1), ("weeping", 0.0, -0.35, 0), ("wreath", -1.4, 0.25, 1)],
@@ -254,7 +246,6 @@ def garland(height):
     kit.tube(points, [0.1] + [0.14] * (len(points) - 2) + [0.1], FIGURE, segments=8, cap=True)
 
 
-# The entrance: the Freedom (+y) and Independence (-y) towers, doors on their inner and outer faces and a window, the men's and the women's groups on their pedestals facing each other across the axis.
 def entrance():
     x0, x1 = TOWER_X
     for s in (1, -1):

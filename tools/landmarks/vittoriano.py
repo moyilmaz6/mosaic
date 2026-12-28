@@ -96,7 +96,6 @@ def inset(points, depths):
     return out
 
 
-# A block on a clockwise outline whose listed edges carry rows of recessed panels: {edge: count}, rows of (z0, z1, sill, head).
 def panelled(points, z0, z1, edges, rows, width, colour="marble", shade="marble_shade", depth=0.8, cap=None):
     kit.prism(inset(points, {i: RECESS for i in edges}), z0, z1, colour, cap=cap)
     for i, count in edges.items():
@@ -111,7 +110,6 @@ def parapet(points, z, closed=False):
         kit.wall(kit.Line(a, b), z, z + PARAPET, 0.8, "marble")
 
 
-# Clockwise, so every edge faces outward on its left; the rear edges sit 0.3 m inside the neighbours' walls.
 MAIN = [
     (-33.5, 3.9),
     (33.5, 3.9),

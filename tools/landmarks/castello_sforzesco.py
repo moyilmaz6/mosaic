@@ -42,7 +42,6 @@ def row(side, z0, z1, width, sill, head, colour, shade, pitch, v=SKIN, depth=0.6
         kit.openings(line, max(1, round(length / pitch)), z0, z1, width, sill, head, colour, shade, depth=depth, back=max(0.3, v + 0.3 - depth), arch=arch, segments=segments)
 
 
-# Corbels under a band, their tops and backs hidden in it and in the wall.
 def corbels(u0, u1, z0, z1, reach, pitch, width=0.8):
     count = max(1, round((u1 - u0) / pitch))
     step = (u1 - u0) / count
@@ -54,7 +53,6 @@ def corbels(u0, u1, z0, z1, reach, pitch, width=0.8):
         kit.face([(b, 0.0, z0), (b, reach, z0), (b, reach, z1), (b, 0.0, z1)], (1, 0, 0), RECESS)
 
 
-# A band u0..u1 standing `proud` off the face from z0 to the eave: a parapet, merlons between dark gaps, a lintel under the roof.
 def gallery(u0, u1, z0, eave, proud, pitch, gap=1.3, sill=0.8, lintel=1.0, depth=0.5):
     zs, zh, back = z0 + sill, eave - lintel, proud - depth
     count = max(1, round((u1 - u0) / pitch))
@@ -77,7 +75,6 @@ def gallery(u0, u1, z0, eave, proud, pitch, gap=1.3, sill=0.8, lintel=1.0, depth
                 kit.face([(u, back, zs), (u, proud, zs), (u, proud, zh), (u, back, zh)], (toward, 0, 0), BRICK)
 
 
-# The fortress dress of a brick face: a stone scarp, corbels, and the roofed gallery of merlon gaps up to the eave.
 def dress(side, eave, base=True, windows=0.0, gates=()):
     gaps = [(u - w / 2 - 0.3, u + w / 2 + 0.3) for u, w, _ in gates]
     z0 = eave - 4.0
@@ -102,7 +99,6 @@ def court(side, rows, pitch=5.5, portico=False):
             row(side, z0, z1, width, sill, head, PLASTER, RECESS, pitch)
 
 
-# A rectangle of walls to z1, its faces coloured south, east, north, west.
 def block(x0, x1, y0, y1, z1, faces):
     kit.prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], 0.0, z1, faces[0], edges=list(faces))
 
@@ -112,12 +108,10 @@ def hipped(x0, x1, y0, y1, eave, over=OVER):
     kit.hip(x0 - over, x1 + over, y0 - over, y1 + over, eave, rise, ROOF)
 
 
-# A one-sided roof over x0..x1 rising from z_low at y0 to z_high at y1, on walls of `wall`.
 def lean(x0, x1, y0, y1, z_low, z_high, wall):
     kit.prism([(y0, 0.0), (y1, 0.0), (y1, z_high), (y0, z_low)], x0, x1, wall, axis="x", edges=[wall, wall, ROOF, wall])
 
 
-# A crown round a square body: corbels from `corbel`, a band `over` proud with gaps, up to the eave.
 def crown(x0, x1, y0, y1, corbel, eave, over, pitch=2.8, sill=0.8, lintel=1.0):
     z0 = corbel + 1.8
     for side in square(x0, x1, y0, y1):

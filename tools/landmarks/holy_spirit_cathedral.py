@@ -52,7 +52,6 @@ def tangent(bearing, half):
     return arc(0.0, APSE_Y, APSE_R, bearing - d, bearing + d, 1)
 
 
-# The south half's wall faces (a, b) with their openings (u or None for the middle, outline), planar first.
 def faces():
     yield (TRANSEPT, TR1), (TRANSEPT, TR0), [(None, DOOR), (None, TALL)]
     yield (HALF, TR0), (HALF, TOWER_BACK), [(None, SIDE_DOOR), (None, LUNETTE)]
@@ -71,7 +70,6 @@ def roundel(u, z, r):
     return kit.trace(kit.Polygon(r, 20, x=u, y=z))
 
 
-# The tower's octagonal attic round (x, y), its flats `out` beyond the attic's.
 def attic(x, y, out):
     return kit.trace(kit.Polygon((T_ATTIC + out) / math.cos(math.pi / 8), 8, start=22.5, x=x, y=y))
 
@@ -123,7 +121,6 @@ def cuts():
     both(tower)
 
 
-# The outline a surround `band` wide is drawn round, its sill lifted so the band stays above the plinth.
 def framed(w, u, band):
     width, sill, spring, crown = w
     return kit.opening(width, max(sill, PLINTH_TOP + 0.25 + band), spring, crown, u=u, steps=6)
@@ -199,7 +196,6 @@ def gables():
         kit.bar((-1.9 * s, tympanum - 0.1, 15.95), (1.9 * s, tympanum - 0.1, 17.85), 0.15, GOLD)
 
 
-# The apse's roof: a half cone over the semicircle beyond y, its section the gable's triangle.
 def half_cone(y, r, z, rise, steps=24):
     apex = (0.0, y, z + rise)
     rim = [(px, py, z) for px, py in arc(0.0, y, r, 90.0, -90.0, steps)]
@@ -246,7 +242,6 @@ def cross(x, y, z, h, t):
         kit.box(x + dx - 0.7 * t, y - t / 2, z + dz - 0.7 * t, x + dx + 0.7 * t, y + t / 2, z + dz + 0.7 * t, GOLD)
 
 
-# A dark dome of radius r rising `rise` from z on (x, y), its ribs; returns the height of its shell at radius `at`.
 def shell(x, y, z, r, rise, ribs, at):
     steps = 16
     curve = [(r * math.cos(math.pi / 2 * i / steps), z + rise * math.sin(math.pi / 2 * i / steps)) for i in range(steps + 1)]
@@ -255,7 +250,6 @@ def shell(x, y, z, r, rise, ribs, at):
     return z + rise * math.sqrt(1.0 - (at / r) ** 2)
 
 
-# A lantern of radius r from z0 to z1 on (x, y): arched windows between pilasters, a cornice, its small dome and the cross.
 def lantern(x, y, z0, z1, r, count, cross_h):
     kit.cylinder(r, z0 - 0.4, z0, WALL, x, y, segments=24)
     kit.openings(kit.Arc(r, x=x, y=y), count, z0, z1, 0.45 * 2 * math.pi * r / count, z0 + 0.5, z1 - 0.5, WALL, GLASS, depth=0.3, back=0.4, arch=True)

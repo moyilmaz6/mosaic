@@ -14,7 +14,6 @@ pub enum Side {
 type Run = (u64, u16, u16);
 type Cut = (u16, u8, i16, u32);
 
-// `a` and `b` are decoded tiles; `side` is the side of `a` that touches `b`.
 pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result<(), SeamError> {
     let (a_fixed, b_fixed, along_x) = match side {
         Side::North => (0, GRID, true),
@@ -84,7 +83,6 @@ pub fn check_seam(manifest: &Manifest, a: &Tile, side: Side, b: &Tile) -> Result
     Ok(())
 }
 
-// `b` is the neighbour of `a` on `side`: the three lines of posts they share must agree post for post.
 pub fn check_relief_seam(
     manifest: &Manifest,
     a: &ReliefEdges,
@@ -118,7 +116,7 @@ pub fn check_relief_seam(
     }
 }
 
-// `tiles` are decoded tiles meeting at one corner: north-west, north-east, south-west, south-east.
+// North-west, north-east, south-west, south-east.
 pub fn check_corner(manifest: &Manifest, tiles: [&Tile; 4]) -> Result<(), SeamError> {
     let corners = [[GRID, GRID], [0, GRID], [GRID, 0], [0, 0]];
     for index in indices(&tiles) {

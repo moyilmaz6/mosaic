@@ -1,6 +1,5 @@
 use kiln_expr::Value;
 
-// A gate output of a layer's program, and what lets a feature through it at a zoom.
 #[derive(Clone, Copy, Debug)]
 pub enum Check {
     Filter,
@@ -9,7 +8,6 @@ pub enum Check {
 }
 
 impl Check {
-    // Only true passes `where`; a null feature zoom hides the row.
     #[inline]
     pub fn pass(self, v: Value<'_>, z: u8) -> bool {
         let z = i64::from(z);

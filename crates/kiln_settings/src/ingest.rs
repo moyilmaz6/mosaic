@@ -14,7 +14,6 @@ pub struct IngestSettings {
     pub limits: Limits,
     #[serde(default, skip_serializing_if = "Disputes::is_empty")]
     pub disputes: Disputes,
-    // A dataset absent here is not ingested.
     #[serde(rename = "dataset")]
     pub datasets: BTreeMap<DatasetId, DatasetSettings>,
 }
@@ -27,7 +26,6 @@ impl IngestSettings {
         Self::load_with(path, |_| Ok(()))
     }
 
-    // As `load`, then `check`, whose message is reported as an invalid setting.
     pub fn load_with(
         path: Option<&Path>,
         check: impl FnOnce(&IngestSettings) -> Result<(), String>,
@@ -39,12 +37,10 @@ impl IngestSettings {
         })
     }
 
-    // The settings as validated and serialized in field, dataset and attribute order, free of comments and layout.
     pub fn canonical(&self) -> String {
         toml::to_string(self).expect("ingest settings serialize to TOML")
     }
 
-    // Keeps only what `reads` can read, as `Profile::reads`; disputes only while a kept dataset has ancestors.
     pub fn for_profile(&self, reads: &BTreeMap<DatasetId, BTreeSet<String>>) -> IngestSettings {
         let datasets: BTreeMap<DatasetId, DatasetSettings> = self
             .datasets
@@ -117,7 +113,6 @@ pub struct StoreSettings {
     pub shard_bytes: u64,
 }
 
-// Part of the map; copied into the store manifest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
@@ -132,29 +127,22 @@ pub struct Limits {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatasetSettings {
-    // Points and polygons: one value per feature row. Lines: whole-segment tuple fields.
     pub attributes: Vec<AttributeSpec>,
-    // Line datasets only: values along the segment, tuple fields.
     #[serde(default)]
     pub range_attributes: Vec<AttributeSpec>,
-    // Columns derived from the feature's country and, on divisions, its chosen hierarchy; stored as strings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ancestors: Vec<String>,
-    // Columns derived from Natural Earth's populated places, joined by Wikidata id; division points only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub natural_earth: Vec<String>,
     #[serde(default, skip_serializing_if = "KeyColumns::is_unset")]
     pub key: KeyColumns,
-    // A kiln expression over the key, `class` and `subtype`; only rows where it is true are ingested.
     #[serde(default, rename = "where", skip_serializing_if = "Option::is_none")]
     pub filter: Option<String>,
-    // Polygons only: also one label point per named feature, as dataset `<type>.polygon.label`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label: bool,
     // With `label`, Natural Earth only: store the label dataset alone, not the polygons.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub label_only: bool,
-    // Line datasets only: collapse divided roads into centre lines, as dataset `<type>.line.centre`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<CentreSettings>,
     // Line and polygon datasets: how kept vertices are picked; centre lines follow their line dataset.
@@ -165,7 +153,6 @@ pub struct DatasetSettings {
     pub on_land: bool,
 }
 
-// Which strokes pair up as the two one-way sides of one road.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CentreSettings {
@@ -176,7 +163,6 @@ pub struct CentreSettings {
 }
 
 impl DatasetSettings {
-    // Line datasets: `attributes` then `range_attributes`, one field each. Other kinds have none.
     pub fn tuple_fields(&self, kind: GeomKind) -> Vec<(String, AttrKind)> {
         if kind != GeomKind::Line {
             return Vec::new();
@@ -189,7 +175,6 @@ impl DatasetSettings {
     }
 }
 
-// The two columns a dataset's rows are keyed by, as dotted paths; an unset role reads the type's own column for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyColumns {
@@ -204,13 +189,11 @@ impl KeyColumns {
         self.subtype.is_none() && self.class.is_none()
     }
 
-    // Subtype, then class.
     pub fn roles(&self) -> [Option<&str>; 2] {
         [self.subtype.as_deref(), self.class.as_deref()]
     }
 }
 
-// As written in the settings: `{ subtype = "...", class = "..." }`, unset roles left out.
 impl fmt::Display for KeyColumns {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let set = ["subtype", "class"].into_iter().zip(self.roles());
@@ -228,7 +211,6 @@ impl fmt::Display for KeyColumns {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttributeSpec {
-    // Dotted path into the source row, e.g. "names.primary".
     pub path: String,
     pub kind: AttrKind,
 }
@@ -248,7 +230,6 @@ pub enum AttrKind {
 }
 
 impl AttrKind {
-    // The kind a value is stored as: a rule resolves to its value on a stretch, flags to a list.
     #[inline]
     pub fn stored(self) -> AttrKind {
         match self {

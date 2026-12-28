@@ -57,9 +57,8 @@ pub(crate) struct DrawUniform {
     // A model draw's size, 1 to face the screen, 1 to be lit as a landmark, 1 to be hazed. The glows' device pixels per size, fade progress and gamma.
     pub cap: [f32; 4],
     pub clip: [f32; 4],
-    // A model draw's colour, multiplying the model's own.
     pub tint: [f32; 4],
-    // A floodlit model draw's light in the target's space, and the model's top in its own units.
+    // The light in the target's space, and the model's top in its own units.
     pub flood: [f32; 4],
     // Placed models' shadow reach as view depths: whole within; gone beyond; the tile's least; 0. Zeros: no limit.
     pub reach: [f32; 4],
@@ -112,9 +111,7 @@ pub(crate) struct Sprite {
     pub rect: [u16; 4],
     pub opacity: f32,
     pub texture: u32,
-    // Alpha 0 draws the picture as given; otherwise its alpha in this colour.
     pub tint: [f32; 4],
-    // Where the picture's x and y axes go on screen, per unit of `size`, about `pivot`, a point from the top left.
     pub axes: [f32; 4],
     pub pivot: [f32; 2],
 }
@@ -125,7 +122,6 @@ pub(crate) struct GlowRow {
     pub at: [u32; 2],
     pub colour: [f32; 4],
     pub size: f32,
-    // Where its fade starts and ends.
     pub brightness: [f32; 2],
 }
 
@@ -134,7 +130,6 @@ pub(crate) struct GlowRows {
     count: u32,
 }
 
-// What draws over the map's layers: the first `icons` sprites, then the text, then the other sprites.
 pub(crate) struct Overlay<'a> {
     pub sprites: &'a [Sprite],
     pub icons: usize,
@@ -155,7 +150,6 @@ pub(crate) struct Lines {
 }
 
 impl Lines {
-    // The run's points less the stretches hidden under the landmarks drawn, as ranges of points.
     pub(crate) fn shown(
         &self,
         run: Run,
@@ -187,8 +181,6 @@ pub(crate) struct Run {
     count: u32,
 }
 
-// A volume tile's corners, read as roofs through its indices and as walls from each corner to the next.
-// The kept pieces come first, then each group a landmark covers, drawn only while that landmark is not.
 pub(crate) struct Volumes {
     corners: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
@@ -199,7 +191,6 @@ pub(crate) struct Volumes {
 }
 
 impl Volumes {
-    // Its triangles less the groups of the landmarks drawn.
     pub(crate) fn shown_triangles(&self, drawn: &HashSet<u64>) -> u64 {
         let hidden: u64 = self
             .groups
@@ -210,7 +201,6 @@ impl Volumes {
         self.triangles - hidden
     }
 
-    // The kept prefix and each group not hidden, as ranges of one part, neighbours merged.
     fn shown(
         &self,
         drawn: &HashSet<u64>,
@@ -252,11 +242,9 @@ pub(crate) struct ModelMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
-    // The highest point above the model's base, in the model's units.
     pub top: f32,
 }
 
-// A tile's heights over `base`, sampled by the relief pass; `bytes` is what the texture holds.
 pub(crate) struct Relief {
     group: wgpu::BindGroup,
     texture: wgpu::Texture,
@@ -280,7 +268,6 @@ impl ModelMesh {
 pub(crate) enum Pipe {
     Cap,
     Tile,
-    // A shape filled with a colour that may be translucent: a circle marker.
     Mark,
     Edge,
     Line,
@@ -288,7 +275,6 @@ pub(crate) enum Pipe {
     Roof,
     Wall,
     Model,
-    // A model lit from below by its floodlight.
     Floodlit,
     Relief,
     Glows,
@@ -332,7 +318,6 @@ pub(crate) enum Geometry<'a> {
     Screen,
 }
 
-// One pipeline built twice: for whole draws, and for parents kept to some quadrants, the only one that discards.
 pub(crate) struct Clippable([wgpu::RenderPipeline; 2]);
 
 impl Clippable {
@@ -361,7 +346,6 @@ fn clipping(clipped: bool) -> wgpu::PipelineCompilationOptions<'static> {
 
 pub(crate) struct DrawCall<'a> {
     pub pipe: Pipe,
-    // `None` for the ground shade, which reads no table; the shading for relief, the sky for the sky.
     pub paint: Option<&'a wgpu::BindGroup>,
     pub geometry: Geometry<'a>,
     pub uniform: DrawUniform,
@@ -1271,7 +1255,6 @@ impl Gpu {
         self.format
     }
 
-    // The power that takes linear light to the target's values: 1 on an sRGB target, else 1 / 2.2.
     pub(crate) fn gamma(&self) -> f32 {
         match self.format.is_srgb() {
             true => 1.0,
@@ -1333,7 +1316,6 @@ impl Gpu {
         s.group = sprite_group(&self.device, &s.layout, &s.atlas, &s.own);
     }
 
-    // The device's distinct errors since the last call, at most `ERRORS`, each on one line.
     pub(crate) fn errors(&self) -> Vec<String> {
         std::mem::take(&mut *self.errors.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -1365,7 +1347,6 @@ impl Gpu {
         }
     }
 
-    // `rows` sorted by model, as a tile holds them.
     pub(crate) fn rows(&self, rows: &[ModelRow]) -> Rows {
         let mut runs: Vec<ModelRun> = Vec::new();
         for (i, r) in rows.iter().enumerate() {
@@ -1384,7 +1365,6 @@ impl Gpu {
         }
     }
 
-    // Written over `held` when they fit there; `None` for no rows.
     pub(crate) fn glows(&self, held: Option<GlowRows>, rows: &[GlowRow]) -> Option<GlowRows> {
         if rows.is_empty() {
             return None;
@@ -1423,7 +1403,6 @@ impl Gpu {
         }
     }
 
-    // Sorted by level. Each point draws the segment that ends at it, or its line's start, so the buffer holds one point before the first and one after the last.
     pub(crate) fn lines(&self, points: &[LinePoint], stretches: Vec<Stretch>) -> Lines {
         let mut runs: Vec<Run> = Vec::new();
         for (i, p) in points.iter().enumerate() {
@@ -1481,14 +1460,12 @@ impl Gpu {
             .write_buffer(&table.buffer, 0, bytemuck::cast_slice(rows));
     }
 
-    // An app's sRGB colour with straight alpha as the target format stores it.
     pub(crate) fn colour_bytes(&self, rgba: [u8; 4]) -> [f32; 4] {
         let [r, g, b, a] = rgba.map(|v| f32::from(v) / 255.0);
         let [r, g, b, _] = self.colour([r, g, b]);
         [r, g, b, a]
     }
 
-    // An authored colour as the target format stores it.
     pub(crate) fn colour(&self, rgb: Rgb) -> [f32; 4] {
         let [r, g, b] = match self.format.is_srgb() {
             true => linear(rgb),
@@ -1497,7 +1474,6 @@ impl Gpu {
         [r, g, b, 1.0]
     }
 
-    // A tile's relief texture, `side` texels square, with the height its texels stand on.
     pub(crate) fn relief(&self, texels: &[u16], side: u32, base: f32) -> Relief {
         let size = wgpu::Extent3d {
             width: side,
@@ -1548,7 +1524,6 @@ impl Gpu {
         }
     }
 
-    // The shadow map and cover map are drawn first when `globals.sun` and `lighting` ask for them.
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
@@ -2030,8 +2005,7 @@ impl Gpu {
     }
 }
 
-// Ground and overlays: no test, no writes. Raised faces: the nearer wins, in reversed depth, and is written.
-// The raised layers draw first; the ground then draws only where none of them did, so no hidden ground is shaded.
+// Reversed depth.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Depth {
     Raised,
@@ -2102,7 +2076,6 @@ fn draw_mesh(pass: &mut wgpu::RenderPass<'_>, mesh: &Mesh) {
     pass.draw_indexed(0..mesh.count, 0, 0..1);
 }
 
-// An authored sRGB colour in linear light.
 pub(crate) fn linear(rgb: Rgb) -> Rgb {
     rgb.map(|c| match c <= 0.04045 {
         true => c / 12.92,

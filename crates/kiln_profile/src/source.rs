@@ -9,7 +9,6 @@ use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tessera::Credit;
 
-// A profile as written, from TOML or a `Builder`; expressions are source strings, checked by `Profile::compile`.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProfileSource {
@@ -47,7 +46,6 @@ pub struct ProfileSource {
 }
 
 impl ProfileSource {
-    // The canonical TOML: it loads back to an equal `ProfileSource`.
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string(self)
     }
@@ -263,7 +261,6 @@ impl Default for Merge {
     }
 }
 
-// A number fixed for the layer, or an expression over `zoom` and the tables.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ZoomValue {

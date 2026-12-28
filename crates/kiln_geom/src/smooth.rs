@@ -7,7 +7,6 @@ pub struct SmoothScratch {
     out: Chains,
 }
 
-// Rounds every corner but pins (parallel to `chains.xy`) and open ends, no vertex repeated; radius, tol in grid steps.
 pub fn smooth(
     chains: &mut Chains,
     pins: Option<&[bool]>,

@@ -17,22 +17,18 @@ const INTERIOR_BYTES: u64 = size_of::<WinInterior>() as u64;
 const PIECE_BYTES: u64 = 256;
 const OUT_BYTES_PER_PIECE: u64 = 24;
 const TASK_BYTES: u64 = TASK_PIECES * (PIECE_BYTES + OUT_BYTES_PER_PIECE);
-// At a relief zoom a task is at most this many zooms above its tiles, so it holds at most 64.
 const RELIEF_TASK_DEPTH: u8 = 3;
 const RELIEF_TASK_BYTES: u64 = RELIEF_SOURCES as u64 * (256 << 10);
 
-// Every tile of zoom `zoom` under `node`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Task {
     pub zoom: u8,
     pub node: Node,
     pub index: usize,
-    // Estimated memory while it runs.
     pub bytes: u64,
     pub pieces: u64,
 }
 
-// Every task's node lies under a tile of zoom `top`, so tasks of parts whose boxes are tile-aligned there never nest.
 pub(crate) fn plan(
     rules: &BoundProfile<'_>,
     zooms: ZoomRange,
@@ -220,7 +216,6 @@ fn gathered(rule: &Rule<'_>, shard: &ShardRule<'_>, cell: &CellView<'_>) -> u64 
     n as u64
 }
 
-// The part's zooms: the option, else 0 up to the highest zoom any layer has a rule at, relief included.
 pub(crate) fn zoom_range(part: &BakePart, rules: &BoundProfile<'_>) -> ZoomRange {
     part.zooms.unwrap_or_else(|| {
         let rules_max = (0..rules.zooms.len())
@@ -234,12 +229,10 @@ pub(crate) fn zoom_range(part: &BakePart, rules: &BoundProfile<'_>) -> ZoomRange
     })
 }
 
-// The world rectangle the part covers: its box, else the store's extent; None = everything.
 pub(crate) fn bake_bound(part: &BakePart, store: &Store) -> Option<WorldRect> {
     bound_of(part.bbox, &store.manifest().extent)
 }
 
-// Half open, so a box on tile edges holds exactly its tiles; never empty.
 pub(crate) fn bound_of(bbox: Option<Bbox>, extent: &Extent) -> Option<WorldRect> {
     let bbox = bbox.or(match extent {
         Extent::Bbox(b) => Some(*b),
@@ -278,7 +271,6 @@ fn world_box(bbox: Bbox) -> WorldRect {
     }
 }
 
-// The tiles of zoom `z` the bake writes within `bound`.
 pub(crate) fn tiles_in(z: u8, bound: Option<WorldRect>) -> impl Iterator<Item = Node> {
     let (shift, last) = (32 - u32::from(z), (1i64 << z) - 1);
     let (x, y) = match bound {

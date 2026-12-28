@@ -48,7 +48,6 @@ def on_apse(cx, cy, turn, offset, r=APSE_R):
     return cx + r * math.sin(a), cy + r * math.cos(a), turn + offset
 
 
-# The wall faces with windows: (x, y, outward bearing, lower (width, sill, head) or None, upper (width, sill, head) or None).
 def bays():
     for cx, cy, turn in APSES:
         for off in (-55.0, 0.0, 55.0):
@@ -106,7 +105,6 @@ def window_dress():
         archivolt(1.2, 3.7, 0.45, 0.3, STONE)
 
 
-# Inside a side frame: jambs from the ground and a round arch over an opening `half` wide springing at `spring`, `band` wide and `proud` out.
 def archivolt(half, spring, band, proud, colour):
     outer = [((half + band) * math.cos(math.pi * i / 12), spring + (half + band) * math.sin(math.pi * i / 12)) for i in range(13)]
     inner = [(half * math.cos(math.pi * i / 12), spring + half * math.sin(math.pi * i / 12)) for i in range(13)]
@@ -178,13 +176,11 @@ def drum():
     finial(0.0, 0.0, CONE[-1][1] - 0.15, DOME_CROSS, 0.32)
 
 
-# A Latin cross h tall from z, its bars t thick, its arm across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.32 * h, y - t / 2, z + 0.62 * h - t / 2, x + 0.32 * h, y + t / 2, z + 0.62 * h + t / 2, GOLD)
 
 
-# A gilt ball of radius r on (x, y, z) under a cross, the whole reaching top.
 def finial(x, y, z, top, r):
     kit.lathe([(0.0, z)] + [(r * math.sin(math.pi * i / 8), z + r - r * math.cos(math.pi * i / 8)) for i in range(1, 8)] + [(0.0, z + 2 * r)], GOLD, x, y, segments=12)
     base = z + 2 * r - 0.05

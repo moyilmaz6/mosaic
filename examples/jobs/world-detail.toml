@@ -1,5 +1,3 @@
-# The whole world to zoom 6, and Rome's region from 7 to 15: `kiln run examples/jobs/world-detail.toml`.
-
 [bake]
 out = "../../tools/viewer/tiles/world-detail.pmtiles"
 profile = "../profiles/basemap.toml"

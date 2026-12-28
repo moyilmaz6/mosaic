@@ -12,8 +12,6 @@ STONE, SHADE, DARK, SLATE, LEAD, RED, BLUE = (
     "seat_blue_deep",
 )
 
-# Haydarpaşa station (Ritter and Cuno, 1909) in the frame of turn 233: +y the sea front (south-west), +x north-west,
-# the two wings run back toward the tracks at -y; the roof as rebuilt after the 2010 fire.
 U = [(-34.9, 38.1), (36.0, 37.0), (36.0, -7.2), (19.4, -7.0), (19.8, 17.8), (-18.0, 18.3), (-18.8, -41.9), (-36.5, -41.4)]
 FRONT, NW_SIDE, NW_END, NW_INNER, COURT, SE_INNER, SE_END, SE_SIDE = range(8)
 WALL, TOP, INSET, EAVE = 24.2, 31.6, 5.1, 0.45
@@ -75,7 +73,6 @@ def inside(p):
     return hit
 
 
-# The bearings (clockwise from +y) where a turret's round stands clear of the block, as one run from start to end.
 def exposed(c):
     out = [b for b in range(360) if not inside((c[0] + (R_LOW + 0.2) * math.sin(math.radians(b)), c[1] + (R_LOW + 0.2) * math.cos(math.radians(b))))]
     start = next(b for b in out if (b - 1) % 360 not in out)
@@ -289,7 +286,6 @@ def chimneys():
         kit.box(x - 0.85, y - 0.65, z - 0.4, x + 0.85, y + 0.65, z, STONE)
 
 
-# The TCDD emblem on its frame above the south-east wing, facing south-east (-x).
 def emblem():
     x, y = EMBLEM
     zc, r0, r1, gap = TOP + 3.4, 1.8, 2.4, 40.0

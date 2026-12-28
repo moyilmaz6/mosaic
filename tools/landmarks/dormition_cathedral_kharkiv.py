@@ -63,7 +63,6 @@ def tier_face(k, half, y=TY):
     return kit.frame(y=y, turn=90.0 * k), kit.side((-half, half), (half, half))
 
 
-# An Orthodox cross h tall standing on (x, y, z), its bars t thick, its arms across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.26 * h, y - t / 2, z + 0.66 * h - t / 2, x + 0.26 * h, y + t / 2, z + 0.66 * h + t / 2, GOLD)
@@ -71,14 +70,12 @@ def cross(x, y, z, h, t):
     kit.bar((x - 0.17 * h, y, z + 0.36 * h), (x + 0.17 * h, y, z + 0.26 * h), t / 2, GOLD)
 
 
-# A gilt onion of greatest radius r and height h from z on (x, y), a cross of height c above it.
 def onion(x, y, z, r, h, c):
     kit.lathe([(r * a, z + h * b) for a, b in ONION], GOLD, x, y, segments=24)
     kit.cylinder(0.12 * r, z + 0.92 * h, z + h + 0.15 * r, GOLD, x, y, segments=8)
     cross(x, y, z + h + 0.1 * r, c, max(0.22, 0.13 * r))
 
 
-# A round drum on (x, y) from z0 to z1 of radius r, `count` arched windows, pilasters between, and its cornice.
 def drum(x, y, z0, z1, r, count, window):
     width, sill, head = window
     kit.openings(kit.Arc(r, x=x, y=y), count, z0, z1, width, sill, head, WALL, GLASS, depth=0.4, back=0.6, arch=True)
@@ -99,7 +96,6 @@ def body():
     kit.prism(FOOT, 0.0, CORNICE, WALL)
 
 
-# Faces of the cathedral's south half (a, b, bays), walked with the outside on the left; the middle bay of the risalit is the door.
 def faces():
     yield (7.2, 25.9), (11.3, 25.9), 1
     yield (13.6, 24.0), (13.6, 19.4), 1

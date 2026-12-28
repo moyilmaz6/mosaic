@@ -3,7 +3,6 @@ import math
 import kit
 
 FORK = 6.4
-# Hanging clumps under arching boughs: bearing, reach, top height, radius, length, swing out.
 DROPS = [(268, 2.8, 8.6, 1.15, 5.3, 0.6), (58, 2.7, 8.3, 1.05, 4.9, 0.5), (155, 2.6, 8.1, 1.0, 4.7, 0.4)]
 
 kit.tube([(0.0, 0.0, 0.0), (0.05, 0.02, 5.0), (0.08, 0.04, 10.5)], [0.2, 0.15, 0.0], "bark_pale", segments=4)

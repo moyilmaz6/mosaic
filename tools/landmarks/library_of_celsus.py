@@ -58,7 +58,6 @@ def column(x, y, z0, z1, r, segments=16):
     kit.box(x - 1.45 * r, y - 1.45 * r, z1 - 0.12, x + 1.45 * r, y + 1.45 * r, z1, MARBLE)
 
 
-# A segmental pediment over x0..x1 from z, `rise` high, its tympanum `depth` back in shade, framed `band` wide.
 def segmental(x0, x1, y0, y1, z, rise, depth=0.35, band=0.4):
     arc = kit.segmental(x0, x1, z, rise, steps=12)
     kit.prism([(x0, z)] + arc[1:-1] + [(x1, z)], y0, y1 - depth, MARBLE, axis="y", cap=MARBLE_SHADE)
@@ -168,7 +167,6 @@ def upper_order():
         kit.statue(x, WALL + 0.35, UPPER_BASE + 0.9, 1.9, MARBLE, width=1.0, squash=0.8)
 
 
-# A ruined wall over x0..x1, y0..y1: stone up to `stone`, then brick in equal lengths along its long side, each to its own top.
 def ruin(x0, y0, x1, y1, tops=(BRICK_TOP,), stone=STONE_TOP):
     kit.box(x0, y0, PODIUM, x1, y1, stone, RUBBLE)
     along = x1 - x0 > y1 - y0

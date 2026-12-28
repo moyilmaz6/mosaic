@@ -7,7 +7,7 @@ STONE, SHADE, VOID, MARBLE, LEAD = "honey", "honey_shade", "void", "marble", "le
 
 T = math.tan(math.radians(22.5))
 
-# The cross platform's three steps (OSM ways 401790576/7/9): per quadrant, about the main face at +y and the arm at 45.
+# OpenStreetMap ways 401790576/7/9.
 STEPS = [(0.0, 0.25, 4.87, 10.0, 6.95, 21.0), (0.25, 0.5, 4.47, 12.0, 6.52, 23.0), (0.5, 0.75, 4.10, 14.0, 6.12, 24.5)]
 
 FLOOR = 0.75
@@ -72,7 +72,6 @@ def step_plan(near, near_b, far, far_b):
     return [turned(p, 90.0 * q) for q in range(4) for p in quarter]
 
 
-# A horseshoe arch's outline in (u, z): jambs `width` apart from sill to spring, then a circle wider than the jambs up to crown.
 def horseshoe(width, sill, crown, u=0.0, swell=0.3, steps=10):
     half = width / 2
     d = swell * half
@@ -87,7 +86,6 @@ def rect(u0, u1, z0, z1):
     return [(u0, z0), (u1, z0), (u1, z1), (u0, z1)]
 
 
-# Inside: u along octagon face k (k eighth turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, flat):
     h = flat * T

@@ -16,7 +16,6 @@ const X_STEPS: f64 = 4_294_967_296.0;
 const Y_STEPS: f64 = 2_147_483_648.0;
 pub(crate) const LANDMARK_ASK_REACH_M: f64 = 1_000.0;
 
-// A landmark's ground plan where its entry places it; `entry` is its place in the look's list.
 pub(crate) struct Footprint {
     pub entry: usize,
     pub key: u64,
@@ -28,8 +27,6 @@ pub(crate) struct Footprint {
     plan: Plan,
 }
 
-// The pieces of a volume tile the same landmarks cover, hidden while any of `keys` is drawn: its roof indices, its
-// corners, its triangles as the budget counts them.
 #[derive(Clone, Debug)]
 pub(crate) struct Covered {
     pub keys: Vec<u64>,
@@ -44,8 +41,6 @@ impl Covered {
     }
 }
 
-// The points of a line tile the same landmarks cover, from its first to its last; hidden
-// while any of `keys` is drawn and the look hides its class under a landmark.
 #[derive(Clone, Debug)]
 pub(crate) struct Stretch {
     pub keys: Vec<u64>,
@@ -63,21 +58,18 @@ impl Stretch {
     }
 }
 
-// Whether a box in world units, x and y from 0 to 1, meets the tile, edges included.
 pub(crate) fn meets(bounds: [f64; 4], key: TileKey) -> bool {
     let n = f64::from(1u32 << key.z);
     let [x, y] = [key.x, key.y].map(|v| f64::from(v) / n);
     overlaps(bounds, [x, y, x + 1.0 / n, y + 1.0 / n])
 }
 
-// The box within which a landmark's file is asked: `LANDMARK_ASK_REACH_M` around its anchor on every side.
 pub(crate) fn asked(look: &LandmarkLook) -> [f64; 4] {
     let (at, metres) = anchor(look);
     let reach = LANDMARK_ASK_REACH_M / metres;
     [at[0] - reach, at[1] - reach, at[0] + reach, at[1] + reach]
 }
 
-// A landmark's anchor in world units and the metres one world unit spans there.
 fn anchor(look: &LandmarkLook) -> ([f64; 2], f64) {
     let at = [
         f64::from(look.world[0]) / X_STEPS,
@@ -133,18 +125,15 @@ impl Footprint {
         }
     }
 
-    // Whether the plan's box on the map meets the tile, edges included.
     pub(crate) fn meets(&self, key: TileKey) -> bool {
         meets(self.bounds, key)
     }
 
-    // How far the plan's box reaches from the anchor, east, west, north or south.
     pub(crate) fn reach_m(&self) -> f64 {
         let ([x, y], [x0, y0, x1, y1]) = (self.at, self.bounds);
         (x - x0).max(y - y0).max(x1 - x).max(y1 - y) * self.metres
     }
 
-    // The plan's box on a tile's grid, grown by a cell, as a covered cell may reach past the triangles.
     fn grid_box(&self, key: TileKey) -> [f64; 4] {
         let n = f64::from(1u32 << key.z);
         let grow = f64::from(self.plan.cell) * self.size / self.metres;
@@ -158,7 +147,6 @@ impl Footprint {
         ]
     }
 
-    // The map from a tile's grid to plan cells, as column and row of x and y.
     fn cells(&self, key: TileKey) -> Affine {
         let n = f64::from(1u32 << key.z);
         let k = self.metres / (n * f64::from(GRID));
@@ -215,9 +203,6 @@ pub(crate) struct Scratch {
     piece_sets: Vec<u64>,
 }
 
-// Moves the covered pieces behind the kept ones, one group per set of footprints covering them, as `[kept][group]...`.
-// Returns those groups and the keys of every footprint that meets the tile; a tile none meets, or one whose pieces
-// mix volumes, is left as it is.
 pub(crate) fn split(
     layer: &mut VolumeLayer,
     key: TileKey,
@@ -414,9 +399,6 @@ pub(crate) fn split(
     (out, seen)
 }
 
-// Cuts every line where it enters or leaves a plan, the cut point placed twice, as the last point of one line and
-// the first of the next, so each covered stretch is its own line where it was. Returns those stretches and the keys
-// of every footprint that meets the tile.
 pub(crate) fn clip(
     layer: &mut LineLayer,
     key: TileKey,
@@ -548,7 +530,6 @@ pub(crate) fn clip(
     (stretches, seen)
 }
 
-// The steps in `0..1` at which a coordinate going from `a` to `b` crosses a whole cell line within the plan.
 fn crossings(a: f64, b: f64, into: &mut Vec<f64>) {
     let (low, high) = (a.min(b).max(0.0), a.max(b).min(PLAN_CELLS as f64));
     if a == b || low > high {
@@ -562,7 +543,6 @@ fn crossings(a: f64, b: f64, into: &mut Vec<f64>) {
     }
 }
 
-// Twice the ring's area on the tile grid, y down: above 0 for an outer ring, below for a hole.
 fn ring_area(ring: &[VolumeCorner]) -> i64 {
     let at = |c: &VolumeCorner| c.at.map(i64::from);
     let edges = ring.iter().zip(ring.iter().cycle().skip(1));
@@ -664,7 +644,6 @@ pub(crate) mod tests {
         corners
     }
 
-    // Nothing else checks which buildings a landmark hides, or that hiding them leaves every building intact.
     #[test]
     fn split_hides_the_buildings_a_landmark_covers_and_no_others() {
         let near = footprint(0, [4096, 4096], 100.0);
@@ -735,7 +714,6 @@ pub(crate) mod tests {
         assert!(!groups[1].hidden(&HashSet::new()));
     }
 
-    // A piece whose corners disagree on base, top or class is not read as a volume, so it must never be reordered.
     #[test]
     fn split_leaves_a_tile_alone_when_a_piece_mixes_volumes() {
         let footprints = [footprint(0, [4096, 4096], 100.0)];
@@ -786,7 +764,6 @@ pub(crate) mod tests {
             .collect()
     }
 
-    // The only check on which road the map hides under a landmark, and that hiding it leaves every road whole.
     #[test]
     fn clip_hides_exactly_the_covered_stretches_and_keeps_every_line() {
         const ROUNDING_SLACK: f64 = 3.0;

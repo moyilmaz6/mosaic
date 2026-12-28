@@ -45,7 +45,6 @@ BACK_BLOCKS = [(18.0, 40.0, 7.0), (-6.0, 14.0, 4.5), (-32.0, -10.0, 7.0)]
 BACK_DEEP = 9.0
 
 
-# The four faces of a rectangle as paths facing out: front (+y), south (+x), back (-y), north (-x); the long sides stop `trim` short of the ends.
 def faces(x0, x1, y0, y1, trim=0.0):
     return {
         "front": kit.Line((x0, y1), (x1, y1)),
@@ -89,7 +88,6 @@ def middle():
     corbels(sides["north"], 1.0)
 
 
-# Slanted brackets under the slab's overhang on a long side: wedges from the band's face up to the slab's soffit.
 def corbels(path, width):
     count = max(1, round(path.length / 9.3))
     reach = MID_IN - 0.4

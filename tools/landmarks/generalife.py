@@ -46,14 +46,12 @@ POOL = [(15.5, 9.6), (25.6, 9.6), (25.6, 25.8), (22.3, 25.8), (22.3, 12.3), (18.
 BASIN = (19.1, 21.8, 17.7, 19.4)
 
 
-# The sides of a box (x0, x1, y0, y1) walked clockwise from its +y face: +y, +x, -y, -x; each outside on the left.
 def sides(box):
     x0, x1, y0, y1 = box
     corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
     return list(zip(corners, corners[1:] + corners[:1]))
 
 
-# The side of a box facing "n", "e", "s" or "w" (model frame), and a map from a model coordinate along it to u.
 def face(box, which):
     x0, x1, y0, y1 = box
     north, east, south, west = sides(box)

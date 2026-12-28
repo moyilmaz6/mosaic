@@ -45,14 +45,12 @@ def square(h):
     return [(-h, -h), (h, -h), (h, h), (-h, h)]
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, half):
     with kit.frame(turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):
         yield
 
 
-# Inside: u along the gate front (s = 1 toward the square, -1 into the court) from its centre, y out of it at x = s * out.
 @contextmanager
 def front(s, out):
     with kit.frame(turn=90.0 if s > 0 else 270.0), kit.side((-END_Y, out), (END_Y, out)), kit.frame(x=END_Y):

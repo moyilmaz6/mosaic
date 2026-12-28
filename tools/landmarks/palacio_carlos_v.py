@@ -16,7 +16,6 @@ FLOOR, LOW_TOP, LOW_SLAB, PARAPET, UP_TOP, UP_SLAB, GALLERY_RIDGE = 0.35, 6.6, 8
 BAYS, SEGMENTS = 32, 64
 PROUD = 0.7
 
-# (bay widths before the frontispiece, its width, bays after) along each face from its first corner.
 LAYOUT = {
     "west": (6, 3.4, 21.6),
     "south": (8, 3.4, 8.0),
@@ -30,7 +29,6 @@ def outline(inset=0.0):
     return [(-h, -h), (h - c, -h), (h, -h + c), (h, h), (-h, h)]
 
 
-# The faces (a, b, name, start): the outside on the left of a to b, `start` the distance of a along the full square's side.
 def faces():
     p = outline()
     return [
@@ -42,7 +40,6 @@ def faces():
     ]
 
 
-# The face's bays (u0, u1) whole on it, its pilaster lines, and the frontispiece span (or None), all in face u.
 def grid(name, start, length):
     if name == "chapel":
         return [(0.0, length)], [], None
@@ -215,7 +212,6 @@ def court():
     kit.lathe([(R_ENT - 0.9, UP_SLAB, SHADE), (R_BACK + 0.1, UP_SLAB, STONE), (R_BACK + 0.1, GALLERY_RIDGE, TILE), (R_ENT - 0.9, UP_SLAB + 0.3, STONE)], STONE, segments=SEGMENTS, closed=True, smooth=False)
 
 
-# Where the ray from the centre at bearing t (radians) meets the plan polygon.
 def ray(points, t):
     d = (math.sin(t), math.cos(t))
     best = None

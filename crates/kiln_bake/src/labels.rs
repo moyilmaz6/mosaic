@@ -11,7 +11,6 @@ use crate::unit::Unit;
 
 const LAST: i32 = tessera::GRID as i32 - 1;
 
-// The rule, layer, languages and tile a label unit is baked for.
 #[derive(Clone, Copy)]
 pub(crate) struct LabelUnit<'a> {
     pub rule: &'a Rule<'a>,
@@ -20,7 +19,6 @@ pub(crate) struct LabelUnit<'a> {
     pub tile: Node,
 }
 
-// Anchor in frame grid steps (for the cap) and on the tile grid; its path's points are in `LabelScratch::path`.
 #[derive(Clone, Debug)]
 pub(crate) struct Offer {
     pub row: u32,
@@ -31,7 +29,6 @@ pub(crate) struct Offer {
     pub view: u16,
 }
 
-// One thread's buffers for label units; nothing in them outlives a unit but capacity.
 #[derive(Default)]
 pub(crate) struct LabelScratch {
     pub offers: Vec<Offer>,
@@ -52,18 +49,15 @@ struct Kept {
     local: u8,
 }
 
-// The anchor on the tile grid, kept inside the tile: the half-open tile rounds onto its far edge.
 #[inline]
 pub(crate) fn on_tile(p: GridXY) -> [i16; 2] {
     [p.x.clamp(0, LAST) as i16, p.y.clamp(0, LAST) as i16]
 }
 
-// A text Tessera stores: non-empty UTF-8 with no control character.
 fn stored(text: &[u8]) -> bool {
     !text.is_empty() && std::str::from_utf8(text).is_ok_and(|t| !t.chars().any(char::is_control))
 }
 
-// The offers whose rows show, with a name, in rank then id order, capped by the label grid, as the tile's label layer.
 pub(crate) fn emit(
     unit: LabelUnit<'_>,
     cols: &Columns,
@@ -210,7 +204,6 @@ fn push(t: &mut Texts, candidate: u16, text: &[u8]) {
     t.ends.push(t.bytes.len() as u32);
 }
 
-// The first `limit` points of each label cell, `level` levels below the tile, in `order`; `count` is zero after.
 pub(crate) fn thin(
     g: LabelCells,
     z: u8,

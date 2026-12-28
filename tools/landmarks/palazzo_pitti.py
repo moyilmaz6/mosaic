@@ -50,7 +50,6 @@ def centres(length, count, u0=0.0):
     return [u0 + length * (k + 0.5) / count for k in range(count)]
 
 
-# An opening as (u, width, sill, spring, crown, depth, back, ring): a round head when crown is spring + width / 2.
 def arched(u, width, sill, crown, depth, back, ring=0.0):
     return (u, width, sill, crown - width / 2, crown, depth, back, ring)
 
@@ -119,7 +118,6 @@ def side_windows(length, count):
     return [square(u, 1.6, 28.0, 31.0) for u in centres(length, count)]
 
 
-# Each wall face with its openings: (a, b, openings along a to b), the outside on the left.
 FACES = [
     ((FRONT, SOUTH), (FRONT, NORTH), front),
     ((PAVILION_FRONT, NORTH), (PAVILION_FRONT, 103.4), pavilion_front),
@@ -168,7 +166,6 @@ def cuts():
             kit.hole(kit.opening(3.2, 0.0, 4.4, 6.0, u=length / 2 + 11.0 * s), 1.0, SHADE, VOID)
 
 
-# Inside a side frame: the voussoirs over a round head, a half ring `band` wide standing `proud` out of the wall.
 def voussoirs(u, width, spring, band, proud=0.5, steps=8):
     r0, r1 = width / 2, width / 2 + band
     outer = [(u + r1 * math.cos(math.pi * i / steps), spring + r1 * math.sin(math.pi * i / steps)) for i in range(steps + 1)]
@@ -184,7 +181,6 @@ def rings():
                     voussoirs(u, width, spring, band)
 
 
-# Inside a side frame: a balustrade on z along the whole face, its front `out` from the face.
 def rail(length, z, out):
     kit.box(0.0, out - 0.45, z, length, out, z + 0.22, TRIM)
     kit.box(0.0, out - 0.36, z + 0.22, length, out - 0.1, z + 0.88, BALUSTERS)

@@ -207,7 +207,6 @@ pub fn log2(x: f64) -> f64 {
     (val_lo + ((y - w) + val_hi)) + w
 }
 
-// 2^(n/16), correctly rounded: a power of two times one of 16 correctly rounded constants.
 pub fn exp2_sixteenths(n: i32) -> f64 {
     const FRAC: [f64; 16] = [
         1.0,

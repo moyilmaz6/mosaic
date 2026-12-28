@@ -42,7 +42,6 @@ def around(x, y, r, count, offset=0.5):
         yield kit.frame(x + r * math.sin(math.radians(b)), y + r * math.cos(math.radians(b)), turn=b)
 
 
-# Merlons along a face from a to b (outside on the left), standing on z.
 def crenel(a, b, z, colour, height=1.4, width=1.3, depth=0.6, pitch=2.6):
     with kit.side(a, b) as length:
         count = max(1, round(length / pitch))
@@ -55,7 +54,6 @@ def ring_merlons(x, y, r, z, colour, height=1.7, width=1.4, depth=0.7, pitch=2.5
     kit.merlons(kit.Arc(r, x=x, y=y), pitch, z, height, width, depth, colour)
 
 
-# Openings in a row along the face a to b, inside carve's cuts; head is the spring, round-headed with arch.
 def row(a, b, count, sill, head, width, depth=0.7, arch=False, reveal=SHADE, back=VOID):
     with kit.side(a, b) as length:
         for k in range(count):
@@ -68,7 +66,6 @@ def one(a, b, u, width, sill, head, crown, depth, reveal=SHADE, back=VOID):
         kit.hole(kit.opening(width, sill, head, crown, u=u), depth, reveal, back)
 
 
-# The flared base: sixteen facets twisted half a facet from the ground to the walk, its crenellated parapet.
 def base(x, y, r, top=BASE):
     low = kit.trace(kit.Polygon(BASE_R, 16, start=0.0, x=x, y=y))
     walk = kit.trace(kit.Polygon(r + 2.3, 16, start=11.25, x=x, y=y))

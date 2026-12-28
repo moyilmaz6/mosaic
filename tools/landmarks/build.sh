@@ -1,5 +1,4 @@
 #!/bin/sh
-# build.sh <name> [preview [folder]] | all: exports examples/look/models/<name>.glb headless; preview renders its turntable into folder.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 blender=${BLENDER:-blender}

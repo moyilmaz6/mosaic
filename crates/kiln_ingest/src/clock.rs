@@ -62,7 +62,6 @@ pub(crate) fn dataset_reports(
         .collect()
 }
 
-// map, shared and strokes in thread CPU seconds; write in wall seconds of each shard's write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Stage {
     Map,
@@ -99,14 +98,12 @@ pub(crate) struct StageTotals {
     bytes: u64,
 }
 
-// Map and write overlap: map CPU is summed per row group on its thread; write is the rest of the pass.
 pub(crate) struct Clock {
     pub(crate) start: Instant,
     pub(crate) map_cpu_ns: AtomicU64,
     left: AtomicUsize,
     pub(crate) map_end: OnceLock<(f64, u64)>,
     pub(crate) write_start: OnceLock<Instant>,
-    // Taken once per row group, work block or shard, never per row.
     per: Mutex<StageTimes>,
 }
 
@@ -135,7 +132,6 @@ impl Clock {
         t.bytes += bytes;
     }
 
-    // CPU of the map pass, which shared and strokes work counts toward.
     pub fn cpu(&self, ds: DatasetId, stage: Stage, cpu_s: f64) {
         self.map_cpu_ns
             .fetch_add((cpu_s * 1e9) as u64, Ordering::Relaxed);
@@ -156,7 +152,6 @@ impl Clock {
         }
     }
 
-    // Times one shard's write and records the bytes it wrote.
     pub fn write(
         &self,
         ds: DatasetId,

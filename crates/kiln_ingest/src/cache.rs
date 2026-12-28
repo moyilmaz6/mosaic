@@ -68,7 +68,6 @@ impl Cache {
         }
     }
 
-    // Records the first ETag seen for `file`; a different one later is an error.
     pub fn etag(&self, file: &HttpFile, seen: &str) -> Result<()> {
         let dir = self.dir(file);
         let path = dir.join("etag");
@@ -111,7 +110,6 @@ impl Cache {
         }
     }
 
-    // Bytes on disk under the release, removing stale dot-temps on the way.
     pub fn size(&self) -> u64 {
         walk(&self.root)
     }
@@ -227,7 +225,6 @@ mod tests {
         (root, cache, file)
     }
 
-    // A cached piece stands in for a download, so a short piece or a failed write must never be read as one.
     #[test]
     fn pieces_are_read_only_whole_and_failed_writes_leave_only_temps() {
         let (root, cache, file) = open("pieces");
@@ -255,7 +252,6 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    // The ETag ties cached pieces to one version of the file; a changed file must stop the ingest.
     #[test]
     fn etag_keeps_the_first_value_and_rejects_another() {
         let (root, cache, file) = open("etag");

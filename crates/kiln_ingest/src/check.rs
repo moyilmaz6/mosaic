@@ -1,5 +1,3 @@
-// `--verify`: an order-independent checksum over the chunks and over what the store's views return.
-
 use kiln_core::{DatasetId, KeepZoom, Pos};
 use kiln_settings::AttrKind;
 use kiln_store::{Head, ShardView, Store, Value};
@@ -165,7 +163,6 @@ fn range(key: [u64; 2], k: u64, start: u32, tuple: u128) -> u128 {
         .finish()
 }
 
-// `f(row, hash)` for every non-null row of a chunk column, the hash begun by `mix(row)`.
 fn each_hashed(
     kind: AttrKind,
     col: &AttrColumn,
@@ -370,7 +367,6 @@ pub(crate) fn chunks(
         .reduce(|| 0, u128::wrapping_add)
 }
 
-// The same checksum over what the reader returns for every shard of the dataset.
 pub(crate) fn store(store: &Store, ds: DatasetId) -> u128 {
     let Some(view) = store.dataset(ds) else {
         return 0;

@@ -23,9 +23,7 @@ pub(crate) struct AttrPath {
     pub root: String,
     pub tail: Vec<String>,
     pub kind: AttrKind,
-    // An ancestor column, by its index in `kiln_overture::ANCESTORS`: derived, not read from the row.
     pub ancestor: Option<u8>,
-    // A Natural Earth place column, by its index in `kiln_overture::NE_PLACE`: derived, not read from the row.
     pub ne_place: Option<u8>,
 }
 
@@ -41,7 +39,6 @@ impl AttrPath {
         }
     }
 
-    // Read from the row, not derived.
     pub fn is_read(&self) -> bool {
         self.ancestor.is_none() && self.ne_place.is_none()
     }
@@ -55,7 +52,6 @@ impl AttrPath {
     }
 }
 
-// `rows[0]` is chunk feature `first`; a missing path or a leaf of another type gives nulls.
 pub(crate) fn gather(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -351,7 +347,6 @@ pub(crate) fn gather_hierarchy(
     }
 }
 
-// A locality whose `wikidata` is a Natural Earth place's id gets that place's columns; other rows get nulls.
 pub(crate) fn gather_natural_earth(
     batch: &RecordBatch,
     paths: &[AttrPath],
@@ -428,7 +423,6 @@ pub(crate) fn fill_country(
     }
 }
 
-// A list of name rules as a map from each rule's variant to its value, rules without a language first.
 fn variants(
     list: &ListArray,
     valid: Option<&NullBuffer>,
@@ -480,7 +474,6 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
-    // `push(row, k)` appends the row's value as value k, false when it has none.
     #[inline]
     fn each(&mut self, valid: Option<&NullBuffer>, mut push: impl FnMut(usize, usize) -> bool) {
         for (i, &r) in (self.first..).zip(self.rows) {
@@ -550,7 +543,6 @@ fn steps<'a>(root: &'a ArrayRef, mut names: &[String]) -> Vec<Step<'a>> {
     }
 }
 
-// Under a list a null leaf appends "", so an item's lists stay aligned; false when nothing was reached.
 fn collect(
     steps: &[Step],
     i: usize,
@@ -595,7 +587,6 @@ fn collect(
     }
 }
 
-// Non-null entries with a value, the common variant, untagged value bytes, `between` for two fractions.
 pub(crate) fn gather_rules(
     batch: &RecordBatch,
     path: &AttrPath,
@@ -702,7 +693,6 @@ fn int_at(a: &ArrayRef, i: usize) -> Option<i64> {
     None
 }
 
-// A whole-row denial by heading alone closes that heading.
 pub(crate) fn gather_ways(
     batch: &RecordBatch,
     plan: &CentrePlan,
@@ -836,7 +826,6 @@ pub(crate) fn gather_ways(
     }
 }
 
-// The non-null items of row `r` of a list of structs that have no `between`, so apply to the whole row.
 fn whole<'a>(
     list: &'a ListArray,
     valid: &Option<NullBuffer>,
@@ -853,7 +842,6 @@ fn whole<'a>(
     rows.filter(move |&i| items.is_valid(i) && between.is_none_or(|b| b.is_null(i)))
 }
 
-// Drops repeats from the sorted tail `v[start..]`; returns its length.
 fn dedup_tail(v: &mut Vec<u64>, start: usize) -> u16 {
     let mut w = start;
     for i in start..v.len() {
@@ -866,7 +854,6 @@ fn dedup_tail(v: &mut Vec<u64>, start: usize) -> u16 {
     (w - start) as u16
 }
 
-// The string at `i`, from a string view, string or string dictionary array.
 pub(crate) fn text(a: &ArrayRef, i: usize) -> Option<&[u8]> {
     if a.is_null(i) {
         return None;

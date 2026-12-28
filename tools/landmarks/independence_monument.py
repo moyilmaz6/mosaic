@@ -48,7 +48,6 @@ def interpolate(table, z):
     return table[0][0] if z < table[0][1] else table[-1][0]
 
 
-# A wedge of glass sloping down the steps between bearings centre +- half: a stone kerb under a glass top.
 def skylight(centre, half, steps=6):
     r0, r1 = PODIUM_R, PODIUM_R + (STEPS - 1) * TREAD
     angles = [math.radians(centre - half + 2 * half * i / steps) for i in range(steps + 1)]
@@ -109,7 +108,6 @@ def column(u):
     kit.box(u - 0.56, COLUMN_V - 0.56, ABACUS - 0.1, u + 0.56, COLUMN_V + 0.56, ABACUS, GILT)
 
 
-# One face of the pavilion, built facing +y: the column pairs on their granite plinths, the broken segmental pediment over the arch with its gilt roundel, the cartouche with the trident on the attic.
 def face():
     for s in (1, -1):
         x0, x1 = sorted((s * 1.8, s * 4.3))
@@ -152,7 +150,6 @@ def attic():
     kit.prism(chamfered(DIE + 0.2, 0.3), DIE_TOP - 0.3, DIE_TOP, STONE)
 
 
-# A corner turret: a block with sunk panels, a narrower block, cornices, a tapering pinnacle and a gilt sun on a stem.
 def turret(x, y):
     kit.prism(square(0.7, x, y), LEDGE, LEDGE + 0.6, STONE)
     kit.prism(square(0.58, x, y), LEDGE + 0.6, 10.4, SHADE)
@@ -186,7 +183,6 @@ def shaft():
     kit.loft([(z, ring(r)) for z, r in SHAFT], STONE, smooth=False)
 
 
-# The gilt Corinthian capital: astragal, bell, two rows of acanthus curling out, corner volutes, the abacus.
 def capital():
     kit.lathe([(1.3, SHAFT_TOP), (1.45, SHAFT_TOP + 0.1), (1.45, SHAFT_TOP + 0.35)] + BELL + [(0.0, BELL[-1][1])], GILT, segments=32)
     for start, z0, h in ((0.0, 46.85, 1.75), (22.5, 47.65, 1.95)):
@@ -216,7 +212,6 @@ def forward(x, z):
     return (x, LEAN * max(0.0, z - LEAN_FROM), z)
 
 
-# A plate `half` thick each side of an outline (x, z) leaning forward with the arms: a sleeve hanging from a raised arm.
 def slab(outline, half, colour):
     area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(outline, outline[1:] + outline[:1]))
     pts = [forward(x, z) for x, z in outline]
@@ -232,7 +227,6 @@ def slab(outline, half, colour):
         kit.face([back[i], back[j], front[j], front[i]], out, colour)
 
 
-# Berehynia facing +y on her orb, feet at 0: the long dress, arms raised wide and a little forward in hanging sleeves, the gilt guelder-rose branch arched over her head.
 def figure():
     kit.lathe(SKIRT + BODICE, BRONZE, segments=16, squash=DEPTH)
     kit.blob(0.32, 0.42, BRONZE, 0.0, 0.03, 5.8, segments=12, steps=6)

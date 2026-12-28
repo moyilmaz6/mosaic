@@ -61,7 +61,6 @@ def church():
     kit.prism(APSE, 0.0, APSE_TOP, WALL, cap=LEAD)
 
 
-# The window rows of a bay `width` long from u0 on a flank: ground, gallery, and the tympanum's row rising under its arch.
 def bay_windows(u0, width, arch):
     for k in range(4):
         kit.hole(arched(1.6, 1.4, 4.8, u0 + width * (k + 0.5) / 4), 0.8, RECESS, GLASS)
@@ -171,7 +170,6 @@ def atrium_cuts():
             kit.hole(arched(1.3, 2.6, 5.0, length * (k + 0.5) / 6), 0.6, RECESS, GLASS)
 
 
-# The atrium's ranges under pitched lead roofs, the court's tall arcades.
 def atrium_trim():
     outer, court = atrium_outline(), court_outline()
     ridge = [((a + c) / 2, (b + d) / 2) for (a, b), (c, d) in zip(outer, court)]
@@ -207,7 +205,6 @@ def porch_cuts():
             kit.hole(arched(3.0, 0.0, 5.6, 2.4), 2.4, MARBLE, MARBLE)
 
 
-# The marble porch's cornice and its low lead dome.
 def porch_trim():
     x0, x1, y0, y1 = PORCH
     kit.strip([(x1, y0), (x0, y0), (x0, y1), (x1, y1)], -0.1, 0.35, PORCH_TOP - 0.6, PORCH_TOP, MARBLE)

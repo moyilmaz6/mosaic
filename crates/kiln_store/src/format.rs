@@ -58,16 +58,13 @@ pub(crate) mod tag {
         0x100 + attr * 8 + part
     }
 
-    // The tag of section `part` of tuple field `field`; above every attribute tag.
     pub const fn tuple(field: u32, part: u32) -> u32 {
         0x10_0000 + field * 8 + part
     }
 }
 
-// Rows per rank entry of a sparse column.
 pub const RANK_ROWS: u32 = 512;
 
-// Ordinary pieces per block row; a block row holds the union of its pieces' boxes and their smallest piece keep.
 pub const BLOCK: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

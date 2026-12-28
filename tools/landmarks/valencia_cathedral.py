@@ -63,7 +63,6 @@ def octagon(r, x, y, start):
     return kit.Polygon(r, 8, start=start, x=x, y=y)
 
 
-# Face centres (x, y, outward bearing) of a regular polygon whose corners lie on radius r from bearing start.
 def facets(r, x, y, start, sides=8):
     apothem = r * math.cos(math.pi / sides)
     for k in range(sides):
@@ -81,7 +80,6 @@ def roundel(x, y, turn, r, z, depth, back, reveal=SHADE):
         kit.hole(kit.trace(kit.Polygon(r, 16, y=z)), depth, reveal, back)
 
 
-# A traceried window in a face frame: a shallow pointed recess, `lights` lancets behind stone mullions and a rosette in the head.
 def tracery(w, sill, spring, crown, lights, back, depth=0.9):
     kit.hole(kit.opening(w, sill, spring, crown, steps=4), 0.3, SHADE, SHADE)
     bar, margin = 0.35, 0.3
@@ -95,7 +93,6 @@ def tracery(w, sill, spring, crown, lights, back, depth=0.9):
     kit.hole(kit.trace(kit.Polygon(r, 12, y=top + 0.12 + r)), depth, SHADE, back)
 
 
-# A gable frame on a wall face: two raking bars from (+-half, z0) to an apex at z1, `t` wide, standing `proud` out.
 def gablet(half, z0, z1, t=0.4, proud=0.3, finial=1.2):
     kit.prism([(-half, z0), (-half + t, z0), (0.0, z1 - t * 1.4), (half - t, z0), (half, z0), (0.0, z1)], -0.05, proud, STONE, axis="y")
     kit.needle(0.0, proud / 2, z1 - 0.2, z1 + finial, 0.3, STONE, sides=4)

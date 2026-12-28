@@ -25,7 +25,6 @@ INNER = [
 WALK, PARAPET, PARAPET_T = 9.0, 1.0, 0.8
 MERLON = dict(pitch=2.9, height=1.5, width=1.6, depth=0.8)
 
-# Towers as OpenStreetMap draws their bumps on the outer face, walked from one end on the curtain to the other.
 SQUARE = [
     ([(21.5, -73.5), (23.3, -76.9), (31.6, -72.7), (30.1, -68.4)], 12.5),
     ([(38.8, -61.1), (42.4, -63.1), (49.0, -56.7), (48.0, -53.8)], 12.5),
@@ -71,7 +70,6 @@ def inside(p, plan):
     return hit
 
 
-# A bump on the outer face drawn in to INSET behind its chord, so the tower stands through the curtain.
 def tower_plan(bump):
     s, e = Vector(bump[0]), Vector(bump[-1])
     d = (e - s).normalized()
@@ -120,7 +118,6 @@ def curtain():
         battlement(kit.Line(a, b), top)
 
 
-# A square-sided tower to `top`: its parapet and merlons, bands (z0, z1) of brick, windows (face, u, z) on its faces.
 def tower(plan, top, bands=(), windows=()):
     faces = edges(plan)
 

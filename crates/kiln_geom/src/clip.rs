@@ -10,13 +10,11 @@ pub use line::{Span, TileSquare, clip_line, split_cells};
 use square::{Bounds, Square};
 use trace::Scratch;
 
-// One thread's buffers for `clip_close`; nothing in them outlives a call but capacity.
 #[derive(Default)]
 pub struct ClipScratch {
     kept: Scratch,
 }
 
-// `w` is the winding just inside the north-west corner; true when only `union` resolves it.
 pub fn clip_close(
     kept: &Chains,
     rect: GridRect,

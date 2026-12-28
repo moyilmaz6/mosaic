@@ -33,7 +33,6 @@ pub(crate) use rings::{Polygon, Ring, clean, polygon_area};
 use shape::{CELL_SHIFT, cell_node, piece_bbox, record_wide};
 pub(crate) use shape::{Raw, Shaper, finish_pieces, keep_rule, shape_raw};
 
-// Chunks per main dataset, in `rgs` order; `fetched` gives a row group's prefetched bytes.
 pub(crate) fn map_row_groups(
     ctx: &IngestCtx,
     file: &PlannedFile,
@@ -62,7 +61,6 @@ pub(crate) fn map_row_groups(
     Ok(per)
 }
 
-// Vertices of a row group, estimated from its uncompressed WKB bytes at 16 per coordinate.
 pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
     file.open.row_groups()[rg]
         .columns()
@@ -71,7 +69,6 @@ pub(crate) fn vertices_in(file: &PlannedFile, rg: usize) -> u64 {
         .map_or(0, |c| c.uncompressed_size().max(0) as u64 / 16)
 }
 
-// A chunk per main dataset (rings left in `raw` when asked), and its line records if any.
 pub(crate) struct Mapped {
     pub chunks: Vec<Chunk>,
     pub raw: Raw,
@@ -87,9 +84,7 @@ pub(crate) struct Scratch {
     rows: [Vec<u32>; 3],
     points: [Vec<Option<Pos>>; 3],
     classes: [Vec<u16>; 3],
-    // By geometry kind, parallel to `classes`: whether the dataset's filter keeps a class key, once known.
     kept: [Vec<Option<bool>>; 3],
-    // By geometry kind: the (subtype, class) dictionaries the table and `kept` hold codes for, within one row group.
     dicts: [Option<[Option<ArrayRef>; 2]>; 3],
     value: Vec<u8>,
     shape: Shaper,
@@ -103,7 +98,6 @@ struct Main<'a> {
     chunk: Chunk,
 }
 
-// A row group's line records being mapped: columns of `attributes` and of whole-value range attributes, by line row.
 pub(crate) struct LineState<'a> {
     ds: &'a LineDataset,
     pub chunk: LineChunk,
@@ -228,7 +222,6 @@ impl<'a> LineState<'a> {
         }
     }
 
-    // The lines in `s.wkb` as the next line row.
     pub fn push(&mut self, s: &mut Scratch, id: GersId, class: u16, join_level: u8) {
         self.feature(&s.wkb, &mut s.join, &mut s.pieces, id, class, join_level);
     }
@@ -628,7 +621,6 @@ pub(crate) struct Feature {
     pub class: u16,
 }
 
-// One feature into `chunk`, or left in `raw` when given; `label` gets its anchor.
 pub(crate) fn polygon_feature(
     limits: &Limits,
     simplify: Simplify,
@@ -742,7 +734,6 @@ fn stretch_middle(a: Pos, b: Pos, lo: Pos, hi: Pos) -> Option<Pos> {
     })
 }
 
-// One point feature: a part, piece and vertex per point, present from zoom 0; the east edge is stored as the west edge.
 fn push_points(chunk: &mut Chunk, xy: &[Pos], local: u32, id: GersId, class: u16, fact: f64) {
     let first_part = chunk.parts.len() as u32;
     let first_piece = chunk.pieces.len();

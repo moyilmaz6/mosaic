@@ -174,7 +174,6 @@ def gable_dress():
         kit.relief(u - 0.09, u + 0.09, OCULUS_Z + 0.75, OCULUS_Z + 1.2, 0.22, STONE)
 
 
-# Faces between rings of equal point count, each side its own smooth strip so corners stay sharp.
 def facets(rings, colour):
     n = len(rings[0][1])
     for j in range(n):
@@ -208,7 +207,6 @@ def lantern():
     kit.lathe([(r, LANTERN_CORNICE + z) for r, z in CUPOLA], COPPER, y=DRUM_Y, segments=16)
 
 
-# A seated figure on (x, y, z) facing -y, `height` tall, its left elbow on its knee and its cheek on that hand.
 def seated(x, y, z, height, colour):
     s = height / 1.0
     with kit.frame(x, y, z):

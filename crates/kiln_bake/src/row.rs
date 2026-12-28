@@ -19,10 +19,8 @@ pub(crate) const ZOOM: Slot = ZoomSchema::ZOOM;
 const CLASS: Slot = ClassSchema::CLASS;
 const SUBTYPE: Slot = ClassSchema::SUBTYPE;
 const ROLES: [(&str, Slot); 2] = [("subtype", SUBTYPE), ("class", CLASS)];
-// The feature row's `fact`, named by `DatasetId::fact`: a polygon's or label's area_m2, a line stroke's length_m.
 pub(crate) const FACT: Slot = Slot(3);
 pub(crate) const SCALE: Slot = Slot(4);
-// The feature's GERS id as text, lowercase with dashes.
 pub(crate) const ID: Slot = Slot(5);
 pub(crate) const CLIMATE_SLOT: Slot = Slot(6);
 pub(crate) const ALTITUDE_SLOT: Slot = Slot(7);
@@ -32,7 +30,6 @@ const ID_LEN: usize = 36;
 pub(crate) const CLASS_LEVEL: Level = ClassSchema::LEVEL;
 pub(crate) const ROW_LEVEL: Level = Level(2);
 
-// Datasets' facts, key columns (hiding a same-path attribute) and stored paths.
 pub(crate) struct LayerSchema {
     kind: GeomKind,
     datasets: Vec<DatasetId>,
@@ -40,7 +37,6 @@ pub(crate) struct LayerSchema {
     names: Vec<Name>,
     facts: usize,
     used: Vec<Cell<bool>>,
-    // The layer's datasets the store lacks: a name only they have reads as null.
     elsewhere: Vec<LogicalSchema>,
 }
 
@@ -145,7 +141,6 @@ impl LayerSchema {
         }
     }
 
-    // The schema as dataset `d` sees it: a name only other datasets hold reads as null.
     pub fn seen_from(&self, d: usize) -> DatasetSchema<'_> {
         DatasetSchema {
             layer: self,
@@ -153,7 +148,6 @@ impl LayerSchema {
         }
     }
 
-    // The store paths the compiled expressions read, by path index.
     pub fn used(&self) -> impl Iterator<Item = Option<&str>> {
         self.names[self.facts..]
             .iter()
@@ -164,7 +158,6 @@ impl LayerSchema {
             })
     }
 
-    // The names read that dataset `d` lacks, by index.
     pub fn lacks(&self, d: usize) -> Vec<usize> {
         (0..self.names.len())
             .filter(|&i| self.used[i].get() && self.names[i].held[d].is_none())
@@ -257,7 +250,6 @@ impl Schema for LayerSchema {
     }
 }
 
-// A layer's schema as one of its datasets sees it.
 pub(crate) struct DatasetSchema<'a> {
     layer: &'a LayerSchema,
     at: Option<usize>,
@@ -293,7 +285,6 @@ pub(crate) fn expr_type(kind: AttrKind) -> Type {
     }
 }
 
-// What bind knows at one zoom of one class key.
 pub(crate) struct KnownRow<'a> {
     pub zoom: u8,
     pub key: [Option<&'a [u8]>; 2],
@@ -325,7 +316,6 @@ impl Row for KnownRow<'_> {
     }
 }
 
-// One stored row: a feature row, or in a line layer a range tuple row with its stroke's length, tiebreak and id.
 pub(crate) struct StoreRow<'a, 's> {
     pub columns: &'a [Column<'s>],
     pub row: u32,

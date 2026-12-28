@@ -62,7 +62,6 @@ def rose_outer(uc):
     return kit.opening(3.8, 6.6, 11.3, 13.2, u=uc)
 
 
-# Inside a side frame: the jambs and arch of a surround round an opening standing on the ground, open below (kit.surround dips under the sill).
 def arch_band(width, spring, crown, u, band, proud):
     inner = kit.opening(width, 0.0, spring, crown, u=u)
     outer = kit.opening(width + 2 * band, 0.0, spring, crown + band * (1.0 if crown - spring <= width / 2 + 1e-6 else 1.3), u=u)

@@ -193,7 +193,6 @@ final class DemoController: UIViewController {
     }
 }
 
-// Spread over about a phone's screen at the camera, closer together in the middle.
 func scattered(_ count: Int, around camera: Camera) -> [Glow] {
     let colours = [
         UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 1), UIColor(red: 1, green: 0.35, blue: 0.45, alpha: 1),

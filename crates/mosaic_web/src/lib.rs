@@ -29,7 +29,6 @@ pub struct MapViewCore {
 
 #[wasm_bindgen]
 impl MapViewCore {
-    // The canvas is already sized in device pixels; WebGPU where the browser has it, else WebGL2.
     pub async fn create(canvas: HtmlCanvasElement) -> Result<MapViewCore, JsValue> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
@@ -52,7 +51,6 @@ impl MapViewCore {
         self.view.resize(width, height, scale);
     }
 
-    // A browser has no device fonts: each ask is answered with none at once.
     pub fn frame(&mut self, now: f64) -> bool {
         let more = self.view.frame(now);
         let asks = self.view.device_font_asks();
@@ -118,7 +116,6 @@ impl MapViewCore {
         out.into()
     }
 
-    // A `DecodeWorker`'s result for one of `jobs`.
     pub fn done(&mut self, bytes: &[u8]) {
         self.view.done(bytes);
     }
@@ -519,7 +516,6 @@ impl MapViewCore {
         out.into()
     }
 
-    // The archive's credits; undefined when unchanged.
     #[wasm_bindgen(unchecked_return_type = "CoreCredit[] | undefined")]
     pub fn credits(&mut self) -> JsValue {
         let Some(credits) = self.view.credits() else {
@@ -542,7 +538,6 @@ impl MapViewCore {
     }
 }
 
-// Decodes the jobs of a `MapViewCore`, in a Worker of its own.
 #[wasm_bindgen]
 #[derive(Default)]
 pub struct DecodeWorker(HostWorker);
@@ -554,7 +549,6 @@ impl DecodeWorker {
         DecodeWorker::default()
     }
 
-    // The result for `MapViewCore.done`; none for a job every worker takes.
     pub fn run(&mut self, job: &[u8]) -> Option<Vec<u8>> {
         self.0.run(job)
     }

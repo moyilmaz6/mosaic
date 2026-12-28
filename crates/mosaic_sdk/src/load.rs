@@ -7,7 +7,6 @@ const IN_FLIGHT: usize = 8;
 const LONGEST_WAIT: f64 = 32.0;
 const ICON_SIDE: u32 = 512;
 
-// One fetch: the whole file at `url` or only `range`; `fresh` revalidates; `if_range` is sent as `If-Range`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     pub id: u64,
@@ -17,7 +16,6 @@ pub struct Fetch {
     pub if_range: Option<String>,
 }
 
-// The archive's strong ETag, from the answer to its first range; a hosted archive without one is refused. A tile set has none.
 #[derive(Default)]
 enum Tag {
     #[default]
@@ -75,7 +73,6 @@ impl Load {
         self.icon_scale = (mosaic::points(scale).round() as u32).clamp(1, 3);
     }
 
-    // A URL ending in "/" is a tile set, any other an archive.
     pub(crate) fn set_tiles(&mut self, map: &mut Map, url: Option<&str>) {
         match url.is_some_and(|url| url.ends_with('/')) {
             true => map.reset_tile_set(),
@@ -101,7 +98,6 @@ impl Load {
         self.look_failing = false;
     }
 
-    // An ask for a look this loader did not deliver the style of is left unanswered.
     pub(crate) fn ask(&mut self, map: &mut Map, file: File) {
         match self.look {
             None => answer_missing(map, &file),
@@ -162,7 +158,6 @@ impl Load {
         std::mem::take(&mut self.cancelled)
     }
 
-    // `tag` is the answer's ETag, if it has one.
     pub(crate) fn deliver(&mut self, map: &mut Map, id: u64, bytes: &[u8], tag: Option<&str>) {
         let Some(item) = self.land(id) else {
             return;
@@ -208,7 +203,6 @@ impl Load {
         }
     }
 
-    // A tile set's tile the host does not have is empty; anything else missing fails for good.
     pub(crate) fn missing(&mut self, map: &mut Map, id: u64, why: &str) {
         let Some(item) = self.land(id) else {
             return;

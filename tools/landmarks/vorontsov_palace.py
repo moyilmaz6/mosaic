@@ -88,7 +88,6 @@ def is_bay(a, b):
     return a[1] > BAY_Y + 0.01 or b[1] > BAY_Y + 0.01
 
 
-# The window centres along the face a to b of the main block, each with whether it has a ground-floor opening: between the engaged columns and pilasters, under the gallery between its columns, none behind the wing.
 def main_us(a, b):
     length = math.dist(a, b)
     if is_bay(a, b):
@@ -203,7 +202,6 @@ def wing_dress():
                     window_dress(u, GROUND[2], GROUND[0], True)
 
 
-# A balustrade on the open line of plan points (outside on its left) from z: plinth, rail and posts in trim, the balusters a recessed band in shade.
 def balustrade(line, z, height=1.0, post=2.6):
     kit.strip(line, -0.45, 0.05, z, z + 0.2, TRIM)
     kit.strip(line, -0.35, -0.12, z + 0.2, z + height - 0.2, TRIM_SHADE)

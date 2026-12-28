@@ -20,7 +20,6 @@ const CLASS_LEVEL: Level = Level(1);
 const ROW_LEVEL: Level = Level(2);
 const RANGE_LEVEL: Level = Level(3);
 
-// The names a profile may read for one dataset, with kiln's levels, resolvable without a store.
 #[derive(Clone, Copy, Debug)]
 pub struct LogicalSchema {
     spec: &'static TypeSpec,
@@ -34,7 +33,6 @@ const SPLIT: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int)];
 const CENTRE: &[(&str, Type)] = &[(SPLIT_ZOOM, Type::Int), (GAP_M, Type::Float)];
 
 impl LogicalSchema {
-    // None without such a geometry, or without one-way rules for centre lines; the key is the type's own.
     pub fn new(dataset: DatasetId) -> Option<LogicalSchema> {
         let spec = of(dataset.ty);
         let centre = match (dataset.role, dataset.kind, spec.divided) {
@@ -54,7 +52,6 @@ impl LogicalSchema {
             })
     }
 
-    // As `new`, with a role that `key` names read from that column: a string column of the type, set per feature.
     pub fn keyed(dataset: DatasetId, key: [Option<&str>; 2]) -> Result<LogicalSchema, String> {
         let mut schema = LogicalSchema::new(dataset)
             .ok_or_else(|| format!("{dataset} is not an Overture dataset"))?;
@@ -88,12 +85,10 @@ impl LogicalSchema {
         self.spec
     }
 
-    // The columns read as the subtype and the class.
     pub fn key(&self) -> [&'static str; 2] {
         self.key
     }
 
-    // Checks a literal compared with `name`, a key role or a column, against that column's vocabulary.
     pub fn check(&self, name: &str, value: &str) -> Result<(), String> {
         let path = self.role(name).map_or(name, |r| self.key[r]);
         check_value(self.spec, path, value).map_err(|e| {
@@ -108,7 +103,6 @@ impl LogicalSchema {
         })
     }
 
-    // Each slot whose literals are checked, with the column whose vocabulary applies.
     pub fn vocabularies(&self) -> Vec<(Slot, &'static str)> {
         let columns = self.spec.columns.iter().filter(|c| !c.values.is_empty());
         let mut out: Vec<(Slot, &'static str)> = Vec::new();
@@ -127,7 +121,6 @@ impl LogicalSchema {
         out
     }
 
-    // The stored column or derived name behind `slot`; None for zoom, the roles, the fact, the scale, the id, the climate and the altitude.
     pub fn stored(&self, slot: Slot) -> Option<&'static str> {
         let i = slot.0.checked_sub(COLUMNS)? as usize;
         match self.spec.columns.get(i) {
@@ -178,7 +171,6 @@ impl LogicalSchema {
     }
 }
 
-// A name only the others have reads as null; one they type differently is an error.
 #[derive(Clone, Copy, Debug)]
 pub struct UnionSchema<'a> {
     members: &'a [(DatasetId, LogicalSchema)],

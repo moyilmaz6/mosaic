@@ -6,7 +6,7 @@ import kit
 STONE, SHADE, VOID, DIAL, DOME, GOLD = "limestone", "limestone_shade", "void", "marble", "anthracite", "gilt"
 SPOLIA = "travertine"
 
-# The bastion (+y toward 66, +x toward 156): OSM way 431455145 less its cut -x/+y corner, clockwise.
+# OpenStreetMap way 431455145.
 X0, X1, Y0, Y1 = -3.10, 3.80, -4.97, 5.04
 CUT = 2.8
 PLAN = [(X0, Y0), (X0, Y1 - CUT), (X0 + CUT, Y1), (X1, Y1), (X1, Y0)]
@@ -23,7 +23,6 @@ CLOCK_Z, RING_R, DIAL_R = 15.7, 0.95, 0.74
 BASE_TOP, DOME_R, DOME_RISE = 19.6, 2.12, 2.0
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, half=HALF):
     with kit.frame(CX, CY, turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):

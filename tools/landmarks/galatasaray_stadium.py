@@ -6,7 +6,7 @@ import kit
 
 STEEL, CONCRETE, GLASS, DARK, RED, YELLOW = "steel", "concrete", "glass", "anthracite", "garnet", "seat_yellow"
 
-# The roof's outline (OpenStreetMap relation 4865967), its opening, and the pitch, in the look's frame.
+# OpenStreetMap relation 4865967.
 ROOF_EDGE = [
     (103.6, 58.0), (99.5, 69.9), (93.5, 81.3), (86.2, 91.9), (76.2, 101.1), (64.9, 108.6), (52.9, 114.5),
     (40.0, 118.0), (20.3, 121.0), (0.8, 121.9), (-19.0, 121.9), (-38.3, 120.7), (-50.6, 117.2), (-61.3, 112.3),
@@ -19,13 +19,9 @@ ROOF_EDGE = [
 OPENING = [(-39.8, -52.0), (-35.7, 51.5), (42.8, 48.4), (38.8, -55.1)]
 CX, CY = 1.6, -2.2
 
-# The playing level (120 x 83 m, Wikipedia) as a rounded rectangle on the opening's centre and axis: centre, half
-# sizes, its turn from the frame's axis, the squareness.
 PITCH = ((1.5, -1.8), 41.5, 60.0, 2.27, 10.0)
 RAYS = 256
 
-# The bowl's section from the façade's foot to the pitch's edge: (metres out from the pitch's edge, z, colour),
-# metres measured on a nominal SPAN from the pitch's edge to the roof's edge.
 SPAN = 64.5
 BOWL = [
     (48.5, 0.0, DARK),
@@ -62,8 +58,6 @@ UPPER_TIER = ((52.5, 32.0), (28.0, 17.5))
 LOWER_TIER = ((26.5, 10.5), (1.5, 1.5))
 FACADE_TOP, RING_LOW, RING_TOP = 13.5, 21.5, 27.0
 
-# The roof from its rim to the opening: top and underside heights at the rim and at the opening's edge; the top
-# curves down into the rim (SHOULDER), the underside runs straight.
 RIM_LOW, RIM_TOP, EDGE_TOP, EDGE_LOW = 33.8, 36.3, 47.5, 44.5
 SHOULDER = 2.4
 ROOF_RINGS = 10
@@ -74,14 +68,10 @@ STRUT_R, STRUT_STEP = 0.4, 13.0
 SEAM_EVERY, SEAM_DEG = 4, 0.6
 AISLE_W, AISLES_LOW, AISLES_HIGH = 1.6, 30, 44
 
-# The concrete stair and lift cores that carry the roof, aimed at from the centre; each with its white girder band
-# over the roof.
 CORES = [(104.0, 55.0), (104.0, -58.0), (-106.0, 55.0), (-106.0, -58.0), (42.0, 118.0), (-40.0, 118.0), (42.0, -120.0), (-40.0, -120.0)]
 CORE_W, CORE_M, BAND_DEG = 9.0, (46.0, 58.5), 1.4
 
 
-# Ray bearings round the bowl: even ones, the opening's corners, a narrow sector after every SEAM_EVERY-th for a roof
-# seam and a sector over each core for its girder band; the second list holds the sectors' first rays.
 def directions():
     seams = [2 * math.pi * j / RAYS for j in range(0, RAYS, SEAM_EVERY)]
     out = [2 * math.pi * j / RAYS for j in range(RAYS)] + [a + math.radians(SEAM_DEG) for a in seams]
@@ -95,7 +85,6 @@ def directions():
 DIRS, SEAMS = directions()
 
 
-# Distance from (CX, CY) along (dx, dy) to a closed outline.
 def hit(outline, dx, dy, ox=CX, oy=CY):
     best = math.inf
     for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1]):
@@ -111,7 +100,6 @@ def hit(outline, dx, dy, ox=CX, oy=CY):
     return best
 
 
-# Distance from (CX, CY) along (dx, dy) to the pitch's rounded rectangle.
 def pitch(dx, dy):
     (px, py), a, b, turn, power = PITCH
     c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
@@ -170,7 +158,6 @@ def roof_ring(t):
     return [roof_point(j, t) for j in range(len(DIRS))]
 
 
-# The roof as one closed section: up the rim, over the solar panels and their radial seams to the opening, down its edge and back under.
 def roof():
     ts = [1.0 - RIM_BAND] + [1.0 - RIM_BAND - (1.0 - RIM_BAND - EDGE_BAND) * k / ROOF_RINGS for k in range(1, ROOF_RINGS)]
     top = [(RIM_TOP, roof_ring(1.0), STEEL)]
@@ -191,7 +178,6 @@ def roof_under(x, y):
     return roof_z(t)[1]
 
 
-# Points every `step` metres round the ring at m, each with its outward normal.
 def stations(m, count, phase=0.5):
     pts = [Vector(p) for p in ring(m)]
     lengths = [0.0]
@@ -221,7 +207,6 @@ def columns():
         kit.cylinder(COLUMN_R, RING_TOP, roof_under(p.x, p.y) + 0.3, STEEL, p.x, p.y, segments=8)
 
 
-# The white struts zig-zagging from the façade's top out to the ring beam under the upper tier.
 def struts():
     count = round(perimeter(49.5) / STRUT_STEP)
     feet = [(p.x, p.y, FACADE_TOP) for p, _, _ in stations(49.5, count)]
@@ -246,7 +231,6 @@ def cores():
             kit.box(-CORE_W / 2, -half, 0.0, CORE_W / 2, half, top, CONCRETE)
 
 
-# The yellow stair aisles down a tier, square to its front edge.
 def aisles(tier, count):
     (m_hi, z_hi), (m_lo, z_lo) = tier
     back = ring(m_hi)
@@ -267,7 +251,6 @@ def aisles(tier, count):
             )
 
 
-# The trusses that frame the opening, hung from the roof's inner edge just outside it.
 def frame():
     pts = OPENING
     centre = Vector((sum(x for x, _ in pts) / 4, sum(y for _, y in pts) / 4))

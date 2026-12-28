@@ -10,11 +10,9 @@ CORNER = HALF * math.sqrt(2.0)
 
 CHORD, STRUT, BRACE, LEG_CHORD = 0.85, 0.55, 0.5, 1.0
 
-# The two technical levels round the prism: the lower an octagon (z0, z1, apothem, skirt's foot apothem, windows z0..z1), the upper round (z0, z1, radius, windows).
 LOWER = (86.0, 100.5, 14.0, 11.0, (91.0, 95.6))
 UPPER = (211.5, 225.5, 13.6, (215.0, 220.8))
 
-# The prism's horizontal levels below, between and above the technical levels; the walkway rings.
 PRISM_LEVELS = [
     [50.0, 59.0, 68.0, 77.0, LOWER[0]],
     [LOWER[1], 108.8, 117.1, 125.4, 133.7, 142.0, 145.0, 154.0, 163.0, 172.0, 181.0, 190.5, 200.0, 205.5, UPPER[0]],
@@ -34,7 +32,6 @@ PAD = (2.4, 1.2)
 
 HALL_R, HALL_Z, HALL_WINDOWS = 17.5, 6.8, (2.2, 4.8)
 
-# The mast from the cap: (z0, z1, radius) shafts, a gallery (radius, corbel depth) at the top of each but the last.
 MAST = [(CAP[1], 293.0, 2.2), (293.0, 325.0, 1.9), (325.0, 349.0, 1.5), (349.0, 364.0, 1.1), (364.0, 383.0, 0.6)]
 GALLERIES = [(4.4, 4.0), (3.3, 2.0), (3.0, 2.0), (2.4, 2.0)]
 TIP, TIP_R = 385.0, 0.3
@@ -49,7 +46,6 @@ def square(half, z):
     return [(half, half, z), (half, -half, z), (-half, -half, z), (-half, half, z)]
 
 
-# A square lattice from the levels' first to last: corner chords, a strut round each level, an X in each face of each panel.
 def lattice(half, levels):
     for corner in range(4):
         p, q = square(half, levels[0])[corner], square(half, levels[-1])[corner]
@@ -73,7 +69,6 @@ def octagon(apothem):
     return kit.Polygon(apothem / math.cos(math.radians(22.5)), 8, start=22.5)
 
 
-# The lower level: an octagon on a flared skirt, red walls with a row of windows, an overhanging rim.
 def lower(z0, z1, apothem, foot, windows):
     w0, w1 = windows
     band = (w0 - 1.2, w1 + 1.2)
@@ -83,7 +78,6 @@ def lower(z0, z1, apothem, foot, windows):
     kit.loft([(z, kit.trace(octagon(a))) for z, a in rim], RED, cap=RED, smooth=False)
 
 
-# The upper level: round, a flared red foot, a light band of windows, a red rim.
 def upper(z0, z1, r, windows):
     w0, w1 = windows
     kit.lathe([(r - 2.4, z0, RED), (r, w0 - 1.0), (r, w0 - 0.6), (0.0, w0 - 0.6)], RED, segments=48)
@@ -95,7 +89,6 @@ def walkway(z):
     kit.ring(RING_IN, RING_OUT, z - RING_DEEP, z, RED, segments=8, smooth=False)
 
 
-# Leg k on the diagonal at bearing 45 + 90k: three chords from a pin at the foot to the underside of the lower level, braced in each face, tied to the prism's corner.
 def leg(k):
     with kit.frame(turn=45.0 + 90.0 * k):
         foot = (0.0, FOOT, PAD[1])

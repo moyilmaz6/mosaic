@@ -6,10 +6,8 @@ const SPRING_STEP: f64 = 1.0 / 240.0;
 const NEWTON: u32 = 8;
 const HALVINGS: u32 = 40;
 
-// The most stops `max_tilt` holds.
 pub const TILT_STOPS: usize = 8;
 
-// A cubic Bezier from (0, 0) to (1, 1), or a spring of mass 1 that takes its own time and ignores a duration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Bezier { x1: f64, y1: f64, x2: f64, y2: f64 },
@@ -17,7 +15,6 @@ pub enum Curve {
 }
 
 impl Curve {
-    // Smoothstep, exactly.
     pub const SMOOTH: Curve = Curve::Bezier {
         x1: 1.0 / 3.0,
         y1: 0.0,
@@ -65,7 +62,6 @@ impl Curve {
     }
 }
 
-// A curve ready to run: a spring's own time is found once.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ease {
     curve: Curve,
@@ -84,12 +80,10 @@ impl Ease {
         self.curve
     }
 
-    // The time a change takes: `given` for a Bezier, the spring's own time for a spring; 0 is no change in time for both.
     pub fn time(&self, given: f64) -> f64 {
         self.time_from(given, 0.0)
     }
 
-    // As `time`, for a spring that starts with `velocity` in progress per second.
     pub fn time_from(&self, given: f64, velocity: f64) -> f64 {
         match self.curve {
             _ if given.is_nan() || given <= 0.0 => 0.0,
@@ -99,7 +93,6 @@ impl Ease {
         }
     }
 
-    // Progress `elapsed` seconds into a change `time` long, 1 at its end; a spring may pass 1 on the way.
     pub fn progress(&self, elapsed: f64, time: f64, velocity: f64) -> f64 {
         if elapsed >= time || time <= 0.0 {
             return 1.0;
@@ -111,7 +104,6 @@ impl Ease {
         }
     }
 
-    // Progress at a fraction `t` of the change's time, 0 before it and 1 after it.
     pub fn at(&self, t: f64) -> f64 {
         match t {
             t if t <= 0.0 => 0.0,
@@ -163,7 +155,6 @@ fn bezier([x1, y1, x2, y2]: [f64; 4], x: f64) -> f64 {
     along(y1, y2, t)
 }
 
-// How far a spring from 0 to 1 still is from 1 after `t` seconds, starting at `velocity`.
 fn spring(curve: Curve, velocity: f64, t: f64) -> f64 {
     let Curve::Spring { stiffness, damping } = curve else {
         return 0.0;
@@ -201,14 +192,12 @@ fn settle(curve: Curve, velocity: f64) -> f64 {
     SPRING_MOST
 }
 
-// The most tilt at a zoom; between stops it runs straight, and past the ends it holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TiltStop {
     pub zoom: f64,
     pub degrees: f64,
 }
 
-// Up to `TILT_STOPS` stops, by zoom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tilts {
     stops: [TiltStop; TILT_STOPS],
@@ -216,7 +205,6 @@ pub struct Tilts {
 }
 
 impl Tilts {
-    // The first `TILT_STOPS` of `stops`.
     pub fn of(stops: &[TiltStop]) -> Tilts {
         let mut out = Tilts {
             stops: [TiltStop {
@@ -234,7 +222,6 @@ impl Tilts {
     }
 }
 
-// The value at a zoom of stops rising in zoom, read as zoom and value: straight between them, held past the ends; `None` for no stops.
 pub(crate) fn at_zoom<S>(stops: &[S], zoom: f64, read: impl Fn(&S) -> [f64; 2]) -> Option<f64> {
     let (first, last) = (read(stops.first()?), read(stops.last()?));
     if zoom <= first[0] {
@@ -256,7 +243,6 @@ impl Default for Tilts {
     }
 }
 
-// Every gesture, inertia, camera-move and transition value, set whole; points, seconds, degrees and zoom levels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feel {
     pub tap_time: f64,
@@ -447,7 +433,6 @@ impl Feel {
         out
     }
 
-    // Every number finite and in its range, the stops rising in zoom within 0 to 60 degrees, the curves valid.
     pub fn check(&self) -> Result<(), String> {
         let unit = |v: f64| v > 0.0 && v < 1.0;
         let ranged = [
@@ -582,7 +567,6 @@ impl Reader<'_> {
 mod tests {
     use super::*;
 
-    // Every SDK sends the feel as this flat list, so its order and length are a contract with all three.
     #[test]
     fn the_flat_numbers_read_back_and_one_short_is_refused() {
         let numbers = Feel::default().numbers();

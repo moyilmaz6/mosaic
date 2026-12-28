@@ -9,7 +9,6 @@ CONCRETE, DARK, RED, SEATS, PANEL, FASCIA = "concrete", "anthracite", "girder_re
 
 X0, X1, Y0, Y1 = -24.0, 50.0, -60.0, 64.0
 
-# Offsets (west, east, south, north) of each tier's outer edge from the pitch's edge.
 PITCH = (0.0, 0.0, 0.0, 0.0)
 TIER1 = (24.0, 22.0, 21.3, 21.2)
 TIER2 = (47.5, 43.7, 43.0, 42.0)
@@ -32,7 +31,6 @@ CORNER_TOP, SIDE_TOP, RAMP_TOP = 68.0, 30.5, 28.0
 TOWER_NW, TOWER_NE, TOWER_SE, TOWER_SW = CORNER_TOWERS
 
 
-# Points on a corner tower's circle from angle a0 down to a1 (degrees anticlockwise from east), at most 15 degrees apart.
 def notch(centre, a0, a1):
     n = math.ceil((a0 - a1) / 15.0)
     angles = [math.radians(a0 + (a1 - a0) * i / n) for i in range(n + 1)]
@@ -118,7 +116,6 @@ def unique(points):
     return out
 
 
-# Sweeps a section of (offsets, delta, z, colour) points round stations; colour i paints the band from point i to i + 1.
 def sweep(profile, path, loop=True, ring=False):
     n, m = len(profile), len(path)
     with kit.welded():
@@ -176,7 +173,6 @@ def arcs():
     return west, north, south
 
 
-# The raking beams under the third tier, standing below its soffit at each station.
 def rakers(arc, depth=1.4, width=0.8):
     for st in arc[1:-1]:
         lo, hi = point(tuple(v - 2.0 for v in TIER3), st), point(TIER3, st)
@@ -203,7 +199,6 @@ def interpolate(path, cuts):
     return out
 
 
-# The 1955 ramps: bands zig-zagging up and down the second tier's outer wall, proud of it.
 def ramps(count=6, gap=4.0, base=1.0, rise=5.0, height=1.4, proud=2.5, run=55.0):
     stops = LOOP + LOOP[:1]
     path, u = [], 0.0
@@ -266,7 +261,6 @@ def outline():
     return WEST_ROOF[: w + 1] + EAST_ROOF[: e + 1] + WEST_ROOF[WEST_ROOF.index((X0, NORTH)) :]
 
 
-# The spans of the line where coordinate `axis` (0 x, 1 y) equals c that lie inside the ring.
 def spans(ring, axis, c):
     cuts = []
     for a, b in zip(ring, ring[1:] + ring[:1]):
@@ -277,7 +271,6 @@ def spans(ring, axis, c):
     return list(zip(cuts[::2], cuts[1::2]))
 
 
-# Seams between the roof's panels, running out from the opening to the roof's edge.
 def seams():
     ring = outline()
     z0, z1 = ROOF_TOP - 0.1, ROOF_TOP + 0.4
@@ -317,7 +310,6 @@ def bearing(a, b):
     return math.degrees(math.atan2(b[0] - a[0], b[1] - a[1]))
 
 
-# A Warren truss from a to b: chords `chord` deep, the bottom climbing rise0 and the top rise1 over its length, diagonals in `planes` (x ranges across its width).
 def truss(a, b, z0, z1, width, chord, planes, bar, panel, rise0=0.0, rise1=0.0):
     length = (Vector(b) - Vector(a)).length
     w = width / 2

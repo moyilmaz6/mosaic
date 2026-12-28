@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds the TypeScript SDK into sdk/typescript/dist/: mosaic.js, mosaic.d.ts and the wasm core with its bindings.
 set -eu
 cd "$(dirname "$0")/../.."
 want=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)

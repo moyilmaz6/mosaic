@@ -6,18 +6,16 @@ import kit
 
 ROOF, STRUCT, GLASS, SEATS, AISLE, DARK, TRUSS = "travertine", "concrete", "glass", "seat_navy", "seat_yellow", "anthracite", "steel"
 
-# The stand fronts and the roof's edge (OpenStreetMap relation 1735806) as rounded rectangles: centre, half-sizes, corner radius.
+# OpenStreetMap relation 1735806.
 INNER = (1.0, 0.5, 41.3, 61.0, 9.0)
 OUTER = (0.3, -0.4, 82.4, 101.2, 33.5)
 DEPTH = 40.0
 
-# Bays along each of the eight segments (end, corner, side, corner, end, corner, side, corner), clockwise from the +y end.
 BAYS = [11, 6, 15, 6, 11, 6, 15, 6]
 
 BASE_V, FACE_V, BASE_TOP, FACE_TOP = 37.0, 35.0, 8.0, 28.5
 WINDOWS = (3.2, 3.0, 5.6)
 
-# The stands from the deck over the façade and down the tiers to the pitch: (v from the stand front, z on the sides, z at the ends, colour).
 STANDS = [
     (FACE_V, BASE_TOP, BASE_TOP, STRUCT),
     (FACE_V, 9.5, 9.5, GLASS),
@@ -36,7 +34,6 @@ STANDS = [
 ]
 TIERS = [(STANDS[5], STANDS[6]), (STANDS[10], STANDS[11])]
 
-# The roof's closed section: (v, z, barrel bulge or not, colour).
 BULGE = 1.0
 ROOF_SECTION = [
     (DEPTH, 32.5, 0, ROOF),
@@ -77,7 +74,6 @@ def seg_length(rect, seg):
     return (2 * (hx - r), math.pi * r / 2, 2 * (hy - r))[0 if seg % 4 == 0 else 1 if seg % 2 else 2]
 
 
-# A closed path round a rounded rectangle, clockwise and facing out, for the kit's path helpers.
 class Round:
     closed = True
 
@@ -103,7 +99,6 @@ def stations(per_bay):
     return [(seg, k / (bays * per_bay)) for seg, bays in enumerate(BAYS) for k in range(bays * per_bay)]
 
 
-# How far a station is toward a long side (1) from an end (0).
 def side_weight(seg, t):
     if seg % 2 == 0:
         return 1.0 if seg in (2, 6) else 0.0
@@ -126,7 +121,6 @@ def lift(st, v, z):
     return (p.x, p.y, z)
 
 
-# Faces between rows of points round the ring, the section walked up the outside with the solid on its left.
 def ring(sts, section, closed=False):
     m = len(sts)
     rows = [[lift(st, v, z) for st, z in zip(sts, zs)] for v, zs, _ in section]
@@ -163,7 +157,6 @@ def roof():
     ring(sts, section, closed=True)
 
 
-# A raised stair band down a tier's rake at a station, `half` wide each side.
 def aisle(st, lo, hi, half=0.55, lift_by=0.15, below=0.3):
     (v0, z0s, z0e, _), (v1, z1s, z1e, _) = lo, hi
     w = side_weight(*st)

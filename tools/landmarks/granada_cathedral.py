@@ -63,14 +63,12 @@ def disc(x, y, turn, z, r, depth=0.6, back=GLASS, reveal=SHADE):
         kit.hole(kit.trace(kit.Polygon(r, 16, y=z)), depth, reveal, back)
 
 
-# Openings on the wall face from a to b (outside on the left): (u, width, sill, spring, crown, depth, back).
 def face_holes(a, b, items, reveal=SHADE):
     with kit.side(a, b):
         for u, w, sill, spring, crown, depth, back in items:
             kit.hole(kit.opening(w, sill, spring, crown, u=u, steps=3), depth, reveal, back)
 
 
-# Where a ray from the drum's centre at `bearing` leaves the chapel ring's outline.
 def ring_edge(bearing):
     dx, dy = math.sin(math.radians(bearing)), math.cos(math.radians(bearing))
     best = 0.0

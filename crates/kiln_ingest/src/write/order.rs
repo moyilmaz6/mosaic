@@ -12,17 +12,15 @@ struct FeatKey {
     id_lo: u64,
     part: u32,
     piece: u32,
-    // chunk << 32 | index: source order.
+    // chunk << 32 | index
     src: u64,
 }
 
 pub(super) struct FeatureOrder {
-    // [chunk, index] per row.
+    // [chunk, index]
     pub(super) order: Vec<[u32; 2]>,
-    // Row by `base[chunk] + index`, DROPPED for a copy.
     pub(super) row_of: Vec<u32>,
     pub(super) base: Vec<u32>,
-    // n + 1 entries each.
     pub(super) first_part: Vec<u32>,
     pub(super) first_range: Vec<u32>,
     pub(super) dropped: Vec<[u32; 2]>,
@@ -92,10 +90,9 @@ impl FeatureOrder {
 
 // [cell << 17 | class << 1 | not ordinary, row << 32 | part, offset << 32 | piece index].
 pub(super) type PieceKey = [u64; 3];
-// [key, row << 32 | part], and the node's winding.
+// [key, row << 32 | part], winding
 type InteriorKey = ([u64; 2], i8);
 
-// Sorted piece and interior keys of the kept features, and the vertex count of their pieces.
 pub(super) fn piece_order(
     chunks: &[Chunk],
     f: &FeatureOrder,
@@ -188,7 +185,6 @@ pub(super) fn wide_rows(chunks: &[Chunk], f: &FeatureOrder) -> Vec<WideRow> {
     rows
 }
 
-// (cells, class runs, block rows) of sorted piece keys.
 pub(super) fn cell_counts(pieces: &[PieceKey]) -> (usize, usize, usize) {
     let (mut cells, mut runs, mut blocks) = (0, 0, 0);
     let (mut last, mut ordinary) = (None, 0);

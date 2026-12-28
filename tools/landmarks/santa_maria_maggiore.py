@@ -27,7 +27,6 @@ ATTIC, DRUM, DOME_BASE, DOME_TOP, LANTERN = 27.6, 34.0, 34.2, 44.0, 47.4
 
 STAIR, STEPS, RISE, TREAD = -58.0, 12, 0.3, 0.55
 
-# The basilica's outline in our data, in model metres; a part's edge on it faces the street and gets windows.
 OUTLINE = [
     (-8.4, -42.5), (-16.2, -42.7), (-16.1, -44.2), (-22.2, -44.4), (-22.2, -42.5), (-37.1, -42.7), (-37.1, -28.0),
     (-37.2, -24.8), (-41.6, -24.9), (-41.9, -8.8), (-36.3, -8.7), (-36.3, -4.4), (-26.4, -4.2), (-26.6, 2.2),
@@ -40,7 +39,6 @@ OUTLINE = [
     (-4.8, -49.0), (-6.9, -46.8), (-8.1, -44.3),
 ]
 
-# The building parts of our data (height, outline); the loggia, nave, campanile and apse are drawn on their own.
 PARTS = [
     (25, [(-14.5, 41.8), (-14.5, 49.3), (-33.7, 48.9), (-33.4, 41.4), (-29.3, 41.5)]),
     (27, [(-17.6, 41.8), (-29.3, 41.5), (-29.0, 29.9), (-17.6, 30.0)]),

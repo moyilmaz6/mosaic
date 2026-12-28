@@ -33,7 +33,6 @@ impl From<Value<'_>> for Lit {
     }
 }
 
-// Tables keyed by string, acyclic `let`s computed at most once per row, and typed named outputs.
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
     tables: Vec<(String, Vec<(String, Lit)>)>,
@@ -76,7 +75,6 @@ impl Unit {
         self
     }
 
-    // Compiled only when the unit reads it; it sees the tables, the schema and other shared lets.
     pub fn share(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
         self.lets.push(LetSource {
             name: name.into(),
@@ -96,13 +94,11 @@ impl Unit {
         self
     }
 
-    // An output whose type is inferred from its expression.
     pub fn output_any(&mut self, name: impl Into<String>, source: impl Into<String>) -> &mut Self {
         self.outputs.push((name.into(), None, source.into()));
         self
     }
 
-    // Without the tables the unit cannot call `transliterate(text, country)`.
     pub fn transliteration(&mut self, t: Arc<Transliteration>) -> &mut Self {
         self.transliteration = Some(t);
         self

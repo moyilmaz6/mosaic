@@ -4,7 +4,7 @@ import kit
 
 STONE, RENDER, TILE, SLATE, DARK, GLASS, GILT = "concrete", "brick_vermilion", "tile", "anthracite", "void", "glass", "gilt"
 
-# The Casa de la Carnicería in the look's frame (+y north into the square, +x east), from OpenStreetMap relation 3406930.
+# OpenStreetMap relation 3406930.
 REAR = [
     (-9.97, 12.35), (-9.82, 10.97), (-6.55, 11.41), (-6.2, 9.48), (-5.33, 5.24), (-5.15, 3.97), (-4.52, -0.26),
     (-4.14, -3.52), (-2.82, -15.25), (-2.49, -21.03), (13.13, -20.35), (23.53, -20.33), (23.21, -6.4), (22.77, -5.29),
@@ -35,7 +35,6 @@ def face(x):
     return FT if x < XE or x > XW else F
 
 
-# A box standing `out` proud of the front from x0 to x1, split where the towers step forward.
 def front_box(x0, x1, z0, z1, out, colour):
     for a, b in ((x0, min(x1, XE)), (max(x0, XE), min(x1, XW)), (max(x0, XW), x1)):
         if b - a > 0.01:

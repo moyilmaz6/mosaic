@@ -26,7 +26,6 @@ impl Shape {
     }
 }
 
-// The records of a Shapefile of one shape type and the named fields of its dBase table, read from memory.
 pub(crate) struct Shapefile<'a> {
     shp: &'a [u8],
     dbf: &'a [u8],
@@ -44,15 +43,12 @@ struct Field {
     numeric: bool,
 }
 
-// One record: its number (1 to len), its fields' values in the order asked, and its shape.
 pub(crate) struct Record<'a> {
     pub number: u32,
     values: Vec<Value<'a>>,
-    // A Point record's (lon, lat), or a PolyLine or Polygon record's part starts and point bytes.
     point: (f64, f64),
     parts: &'a [u8],
     points: &'a [u8],
-    // A Polygon record's rings polygon by polygon, each outer ring first, and where each polygon's run starts.
     rings: Vec<u32>,
     starts: Vec<u32>,
 }
@@ -71,7 +67,6 @@ const DBF_HEADER: usize = 32;
 const DESCRIPTOR: usize = 32;
 
 impl<'a> Shapefile<'a> {
-    // `fields` match the table's names ignoring ASCII case; each must exist and be of type C or N.
     pub fn open(
         shp: &'a [u8],
         dbf: &'a [u8],
@@ -289,7 +284,6 @@ fn parts<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     Ok(())
 }
 
-// The first and each clockwise ring start a polygon; others are holes of the smallest holding them.
 fn polygon<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<(), String> {
     let parts = spans(c, record)?;
     let mut outers: Vec<(u32, f64)> = Vec::new();
@@ -381,7 +375,6 @@ fn spans<'a>(c: &'a [u8], record: &mut Record<'a>) -> Result<usize, String> {
 }
 
 impl Record<'_> {
-    // A field's text; None when blank.
     pub fn text(&self, field: usize) -> Option<&str> {
         match self.values[field] {
             Value::Text(s) => Some(s),
@@ -389,7 +382,6 @@ impl Record<'_> {
         }
     }
 
-    // An N field's number; None when blank.
     pub fn number(&self, field: usize) -> Option<f64> {
         match self.values[field] {
             Value::Number(n) => Some(n),
@@ -397,12 +389,10 @@ impl Record<'_> {
         }
     }
 
-    // A Point record's (lon, lat).
     pub fn point(&self) -> (f64, f64) {
         self.point
     }
 
-    // In file order, each a run of closed (lon, lat) rings, the outer first.
     pub fn polygons(
         &self,
     ) -> impl Iterator<Item = impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>>> + '_
@@ -419,7 +409,6 @@ impl Record<'_> {
         })
     }
 
-    // A PolyLine record's parts in file order, each a run of (lon, lat).
     pub fn lines(&self) -> impl Iterator<Item = impl ExactSizeIterator<Item = (f64, f64)>> + '_ {
         (0..self.parts.len() / 4).map(|k| self.ring(k))
     }
@@ -520,7 +509,6 @@ mod tests {
             .collect()
     }
 
-    // The Shapefile reader reads bytes from outside: a broken file is an error, never a panic.
     #[test]
     fn broken_files_are_errors() {
         let (shp, dbf) = files();

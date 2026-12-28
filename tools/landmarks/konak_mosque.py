@@ -110,7 +110,6 @@ def turret():
     kit.dome(TURRET_R + 0.2, TURRET_TOP + 0.15, TURRET_CAP, LEAD, x=x, y=y, segments=16, steps=6)
 
 
-# kit.minaret's form with the cone's base radius free: the kit ties it to the shaft's top radius + 0.3, too wide for this slender minaret.
 def minaret():
     x, y = polar(MINARET_FACE, MINARET_AT)
     sides, face = 16, math.pi / 4

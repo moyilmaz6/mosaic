@@ -24,7 +24,6 @@ struct Found {
     pairs: BTreeSet<(usize, usize)>,
 }
 
-// Every range's view code (every place's in a label layer) in every part, the view classes, a table per country; `parts[i]` is bound to `stores[i]`, and every part gets the same classes.
 pub(crate) fn find(parts: &mut [BoundProfile<'_>], stores: &[Store]) -> Result<Views, BakeError> {
     let Some(first) = parts.first() else {
         return Ok(Views::new());
@@ -321,7 +320,6 @@ fn places_seen(
     }
 }
 
-// How many places of the label layers with views carry a perspective, per layer.
 pub(crate) fn places_with_perspectives(rules: &BoundProfile<'_>) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     for (li, layer) in rules.layers.iter().enumerate() {

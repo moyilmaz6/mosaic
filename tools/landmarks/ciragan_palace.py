@@ -9,14 +9,12 @@ BASE_BAND, FLOOR1, BAND, FLOOR2, ENT, CORNICE = 4.0, 4.9, 10.6, 12.4, 18.3, 19.9
 ATTIC, LINK_ATTIC = 22.2, 21.2
 COUPLE = 1.2
 
-# (sill, flat head, arch crown) of the two main floors.
 STOREYS = ((5.3, 9.6, 10.0), (12.9, 17.3, 17.8))
 WIDTHS = {"flat": 1.4, "arched": 1.9}
 
 PLAN = [(-E, BACK), (E, BACK), (E, FRONT), (P, FRONT), (P, LINK), (C, LINK), (C, FRONT), (-C, FRONT), (-C, LINK),
         (-P, LINK), (-P, FRONT), (-E, FRONT)]
 
-# Each wall face (a, b, kind), the outside on the left of a to b.
 FACES = [
     ((-E, FRONT), (-P, FRONT), "pavilion"),
     ((-P, FRONT), (-P, LINK), "plain"),
@@ -37,7 +35,6 @@ FACES = [
 ]
 
 
-# A front of tripartite groups at both ends and n wide bays between, coupled columns round every wide bay: windows (u, kind, width), columns (u, coupled).
 def module(length, tri, n, axis=False):
     w = (length - 2 * tri - (n + 1) * COUPLE) / n
     windows, columns = [], []
@@ -204,7 +201,6 @@ def urn(x, y, z):
     kit.lathe([(0.3, z), (0.2, z + 0.2), (0.42, z + 0.55), (0.36, z + 0.9), (0.15, z + 1.05), (0.0, z + 1.15)], STONE, x, y, segments=6)
 
 
-# Inside a frame: a balustrade from x0 to x1 along y = 0, its solid base `base` tall, piers about `pitch` apart.
 def balustrade(x0, x1, base, pitch=9.0, urns=True):
     top = base + 1.0
     kit.box(x0, -0.4, 0.0, x1, 0.4, base, STONE)

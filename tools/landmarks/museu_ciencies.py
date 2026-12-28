@@ -4,7 +4,6 @@ import kit
 
 WHITE, ROOF, DARK, GLAZE = "trencadis", "steel", "glass_pale", "glass_pale"
 
-# The look's frame: +y runs east along the building, +x south toward L'Umbracle, so the north side is at -x.
 PITCH, END = 10.05, 100.0
 FRAMES = sorted([PITCH * k for k in range(-9, 10)] + [-END + 0.75, END - 0.75])
 BAYS = list(zip(FRAMES, FRAMES[1:]))
@@ -18,7 +17,6 @@ def bezier(a, b, c, n):
     ]
 
 
-# The section in (x, z), from the end photographs scaled to the data's 96 m from the south feet to the north glass.
 EAVE, CREST, FOOT = (4.5, 35.0), (-41.0, 52.0), (-69.5, 9.5)
 ROOF_LINE = bezier(EAVE, (-20.0, 47.0), CREST, 12)
 NORTH_LINE = bezier(CREST, (-57.0, 37.0), FOOT, 10)
@@ -27,11 +25,10 @@ GROUND_GLASS, GALLERY_LOW, GALLERY_TOP, GALLERY_IN, GALLERY_EDGE = 8.0, 14.6, 16
 UPPER_GLASS = (9.5, GALLERY_TOP)
 NORTH_WALL, TERRACE_LOW, TERRACE_TOP = -67.0, 8.3, 9.5
 
-# The south buttress leaning from the gallery to the eave; the pier below it stands under the gallery.
 UPPER_RIB = [(23.0, GALLERY_TOP), (17.5, 24.5), (12.0, 31.2), (7.6, 35.0)]
 PIER = [(27.0, 0.0), (25.4, 7.0), (23.6, GALLERY_LOW)]
 
-# OpenStreetMap ways 724811272 and 1103649055 (the raised gallery, its ties and stairs) and 1103800106 (the north terrace).
+# OpenStreetMap ways 724811272, 1103649055 and 1103800106.
 TIES = [-80.4 + 20.1 * k for k in range(9)]
 TIE_W = 3.4
 STAIRS = [(92.1, 101.1), (-99.8, -90.5)]
@@ -68,7 +65,6 @@ def top(x):
     raise ValueError(f"x {x} is off the roof")
 
 
-# A tube of rectangular section along points (x, z) in the plane at y: widths across y, depths in the plane; both ends capped.
 def member(points, y, width, depth, colour):
     n = len(points)
     widths = width if isinstance(width, list) else [width] * n
@@ -90,7 +86,6 @@ def member(points, y, width, depth, colour):
             kit.face(ring, (points[b][0] - points[a][0], 0.0, points[b][1] - points[a][1]), colour)
 
 
-# A sheared prism from p to q with level ends: `section` (dx, dy) round each end's centre; the top end capped.
 def leg(p, q, section, colour):
     kit.loft([(c[2], [(c[0] + dx, c[1] + dy) for dx, dy in section]) for c in (p, q)], colour, cap=colour)
 
@@ -103,7 +98,6 @@ def square(w, d):
     return [(-d / 2, -w / 2), (d / 2, -w / 2), (d / 2, w / 2), (-d / 2, w / 2)]
 
 
-# A skin over `line` (x, z) from y0 to y1, lifted along its normals by up to `rise` mid-bay and laid flat at both ends.
 def panel(line, y0, y1, rise, colour, across=6):
     m = len(line)
     grid = []
@@ -121,7 +115,6 @@ def panel(line, y0, y1, rise, colour, across=6):
                 kit.face([r0[j], r0[j + 1], r1[j + 1], r1[j]], n0, colour, smooth=True)
 
 
-# A sawtooth light: a tetrahedron on the base a-b, its dark glazed face from the base to the tip, its white back to `back`.
 def tooth(a, b, tip, back):
     for face, other, colour in (((a, b, tip), back, DARK), ((a, tip, back), b, WHITE), ((b, back, tip), a, WHITE), ((a, back, b), tip, WHITE)):
         kit.face(face, [sum(p[k] for p in face) / 3 - other[k] for k in range(3)], colour)
@@ -183,7 +176,6 @@ def terrace():
             kit.box(0.0, -0.5, TERRACE_TOP, length, 0.0, TERRACE_TOP + 1.1, WHITE)
 
 
-# The east end at y = END; the west end is the same turned about the x axis.
 def end():
     sail = ROOF_LINE + [(-37.0, 39.5), (-25.0, 32.5), (-10.0, 27.0), (0.0, 21.5), (8.8, GALLERY_TOP + 1.0)]
     kit.prism(sail, END - 0.3, END + 0.4, WHITE, axis="y")

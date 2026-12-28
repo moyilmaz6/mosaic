@@ -47,7 +47,6 @@ def outside(points):
     return list(zip(pts, pts[1:] + pts[:1]))
 
 
-# Inside a side frame: verde strips framing white panels, verticals about `step` apart and horizontals at `levels`, kept out of each (u0, u1, z0, z1).
 def panels(length, z0, z1, step, levels, keep=(), width=0.38, proud=0.12, colour=GREEN):
     half = width / 2
     count = max(1, round(length / step))

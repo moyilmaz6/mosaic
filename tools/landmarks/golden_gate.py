@@ -64,7 +64,6 @@ def roundel(u, z, r, proud, colour, sides=24):
     kit.prism([(u + r * math.sin(2 * math.pi * k / sides), z + r * math.cos(2 * math.pi * k / sides)) for k in range(sides)], -0.05, proud, colour, axis="y")
 
 
-# Inside a side frame: a round arch's frame `band` wide round an opening `width` wide with its crown at head, standing on the ground, `proud` out.
 def archivolt(u, width, head, band, proud, colour):
     r, spring = width / 2, head - width / 2
     outer = [(u - (r + band) * math.cos(math.pi * i / 16), spring + (r + band) * math.sin(math.pi * i / 16)) for i in range(17)]
@@ -103,7 +102,6 @@ def church():
     kit.vault(X0, X1, YB[1], YB[2], SPRING_MID, MID_Y, ROOF, along="x", end=BRICK)
 
 
-# The church's four faces as (a, b, bay edges along the face from a), walked with the outside on the left.
 def church_faces():
     xs = [x - X0 for x in XB]
     ys = [y - CY0 for y in YB]
@@ -199,7 +197,6 @@ def gallery_cuts():
             kit.hole(loophole(u), 0.4, TIMBER, DARK)
 
 
-# One timber wing of the rampart, built east of the tower in a frame on its axis; the other is its mirror.
 def wing():
     kit.prism([(YS, 0.0), (SLOPE_Y, 0.0), (SLOPE_Y, SLOPE_TOP)], HW, W, TIMBER, axis="x", edges=[TIMBER, TIMBER, GRASS])
     kit.bar((W - 0.2, YS, 0.15), (W - 0.2, SLOPE_Y, SLOPE_TOP + 0.2), 0.32, TIMBER)

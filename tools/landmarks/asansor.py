@@ -48,7 +48,6 @@ def ellipse(u, z, a, b, sides=16):
     return [(u + a * math.cos(2 * math.pi * k / sides), z + b * math.sin(2 * math.pi * k / sides)) for k in range(sides)]
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, half):
     with kit.frame(turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):
@@ -152,7 +151,6 @@ def deck():
             kit.box(cx - POST / 2, cy - POST / 2, DECK_TOP - 0.05, cx + POST / 2, cy + POST / 2, POST_TOP, WHITE)
 
 
-# Iron consoles under the balcony: triangles from the corbel table out to the deck's edge.
 def consoles():
     for k in (0, 1, 3):
         with face(k, UPPER):

@@ -28,7 +28,6 @@ impl<'a> Dict<'a> {
         Some(Some(Dict { keys, values }))
     }
 
-    // 0 for null, key + 1 otherwise.
     #[inline]
     fn slot(&self, row: usize) -> usize {
         if self.keys.is_null(row) {

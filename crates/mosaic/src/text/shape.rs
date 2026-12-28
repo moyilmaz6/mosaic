@@ -30,7 +30,6 @@ pub(crate) enum Itemized {
     Ready(Vec<Item>),
     Waiting,
     Missing([u8; 4]),
-    // Symbols no font draws, and the marks on them: the text shows without the characters at `at`.
     Undrawn { at: Vec<usize>, symbols: Vec<char> },
 }
 

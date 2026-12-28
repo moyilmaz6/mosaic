@@ -31,7 +31,6 @@ WATCH_WINDOWS = 13
 EAVES = [(DRUM_R, DRUM_Z1 - 0.05), (5.3, 45.05), (5.45, 45.2), (5.45, 45.55), (5.3, 45.7), (0.0, 45.7)]
 TERRACE = 45.7
 
-# (apothem, foot, top, cornice apothem, cornice top, oculus radius); the pedestal under the first storey has no oculi.
 PEDESTAL = (3.4, TERRACE, 48.1)
 STOREYS = [
     (2.95, 48.1, 51.0, 3.3, 51.7, 0.5),
@@ -47,7 +46,6 @@ def octagon(apothem):
     return kit.trace(kit.Polygon(apothem / math.cos(math.radians(22.5)), 8, start=22.5))
 
 
-# Inside: u along face k (k eighth turns clockwise from the north face) from its centre, y out of it, z up.
 @contextmanager
 def face(k, apothem):
     half = apothem * TAN
@@ -69,7 +67,6 @@ def lobed(profile, depth, count=LOBES, per=6):
     return rings
 
 
-# A solid on the base's battered face k: an outline (u, z) pushed along the face's normal from o0 to o1; back colours the face at o0 (None: left open).
 def battered(k, outline, o0, o1, colour, back=None):
     tilt = math.atan(BATTER)
 

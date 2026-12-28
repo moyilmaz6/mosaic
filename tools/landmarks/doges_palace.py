@@ -70,7 +70,6 @@ def bays(length, count):
     return bay, [CORNER + (k + 0.5) * bay for k in range(count)]
 
 
-# Inside a side frame: the show fronts' two tiers, a portico and a loggia PORTICO deep behind pierced slabs.
 def arcades(length, count, roundels):
     bay, centres = bays(length, count)
     half, halves = bays(length, 2 * count)
@@ -175,7 +174,6 @@ def subtract(points, rect):
     return [p for p in pieces if len(p) >= 3]
 
 
-# Inside a side frame: white lozenges on the rose wall, their gaps the rose lattice, cut round the openings; open at the back, as kit.needle, since they stand in the wall.
 def lozenges(length, plan):
     blocked = keep_out(plan)
     a, b = LOZENGE_W * LOZENGE_FILL / 2, LOZENGE_H * LOZENGE_FILL / 2
@@ -220,7 +218,6 @@ def balcony(u):
 MERLON = [(-0.5, 0.0), (0.5, 0.0), (0.5, 0.55), (0.25, 0.75), (0.38, 1.05), (0.0, 1.85), (-0.38, 1.05), (-0.25, 0.75), (-0.5, 0.55)]
 
 
-# Inside a side frame: the crest of leaf merlons on the cornice, small spikes between.
 def crest(length, spacing=2.4):
     count = int(length / spacing)
     start = (length - (count - 1) * spacing) / 2
@@ -240,7 +237,6 @@ def show_front(a, b, count, plan):
         crest(length)
 
 
-# Inside a side frame: a courtyard face's carved arcades, `count` ground bays and twice as many loggia bays.
 def court_cuts(length, count, round_arches):
     bay, centres = bays(length, count)
     half, halves = bays(length, 2 * count)

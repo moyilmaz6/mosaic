@@ -61,7 +61,6 @@ def outline():
     return [(-HALF_W, WEST), (HALF_W, WEST)] + end
 
 
-# Bank sections (s across from the track edge to the outer wall as 0..1, z), walked up from the track and down the outer wall.
 def north_section(h):
     return [(0.0, FLOOR), (0.0, PODIUM), (0.3, 0.75 * h), (0.57, h), (1.0, h - 0.3), (1.0, FLOOR)]
 
@@ -74,7 +73,6 @@ def blend(a, b, t):
     return [(lerp(p[0], q[0], t), lerp(p[1], q[1], t)) for p, q in zip(a, b)]
 
 
-# The banks as one closed ribbon round the U: samples of (inner plan point, outer plan point, section).
 def bank_samples():
     out = []
     grid = {round(BANKS_FROM + 4.0 * k, 3) for k in range(int((BEND - BANKS_FROM) / 4.0))}

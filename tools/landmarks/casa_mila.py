@@ -8,8 +8,6 @@ import kit
 STONE, REVEAL, VOID = "travertine", "travertine_shade", "void"
 IRON, CREST, TERRACE = "anthracite", "marble", "ochre"
 
-# The plan in the look's frame (turn 227: +y south-west along Carrer de Provença toward the Passeig, +x north-west).
-# The street front from the Provença party wall round the chamfer to the Passeig party wall, the street on its left.
 FRONT = [
     (-15.31, -29.57), (-15.20, -28.58), (-15.14, -27.58), (-15.12, -26.58), (-15.12, -25.58), (-15.14, -24.58),
     (-15.15, -23.58), (-15.15, -22.58), (-15.16, -21.58), (-15.19, -20.58), (-15.24, -19.59), (-15.30, -18.59),
@@ -27,7 +25,6 @@ FRONT = [
     (11.58, 27.67), (12.57, 27.76), (13.57, 27.85), (14.57, 27.92), (15.57, 27.96), (16.56, 27.99),
     (17.56, 28.04),
 ]
-# The back on the block's inner court, from the Passeig party wall's end to the Provença party wall's.
 REAR = [
     (17.56, -3.97), (16.60, -3.74), (15.74, -3.25), (14.89, -2.75), (13.93, -2.58), (13.19, -3.18),
     (13.01, -4.15), (12.99, -5.14), (12.91, -6.13), (12.73, -7.11), (12.51, -8.07), (12.34, -9.05),
@@ -37,7 +34,6 @@ REAR = [
     (13.67, -27.63), (13.63, -28.62),
 ]
 
-# The front's end normals run along the two party walls, so its ends stop in their planes.
 PARTY = ((FRONT[0][0] - REAR[-1][0], FRONT[0][1] - REAR[-1][1]), (0.0, 1.0))
 
 GROUND, STOREY, UPPER = 6.4, 3.15, 5
@@ -52,7 +48,6 @@ BULGE, DIP, WAVE = 1.0, 0.28, 0.22
 REAR_BAYS = 9
 
 ROUND = (3.55, 12.9, 5.35)
-# The round court's stair to the principal floor fills it beyond this chord, as the data's courtyard does.
 STAIR = ((-0.3, 12.9), (6.6, 17.5), LIPS[0] + 1.0)
 OVAL = (-1.5, -11.8, 4.3, 8.9)
 
@@ -64,7 +59,6 @@ TOWERS = [
     ((3.1, 1.7), 1.0, CREST, [(1.8, 0.0), (1.9, 1.0), (1.6, 2.2), (1.0, 3.2), (0.8, 3.7), (0.95, 4.0), (0.0, 4.3)]),
     ((8.5, 21.5), 0.9, CREST, [(2.0, 0.0), (2.2, 1.0), (2.0, 2.2), (1.4, 3.4), (1.0, 4.1), (1.2, 4.6), (0.0, 5.0)]),
 ]
-# Chimney clusters: (x, y, chimneys, bearing of the row in the frame).
 CHIMNEYS = [
     (16.0, 7.4, 4, 0.0), (16.0, 17.5, 4, 0.0), (4.0, -27.6, 4, 90.0), (-4.5, -27.6, 4, 90.0),
     (8.5, -27.3, 3, 90.0), (13.5, 22.5, 3, 90.0), (-11.5, -9.0, 3, 0.0), (-1.0, 21.5, 3, 135.0),
@@ -72,7 +66,6 @@ CHIMNEYS = [
 WARRIOR = [(0.42, 0.0), (0.36, 1.3), (0.5, 1.6), (0.58, 1.95), (0.42, 2.2), (0.5, 2.45), (0.34, 2.8), (0.0, 3.25)]
 
 
-# An open path through plan points, faced to the left of the walk, its normals blended across the corners; first and last set the end normals.
 class Trail:
     closed = False
 
@@ -137,7 +130,6 @@ def _area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
 
 
-# A solid swept along a path from u0 to u1: section(u) gives its closed ring of (v, z) points there, so it may change as it goes.
 def ribbon(path, u0, u1, section, colour, step=0.6, ends=True, smooth=True):
     n = max(2, math.ceil((u1 - u0) / step))
     us = [u0 + (u1 - u0) * i / n for i in range(n + 1)]
@@ -166,7 +158,6 @@ def ribbon(path, u0, u1, section, colour, step=0.6, ends=True, smooth=True):
                 kit.face(row, (t.x, t.y, 0.0), colour)
 
 
-# A rounded window outline (u, z) from z0 to z1, `width` wide round u; flat below with `flat`, for a door.
 def pebble(u, z0, z1, width, flat=False, power=3.2, steps=12):
     a, b = width / 2, (z1 - z0) / 2
     e = 2.0 / power
@@ -182,7 +173,6 @@ def pebble(u, z0, z1, width, flat=False, power=3.2, steps=12):
     return [(u + a * sign(math.cos(2 * math.pi * i / steps)), zc + b * sign(math.sin(2 * math.pi * i / steps))) for i in range(steps)]
 
 
-# kit.hole with its reveals smooth-shaded, so a rounded opening's reveal reads as one curve.
 def recess(outline, depth, proud):
     kit.prism(outline, -depth, proud, REVEAL, axis="y", base=VOID, smooth=True)
 
@@ -320,7 +310,6 @@ def parapets():
         ribbon(path, 0.0, length, section, TERRACE, step=0.8, ends=False)
 
 
-# The walkway round the terrace behind the crest, climbing and falling over the attic's arches.
 def walkway():
     def section(u):
         top = ROOF + 0.55 + 0.5 * math.sin(2.0 * math.pi * (u / L) * BAYS / 3.0 + 0.4)

@@ -1,10 +1,8 @@
 use kiln_expr::{Level, Row, Schema, Slot, Type, Value};
 
-// Zoom-only expressions: the buffer, the label grid and the line merge length.
 pub struct ZoomSchema;
 
 impl ZoomSchema {
-    // The slot of `zoom`; a row that evaluates these expressions holds the zoom there.
     pub const ZOOM: Slot = Slot(0);
 }
 
@@ -14,7 +12,6 @@ impl Schema for ZoomSchema {
     }
 }
 
-// Expressions over the zoom and the class key, evaluated once per class: the tolerance and the minimum size.
 pub struct ClassSchema;
 
 impl ClassSchema {
@@ -33,7 +30,6 @@ impl Schema for ClassSchema {
     }
 }
 
-// A row that knows only its zoom.
 pub(crate) struct ZoomRow(pub u8);
 
 impl Row for ZoomRow {

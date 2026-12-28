@@ -148,7 +148,6 @@ def shaft(x, y, z0, z1, h):
     kit.face([(cx, cy, z1) for cx, cy in corners], (0, 0, 1), STONE)
 
 
-# A pinnacle on (x, y) from z0: a square shaft w wide to z1, four corner spikes, an octagonal needle and a statue to tip.
 def pinnacle(x, y, z0, z1, tip, w, statue=True, spikes=True):
     h = w / 2
     shaft(x, y, z0, z1, h)

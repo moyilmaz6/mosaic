@@ -44,7 +44,6 @@ def mirrored(x, y):
     return [(sx * x, sy * y, sx, sy) for sx in (1, -1) for sy in (1, -1)]
 
 
-# A recess `depth` into a wall at `face` (both signs), of an elevation outline (across, z); long faces look along y, ends along x.
 def sunk(points, face, depth, back=SHADE, end=False):
     for s in (1, -1):
         with kit.frame(turn=90 if end else 0):
@@ -132,7 +131,6 @@ def limb(points, radii, colour=BRONZE, segments=6, cap=False):
     kit.tube(points, radii, colour, segments=segments, cap=cap)
 
 
-# A horse on its hind hooves at z = 0, facing +y, `scale` x life size, reared `rear` degrees; `lift` raises the right foreleg, "both" both.
 def horse(scale, lift=False, rear=0.0):
     a = math.radians(rear)
 
@@ -161,7 +159,6 @@ def horse(scale, lift=False, rear=0.0):
     return at(0.0, -0.1, 1.55)
 
 
-# A figure from the hips up seated astride at (0, y, z), facing +y, holding a wreath high in its right hand.
 def rider(y, z):
     profile = [(0.36, 0.0), (0.3, 0.38), (0.35, 0.82), (0.3, 1.04), (0.13, 1.14), (0.18, 1.3), (0.16, 1.48), (0.0, 1.58)]
     kit.lathe([(r, z + h) for r, h in profile], BRONZE, 0.0, y, segments=10, squash=0.75)
@@ -206,7 +203,6 @@ def riders():
                 rider(back_y, back_z)
 
 
-# A river god reclining on a plinth before the attic, its head toward the centre, its legs out along +x.
 def river_god():
     block(-1.9, -0.6, 0.0, 1.9, 0.75, 0.45)
     with kit.frame(z=0.45):

@@ -1,5 +1,3 @@
-# The whole planet: `kiln run examples/jobs/planet.toml`.
-
 [ingest]
 
 [bake]

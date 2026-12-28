@@ -15,11 +15,10 @@ struct Shared {
     threads: usize,
 }
 
-// A rayon pool of its own; a `Budget` made inside `install` sends its lane threads' parallel work back to it.
 pub struct Pool(Arc<Shared>);
 
 impl Pool {
-    // One worker more than `threads`: the worker running `install`'s closure blocks while a budget's lanes work.
+    // One extra: the worker running `install` blocks while the budget's lanes work.
     pub fn new(threads: usize) -> Result<Pool, ThreadPoolBuildError> {
         let pool = ThreadPoolBuilder::new().num_threads(threads + 1).build()?;
         Ok(Pool(Arc::new(Shared { pool, threads })))
@@ -41,7 +40,6 @@ impl Pool {
     }
 }
 
-// Bytes that work in flight may hold at once.
 pub struct Budget {
     total: u64,
     state: Mutex<State>,
@@ -85,13 +83,12 @@ impl Budget {
         }
     }
 
-    // Jobs above a lane's share first, largest first, then the rest in job order.
     pub fn order(&self, costs: &[u64]) -> Vec<usize> {
         let q = self.queue(costs.iter().copied());
         q.big.iter().rev().chain(&q.rest).map(|&(_, i)| i).collect()
     }
 
-    // Call it from outside the rayon pool its jobs use, so no worker waits for a permit.
+    // Call from outside the rayon pool its jobs use, or its workers wait for permits.
     pub fn each<J: Sync, T: Send, E: Send>(
         &self,
         jobs: &[J],
@@ -101,7 +98,6 @@ impl Budget {
         self.each_with(jobs, cost, || (), |_, j| run(j))
     }
 
-    // As `each`, with state made once per lane and lent to each of its jobs.
     pub fn each_with<J: Sync, S: Send, T: Send, E: Send>(
         &self,
         jobs: &[J],

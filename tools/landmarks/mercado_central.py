@@ -4,7 +4,7 @@ import kit
 
 STONE, ROOF, GLASS, PANE, IRON, TILES, GREEN = "travertine", "tile", "glass", "glass_light", "lead", "seat_blue", "copper"
 
-# The hall's outline in the look's frame, clockwise from OpenStreetMap way 5007139, less the stone block at the back.
+# OpenStreetMap way 5007139.
 HALL = [
     (48.8, -27.2), (30.8, -45.3), (23.4, -47.7), (-3.3, -47.7), (-12.0, -44.5), (-29.3, -27.4), (-29.4, -15.5),
     (-28.8, -7.0), (-36.1, -6.5), (-49.7, 6.3), (-49.4, 29.5), (-36.4, 42.8), (-30.1, 43.1), (-16.6, 57.1),
@@ -20,7 +20,6 @@ WALL, HIGH, PITCH = 13.5, 15.0, 0.58
 SILL, CROWN, DEPTH, WIDEST = 3.0, 12.4, 0.7, 4.8
 PIER, FINIAL = 15.0, 16.6
 
-# Openings per hall side (index of its first corner): bays, and the bays that are doors.
 BAYS = {
     0: (4, ()), 1: (1, ()), 3: (1, ()), 4: (4, ()), 5: (2, ()), 6: (1, ()), 7: (1, ()), 8: (3, ()), 9: (3, (1,)),
     10: (3, ()), 11: (1, ()), 12: (3, ()), 17: (3, ()), 18: (3, (1,)), 19: (3, ()), 20: (3, (1,)),
@@ -31,7 +30,6 @@ FRONT_BAYS = [(3.7, 4.8, SILL), (11.1, 4.8, SILL), (18.75, 5.0, 1.2), (34.15, 5.
 TOWER = (22.7, 30.2)
 PARTY = (14, 15, 16)
 
-# Naves as (x0, x1, y0, y1, ridge axis, eave, rise, clear of the octagon, lantern gaps along the ridge).
 NAVES = [
     (-1.8, 21.5, -48.0, 57.5, "y", HIGH, 5.0, False, [(8.4, 28.6)]),
     (15.0, 35.5, 6.4, 30.5, "x", HIGH, 5.0, False, [(-99.0, 19.6)]),
@@ -60,7 +58,6 @@ def tidy(poly):
     return out if len(out) >= 3 and area(out) > 0.5 else []
 
 
-# The part of a counter-clockwise polygon left of the line a -> b.
 def clip(poly, a, b):
     return tidy(kit.clip(poly, a, b))
 
@@ -102,7 +99,6 @@ def halves(piece, axis, c):
     return [h for h in (clip(piece, a, b) for a, b in lines) if h]
 
 
-# A pitched roof over a counter-clockwise piece: z(p) on top, gable walls round it from the eave, tile fields with copings on the fronts.
 def pitched(piece, axis, across, c, z, eave):
     for half in halves(piece, axis, c):
         kit.face([(x, y, z((x, y))) for x, y in half], (0, 0, 1), ROOF)

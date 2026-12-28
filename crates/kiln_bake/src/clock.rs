@@ -4,22 +4,14 @@ use kiln_core::{Counter, Node};
 
 use crate::attrs::mix64;
 
-// What a unit's thread wall time is spent on; the phases of one unit never overlap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
-    // Window cells, block and piece box tests, interior records: finding what a unit reads.
     Find,
-    // Polygon features: class rules, the common-path ring, clip, snap, validity.
     Polygons,
-    // Every union, in repair and in merge.
     Union,
-    // Merge groups, boxes and pass-through, without the union; line joins.
     Merge,
-    // Line features: class rules, strokes, chains, spans, clip, snap.
     Lines,
-    // Point features: class rules, the point tests, the label grid.
     Points,
-    // Attribute columns and feature ids.
     Attributes,
     Order,
     Shapes,
@@ -69,7 +61,6 @@ impl Phase {
     }
 }
 
-// Timed units and their phase times, scaled to stand for every unit.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Timed {
     pub units: u64,
@@ -83,22 +74,17 @@ impl std::ops::AddAssign<&Timed> for Timed {
     }
 }
 
-// Every unit of a zoom up to this one is timed.
 pub(crate) const FULL_ZOOM: u8 = 10;
-// Above FULL_ZOOM one tile in 2^(z - FULL_ZOOM) is timed, at most one in 2^MAX_SHIFT.
 pub(crate) const MAX_SHIFT: u32 = 6;
 
-// Timed tiles of zoom z stand for 2^sample_shift(z) tiles each.
 pub(crate) fn sample_shift(z: u8) -> u32 {
     u32::from(z.saturating_sub(FULL_ZOOM)).min(MAX_SHIFT)
 }
 
-// Whether the units of `tile` are timed: a hash of its id, so the choice is the same in every bake.
 pub(crate) fn sampled(tile: Node, shift: u32) -> bool {
     mix64(tile.tile_id()) & ((1 << shift) - 1) == 0
 }
 
-// Splits one unit's thread wall time into phases; a unit that is not timed reads no clock.
 pub(crate) struct Clock {
     on: bool,
     phase: Phase,
@@ -137,7 +123,6 @@ impl Clock {
         self.phase = phase;
     }
 
-    // Ends the unit: its phase times, then zero.
     #[inline]
     pub fn end(&mut self) -> [u64; PHASES] {
         if self.on {

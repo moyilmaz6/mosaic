@@ -21,7 +21,6 @@ OUTER = [
 MAIN = [(wx(SY), SY), (EX, SY), (EX, FY), (wx(FY), FY)]
 COURT = [(-9.0, -9.3), (12.6, -9.3), (12.6, 4.9), (-9.0, 4.9)]
 
-# Fronts walked with the outside on the left: (from, to, bays, margin at start, margin at end, kind).
 FRONTS = [
     (OUTER[0], OUTER[1], 3, 1.1, 1.0, "wing"),
     (OUTER[2], OUTER[3], 5, 0.55, 0.55, "risalit"),
@@ -81,7 +80,6 @@ def square(h, x=TX, y=TY):
     return [(x - h, y - h), (x + h, y - h), (x + h, y + h), (x - h, y + h)]
 
 
-# Inside: u along tower face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def tface(k, half):
     with kit.frame(TX, TY, turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):

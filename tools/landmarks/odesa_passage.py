@@ -47,7 +47,6 @@ def regular(u0, u1, count):
     return [u0 + (u1 - u0) * (k + 0.5) / count for k in range(count)]
 
 
-# Street faces: (a, b, window axes u, the entrance axis u or None, balconied axes u); outside to the left of a to b.
 def facades():
     dery = (DERY[1] - DERY[0]) / 2
     preo = (PREO[1] - PREO[0]) / 2

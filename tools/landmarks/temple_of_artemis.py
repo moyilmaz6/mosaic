@@ -5,11 +5,11 @@ import kit
 MARBLE, MARBLE_SHADE = "honey", "honey_shade"
 RUBBLE, RUBBLE_SHADE = "travertine", "travertine_shade"
 
-# The frame: +y along 106 degrees, the temple's axis from OpenStreetMap way 244592660; the west front at -y.
+# OpenStreetMap way 244592660.
 SLAB = 0.2
 PLATFORM = (-32.5, 32.5, -62.4, 63.2)
 
-# The re-erected column, at OpenStreetMap node 9799626274: measured from photographs, 1.67 m across and 16.9 m to its broken top.
+# OpenStreetMap node 9799626274.
 COLUMN = (-13.8, 55.7)
 COURSES = [(0.5, 2.4, 2.2), (1.0, 2.15, 2.0), (1.5, 1.95, 1.8)]
 PLINTH = (2.4, 1.4)
@@ -22,10 +22,8 @@ DRUMS = [
 SHIFT = [(0.03, -0.02), (-0.04, 0.01), (0.02, 0.04), (-0.03, -0.03), (0.04, 0.0), (0.0, -0.04), (-0.02, 0.03), (0.03, 0.02), (-0.04, -0.01), (0.02, -0.03), (-0.01, 0.04), (0.03, 0.0)]
 JOINT, FLUTES, FLUTE = 0.05, 24, 0.06
 
-# The second stump of drums on a heap of foundation blocks, west-south-west of the column, placed from the photographs.
 STUMP = (5.0, 26.0)
 
-# Runs of the foundation's edge courses still showing (u0, u1) along each side, and the cella's.
 EDGE_W = 1.8
 WEST_RUNS = [(-30.0, -18.0), (-12.0, -2.0), (6.0, 20.0), (25.0, 30.5)]
 EAST_RUNS = [(-28.0, -21.0), (-8.0, 4.0), (18.0, 28.0)]
@@ -35,7 +33,6 @@ CELLA = (-12.5, 12.5, -26.0, 36.0)
 CELLA_X_RUNS = {-12.5: [(-24.0, -4.0), (9.0, 30.0)], 12.5: [(-26.0, -8.0), (14.0, 34.0)]}
 CELLA_Y_RUNS = {-26.0: [(-12.5, -3.0), (4.0, 12.5)]}
 
-# Drums lying on their ends and loose blocks about the field.
 DRUMS_LYING = [(-6.0, 50.0, 0.75), (-19.5, 47.0, 0.7), (-9.0, 41.0, 0.8), (12.0, 21.0, 0.72), (-2.0, 19.0, 0.7), (16.0, 44.0, 0.78), (-22.0, -12.0, 0.75), (8.0, -40.0, 0.7)]
 LOOSE = [(-3.0, 58.0, 2.2, 1.4, 20.0), (9.0, 33.0, 1.8, 1.2, -15.0), (-17.0, 30.0, 2.0, 1.3, 35.0), (20.0, 5.0, 2.4, 1.5, 10.0), (-20.0, 10.0, 1.9, 1.2, -25.0), (0.0, -50.0, 2.1, 1.4, 5.0)]
 
@@ -45,7 +42,6 @@ def floor():
     kit.box(x0, y0, 0.0, x1, y1, SLAB, RUBBLE, top=RUBBLE_SHADE)
 
 
-# A row of squared blocks from a to b in plan, `width` wide, their heights varying about `height`.
 def block_row(a, b, width, height, seed):
     (ax, ay), (bx, by) = a, b
     length = math.hypot(bx - ax, by - ay)

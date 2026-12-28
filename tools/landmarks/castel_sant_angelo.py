@@ -82,7 +82,6 @@ def tower(x, y, r, top, segments=40):
     merlons(r + 0.9, top, max(6, round(2 * math.pi * r / 3.4)), "brick", x, y)
 
 
-# A wing standing on the rim between compass bearings b0 and b1, windowed above the parapet.
 def wing(r0, b0, b1, top, count):
     r = INNER_R - 0.2
     kit.openings(kit.Arc(r, b0, b1), count, TERRACE, top, 1.4, RIM + 0.8, top - 1.4, "travertine", "travertine_shade", depth=0.6, back=1.4)

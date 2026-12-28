@@ -79,7 +79,6 @@ impl Alongs {
     }
 }
 
-// Before the first tile: the alongs of every shard a label layer from lines reads; `part` salts their stroke ids.
 pub(crate) fn find(rules: &mut BoundProfile<'_>, part: usize) {
     let salt = mix64(part as u64);
     let anchored = |r: &Rule<'_>| r.label.is_some_and(|l| l.anchors.is_some());
@@ -108,7 +107,6 @@ pub(crate) fn find(rules: &mut BoundProfile<'_>, part: usize) {
     }
 }
 
-// One thread's buffers for path units.
 #[derive(Default)]
 pub(crate) struct PathScratch {
     keys: Vec<u128>,
@@ -313,7 +311,7 @@ impl Paths<'_, '_> {
         });
     }
 
-    // A path point on the tile grid; i16::MIN marks one that does not fit.
+    // On the tile grid; i16::MIN marks a point that does not fit.
     fn tile_point(&self, q: [f64; 2]) -> [i16; 2] {
         let g = self.grid.point(GridXY {
             x: q[0].round() as i32,
@@ -326,7 +324,6 @@ impl Paths<'_, '_> {
     }
 }
 
-// The point at along `at` on the segment from `a` to `b`, whose alongs bracket it, in whole grid steps.
 fn between(a: GridXY, b: GridXY, along: [u64; 2], at: u64) -> GridXY {
     let (n, d) = ((at - along[0]) as i64, (along[1] - along[0]) as i64);
     let axis = |u: i32, v: i32| u + (i64::from(v - u) * n).div_euclid(d) as i32;

@@ -45,7 +45,6 @@ def stations(y0, y1, step=2.5):
     return sorted(ys)
 
 
-# A band following the deck's profile from y0 to y1, lo..hi above it, across x0..x1.
 def band(y0, y1, lo, hi, x0, x1, colour):
     ys = [y0, y1] if deck(y0) == deck(y1) == DECK else stations(y0, y1)
     kit.prism([(y, deck(y) + lo) for y in ys] + [(y, deck(y) + hi) for y in ys[::-1]], x0, x1, colour, axis="x")
@@ -83,7 +82,6 @@ def lower(y0, y1):
         kit.box(a, y0 + 2.0, SIGNS[0], b, y1 - 2.0, SIGNS[1], SIGN)
 
 
-# A railing on x from y0 to y1, `height` tall over z0, or over the deck's profile with follow.
 def rail(x, y0, y1, z0, height, colour, follow=False):
     x0, x1 = x - 0.08, x + 0.08
     if follow:
@@ -159,7 +157,6 @@ def platform(side, sign):
             kit.box(x - 0.07, y - 0.07, PLATFORM_Z, x + 0.07, y + 0.07, PLATFORM_Z + LOW_RAIL_TOP, CLAD)
 
 
-# A tower's cross-section (x, z) with the footway's round arch through it, and its sides' colours.
 def section(outer, steps=12):
     a0, a1 = ARCH
     r, c = (a1 - a0) / 2, (a0 + a1) / 2

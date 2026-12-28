@@ -28,7 +28,6 @@ def rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-# The ring's faces: a path `d` in from the arcade face (negative: into the building), facing the plaza or, with out, away.
 def curve(t0, t1):
     return lambda d, out=False: kit.Ellipse(A - d, B - d, t0, t1, y=CY, inward=not out)
 
@@ -49,7 +48,6 @@ SECTION = [
 ]
 
 
-# A flat face closing a section (v, z) swept along a path, at u; sign -1 at the start, 1 at the end.
 def cap(path, u, section, sign, colour):
     probe = Vector(path.point(min(path.length, u + 0.05))) - Vector(path.point(max(0.0, u - 0.05)))
     points = [(*path.point(u, p[0]), p[1]) for p in section]
@@ -66,7 +64,6 @@ def pillar(x, y, z0, z1, r=0.27):
     kit.lathe([(r, z0), (0.92 * r, z1 - 0.5), (1.55 * r, z1), (0.0, z1)], STONE, x, y, segments=8)
 
 
-# Round arches on paired white columns along a path, the gallery behind them in shade.
 def arcade(path, count, top=DECK, span=SPAN, spring=SPRING):
     kit.openings(path, count, 0.0, top, span, 0.0, spring + span / 2, BRICK, VOID, depth=GALLERY - 0.5, back=0.5, arch=True)
     bay = path.length / count
@@ -80,12 +77,10 @@ def rail(path, z, v=0.0):
     closed(path, [(v - 0.5, z), (v, z), (v, z + RAIL), (v - 0.5, z + RAIL)], STONE)
 
 
-# `count` windows or arches as a band from z0 to z1 on the face from a to b (the outside on the left).
 def band(a, b, count, z0, z1, width, sill, head, arch=False, depth=0.5):
     kit.openings(kit.Line(a, b), count, z0, z1, width, sill, head, BRICK, VOID, depth=depth, back=0.3, arch=arch)
 
 
-# One stretch of the ring: the arcade, the terrace and its balustrade, the upper storey, the roof, the outer wall.
 def stretch(face, solid, ends=(True, True)):
     body = solid(0.0)
     kit.sweep(body, SECTION, BRICK, closed=True)
@@ -110,7 +105,6 @@ def stretch(face, solid, ends=(True, True)):
             dormer()
 
 
-# A dormer on the outer slope, its window facing out at y = 0.
 def dormer():
     kit.prism(rect(-1.2, -2.8, 1.2, 0.0), EAVES + 1.1, EAVES + 3.4, STONE, edges=[STONE, STONE, VOID, STONE])
     kit.gable(-1.45, 1.45, -2.8, 0.25, EAVES + 3.4, 1.1, STONE, ROOF)
@@ -128,7 +122,6 @@ def ring_frame(t):
     return (A * math.sin(r), CY + B * math.cos(r)), math.degrees(math.atan2(n[0], n[1]))
 
 
-# The pavilion between the centre and each end: the gate block before a taller hipped block, corner turrets with spires.
 def pavilion():
     (px, py), turn = ring_frame(T_PAV)
     w = kit.Ellipse(A, B, T_PAV0, T_PAV1, y=CY).length / 2 + 0.6
@@ -190,7 +183,6 @@ def tower():
     kit.needle(0.0, 0.0, 66.6, 74.0, 0.35, STONE, sides=6)
 
 
-# The tower's foot (the arcade wrapped round it), the tower, and the end pavilion with its four domed turrets.
 def end():
     x0, y0, x1, y1 = FOOT
     g = GALLERY - 0.5
@@ -225,7 +217,6 @@ def end():
         kit.needle(x, y, 24.4, 26.0, 0.3, STONE, sides=4)
 
 
-# A bridge over the canal along y, `length` long and `width` wide: stairs to a low arch, balustrades in white and blue tile.
 def bridge(length, width):
     h = length / 2
     steps, rise, run = 6, 0.42, 0.78
@@ -260,7 +251,6 @@ def bridges():
         bridge(18.0, 8.2)
 
 
-# The centre's right half: its arcade, the wing with a short domed tower, the step to the ring.
 def centre_half():
     x0, y0, x1, y1 = WING
     gallery = kit.Line((CENTRE_X, FRONT_Y), (30.0, FRONT_Y))
@@ -289,7 +279,6 @@ def centre_half():
     kit.needle(tx, ty, top + 9.3, top + 11.3, 0.3, STONE, sides=4)
 
 
-# On the axis: the tall middle bay with its crowning gable, the porch reaching to the canal, the blocks behind.
 def centre():
     x = CENTRE_X
     kit.box(-x, -46.0, 0.0, x, FRONT_Y, DECK, BRICK)

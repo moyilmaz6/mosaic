@@ -4,7 +4,6 @@ import kit
 
 WALL, TRIM, SHADE, GLASS, ROOF, GOLD = "stucco_pale", "marble", "marble_shade", "glass", "granite", "gold"
 
-# Kharkiv-Pasazhyrskyi (1952), turn 260: the front faces -y (east) onto the square, tracks at +y, the clock tower at -x (south).
 AX = 11.8
 CENTRAL = (-29.6, 52.7, -10.8, 21.2)
 CENTRAL_H = 18.6
@@ -50,7 +49,6 @@ def shape(row, u):
     return kit.opening(width, sill, spring, crown, u=u, steps=3)
 
 
-# Every windowed face: from a to b (outside on the left), its rows bottom to top, the bay pitch, and which rows are framed in white.
 def faces():
     x0, x1, y0, y1 = SOUTH_OUTER
     rows = [GROUND, UPPER_OUTER]
@@ -219,7 +217,6 @@ def proud(at, out, depth):
     return sorted((at, at + out * depth))
 
 
-# The glazed end of the barrel at y, standing out toward `out` (-1 front, +1 back): archivolt, glass, mullions and three roundels.
 def lunette(y, out):
     x0, x1 = VAULT[0], VAULT[1]
     for quad in arched_band(x0, x1, SPRING, RISE, 1.5):

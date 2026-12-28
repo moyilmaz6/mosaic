@@ -13,7 +13,6 @@ use crate::unit::TILE_GRID;
 
 const E: i32 = EXTENT as i32;
 
-// A volume's class and heights, the same at every corner.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Heights {
     pub class: u16,
@@ -30,7 +29,6 @@ pub(crate) struct VolumeRow {
     pub yields: bool,
 }
 
-// One thread's buffers for cutting a footprint that yields; `rest` holds the last cut.
 #[derive(Default)]
 pub(crate) struct YieldScratch {
     whole: Rings,
@@ -42,7 +40,6 @@ pub(crate) struct YieldScratch {
     union: UnionScratch,
 }
 
-// One thread's buffers for writing volumes; nothing in them outlives a feature but capacity.
 #[derive(Default)]
 pub(crate) struct VolumeScratch {
     feature: Rings,
@@ -158,7 +155,6 @@ pub(crate) fn volume(
     true
 }
 
-// Feature `f` less the features `over` of the same rings, as feature 0 of `s.rest`; outlines within `tol` off the tile border weld first, never adding ground.
 pub(crate) fn remainder(
     rings: &Rings,
     f: usize,
@@ -258,7 +254,6 @@ fn weld(
     }
 }
 
-// The stretches of feature `f`'s ring edges that lie on a tile border.
 pub(crate) fn border_spans(rings: &Rings, f: usize, out: &mut Vec<Kept>) {
     out.clear();
     for p in rings.features[f].clone() {
@@ -305,7 +300,7 @@ fn along(edges: &[(GridXY, GridXY)], a: GridXY, b: GridXY) -> Option<GridXY> {
         })
 }
 
-// One bit per tile border through `p`, as `TileSquare::edge_lines`: left 1, right 2, top 4, bottom 8.
+// Left 1, right 2, top 4, bottom 8.
 fn border(p: GridXY) -> u8 {
     u8::from(p.x == 0) | u8::from(p.x == E) << 1 | u8::from(p.y == 0) << 2 | u8::from(p.y == E) << 3
 }
@@ -408,7 +403,6 @@ mod tests {
 
     #[test]
     fn a_footprint_keeps_what_its_cutters_leave_and_their_courtyards() {
-        // The yield cut must take each grounded volume's ground out of a footprint once, keep their courtyards, and hold at the tile border.
         let mut rings = Rings::default();
         let square = |x0: i32, y0: i32, x1: i32, y1: i32| {
             [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| GridXY { x, y })

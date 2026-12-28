@@ -1,7 +1,6 @@
 use kiln_core::{GridXY, KeepZoom, Pos};
 use kiln_geom::{Chain, Chains, TileSquare};
 
-// `left` and `right` end vertices lie outside the cell; part vertex `offset` is the first inside; rings lack `along`.
 #[derive(Clone, Copy)]
 pub(crate) struct PieceRef<'s> {
     pub xy: &'s [Pos],
@@ -10,7 +9,6 @@ pub(crate) struct PieceRef<'s> {
     pub left: usize,
     pub right: usize,
     pub offset: u32,
-    // Frame grid = stored position + offset.
     pub ox: i64,
     pub oy: i64,
 }
@@ -25,7 +23,6 @@ impl PieceRef<'_> {
         }
     }
 
-    // (start, inside start, inside end, end).
     pub fn bounds(&self) -> (usize, usize, usize, usize) {
         let e = self.xy.len();
         (0, self.left, e - self.right, e)
@@ -52,7 +49,6 @@ impl PieceRef<'_> {
         r.into_iter().rev().find(|&k| self.keep[k].present(t))
     }
 
-    // The first kept segment into the piece; a ring's staircase stops where it would wrap into the piece's own run.
     fn head(&self, ring: bool, t: KeepZoom) -> Option<(GridXY, GridXY)> {
         let (s, l, r, e) = self.bounds();
         let before = self
@@ -74,7 +70,6 @@ impl PieceRef<'_> {
     }
 }
 
-// links[i]: piece i continues into piece i + 1 (cyclically for a ring) with no kept vertex between them.
 pub(crate) fn join_part<'s>(
     n: usize,
     piece: impl Fn(usize) -> PieceRef<'s>,

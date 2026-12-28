@@ -36,7 +36,6 @@ def spread(lo, hi, count):
     return [lo + (hi - lo) * (k + 0.5) / count for k in range(count)]
 
 
-# A gilt cross `height` tall from z on (x, y), its arm across y.
 def cross(x, y, z, height):
     t = 0.12
     kit.box(x - t, y - t, z, x + t, y + t, z + height, GOLD)
@@ -94,7 +93,6 @@ def roofs():
     finial(AX, NW, NAVE_RIDGE)
 
 
-# The stone pier on the nave's west gable: a block, a pyramid cap and the cross.
 def finial(x, y, z):
     kit.box(x - 0.45, y - 0.45, z - 1.0, x + 0.45, y + 0.45, z + 1.0, STONE)
     kit.box(x - 0.55, y - 0.55, z + 1.0, x + 0.55, y + 0.55, z + 1.25, STONE)
@@ -181,7 +179,6 @@ def tower_dress():
 ONION = [(1.0, 0.0), (1.12, 0.2), (1.08, 0.42), (0.82, 0.66), (0.45, 0.86), (0.2, 1.0)]
 
 
-# A dark sheet onion r wide and `height` tall from z, drawn out into a spike `spike` long.
 def onion(x, y, z, r, height, spike):
     kit.lathe([(r * a, z + height * b) for a, b in ONION] + [(0.07, z + height + spike), (0.0, z + height + spike + 0.05)], DARK, x, y, segments=20)
 

@@ -9,7 +9,6 @@ use crate::source::{
 use crate::{Keys, Profile, ProfileError};
 
 impl Profile {
-    // A Rust front end for the same `ProfileSource` the TOML loader produces.
     pub fn builder(name: impl Into<String>) -> Builder {
         Builder {
             source: ProfileSource {
@@ -68,7 +67,6 @@ impl Builder {
         self
     }
 
-    // A shared let, any layer may read it; the TOML key is the top-level `let`.
     pub fn define(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
         self.source.lets.push((name.into(), expr.into()));
         self
@@ -98,7 +96,6 @@ impl Builder {
         self.source
     }
 
-    // Builds and compiles in one step, with `registry` for the functions the expressions call.
     pub fn compile(self, registry: &Registry) -> Result<Profile, ProfileError> {
         let origin = format!("<builder {}>", self.source.name);
         Profile::compile_with(self.source, &origin, registry, &Keys::new())
@@ -106,7 +103,6 @@ impl Builder {
 }
 
 impl LayerSource {
-    // Zooms 0..=15, tolerance 0.1 px, minimum size 1 px.
     pub fn new(name: impl Into<String>, from: impl IntoIterator<Item = DatasetId>) -> Self {
         LayerSource {
             name: name.into(),
@@ -168,7 +164,6 @@ impl LayerSource {
         self
     }
 
-    // A label layer: its local name and its rank, an Int smaller first.
     pub fn labels(mut self, local_name: impl Into<String>, rank: impl Into<String>) -> Self {
         self.labels = true;
         self.local_name = Some(local_name.into());
@@ -176,19 +171,16 @@ impl LayerSource {
         self
     }
 
-    // Label layers: the local name's language, a tag of the profile's `languages`.
     pub fn language(mut self, expr: impl Into<String>) -> Self {
         self.language = Some(expr.into());
         self
     }
 
-    // Label layers: a short code, Str or Int.
     pub fn code(mut self, expr: impl Into<String>) -> Self {
         self.code = Some(expr.into());
         self
     }
 
-    // Label layers from lines: anchors `px` apart, as paths or, with `path` false, as points.
     pub fn spacing_px(mut self, px: u32, path: bool) -> Self {
         self.spacing_px = Some(px);
         self.path = Some(path);
@@ -207,7 +199,6 @@ impl LayerSource {
         self
     }
 
-    // The class expression and the classes it may name, in manifest order.
     pub fn class<S: Into<String>>(
         mut self,
         expr: impl Into<String>,
@@ -218,19 +209,16 @@ impl LayerSource {
         self
     }
 
-    // Line layers: the Int expression of each line's level.
     pub fn level(mut self, expr: impl Into<String>) -> Self {
         self.level = Some(expr.into());
         self
     }
 
-    // Line layers from `division_boundary.line` and label layers from `division.point`: views.
     pub fn views(mut self) -> Self {
         self.views = true;
         self
     }
 
-    // A volume layer: the Float expressions of each footprint's top and base, in metres.
     pub fn volumes(mut self, top: impl Into<String>, base: impl Into<String>) -> Self {
         self.volumes = true;
         self.top = Some(top.into());
@@ -238,13 +226,11 @@ impl LayerSource {
         self
     }
 
-    // Volume layers: the Bool expression of a footprint that yields to the layer's grounded volumes.
     pub fn yields(mut self, expr: impl Into<String>) -> Self {
         self.yields = Some(expr.into());
         self
     }
 
-    // A model layer: the Float expressions of each model's turn in degrees and its size.
     pub fn models(mut self, turn: impl Into<String>, size: impl Into<String>) -> Self {
         self.models = true;
         self.turn = Some(turn.into());
@@ -262,13 +248,11 @@ impl LayerSource {
         self
     }
 
-    // Polygon layers: unions the features of equal attributes.
     pub fn merge(mut self) -> Self {
         self.merge = Merge::Union(true);
         self
     }
 
-    // Polygon layers only.
     pub fn smooth(mut self, px: impl Into<ZoomValue>) -> Self {
         self.smooth = Some(px.into());
         self
@@ -279,7 +263,6 @@ impl LayerSource {
         self
     }
 
-    // A named intermediate other expressions may read; the TOML key is `let`.
     pub fn define(mut self, name: impl Into<String>, expr: impl Into<String>) -> Self {
         self.lets.push((name.into(), expr.into()));
         self
@@ -305,7 +288,6 @@ impl LayerSource {
 }
 
 impl ExampleSource {
-    // An example at `zoom` with no feature yet; finish it with `expect` or `dropped`.
     pub fn new(zoom: u8) -> Self {
         ExampleSource {
             zoom,

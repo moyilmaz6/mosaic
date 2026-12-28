@@ -172,7 +172,7 @@ def _slot(colour):
     return _slots.index(colour)
 
 
-# Everything built inside is moved by (x, y, z), turned `turn` degrees clockwise and, with mirror, flipped east-west first.
+# Moves what is built inside by (x, y, z), turned clockwise in degrees; mirror flips east-west first.
 @contextmanager
 def frame(x=0.0, y=0.0, z=0.0, turn=0.0, mirror=False):
     m = Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(-turn), 4, "Z")
@@ -251,7 +251,7 @@ def welded():
         _welds.pop()
 
 
-# One flat face through points, wound so its front looks along `toward`; welded, a corner repeated next to itself counts once.
+# Wound so its front looks along `toward`.
 def face(points, toward, colour, smooth=False):
     _facing(points, toward, colour, _welds[-1] if _welds else None, smooth)
 
@@ -272,7 +272,7 @@ _AXES = {
 }
 
 
-# Points extruded a to b along axis: "z" plan (x, y), "y" elevation (x, z), "x" (y, z); cap/base/edges[i] colour end b, end a, side i.
+# axis: "z" plan (x, y), "y" elevation (x, z), "x" (y, z); cap/base/edges[i] colour end b, end a, side i.
 def prism(points, a, b, colour, axis="z", cap=None, base=None, edges=None, smooth=False):
     flip = (a > b) != _AXES[axis][1]
     if edges is not None and _ccw(points) != list(points):
@@ -297,7 +297,7 @@ def box(x0, y0, z0, x1, y1, z1, colour, top=None):
     prism([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], z0, z1, colour, cap=top)
 
 
-# Revolves (r, z[, colour]) points walked up the outside (solid on the left), its rings `squash` x as deep as wide; open ends off the axis get flat caps.
+# (r, z[, colour]) points walked up the outside, solid on the left.
 def lathe(profile, colour, x=0.0, y=0.0, segments=48, smooth=True, closed=False, squash=1.0):
     pts = [(p[0], p[1], p[2] if len(p) > 2 else colour) for p in profile]
     angles = [2 * math.pi * j / segments for j in range(segments)]
@@ -327,7 +327,6 @@ def cylinder(r, z0, z1, colour, x=0.0, y=0.0, segments=12, top=None, smooth=True
     lathe([(r, z0), (r if top is None else top, z1)], colour, x, y, segments, smooth)
 
 
-# An ellipsoid centred at (x, y, z), radius r across and rise up and down; a low-poly crown.
 def blob(r, rise, colour, x=0.0, y=0.0, z=0.0, segments=8, steps=4, smooth=True):
     profile = [(r * math.sin(math.pi * i / steps), z - rise * math.cos(math.pi * i / steps)) for i in range(steps + 1)]
     lathe(profile, colour, x, y, segments, smooth)
@@ -380,7 +379,6 @@ def _wobble(d, seed):
     return math.sin(5.1 * d.x + seed) * math.sin(4.3 * d.y + 1.7 * seed) * math.sin(4.7 * d.z + 2.3 * seed)
 
 
-# One soft crown round (x, y, z): lobes (cx, cy, cz, rx, ry, rz) as seen from the centre, sampled `stretch` x denser at the poles.
 def crown(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=3, stretch=1.0, wobble=0.0, seed=0.0, smooth=True):
     verts = _Verts()
 
@@ -400,7 +398,6 @@ def _inside(p, lobe, margin, sag=1.0):
     return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 + ((p.z - cz) / rz) ** 2 < (1.0 - margin) ** 2
 
 
-# Overlapping soft clumps (cx, cy, cz, rx, ry, rz[, frequency]) round (x, y, z), each a geodesic sphere, its lower half squashed to `sag` x rz; faces buried in another are left out.
 def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0, margin=0.02, smooth=True, sag=1.0):
     verts = _Verts()
     spheres = {}
@@ -421,7 +418,6 @@ def clumps(lobes, colour, x=0.0, y=0.0, z=0.0, frequency=2, wobble=0.0, seed=0.0
                 _face([verts((x + p.x, y + p.y, z + p.z)) for p in points], colour, smooth)
 
 
-# Points along a curve from origin, leaving at `bearing` degrees from north and `rise` degrees up, bent `bend` down by its end.
 def arch(origin, bearing, rise, length, bend, steps=3):
     b = math.radians(bearing)
     points = [Vector(origin)]
@@ -447,7 +443,6 @@ def _frames(points):
     return pts, out
 
 
-# A round tube through points, radius radii[i] at each; open ends, a cap on the last end with cap; paint(i, j) gives the colours of the two triangles of the quad from ring i, side j.
 def tube(points, radii, colour, segments=5, cap=False, smooth=True, paint=None):
     pts, frames = _frames(points)
     rings = []
@@ -472,7 +467,6 @@ def tube(points, radii, colour, segments=5, cap=False, smooth=True, paint=None):
         _face(rings[-1], colour)
 
 
-# A blade through points, half-width widths[i] at each, its edges `fold` x half-width below a midrib `rib` thick.
 def blade(points, widths, colour, fold=0.3, rib=0.08, smooth=True):
     pts, frames = _frames(points)
     rows = []
@@ -493,7 +487,6 @@ def blade(points, widths, colour, fold=0.3, rib=0.08, smooth=True):
             _face(row[::-1] if flip else row, colour)
 
 
-# A stiff fan leaf from hub along `toward`, `radius` long, opening `spread` degrees: its ribs rise `fold` x their length toward the midrib, run straight to `bend` of it, then droop `droop` degrees to a rim that dips `scallop` between ribs.
 def fan(hub, toward, radius, spread, colour, rays=5, fold=0.12, bend=0.45, droop=35.0, scallop=0.05, steps=2):
     hub, d = Vector(hub), Vector(toward).normalized()
     side = Vector((0.0, 0.0, 1.0)).cross(d)
@@ -529,7 +522,6 @@ def fan(hub, toward, radius, spread, colour, rays=5, fold=0.12, bend=0.45, droop
                 _facing(quad, left[k + 1][1] * sign, colour, verts, True)
 
 
-# A hanging clump from its round top at (x, y, z), `length` long, widest (radius r) `waist` of the way down and pointed below; it swings by lean (dx, dy).
 def drop(x, y, z, r, length, colour, turn=0.0, lean=(0.0, 0.0), waist=0.42, segments=8, rings=5):
     verts = _Verts()
 
@@ -556,7 +548,6 @@ def drop(x, y, z, r, length, colour, turn=0.0, lean=(0.0, 0.0), waist=0.42, segm
             _facing(face, centre - axis((z - centre.z) / length), colour, verts, True)
 
 
-# A bell of `count` pointed fronds hanging from radius r0 at z1 to tips at radius r1 and z0, cut `notch` of the way up between tips, each creased `crease` outward along its midrib.
 def skirt(x, y, z0, z1, r0, r1, count, colour, notch=0.4, turn=0.0, crease=0.0):
     verts = _Verts()
 
@@ -590,7 +581,6 @@ def _vault(curve, colour, x, y, segments, steps, oculus, depth, void):
     lathe(profile, colour, x, y, segments)
 
 
-# A quarter ellipse from radius r at height z, rising vertically, to z + rise; an oculus opens a well `depth` deep.
 def dome(r, z, rise, colour, x=0.0, y=0.0, segments=48, steps=12, oculus=0.0, depth=1.5, void="void"):
     top = math.acos(oculus / r) if oculus else math.pi / 2
 
@@ -600,7 +590,6 @@ def dome(r, z, rise, colour, x=0.0, y=0.0, segments=48, steps=12, oculus=0.0, de
     _vault(curve, colour, x, y, segments, steps, oculus, depth, void)
 
 
-# A spherical cap from radius r at height z to its crown at z + rise; an oculus opens a well `depth` deep.
 def cap(r, z, rise, colour, x=0.0, y=0.0, segments=48, steps=10, oculus=0.0, depth=1.5, void="void"):
     radius = (r * r + rise * rise) / (2 * rise)
     centre = z + rise - radius
@@ -628,7 +617,6 @@ def offset(points, d):
     return out
 
 
-# The stretches of u0..u1 left between gaps (u, u'), in any order, overlapping or reaching outside; only those longer than `least`.
 def spans(u0, u1, gaps, least=0.05):
     out, at = [], u0
     for lo, hi in sorted(gaps):
@@ -642,7 +630,6 @@ def spans(u0, u1, gaps, least=0.05):
     return [(p, q) for p, q in out if q - p > least]
 
 
-# The part of a plan polygon left of the line through a toward b, cut where it crosses; [] when fewer than three points are left.
 def clip(points, a, b):
     def side(p):
         return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
@@ -670,12 +657,10 @@ def _shifted(points, d):
     return out
 
 
-# A solid band along an open line of plan points, v0 to v1 to its left, z0 to z1, its corners mitred; base and cap colour its bottom and top.
 def strip(points, v0, v1, z0, z1, colour, base=None, cap=None):
     prism(_shifted(points, v1) + _shifted(points, v0)[::-1], z0, z1, colour, base=base, cap=cap)
 
 
-# Terraces: steps of (height, inset), each level the outline drawn in by the insets so far.
 def stepped(points, z0, steps, colour, top=None):
     z, inset = z0, 0.0
     for height, step_in in steps:
@@ -684,7 +669,6 @@ def stepped(points, z0, steps, colour, top=None):
         z += height
 
 
-# A path round an ellipse (semi-axes a east, b north) from parametric bearing start clockwise to end; it faces outward.
 class Ellipse:
     def __init__(self, a, b, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
         self.a, self.b, self.x, self.y, self.inward = a, b, x, y, inward
@@ -730,7 +714,7 @@ def _signed(s, e):
     return math.copysign(abs(s) ** e, s)
 
 
-# A path round the superellipse |x/a|^power + |y/b|^power = 1 (2: an ellipse, higher: squarer), as Ellipse.
+# |x/a|^power + |y/b|^power = 1.
 class Superellipse(Ellipse):
     def __init__(self, a, b, power, start=0.0, end=360.0, x=0.0, y=0.0, inward=False):
         self.power = power
@@ -747,7 +731,7 @@ class Superellipse(Ellipse):
         return g.normalized() if g.length > 1e-12 else Vector((math.sin(t), math.cos(t)))
 
 
-# A straight path from a to b; it faces left, looking from a to b.
+# Faces left, looking from a to b.
 class Line:
     closed = False
 
@@ -765,7 +749,7 @@ class Line:
         return tuple(p + n * v)
 
 
-# A closed path round plan points from the first, walked clockwise so it faces out; at a corner it faces the mitre, so offsets meet.
+# Walked clockwise so it faces out.
 class Loop:
     closed = True
 
@@ -802,7 +786,6 @@ class Loop:
         return tuple(p + n * v)
 
 
-# A regular polygon path of `sides` corners on radius r round (x, y), its first corner at bearing `start`.
 def Polygon(r, sides, start=0.0, x=0.0, y=0.0):
     bearings = [math.radians(start + 360.0 * k / sides) for k in range(sides)]
     return Loop([(x + r * math.sin(b), y + r * math.cos(b)) for b in bearings])
@@ -857,7 +840,7 @@ def _strips(path, us, v0, v1, z0, z1, colour, verts, smooth, sides=("front", "ba
             _facing([_at3(path, s, v, z0) for s, v in ((u, v0), (w, v0), (w, v1), (u, v1))], (0, 0, -1), colour, verts)
 
 
-# A solid band along a path from z0 to z1: its face at v = offset, its back `thickness` behind.
+# The face at v = offset, the back `thickness` behind.
 def wall(path, z0, z1, thickness, colour, offset=0.0, step=3.0):
     us = _samples(path, [0.0, path.length], step)
     verts = _Verts()
@@ -865,13 +848,12 @@ def wall(path, z0, z1, thickness, colour, offset=0.0, step=3.0):
     _ends(path, us, offset - thickness, offset, z0, z1, colour, verts)
 
 
-# Plan points along a path, v out from it: at its corners, and every `step` metres along a curve.
 def trace(path, v=0.0, step=3.0):
     us = _samples(path, [0.0, path.length], step)
     return [path.point(u, v) for u in (us[:-1] if path.closed else us)]
 
 
-# A section of (v, z[, colour]) points, v out from the path, swept along it, walked up the outside (solid on the left); colour i paints the band from point i, closed joins the last point to the first, cap fills the last point's ring facing up.
+# (v, z[, colour]) points, v out from the path, walked up the outside, solid on the left.
 def sweep(path, section, colour, closed=False, cap=None, step=3.0, smooth=True):
     pts = [(p[0], p[1], p[2] if len(p) > 2 else colour) for p in section]
     us = _samples(path, [0.0, path.length], step)
@@ -891,7 +873,7 @@ def sweep(path, section, colour, closed=False, cap=None, step=3.0, smooth=True):
         _facing(rows[-1][:-1] if path.closed else rows[-1], (0, 0, 1), cap, verts)
 
 
-# Faces between plan rings (z, points[, colour]) walked up the outside (solid on the left); ring i's colour paints the band above it, edges[j] (unless None) side j; cap fills the last ring; base closes the first with a fan from its middle, so a boolean can cut it.
+# (z, points[, colour]) rings walked up the outside, solid on the left.
 def loft(rings, colour, edges=None, cap=None, smooth=True, base=None):
     rings = [(r[0], [tuple(p) for p in r[1]], r[2] if len(r) > 2 else colour) for r in rings]
     n = len(rings[0][1])
@@ -915,7 +897,6 @@ def loft(rings, colour, edges=None, cap=None, smooth=True, base=None):
         _face(grid[-1], cap)
 
 
-# A band z0..z1 of `count` bays, each opening `width` wide from sill to head (arch crown), `depth` deep in shade, `back` behind; arch rounds the head, pointed (its rise over the half-width, above 1) points it.
 def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, back=1.0, arch=False, segments=6, pointed=0.0):
     verts = _Verts()
     bay = path.length / count
@@ -979,7 +960,6 @@ def openings(path, count, z0, z1, width, sill, head, colour, shade, depth=1.0, b
     _ends(path, all_us, v0, 0.0, z0, z1, colour, verts)
 
 
-# A column `height` tall overall at (x, y) from z0, of radius r: a square plinth, a tapering shaft, a flared capital.
 def column(x, y, z0, height, r, colour, segments=10, base=True, capital=True, square=False):
     zb = z0 + (0.9 * r if base else 0.0)
     zc = z0 + height - (2.3 * r if capital else 0.0)
@@ -1001,13 +981,11 @@ def column(x, y, z0, height, r, colour, segments=10, base=True, capital=True, sq
 FIGURE = [(0.55, 0.0), (0.5, 0.25), (0.42, 0.5), (0.5, 1.6), (0.55, 2.5), (0.4, 2.85), (0.18, 2.95), (0.26, 3.15), (0.2, 3.45), (0.0, 3.6)]
 
 
-# A standing figure `height` tall on (x, y, z): `profile` (r, z) scaled to that height, `width` x as wide, `squash` x as deep.
 def statue(x, y, z, height, colour, squash=1.0, width=1.0, segments=8, profile=FIGURE):
     s = height / profile[-1][1]
     lathe([(width * r * s, z + h * s) for r, h in profile], colour, x, y, segments, squash=squash)
 
 
-# Columns along a path, the first and last at its ends (evenly round a closed path), standing `offset` in front of it.
 def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
     span = path.length / (count if path.closed else max(1, count - 1))
     for i in range(count):
@@ -1017,7 +995,6 @@ def colonnade(path, count, z0, height, r, colour, offset=0.0, **column_args):
             column(0.0, 0.0, z0, height, r, colour, **column_args)
 
 
-# Merlons along a path, one centred in each of max(1, round(length / pitch)) equal bays: `width` wide, `height` tall from z, faces at v = offset and `depth` behind; notch cuts a V that deep into each top (a swallowtail).
 def merlons(path, pitch, z, height, width, depth, colour, offset=0.0, notch=0.0):
     count = max(1, round(path.length / pitch))
     w = width / 2
@@ -1031,13 +1008,11 @@ def merlons(path, pitch, z, height, width, depth, colour, offset=0.0, notch=0.0)
             prism(outline, -depth, 0.0, colour, axis="y")
 
 
-# A gabled block x0..x1, its ridge along y0..y1, eaves at z; roof colours the slopes, front the end at y1.
 def gable(x0, x1, y0, y1, z, rise, colour, roof, front=None):
     xm = (x0 + x1) / 2
     prism([(x0, z), (x1, z), (xm, z + rise)], y0, y1, colour, axis="y", cap=front, edges=[colour, roof, roof])
 
 
-# A lean-to over x0..x1, y0..y1 from eaves at z, rising `rise` to the side opposite `toward` ("+x", "-x", "+y", "-y", the way its slope faces); roof colours the slope.
 def lean_to(x0, x1, y0, y1, z, rise, colour, roof, toward):
     if toward in ("+x", "-x"):
         hi, lo = (x0, x1) if toward == "+x" else (x1, x0)
@@ -1047,7 +1022,6 @@ def lean_to(x0, x1, y0, y1, z, rise, colour, roof, toward):
         prism([(hi, z), (lo, z), (hi, z + rise)], x0, x1, colour, axis="x", edges=[colour, roof, colour])
 
 
-# A hipped roof over x0..x1, y0..y1 from eaves at z, its ridge `rise` up along the longer side; a pyramid when the plan is square.
 def hip(x0, x1, y0, y1, z, rise, roof):
     along = x1 - x0 >= y1 - y0
     h = min(x1 - x0, y1 - y0) / 2
@@ -1071,7 +1045,6 @@ def hip(x0, x1, y0, y1, z, rise, roof):
     _facing([a, d, c, b], (0, 0, -1), roof, verts)
 
 
-# A pediment at y1: a gable whose tympanum sits `depth` back in shade, framed by cornices `frame` deep.
 def pediment(x0, x1, y0, y1, z, rise, colour, roof, shade, depth=0.8, frame=1.0):
     xm = (x0 + x1) / 2
     gable(x0, x1, y0, y1 - depth, z, rise, colour, roof, front=shade)
@@ -1091,7 +1064,6 @@ def pediment(x0, x1, y0, y1, z, rise, colour, roof, shade, depth=0.8, frame=1.0)
         prism(points, y1 - depth, y1, colour, axis="y", edges=edges)
 
 
-# Ribs laid on a revolved profile of (r, z) points: `count` ribs `width` wide standing `height` proud of it.
 def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
     for k in range(count):
         t = math.radians(start) + 2 * math.pi * k / count
@@ -1118,7 +1090,7 @@ def ribs(profile, count, width, height, colour, x=0.0, y=0.0, start=0.0):
         _facing(rows[-1], along[-1], colour)
 
 
-# Inside, x runs along a wall face from a to b, y out of it (the outside is left of a to b), z up; yields the face's length.
+# Inside, x runs along the wall from a to b (outside on the left), y out of it, z up; yields the length.
 @contextmanager
 def side(a, b):
     dx, dy = b[0] - a[0], b[1] - a[1]
@@ -1126,7 +1098,7 @@ def side(a, b):
         yield math.hypot(dx, dy)
 
 
-# An opening's outline in (u, z), `width` wide round u from its sill: flat-headed at spring when crown <= spring, round when crown = spring + width / 2, pointed when higher.
+# In (u, z): flat-headed when crown <= spring, round when crown = spring + width / 2, pointed when higher.
 def opening(width, sill, spring, crown, u=0.0, steps=4):
     b, h = width / 2, crown - spring
     if h <= 1e-3:
@@ -1138,12 +1110,10 @@ def opening(width, sill, spring, crown, u=0.0, steps=4):
     return [(u - b, sill), (u + b, sill)] + [(u + p, q) for p, q in arc]
 
 
-# For carve's cuts, inside a side frame: an outline (u, z) pushed `depth` into the wall face, its reveals `reveal` and its back `back`.
 def hole(outline, depth, reveal, back, proud=0.8):
     prism(outline, -depth, proud, reveal, axis="y", base=back)
 
 
-# Inside a side frame: a flat band `band` wide round an outline (u, z) on the wall, from y = back out to `proud`; a ring round a round outline; corners repeated next to each other count once (an arch on its springing line).
 def surround(outline, band, proud, colour, back=-0.05):
     inner = _ccw([p for i, p in enumerate(outline) if math.dist(p, outline[i - 1]) > 1e-6])
     outer = offset(inner, band)
@@ -1159,7 +1129,6 @@ def surround(outline, band, proud, colour, back=-0.05):
             _facing(rim, away, colour, verts, smooth=True)
 
 
-# Inside a side frame: a block u0..u1, z0..z1 standing `out` proud of the wall face, without the back it would hide; bottom closes its underside.
 def relief(u0, u1, z0, z1, out, colour, bottom=False):
     face([(u0, out, z0), (u1, out, z0), (u1, out, z1), (u0, out, z1)], (0, 1, 0), colour)
     face([(u0, -0.05, z1), (u1, -0.05, z1), (u1, out, z1), (u0, out, z1)], (0, 0, 1), colour)
@@ -1169,7 +1138,6 @@ def relief(u0, u1, z0, z1, out, colour, bottom=False):
         face([(u0, -0.05, z0), (u1, -0.05, z0), (u1, out, z0), (u0, out, z0)], (0, 0, -1), colour)
 
 
-# Points (a, z) of the circular arc from (a0, z) to (a1, z) rising `rise` at its middle: a segmental arch (rise at most half the span).
 def segmental(a0, a1, z, rise, steps=12):
     half = (a1 - a0) / 2
     radius = (half * half + rise * rise) / (2 * rise)
@@ -1185,14 +1153,12 @@ def _half_ellipse(mid, half, z, rise, steps):
     return [(mid + half * math.cos(math.pi * i / steps), z + rise * math.sin(math.pi * i / steps)) for i in range(steps + 1)]
 
 
-# A barrel over x0..x1, y0..y1 from z, its axis along "x" or "y": a half ellipse across, `rise` high (half the span: round); end colours its two end faces.
 def vault(x0, x1, y0, y1, z, rise, colour, along="y", end=None, steps=12):
     a0, a1, e0, e1 = (y0, y1, x0, x1) if along == "x" else (x0, x1, y0, y1)
     arc = _half_ellipse((a0 + a1) / 2, (a1 - a0) / 2, z, rise, steps)
     prism(arc, e0, e1, colour, axis=along, cap=end, base=end, smooth=True)
 
 
-# A half dome closing a vault along "y" (or "x") at `at`: the vault's half ellipse a0..a1 across and `rise` high from z, reaching `depth` beyond (negative: back).
 def hood(a0, a1, at, z, rise, depth, colour, along="y", steps=12, rings=6):
     mid, half = (a0 + a1) / 2, (a1 - a0) / 2
 
@@ -1215,7 +1181,6 @@ def hood(a0, a1, at, z, rise, depth, colour, along="y", steps=12, rings=6):
     _facing([point(0.0, p) for p in phis], put(0.0, -depth, 0.0), colour, verts)
 
 
-# A straight round bar from p to q, radius r, of `sides` faces; capped at both ends unless capped=False (ends buried in what it joins).
 def bar(p, q, r, colour, sides=4, capped=True):
     p, q = Vector(p), Vector(q)
     d = (q - p).normalized()
@@ -1234,7 +1199,6 @@ def bar(p, q, r, colour, sides=4, capped=True):
         _facing(ends[1], d, colour, verts)
 
 
-# A Warren truss in plan from a to b: chords `chord` deep, the bottom from z0 and the top up to z1, climbing rise0 and rise1 by b; diagonals `brace` wide about `panel` apart in each web (x0, x1) across its width.
 def truss(a, b, z0, z1, width, chord, colour, panel=9.0, brace=1.0, webs=None, rise0=0.0, rise1=0.0):
     length = math.dist(a, b)
     w = width / 2
@@ -1259,7 +1223,6 @@ def truss(a, b, z0, z1, width, chord, colour, panel=9.0, brace=1.0, webs=None, r
                 prism(diagonal, xa, xb, colour, axis="x")
 
 
-# A pointed pyramid of `sides` faces on (x, y): base radius r at z0, its point at z1; no base face.
 def needle(x, y, z0, z1, r, colour, sides=8):
     ring = [(x + r * math.cos(2 * math.pi * (k + 0.5) / sides), y + r * math.sin(2 * math.pi * (k + 0.5) / sides), z0) for k in range(sides)]
     for a, b in zip(ring, ring[1:] + ring[:1]):
@@ -1269,7 +1232,6 @@ def needle(x, y, z0, z1, r, colour, sides=8):
 _FINIAL = [(0.42, 0.0), (0.46, 1.4), (0.55, 2.3), (0.22, 2.6), (0.28, 2.9), (0.0, 3.3)]
 
 
-# A pinnacle on (x, y) from z0: a square shaft `width` wide to z1, four corner spikes unless spikes=False, a needle to tip, topped by a figure `figure` tall.
 def pinnacle(x, y, z0, z1, tip, width, colour, spikes=True, figure=0.0):
     h = width / 2
     box(x - h, y - h, z0, x + h, y + h, z1, colour)
@@ -1292,13 +1254,11 @@ def _faced(apothem, sides, x, y):
     return Polygon(apothem / math.cos(math.radians(half)), sides, start=half, x=x, y=y)
 
 
-# An alem (a finial of stacked bulbs) `height` tall standing on (x, y, z).
 def alem(x, y, z, height, colour="gilt"):
     s = height / 3.0
     lathe([(r * s, z + f * height) for r, f in _ALEM], colour, x, y, segments=10)
 
 
-# A dome of radius r on a drum of `sides` flat faces from z: the drum `drum` tall (windows (width, sill, head) or blind), a cornice, the dome `rise` high in cap, an alem `finial` tall.
 def domed(x, y, z, r, rise, drum, colour, cap, windows=None, finial=0.0, segments=32, sides=8):
     top = z + drum
     if windows:
@@ -1312,7 +1272,6 @@ def domed(x, y, z, r, rise, drum, colour, cap, windows=None, finial=0.0, segment
         alem(x, y, top + 0.3 + rise, finial)
 
 
-# A minaret on (x, y): a foot of `foot_sides` faces (half-width, top) under a cornice, a shaft of `sides` faces tapering (radius at its foot, at its top) to 0.5 below the cone, a balcony on a flared corbel at each of balconies (height, or (height, radius); the foot's half-width by default), a cone (base, tip) in cap and an alem `finial` tall.
 def minaret(x, y, colour, cap, foot, shaft, balconies, cone, finial=0.0, sides=16, foot_sides=8):
     half, top = foot
     r0, r1 = shaft
@@ -1339,7 +1298,6 @@ def minaret(x, y, colour, cap, foot, shaft, balconies, cone, finial=0.0, sides=1
         alem(x, y, tip - 0.3, finial)
 
 
-# A half dome on the side of the square round (x, y) at bearing `turn`: its band z..spring on a half ellipse `span` across (half-width, and its distance from (x, y)) and `depth` out, windows (count, width, sill, head) or blind; a cornice; the shell in cap rising to crown.
 def half_dome(x, y, turn, span, depth, z, spring, crown, colour, cap, windows=None):
     with frame(x, y, turn=turn):
         band = Ellipse(span, depth, start=-90.0, end=90.0, y=span)
@@ -1369,7 +1327,6 @@ def _solid(name, build):
     return obj
 
 
-# What body() builds less what cuts() builds, an exact boolean difference; cut faces take the cutter's colours.
 def carve(body, cuts):
     obj, cutter = _solid(body.__name__, body), _solid(cuts.__name__, cuts)
     mod = obj.modifiers.new("carve", "BOOLEAN")
@@ -1392,7 +1349,7 @@ def at(name):
     return tuple(placement(name)["at"])
 
 
-# Model-frame metres (x east, y north once turned) of a point given in degrees, for the model placed as `name`.
+# (x east, y north) metres of a point in degrees, for the model placed as `name`.
 def local(name, lon, lat):
     entry = placement(name)
     lon0, lat0 = entry["at"]
@@ -1603,7 +1560,7 @@ def _check(path):
     return vertices, triangles, size, sorted(colours)
 
 
-# cell: in metres; larger faces are cut where the baked shading would smear across them.
+# cell: in metres.
 def finish(name, cell=CELL):
     obj = _join(name)
     _clean(obj)

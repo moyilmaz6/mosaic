@@ -62,7 +62,6 @@ impl Key for u128 {
     }
 }
 
-// Ties to the smaller coordinate; distance in world units.
 fn farthest<K: Key>(pts: &[Pos]) -> Option<(usize, f64)> {
     let g = |p: Pos| [i64::from(p[0]), i64::from(p[1])];
     let (a, b) = (g(*pts.first()?), g(*pts.last()?));

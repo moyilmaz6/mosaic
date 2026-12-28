@@ -7,7 +7,6 @@ use kiln_expr::{Frame, Saved, Value};
 use crate::row::StoreRow;
 use crate::rule::{NONE, OutType, Rule};
 
-// The splitmix64 finalizer: every input bit moves every output bit.
 #[inline]
 pub(crate) fn mix64(mut x: u64) -> u64 {
     x ^= x >> 30;
@@ -17,21 +16,19 @@ pub(crate) fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-// 53 bits mixed from the GERS id: exact as a JavaScript number, the same in every tile, zoom and bake.
+// 53 bits: exact as a JavaScript number.
 #[inline]
 pub(crate) fn feature_id(gers: u128) -> u64 {
     let (lo, hi) = (gers as u64, (gers >> 64) as u64);
     mix64(lo ^ mix64(hi)) >> 11
 }
 
-// The id a multipoint's part carries: part 0 is the GERS id itself, later parts mix in the part index.
 #[inline]
 pub(crate) fn part_gers(gers: u128, part: u32) -> u128 {
     let m = u128::from(mix64(u64::from(part)));
     gers ^ (m << 64 | m)
 }
 
-// Per row a present bit and a value word; strings are byte-ordered dictionary codes.
 #[derive(Default)]
 pub(crate) struct Columns {
     n: usize,
@@ -50,7 +47,6 @@ pub(crate) struct Columns {
 }
 
 impl Columns {
-    // Row i runs its class program with its lets id in `saved` (or NONE); a failed per-range gate hides it.
     pub fn fill<'r, 's: 'r>(
         &mut self,
         rule: &'r Rule<'s>,
@@ -151,7 +147,6 @@ impl Columns {
         self.shown[f as usize]
     }
 
-    // Two features' rows of value words, attribute by attribute, a null first.
     pub fn cmp_rows(&self, a: u32, b: u32) -> Ordering {
         (0..self.count)
             .map(|i| self.get(i, a).cmp(&self.get(i, b)))

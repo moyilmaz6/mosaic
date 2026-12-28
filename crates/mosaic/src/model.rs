@@ -19,7 +19,6 @@ pub struct ModelData {
     pub indices: Vec<u16>,
 }
 
-// The reason a file is refused; the caller prefixes the file's name.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct ModelError(pub(crate) String);
@@ -39,7 +38,6 @@ const UNSIGNED_BYTE: u64 = 5121;
 const UNSIGNED_SHORT: u64 = 5123;
 const UNSIGNED_INT: u64 = 5125;
 
-// Whether the map reads a look's model file; the error says why not.
 pub fn check_model(bytes: &[u8]) -> Result<()> {
     read(bytes, true).map(|_| ())
 }
@@ -137,7 +135,6 @@ pub fn read(bytes: &[u8], srgb: bool) -> Result<ModelData> {
 
 const SLABS: usize = 4;
 
-// A model's ground outline: each slab's ring, in the model's x and z, covers the mesh from `low` to `high`.
 #[derive(Debug, Default)]
 pub struct Outline {
     pub slabs: Vec<Slab>,
@@ -150,7 +147,6 @@ pub struct Slab {
     pub ring: Vec<[f32; 2]>,
 }
 
-// Equal slabs from the ground to the top; a slab holds every triangle that reaches into it.
 pub fn outline(data: &ModelData) -> Outline {
     let top = data
         .vertices
@@ -188,7 +184,6 @@ pub fn outline(data: &ModelData) -> Outline {
 pub const PLAN_CELLS: usize = 256;
 const UPRIGHT: f32 = 1e-3;
 
-// What a model covers on the ground: a square grid over its x and z, `PLAN_CELLS` cells on its longer side.
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub min: [f32; 2],
@@ -212,7 +207,6 @@ impl Plan {
     }
 }
 
-// A cell is set when its centre lies inside the x-z projection of a triangle; upright faces cover nothing.
 pub fn plan(data: &ModelData) -> Plan {
     let (mut min, mut max) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
     for v in &data.vertices {
@@ -771,7 +765,6 @@ mod tests {
 
     #[test]
     fn vertex_colours_are_read_in_the_gltf_forms_and_nothing_else() {
-        // Pins which COLOR_0 forms the reader takes, so a tree file that would draw wrongly is refused instead.
         let with = |kind: &str, component: u64, count: usize, colours: &[u8]| {
             let (mut root, mut bin) = triangle();
             bin.resize(80, 0);

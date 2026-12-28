@@ -38,7 +38,6 @@ def apse():
     return [(APSE_C[0] + APSE_R * math.cos(math.radians(a)), APSE_C[1] + APSE_R * math.sin(math.radians(a))) for a in (0.0, 60.0, 120.0, 180.0)]
 
 
-# Where a ray from the dome's centre along `bearing` first leaves the plan polygon `points`.
 def reach(points, bearing):
     d = (math.sin(math.radians(bearing)), math.cos(math.radians(bearing)))
     best = math.inf
@@ -54,7 +53,6 @@ def reach(points, bearing):
     return (CX + best * d[0], CY + best * d[1])
 
 
-# A low umbrella dome on (x, y) from z: `lobes` segments between ribs, the odd ones bowed out `bulge` of the radius, the even ones flat.
 def melon(x, y, z, r, rise, colour, lobes=LOBES, bulge=0.045, rings=10, per=4):
     radius = (r * r + rise * rise) / (2 * rise)
     centre = z + rise - radius

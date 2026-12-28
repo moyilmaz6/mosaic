@@ -9,18 +9,14 @@ const LOCAL: u32 = 0x0403_4b50;
 const END_LEN: usize = 22;
 const CENTRAL_LEN: usize = 46;
 const LOCAL_LEN: usize = 30;
-// The end record and the longest comment it may carry.
 const END_SEARCH: usize = END_LEN + 0xFFFF;
 const ZIP64: u32 = 0xFFFF_FFFF;
 const ENCRYPTED: u16 = 1;
 const STORED: u16 = 0;
 const DEFLATED: u16 = 8;
-// The largest member read: well above the 48 MB of the largest Natural Earth file.
 const MEMBER_LIMIT: u32 = 256 << 20;
-// The most bytes Deflate can give per packed byte.
 const DEFLATE_RATIO: u64 = 1032;
 
-// The bytes of member `name` of a ZIP archive held in memory: stored or Deflated, its size and CRC-32 checked.
 pub(crate) fn member(zip: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let bad = |message: &str| format!("ZIP member {name}: {message}");
     let last = zip

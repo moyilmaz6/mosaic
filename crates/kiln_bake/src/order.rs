@@ -1,6 +1,5 @@
 use crate::unit::OutFeat;
 
-// Layer order: tiebreak, id, where the feature is stored, then the unit's own order.
 pub(crate) fn layer_order(feats: &[OutFeat], order: &mut Vec<u32>) {
     order.clear();
     order.extend(0..feats.len() as u32);

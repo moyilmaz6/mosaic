@@ -66,7 +66,6 @@ pub enum StyleError {
     ViewClass { layer: String, class: String },
 }
 
-// The files a look's style names: in fonts/, models/ and icons/, each icon as <name>@<n>x.png for n from 1 to 3.
 #[derive(Debug, Default)]
 pub struct LookFiles {
     pub fonts: Vec<String>,
@@ -74,7 +73,6 @@ pub struct LookFiles {
     pub icons: Vec<String>,
 }
 
-// A style as the map takes it, bound to `manifest` when given, and the files it names.
 pub fn look_files(text: &str, manifest: Option<&Manifest>) -> Result<LookFiles, StyleError> {
     let style = Style::parse(text)?;
     if let Some(manifest) = manifest {
@@ -107,7 +105,6 @@ pub fn look_files(text: &str, manifest: Option<&Manifest>) -> Result<LookFiles, 
 
 pub(crate) type Rgb = [f32; 3];
 
-// A value by zoom: ascending stops, linear between them, held beyond the ends.
 #[derive(Clone, Debug)]
 pub(crate) struct Stops<T>(pub(crate) Vec<(f32, T)>);
 
@@ -128,7 +125,6 @@ pub(crate) struct Line {
     pub under_landmark: bool,
 }
 
-// A colour by zoom as its day and night values, without the colour sets; it flips at light 0.5.
 #[derive(Clone, Debug)]
 pub(crate) struct Tone(Stops<[Rgb; 2]>);
 
@@ -173,7 +169,6 @@ pub(crate) struct Title {
     pub face: usize,
     pub size: Stops<f32>,
     pub colour: Tone,
-    // For a pin that is quiet; none: `colour`.
     quiet: Option<Tone>,
     pub outline: Option<Outline>,
     pub padding: Stops<f32>,
@@ -226,12 +221,11 @@ pub(crate) struct ModelLook {
     pub floodlight: Option<Stops<usize>>,
 }
 
-// A landmark model placed by the look: `turn` clockwise from north in 1/65,536 of a turn, `size` in 1/64.
+// `turn` clockwise from north in 1/65,536 of a turn, `size` in 1/64.
 #[derive(Debug)]
 pub(crate) struct LandmarkLook {
     pub file: String,
     pub at: [f64; 2],
-    // `at` in the world steps of `TileKey::origin`.
     pub world: [u32; 2],
     pub turn: u16,
     pub size: u16,
@@ -274,16 +268,13 @@ pub(crate) struct Style {
     pub layers: Vec<StyleLayer>,
     pub landmarks: Vec<LandmarkLook>,
     pub faces: Vec<FaceSpec>,
-    // The look of a pin's title, then of its detail; none when the style has no title.
     pub titles: Vec<Arc<Title>>,
     pub light: LightLook,
 }
 
-// A style layer bound to the tileset's layer of the same name.
 pub(crate) struct Binding {
     pub layer: usize,
     pub style: usize,
-    // Per manifest class, its entry in the style layer's paint; `None` is hidden, and always for a view class.
     pub classes: Vec<Option<usize>>,
 }
 
@@ -790,7 +781,6 @@ impl Style {
         Ok(out)
     }
 
-    // Every colour of the sets in authored values, day times `light` plus night times (1 - `light`).
     pub(crate) fn blend(&self, light: f32) -> Vec<Rgb> {
         self.day
             .iter()
@@ -1000,7 +990,7 @@ impl LabelStyle {
         })
     }
 
-    // Tracking and wrap at a zoom, in thousandths of an em.
+    // In thousandths of an em.
     pub(crate) fn spacing(&self, zoom: f32) -> Spacing {
         let thousandths = |em: f32| (em * 1000.0).round() as u16;
         Spacing {
@@ -1120,7 +1110,6 @@ impl Title {
 }
 
 impl Tone {
-    // A label's colours do not blend: the day value from light 0.5 up, the night value below it.
     pub(crate) fn at(&self, zoom: f32, light: f32) -> Rgb {
         self.0.eval(
             zoom,

@@ -4,7 +4,6 @@ use std::sync::{Mutex, PoisonError};
 
 static PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-// Removes its path when dropped, or from the panic hook before a `panic = "abort"` build aborts.
 pub struct RemoveOnExit(PathBuf);
 
 impl RemoveOnExit {
@@ -25,7 +24,7 @@ impl Drop for RemoveOnExit {
     }
 }
 
-// Chains a hook that removes every guarded path after the previous hook reports the panic.
+// `panic = "abort"` skips Drop.
 pub fn remove_on_panic() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

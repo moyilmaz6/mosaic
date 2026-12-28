@@ -45,7 +45,6 @@ def arc(cx, cz, r, a0, a1, steps):
     return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)), cz + r * math.sin(math.radians(a0 + (a1 - a0) * i / steps))) for i in range(steps + 1)]
 
 
-# A baroque gable's outline (u, z) from its base: outer scrolls s high to shoulders, an inner block w2 wide to h1, inner scrolls in to w3, and a segmental top from h3 to top.
 def baroque(w, s, w2, h1, w3, h3, top):
     left = arc(-w + s, 0.0, s, 180.0, 90.0, 5) + [(-w2, s)] + arc(-w3, h1, w2 - w3, 180.0, 90.0, 5) + [(-w3, h3)]
     crown = kit.segmental(-w3, w3, h3, top - h3, steps=8)

@@ -85,7 +85,6 @@ def domes():
             dome_profile(HALL_CX + bx, by)
 
 
-# The minaret's lobed section: `FLUTES` half-round flutes on a core, crests on radius r, the first flute facing +y.
 def fluted(r, per=10):
     lobe = 0.295 * r
     c = r - lobe

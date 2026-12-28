@@ -21,22 +21,18 @@ use crate::{BakeError, line, paths, points, relief};
 
 const WORLD: i64 = 1 << 32;
 
-// What one task measured; nothing depends on when it ran.
 pub(crate) struct TaskResult {
     pub zoom: u8,
     pub counts: Counts,
-    // Data unit sizes, per layer.
     pub sizes: Vec<SizeStats>,
     pub timed: Vec<Timed>,
     pub drops: Vec<Drops>,
     pub labels: Vec<LabelStats>,
     pub raised: Vec<RaisedStats>,
-    // Every label candidate written, as (layer, id, the tile's Hilbert index).
     pub sightings: Vec<(u16, u64, u64)>,
     pub relief: ReliefStats,
 }
 
-// What the relief layer of one zoom holds, summed over tiles.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ReliefStats {
     pub tiles: u64,
@@ -50,13 +46,11 @@ impl ReliefStats {
     }
 }
 
-// What one label layer holds, summed over tiles.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LabelStats {
     pub candidates: u64,
     pub paths: u64,
     pub path_points: u64,
-    // Per manifest language: names, and their bytes.
     pub names: Vec<u64>,
     pub name_bytes: Vec<u64>,
     pub codes: u64,
@@ -96,7 +90,6 @@ impl LabelStats {
     }
 }
 
-// What a volume or model layer holds, summed over units.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RaisedStats {
     pub volumes: u64,
@@ -105,7 +98,6 @@ pub(crate) struct RaisedStats {
     pub triangles: u64,
     pub dropped: u64,
     pub clamped: u64,
-    // Footprints that yield whose box meets a grounded volume's; `covered` of them kept no ground.
     pub yielded: u64,
     pub covered: u64,
     pub rows: u64,
@@ -131,7 +123,6 @@ impl RaisedStats {
     }
 }
 
-// What a layer's rules dropped, summed over units; read off the counters around each unit.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Drops {
     pub class_runs: u64,
@@ -166,7 +157,6 @@ impl Drops {
     }
 }
 
-// Fixed-size summary of data unit sizes: count, total, max and a log2 histogram.
 #[derive(Clone)]
 pub(crate) struct SizeStats {
     pub units: u64,
@@ -203,7 +193,6 @@ impl SizeStats {
         }
     }
 
-    // Upper bound of the bucket holding the 99th percentile rank, at most the max.
     pub fn p99(&self) -> u64 {
         let rank = (self.units * 99).div_ceil(100);
         let mut seen = 0;
@@ -232,7 +221,6 @@ struct TileScratch {
 
 const SCRATCH_KEEP: u64 = 64 << 20;
 
-// A quadtree node with no piece in it or its margin is one run computed from its first tile.
 pub(crate) struct TaskShared<'a> {
     pub rules: &'a BoundProfile<'a>,
     pub interiors: &'a Interiors,

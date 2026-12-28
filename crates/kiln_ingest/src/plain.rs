@@ -7,7 +7,6 @@ use crate::clock::Clock;
 use crate::source::Prefetcher;
 use crate::{IngestCtx, Result, Shard, chunk, map, plan, write};
 
-// Peak bytes a plain shard job holds per uncompressed input byte of its row groups.
 const PLAIN_BYTES_PER_INPUT_BYTE: u64 = 3;
 
 pub(crate) fn plain_bytes(plan: &plan::IngestPlan, shard: &plan::PlannedShard) -> u64 {

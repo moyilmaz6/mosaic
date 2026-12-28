@@ -34,7 +34,6 @@ SHAFT = (1.45, 1.3)
 BALCONIES = (24.5, 33.5, 42.5)
 
 
-# Pointed arches cut into the wall face from a to b (outside on the left): `count` equal bays, or bays at `us`, each `depth` deep.
 def arches(a, b, count, width, sill, spring, crown, depth, back=SHADE, us=None, skip=()):
     with kit.side(a, b) as length:
         for k, u in enumerate(us or [length * (i + 0.5) / count for i in range(count)]):

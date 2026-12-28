@@ -9,24 +9,21 @@ BRICK, VOID = "brick_red", "void"
 SLAB = 0.2
 COLUMN_R, COLUMN_H = 0.5, 5.8
 
-# The frame: +y along 105 degrees, the square's own axes from OpenStreetMap way 244758793; north (the Basilica Stoa) at -x.
+# OpenStreetMap way 244758793.
 BATHS = [(-11.6, 171.6), (-54.2, 170.6), (-52.5, 99.4), (-9.8, 100.5)]
 TEMPLE = [(-16.3, -32.7), (-16.8, -12.0), (-0.2, -11.5), (0.4, -32.3)]
 CORNER = [(-56.9, -90.5), (-56.9, -72.5), (-35.4, -72.5), (-35.4, -90.5)]
 POLLIO = [(-30.0, -79.9), (-29.9, -69.9), (-11.5, -70.0), (-11.5, -79.9)]
 BASSUS = [(37.2, -70.3), (37.3, -59.5), (51.1, -59.6), (51.0, -70.4)]
 
-# The Basilica Stoa's two rows, each clear of the map's footway along x -47.
 STOA_ROWS = (-50.5, -42.0)
 STOA_Y = (-68.0, 84.0)
 STOA_BAY = 4.0
 STYLOBATE = (1.4, 0.35)
 
-# The square's edges and the south street's row.
 NORTH_EDGE, SOUTH_EDGE, WEST_EDGE, EAST_EDGE = -36.0, 21.8, -69.3, 83.6
 STREET_ROW = 52.5
 
-# The baths in their own frame: u south from the outline's north edge, v east from its west edge.
 BATHS_AT, BATHS_TURN = (-52.5, 99.4), -1.4
 FRONT = (16.6, 19.6)
 FRONT_TOP = 6.6
@@ -51,7 +48,6 @@ def edge(x0, x1, y0, y1, height=0.8):
     kit.box(x0, y0, 0.0, x1, y1, height, RUBBLE, top=RUBBLE_SHADE)
 
 
-# Standing heights along a row, from the photographs: broken shafts of 1.4 to 3.8 m, gaps, a run re-erected to full height in front of the Odeon.
 def stoa_height(row, k):
     if row == 1 and 22 <= k <= 31 and k % 3 != 1:
         return COLUMN_H if k % 3 == 0 else 4.4
@@ -94,7 +90,6 @@ def temple():
     kit.prism(kit.offset(TEMPLE, -6.2), 1.4, 2.45, RUBBLE_SHADE)
 
 
-# A wall broken along its length: segments about 4 m long whose tops fall between 0.65 and 1.0 of `top`.
 def ragged(x0, y0, x1, y1, top, seed=0):
     along_y = y1 - y0 > x1 - x0
     a0, a1 = (y0, y1) if along_y else (x0, x1)
@@ -155,7 +150,6 @@ def baths():
         kit.box(0.3, 52.0, SLAB, 8.0, 56.5, 5.4, RUBBLE)
 
 
-# The fountain's rubble back with its high vaulted niche toward Domitian Square (-y), and the re-erected arch before it.
 def pollio():
     floor(POLLIO)
     x0, x1, y0, y1 = -27.0, -14.5, -75.0, -70.4
@@ -180,7 +174,6 @@ def pollio():
     kit.prism(arch_ring(niche, half, pier, 3.6), gate_y - 0.6, gate_y + 0.6, MARBLE, axis="y")
 
 
-# The Hydrekdocheion of Laecanius Bassus: a basin walled on three sides, its parapet toward the square.
 def bassus():
     floor(BASSUS)
     for x0, x1, y0, y1, top in ((49.6, 51.0, -70.3, -59.6, 2.2), (37.4, 49.6, -70.3, -69.0, 1.7), (37.4, 49.6, -60.9, -59.6, 1.7)):
@@ -195,7 +188,6 @@ def corner():
         ragged(x0, y0, x1, y1, 2.2, round(x0))
 
 
-# A pile of fallen blocks where our data has a small unnamed piece at the square's west edge, on its own floor the piece's size.
 def pile(x, y, w, d, turn):
     with kit.frame(x, y, turn=turn):
         kit.box(-w / 2, -d / 2, 0.0, w / 2, d / 2, SLAB, RUBBLE, top=RUBBLE_SHADE)

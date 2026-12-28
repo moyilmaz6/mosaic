@@ -58,8 +58,6 @@ impl Pictures {
         }
     }
 
-    // Asks for these pictures, the most important first, each with its size: at least as many as fit when all are as
-    // large as `largest`, and more while they leave a quarter of the texture for the gaps between them.
     pub(crate) fn want<'a>(
         &mut self,
         frame: u64,
@@ -155,7 +153,6 @@ impl Pictures {
         Ok(Taken::Store(rect.map(|v| v as u16)))
     }
 
-    // A free place, letting go of what no pin in view wants until there is one.
     fn make_room(&mut self, size: [u32; 2]) -> Option<Rect> {
         loop {
             if let Some(rect) = self.free(size) {
@@ -166,7 +163,6 @@ impl Pictures {
         }
     }
 
-    // The highest free place for a picture of this size, and of those the leftmost.
     fn free(&self, [w, h]: [u32; 2]) -> Option<Rect> {
         let held: Vec<Rect> = self
             .entries
@@ -193,7 +189,6 @@ impl Pictures {
         None
     }
 
-    // The held picture used longest ago of those no pin in view wants.
     fn oldest(&self) -> Option<&str> {
         self.entries
             .iter()
@@ -207,7 +202,6 @@ impl Pictures {
 mod tests {
     use super::*;
 
-    // Guards against one pin's picture written over another's, and against a large kind crowding out small ones.
     #[test]
     fn pictures_of_two_sizes_share_the_texture_without_overlap() {
         let (large, small) = ([420, 480], [180, 210]);

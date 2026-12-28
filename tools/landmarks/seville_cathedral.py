@@ -60,7 +60,6 @@ def slab(a, b, z0, z1, thick, colour=STONE):
     kit.prism([(ax - px, ay - py), (bx - px, by - py), (bx + px, by + py), (ax + px, ay + py)], z0, z1, colour)
 
 
-# An openwork balustrade on the wall top from a to b at z: a base course, posts `pitch` apart and a rail.
 def parapet(a, b, z, pitch=1.9, height=1.4, thick=0.45):
     (ax, ay), (bx, by) = a, b
     length = math.hypot(bx - ax, by - ay)
@@ -81,7 +80,6 @@ def loop_parapet(points, z, **kw):
         parapet(a, b, z, **kw)
 
 
-# A low spherical saucer over the vault of a bay x0..x1, y0..y1, from z, `rise` high.
 def saucer(x0, x1, y0, y1, z, rise, inset=0.5, colour=ROOF):
     a, b = (x1 - x0) / 2 - inset, (y1 - y0) / 2 - inset
     r = (a * a + rise * rise) / (2 * rise)

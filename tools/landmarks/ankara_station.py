@@ -3,7 +3,6 @@ import kit
 STONE, PALE, GLASS, SIGN, SKY = "porphyry", "travertine", "glass", "girder_red", "glass_pale"
 ROOF = "concrete"
 
-# Ankara Garı (Şekip Akalın, 1937) in the frame of turn 35: +y north-east onto the square, -y the tracks.
 FRONT = 23.0
 HALL = (-17.6, 28.5, -12.0, 20.0)
 HALL_TOP, ATTIC, SLAB = 15.5, 12.4, 11.2
@@ -69,7 +68,6 @@ def window(u, sill, head, width, depth=0.45):
     kit.hole(kit.opening(width, sill, head, head, u=u), depth, STONE, GLASS)
 
 
-# A cut through a tower's round, `bearing` degrees from the front toward its outer side.
 def radial(xc, s, bearing, width, z0, z1, depth=0.45):
     with kit.frame(x=xc, y=YC, turn=s * bearing):
         kit.prism([(-width / 2, z0), (width / 2, z0), (width / 2, z1), (-width / 2, z1)], TOWER_R - depth, TOWER_R + 1.0, STONE, axis="y", base=GLASS)

@@ -33,7 +33,6 @@ impl Position {
     }
 }
 
-// `transliterate(text, country)` is null where a non-Latin letter has no rule in the country's table.
 #[derive(Debug, PartialEq)]
 pub struct Transliteration {
     tables: Vec<Table>,

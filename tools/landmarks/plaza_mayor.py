@@ -4,7 +4,7 @@ import kit
 
 STONE, PAINT, FIGURE, SLATE, DARK, GLASS, GILT = "concrete", "salmon", "tile", "anthracite", "void", "glass", "gilt"
 
-# The Casa de la Panadería's outline in the true frame (+y south into the square, +x west), from OpenStreetMap way 254145873.
+# OpenStreetMap way 254145873.
 OUTLINE = [
     (-21.88, 11.36), (-21.83, 5.12), (-20.24, 5.06), (-20.20, 1.18), (-20.84, 1.15), (-20.88, -1.31), (-20.52, -1.31),
     (-20.48, -4.85), (-21.17, -4.82), (-21.22, -12.06), (-20.75, -12.34), (-9.55, -12.30), (-9.59, -4.87), (8.70, -4.85),
@@ -40,7 +40,6 @@ def face(x):
     return FT if x < XE or x > XW else F
 
 
-# A box standing `out` proud of the front from x0 to x1, split where the towers step forward.
 def front_box(x0, x1, z0, z1, out, colour):
     for a, b in ((x0, min(x1, XE)), (max(x0, XE), min(x1, XW)), (max(x0, XW), x1)):
         if b - a > 0.01:

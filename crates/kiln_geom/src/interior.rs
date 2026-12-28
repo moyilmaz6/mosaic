@@ -14,14 +14,12 @@ pub struct InteriorScratch {
     winding: WindingScratch,
 }
 
-// Whether a polygon within lo..=hi can hold a whole cell of `level`; when not, `interior_nodes` finds none.
 #[inline]
 pub fn holds_cell(lo: Pos, hi: Pos, level: u8) -> bool {
     let size = 1u32 << (32 - GRID_SHIFT - u32::from(level));
     (0..2).all(|i| lo[i].div_ceil(size) < hi[i] / size)
 }
 
-// Maximal untouched nodes at levels <= max_level (<= 28), with their nonzero winding; appends.
 pub fn interior_nodes(
     xy: &[Pos],
     ends: &[u32],

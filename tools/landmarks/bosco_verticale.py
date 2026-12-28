@@ -77,12 +77,10 @@ def spill(face, u, z, rnd, colour):
     kit.drop(x, y, z, rnd.uniform(0.55, 0.8), rnd.uniform(1.8, 3.0), colour, lean=(ox - x, oy - y), segments=5, rings=3)
 
 
-# One Bosco Verticale tower, `half_x` by `half_y` to its balcony edges, `floors` storeys, its plant room up to `top`; faces in `south_west` lean evergreen, `bays` windows on the short and long faces.
 def tower(name, half_x, half_y, floors, top, south_west, bays):
     body_x, body_y = half_x - JUT, half_y - JUT
     roof_level = LOBBY + floors * PITCH
 
-    # Face k: u along the wall (toward face k + 1), v outward from the body, z up; long faces carry their balconies round the corners.
     class Face:
         def __init__(self, k):
             self.k = k
@@ -112,7 +110,6 @@ def tower(name, half_x, half_y, floors, top, south_west, bays):
                 kit.face(quad, (self.t[0] * du, self.t[1] * du, dz), WALL)
             kit.face([self.at(u, -REVEAL, z) for u, z in corners], self.out, GLAZING)
 
-    # Each floor's balconies sit mostly over the gaps of the floor below, their ends shifted, so trees get two storeys.
     def layout(face):
         rnd = random.Random(f"{name}-layout-{face.k}")
         floors_out = [walk(face, rnd)]

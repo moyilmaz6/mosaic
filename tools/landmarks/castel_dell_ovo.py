@@ -47,7 +47,6 @@ def area(points):
     return sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, points[1:] + points[:1]))
 
 
-# A plan polygon as CCW (x, y, outer) corners: outer marks the edge from that corner as part of the castle's outline.
 def polygon(points):
     poly = [(x, y, True) for x, y in points]
     return poly if area(points) > 0 else poly[::-1]
@@ -89,7 +88,6 @@ def seaward(normal):
     return normal[0] > -0.6
 
 
-# The polygon drawn in by d along its outer edges that face the sea (all outer edges with everywhere=True).
 def inset(poly, d, everywhere=False):
     lines = []
     for a, _, outer, n, _ in edges(poly):
@@ -113,7 +111,6 @@ def block(poly, z0, z1, rim=1.2):
         kit.wall(kit.Loop(plan(poly)), z1, z1 + rim, 0.6, "ochre")
 
 
-# Rows of small arched windows along every edge of poly at least min_len long, one row per sill height.
 def windows(poly, sills, spacing=4.6, width=1.3, tall=2.6, min_len=5.0, only_outer=False, skip=None):
     for a, b, outer, n, length in edges(poly):
         if length < min_len or (only_outer and not outer) or (skip and skip(a, b)):
@@ -142,7 +139,6 @@ def merlons(poly, z, spacing=3.2, width=1.6, height=1.3, depth=0.6):
                 kit.box(u - width / 2, -depth, z, u + width / 2, 0.0, z + height, "ochre")
 
 
-# A solid over plan points whose bottom and top run at per-corner heights (a ramp and its parapet).
 def slab(points, bottoms, tops, top="travertine"):
     if area(points) < 0:
         points, bottoms, tops = points[::-1], bottoms[::-1], tops[::-1]
@@ -164,12 +160,10 @@ arches(OUTLINE[ARCADE_FACE[0]], (-27.8, -32.0), 4, 4.4, 7.0, PLINTH - 0.4)
 arches(OUTLINE[GATE_FACE[0]], OUTLINE[GATE_FACE[1]], 1, 4.2, 7.2, PLINTH - 0.4, depth=2.4)
 arches(OUTLINE[BATTERY_FACE[0]], OUTLINE[BATTERY_FACE[1]], 2, 4.0, 6.0, PLINTH - 0.4)
 
-# The seaward battery.
 battery = band(top, corner[18][1], 200.0)
 kit.wall(kit.Loop(plan(battery)), PLINTH, PLINTH + 1.2, 0.7, "ochre")
 merlons(battery, PLINTH + 1.2)
 
-# The south range, sheer to the sea.
 SOUTH = max(corner[20][1], corner[21][1])
 south = band(top, SOUTH, corner[18][1])
 block(south, PLINTH, 38.0)
@@ -181,7 +175,6 @@ turret = polygon([(0.5, 62.0), (5.0, 62.0), (5.0, 67.0), (0.5, 67.0)])
 block(turret, 45.0, 49.5, rim=0.0)
 windows(turret, [45.4], min_len=4.0)
 
-# The core: the east curtain, the west terrace, the middle and the highest terrace with its cupola.
 NORTH = corner[7][1]
 core = band(top, NORTH, SOUTH)
 east = strip(core, -100.0, -21.0)
@@ -205,7 +198,6 @@ kit.lathe(
     segments=32,
 )
 
-# The north range: the ramp up the Borgo flank, the east range, a middle step, the west terrace and its block.
 LANDWARD = -80.0
 north = band(top, LANDWARD, NORTH)
 
@@ -233,7 +225,6 @@ court = polygon([(3.0, -70.0), (16.0, -70.0), (16.0, -40.0), (3.0, -40.0)])
 block(court, 24.0, 36.0)
 windows(court, [27.0, 31.5])
 
-# The landward end: the round tower, the NW bastion, the gate front between them and the high curtain behind.
 end = band(top, -200.0, LANDWARD)
 front = band(strip(end, -100.0, 9.0), -200.0, -88.0)
 block(front, PLINTH, 20.0)

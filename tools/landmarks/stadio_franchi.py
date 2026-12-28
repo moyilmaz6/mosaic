@@ -31,7 +31,6 @@ STAIRS = [(-79.5, 101.0), (-79.5, -101.0)]
 MAST_Z = 42.0
 
 
-# The D's outer edge: lines and arcs (centre, radius, bearings) walked clockwise from the north end, facing out.
 class Plan:
     closed = True
 
@@ -146,7 +145,6 @@ def canopy():
         kit.prism(rib, y - RIB_W / 2, y + RIB_W / 2, UNDER, axis="y")
 
 
-# A helical ramp round (x, y): a band from radius r0 to r1, `thick` deep, its top climbing z0 to z1 over `turns`.
 def helix(x, y, z0, z1, r0, r1, turns, start=0.0, thick=1.0, steps=28):
     n = max(1, round(turns * steps))
     angles = [math.radians(start) + 2 * math.pi * turns * i / n for i in range(n + 1)]

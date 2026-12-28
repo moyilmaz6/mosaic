@@ -12,7 +12,6 @@ use crate::plain::{map_plain, plain_bytes};
 use crate::source::{OpenFile, Prefetcher};
 use crate::{IngestCtx, Result, Shard, io_error, plan};
 
-// Bytes of remote row groups read ahead of their readers, at most this share of the memory budget.
 const PREFETCH_BYTES: u64 = 512 << 20;
 const PREFETCH_SHARE: u64 = 8;
 

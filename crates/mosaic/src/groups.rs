@@ -62,13 +62,10 @@ impl Default for Groups {
 #[derive(Default)]
 pub(crate) struct Sizes {
     pub pins: Vec<u32>,
-    // Each pin body's centre from its place, in device pixels, y down.
     pub offsets: Vec<[f64; 2]>,
-    // Pins that never join a bubble.
     pub alone: Vec<bool>,
     pub bubble: Option<BubbleSize>,
     pub scale: f64,
-    // Zoom levels the camera moves past a level before bubbles regroup.
     pub hysteresis: f64,
 }
 
@@ -78,14 +75,11 @@ pub(crate) struct BubbleSize {
     pub height: u32,
     pub anchor: [f32; 2],
     pub margin: [f32; 4],
-    // Each digit picture's inked columns: the first, and how many.
     pub inks: [[u32; 2]; 10],
-    // The space between two digits' inks.
     pub gap: u32,
 }
 
 impl BubbleSize {
-    // The width of the count's digits, set by their inks `gap` apart.
     pub(crate) fn number(&self, count: u32) -> u32 {
         let (mut width, mut n) = (self.inks[(count % 10) as usize][1], count / 10);
         while n > 0 {
@@ -95,7 +89,6 @@ impl BubbleSize {
         width
     }
 
-    // The bubble picture's drawn width: it holds one digit and widens for the rest.
     pub(crate) fn wide(&self, count: u32) -> u32 {
         self.width + self.number(count).saturating_sub(self.widest())
     }
@@ -104,7 +97,6 @@ impl BubbleSize {
         self.inks.iter().map(|ink| ink[1]).max().unwrap_or(0)
     }
 
-    // A width no bubble of up to `count` pins passes.
     fn bound(&self, count: u32) -> u32 {
         self.width + count.ilog10() * (self.widest() + self.gap)
     }
@@ -119,12 +111,10 @@ impl BubbleSize {
     }
 }
 
-// The longer side of a body, in whole pixels.
 pub(crate) fn longest(body: Rect) -> u32 {
     (body[2] - body[0]).max(body[3] - body[1]).ceil() as u32
 }
 
-// A body's centre from the place its picture stands for.
 pub(crate) fn offset(body: Rect, size: [u32; 2], anchor: [f32; 2]) -> [f64; 2] {
     [0, 1].map(|i| (body[i] + body[i + 2]) / 2.0 - f64::from(anchor[i]) * f64::from(size[i]))
 }

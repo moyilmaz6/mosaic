@@ -5,11 +5,9 @@ use super::square::{Bounds, Ratio, Square, less, round_div};
 use crate::Lines;
 use crate::valid::vector;
 
-// The closed square of one tile: the same crossings as `clip_close`, never rounded onto another of its edges.
 #[derive(Clone, Copy)]
 pub struct TileSquare(Square);
 
-// The part of a segment inside a `TileSquare`; `enters` and `leaves` when an end is a crossing.
 #[derive(Clone, Copy, Debug)]
 pub struct Span {
     pub start: GridXY,
@@ -25,7 +23,6 @@ impl TileSquare {
         TileSquare(sq)
     }
 
-    // The part of a-b in the closed square, of positive length; a stretch along an edge is outside.
     #[inline]
     pub fn segment(&self, a: GridXY, b: GridXY) -> Option<Span> {
         let sq = &self.0;
@@ -37,7 +34,7 @@ impl TileSquare {
         })
     }
 
-    // One bit per edge line through `p`: left 1, right 2, top 4, bottom 8.
+    // Left 1, right 2, top 4, bottom 8.
     #[inline]
     pub fn edge_lines(&self, p: GridXY) -> u8 {
         let sq = &self.0;
@@ -48,7 +45,6 @@ impl TileSquare {
             | u8::from(y == sq.y1) << 3
     }
 
-    // That edge's `edge_lines` bit, the part's ends, and whether the square lies right of a-b.
     pub fn along(&self, a: GridXY, b: GridXY) -> Option<(u8, GridXY, GridXY, bool)> {
         let sq = &self.0;
         let line = self.edge_lines(a) & self.edge_lines(b);
@@ -95,7 +91,6 @@ impl TileSquare {
     }
 }
 
-// `along` per point is when arrived and when left, drawn with the latter; `trim` cuts the first and last segment.
 pub fn clip_line(
     xy: &[GridXY],
     along: &[[u32; 2]],
@@ -199,7 +194,6 @@ fn end_line(out: &mut Lines, (start, first_cut): (usize, bool), last_cut: bool) 
     }
 }
 
-// `xy` (inside 0..=extent) with a point added wherever a segment crosses a line of the grid of `across` cells.
 pub fn split_cells(xy: &[GridXY], across: u32, extent: i32, out: &mut Vec<GridXY>) {
     out.clear();
     out.extend(xy.first());

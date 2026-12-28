@@ -45,7 +45,6 @@ struct Link {
     next: u32,
 }
 
-// Triangles wound positive, true; false with `out` unchanged when rings cross, overlap or nest wrongly.
 pub fn triangulate(
     xy: &[GridXY],
     rings: &[Range<u32>],

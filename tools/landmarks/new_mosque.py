@@ -37,7 +37,6 @@ PAVILION = [(-14.4, 39.1), (-16.0, 52.5), (-26.9, 53.8), (-46.3, 56.8), (-49.8, 
 PAV_STONE, PAV_EAVE, PAV_RIDGE = 9.2, 14.2, 16.4
 
 
-# Pointed arches cut into the wall face from a to b (outside on the left): `count` equal bays, or bays at `us`, each `depth` deep.
 def arches(a, b, count, width, sill, spring, crown, depth, back=SHADE, us=None, skip=()):
     with kit.side(a, b) as length:
         for k, u in enumerate(us or [length * (i + 0.5) / count for i in range(count)]):
@@ -49,7 +48,6 @@ def bays(length, count, clear, gap=1.6):
     return [u for u in (length * (i + 0.5) / count for i in range(count)) if all(abs(u - c) > gap for c in clear)]
 
 
-# A flight from the platform's edge at `edge` down to the ground `run` away toward `toward` (+1 or -1), spanning w0..w1 across; along "y" or "x".
 def stair(edge, toward, run, w0, w1, along="y"):
     n = round(PLAT / 0.18)
     profile = [(edge, 0.0), (edge + toward * run, 0.0)]

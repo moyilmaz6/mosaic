@@ -29,7 +29,6 @@ impl From<Pos> for WorldXY {
 }
 
 impl WorldXY {
-    // The east edge read as the west edge: one key for both sides of the 180° line.
     pub fn wrapped(self) -> WorldXY {
         WorldXY {
             x: self.x % (1 << 32),
@@ -38,7 +37,6 @@ impl WorldXY {
     }
 }
 
-// Unwrapped world units: x may lie outside 0..2^32 (another world copy).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WorldRect {
     pub min_x: i64,
@@ -49,12 +47,10 @@ pub struct WorldRect {
 
 pub const MAX_LAT: f64 = 85.051_128_779_806_59;
 
-// Web Mercator, latitude clamped, then `grid_point`.
 pub fn project(lon: f64, lat: f64) -> WorldXY {
     project_pos(lon, lat).into()
 }
 
-// `project` in grid steps.
 #[inline]
 pub fn project_pos(lon: f64, lat: f64) -> Pos {
     const WORLD: f64 = 4_294_967_296.0;
@@ -64,7 +60,6 @@ pub fn project_pos(lon: f64, lat: f64) -> Pos {
     grid_steps(x, y)
 }
 
-// The one rounding to the grid: nearest grid point per axis, ties to even; x clamped to 0..=2^32, y to 0..=2^32 - 16.
 pub fn grid_point(x: f64, y: f64) -> WorldXY {
     grid_steps(x, y).into()
 }
@@ -89,7 +84,6 @@ pub fn unproject(p: WorldXY) -> (f64, f64) {
 // Along units per radian of great circle: 2^28 per full turn.
 const ALONG_PER_RADIAN: f64 = (1u32 << 27) as f64 / PI;
 
-// Haversine in along units (2π / 2^28 radians), nearest, ties to even; symmetric in a and b.
 pub fn along_steps(a: Pos, b: Pos) -> u32 {
     let (a, b) = (a.min(b), a.max(b));
     let at = |p: Pos| {
@@ -106,7 +100,6 @@ pub fn along_steps(a: Pos, b: Pos) -> u32 {
     (radians * ALONG_PER_RADIAN).round_ties_even() as u32
 }
 
-// 62-bit Hilbert index of a position, the east edge read as the west edge.
 pub fn tiebreak(p: Pos) -> u64 {
     let p = WorldXY::from(p).wrapped();
     Node {
@@ -117,18 +110,15 @@ pub fn tiebreak(p: Pos) -> u64 {
     .hilbert()
 }
 
-// Mercator's scale, 1 / cos(lat), at the position `tiebreak` indexes.
 pub fn tiebreak_scale(tiebreak: u64) -> f64 {
     let y = Node::from_hilbert(31, tiebreak).y;
     math::cosh(PI * (1.0 - f64::from(y) / f64::from(1u32 << 30)))
 }
 
-// World units per pixel of a 256 px tile at zoom z.
 pub fn world_per_px(z: u8) -> f64 {
     2f64.powi(24 - i32::from(z))
 }
 
-// Grid steps from a frame origin; never wrapped.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GridXY {
     pub x: i32,
@@ -143,7 +133,6 @@ pub struct GridRect {
     pub max_y: i32,
 }
 
-// Origin of the working form in unwrapped world units, a grid point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Frame {
     pub x: i64,
@@ -151,7 +140,6 @@ pub struct Frame {
 }
 
 impl Frame {
-    // The frame that reads world copy k: a stored x lands at x + k * 2^32 in this frame.
     pub fn world_copy(self, k: i64) -> Frame {
         Frame {
             x: self.x - (k << 32),
@@ -159,7 +147,6 @@ impl Frame {
         }
     }
 
-    // (p - origin) >> GRID_SHIFT, no wrap.
     pub fn to_grid(&self, p: WorldXY) -> GridXY {
         GridXY {
             x: ((p.x as i64 - self.x) >> GRID_SHIFT) as i32,
@@ -167,7 +154,6 @@ impl Frame {
         }
     }
 
-    // The inverse of `to_grid` in this frame, no wrap: read a position back with the frame it was read with.
     pub fn to_world(&self, p: GridXY) -> WorldXY {
         WorldXY {
             x: (self.x + (i64::from(p.x) << GRID_SHIFT)) as u64,
@@ -175,7 +161,6 @@ impl Frame {
         }
     }
 
-    // Outward: min rounds down, max rounds up to the grid.
     pub fn rect(&self, r: WorldRect) -> GridRect {
         const UP: i64 = (1 << GRID_SHIFT) - 1;
         GridRect {

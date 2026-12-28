@@ -1,5 +1,3 @@
-// The only crate that reads Parquet.
-
 mod attrs;
 mod cache;
 mod centre;
@@ -65,21 +63,15 @@ pub use settings::load_settings;
 pub struct IngestOptions {
     pub source: Source,
     pub store: PathBuf,
-    // None = the whole source.
     pub bbox: Option<Bbox>,
-    // Checked by `load_settings`, possibly narrowed to what a profile reads.
     pub settings: IngestSettings,
     pub cache: bool,
-    // Read the store back and compare its checksum with the chunks'.
     pub verify: bool,
     pub resources: Resources,
-    // The folder of the land cover files, read when the settings hold `daylight_landcover.polygon`.
     pub landcover: PathBuf,
-    // Read when the settings hold `natural_earth.polygon` or a `natural_earth` column.
     pub natural_earth: PathBuf,
 }
 
-// A local hive directory (theme=*/type=*/*.parquet) or a release base URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Dir(PathBuf),
@@ -117,7 +109,6 @@ pub enum IngestError {
     Http { url: String, message: String },
     #[error("elevation {url}: {message}")]
     Elevation { url: String, message: String },
-    // A file of a second source (`[ingest] <key>`) missing, unfetchable or unreadable.
     #[error("[ingest] {key}: {at}: {message}")]
     Source {
         key: &'static str,
@@ -130,7 +121,6 @@ pub enum IngestError {
 
 pub type Result<T, E = IngestError> = std::result::Result<T, E>;
 
-// A written shard's counts, entry (None when it holds nothing) and check.
 pub(crate) type Shard = (Counts, Option<ShardEntry>, u128);
 
 pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
@@ -323,7 +313,6 @@ pub fn run(opts: &IngestOptions, run: &mut Run) -> Result<()> {
     }
 }
 
-// The lon/lat box of the shards' bounds (grid steps, inclusive); None when no shard holds a piece.
 fn stored_bounds(bounds: impl Iterator<Item = [u32; 4]>) -> Option<Bbox> {
     let b = bounds.fold([u32::MAX, u32::MAX, 0, 0], |a, b| {
         [

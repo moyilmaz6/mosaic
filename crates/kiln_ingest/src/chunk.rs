@@ -10,7 +10,6 @@ use crate::attrs::AttrPath;
 use crate::map::Raw;
 use crate::spill::{get_xy, put_xy};
 
-// One row group's output for one dataset in flat arrays; `local` is a feature's row in the row group.
 #[derive(Debug)]
 pub(crate) struct Chunk {
     pub features: Vec<FeatDesc>,
@@ -20,26 +19,21 @@ pub(crate) struct Chunk {
     pub wide: Vec<WideDesc>,
     pub xy: Vec<Pos>,
     pub keep: Vec<KeepZoom>,
-    // Strokes: parallel to `xy`; empty otherwise.
     pub along: Vec<u32>,
-    // One per listed attribute, in settings order; values of the features in order.
     pub attrs: Vec<AttrColumn>,
-    // Strokes: each feature's ranges from `FeatDesc::range`, tuple ids local to the tuple table in force.
     pub ranges: Vec<RangeRow>,
-    // A new tuple table, in force for this chunk and the chunks after it up to the next one.
     pub tuples: Option<Tuples>,
     pub classes: ClassDict,
     pub counts: Counts,
 }
 
-// One column per tuple field over `len` tuple rows.
 #[derive(Debug)]
 pub(crate) struct Tuples {
     pub columns: Vec<AttrColumn>,
     pub len: u32,
 }
 
-// id: low word first. fact: area_m2 (polygon), length_m (line), 0 (point). class: chunk-local code.
+// id: low word first. fact: area_m2 (polygon), length_m (line), 0 (point).
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct FeatDesc {
@@ -57,7 +51,6 @@ pub(crate) struct FeatDesc {
     pub piece: u32,
 }
 
-// polygon: part index of this part's outer ring; role: `PartRole` code.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct PartDesc {
@@ -68,7 +61,7 @@ pub(crate) struct PartDesc {
     pub _0: u8,
 }
 
-// cell: z13 Hilbert index; bbox: vertex extent in cell size / 16384 from the centre, outward, saturated.
+// cell: z13 Hilbert index; bbox: in cell size / 16384 from the centre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct PieceDesc {
@@ -87,9 +80,7 @@ pub(crate) struct PieceDesc {
 }
 
 impl PieceDesc {
-    // The piece is its whole part: no staircase.
     pub const WHOLE: u8 = 1;
-    // Every piece of the feature is in this cell.
     pub const LOCAL: u8 = 2;
 }
 
@@ -104,7 +95,6 @@ pub(crate) struct InteriorDesc {
     pub _0: [u8; 7],
 }
 
-// A polygon with a piece outside LOCAL: its index in `Chunk::features`, its pieces' box, inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct WideDesc {
@@ -113,7 +103,6 @@ pub(crate) struct WideDesc {
     pub hi: Pos,
 }
 
-// Valid bits, one per feature, beside the packed values of the valid ones.
 #[derive(Clone, Debug)]
 pub(crate) struct AttrColumn {
     pub valid: Vec<u64>,
@@ -121,7 +110,6 @@ pub(crate) struct AttrColumn {
     pub values: AttrValues,
 }
 
-// Lists hold item counts; a map is a list of key, value pairs (its count is the pair count).
 #[derive(Clone, Debug)]
 pub(crate) enum AttrValues {
     Bool(Vec<u64>),
@@ -138,7 +126,6 @@ pub(crate) enum AttrValues {
     },
 }
 
-// Chunk-local class keys (subtype, class); a length of `ClassDict::NONE` is an absent value.
 #[derive(Debug, Default)]
 pub(crate) struct ClassDict {
     pub lens: Vec<[u32; 2]>,
@@ -161,7 +148,6 @@ impl Clone for ClassDict {
 impl ClassDict {
     pub const NONE: u32 = u32::MAX;
 
-    // The code of a key, added when new; None past u16 codes.
     pub fn code(&mut self, key: [Option<&[u8]>; 2]) -> Option<u16> {
         let lens = key.map(|k| k.map_or(Self::NONE, |b| b.len() as u32));
         self.probe.clear();
@@ -184,7 +170,6 @@ impl ClassDict {
 }
 
 impl AttrColumn {
-    // An empty column of the stored form of `kind`.
     pub fn new(kind: AttrKind, rows: usize) -> AttrColumn {
         let words = rows.div_ceil(64);
         AttrColumn {
@@ -207,7 +192,6 @@ impl AttrColumn {
         }
     }
 
-    // Row `i`'s value, rows set in ascending order; a value of another kind is not set.
     pub fn put_str(&mut self, i: usize, value: &[u8]) {
         if let AttrValues::Str { lens, bytes } = &mut self.values {
             lens.push(value.len() as u32);
@@ -318,7 +302,6 @@ impl Chunk {
     }
 }
 
-// join: z8 Hilbert index of the owning cell; cut: `LineChunk::cuts` entry, NO_CUT for a whole part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct LineRec {
@@ -342,7 +325,6 @@ pub(crate) struct LineCut {
     pub _0: u32,
 }
 
-// `attr` indexes `range_attributes`; bytes values[value..value + len]; `between` when `whole` is 0.
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct RangedRec {
@@ -354,7 +336,6 @@ pub(crate) struct RangedRec {
     pub whole: u16,
 }
 
-// travel: 1 along, -1 against, 0 either or none; a ramp never pairs; refs sorted in `LineChunk::refs`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Way {
@@ -365,7 +346,6 @@ pub(crate) struct Way {
     pub link: u8,
 }
 
-// Per source row the tuple head and its ranged values, and with centre lines its way.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LineChunk {
     pub lines: Vec<LineRec>,
@@ -443,7 +423,6 @@ impl LineChunk {
     }
 }
 
-// Work file codecs: every Vec as a u64 element count and its bytes, points as deltas; decode copies.
 fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
@@ -569,7 +548,6 @@ impl AttrColumn {
 }
 
 impl Chunk {
-    // The chunk and its raw rings (empty when None) as one work file frame.
     pub fn encode(&self, raw: Option<&Raw>, out: &mut Vec<u8>) {
         put(out, &self.features);
         put(out, &self.parts);

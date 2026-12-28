@@ -86,7 +86,6 @@ def hall_cuts():
             arched(HALF + s * 3.0, 1.5, 1.8, 4.95, 1.0)
 
 
-# A tiled roof plane from the eave line (x, z) up to `top`, SLAB thick, overhanging `over` at the eave and `ends` past y0 and y1.
 def slab(eave, top, over, ends):
     dx, dz = top[0] - eave[0], top[1] - eave[1]
     length = math.hypot(dx, dz)

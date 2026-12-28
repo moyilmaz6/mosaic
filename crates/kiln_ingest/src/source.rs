@@ -24,7 +24,6 @@ use crate::{IngestError, Result, Source, io_error};
 
 pub(crate) const BATCH_ROWS: usize = 8192;
 
-// One Parquet file of the source, read through `Handle`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SourceFile {
     pub ty: kiln_core::DataType,
@@ -47,7 +46,6 @@ impl Location {
     }
 }
 
-// Files of one type that may hold features in `bbox`; a remote source asks `remote::list_files`.
 pub(crate) fn list_files(
     remote: &Remote,
     source: &Source,
@@ -93,7 +91,6 @@ pub(crate) fn list_files(
         .collect()
 }
 
-// Strings and binaries read as views of the pages, the key columns as dictionaries.
 pub(crate) struct OpenFile {
     pub file: SourceFile,
     meta: ArrowReaderMetadata,
@@ -151,7 +148,6 @@ impl OpenFile {
         self.meta.metadata().row_groups()
     }
 
-    // Unknown statistics keep the row group.
     pub fn overlaps(&self, rg: usize, bbox: &Bbox) -> bool {
         let rg = &self.row_groups()[rg];
         let stat = |name: &str, max: bool| -> Option<f64> {
@@ -174,7 +170,6 @@ impl OpenFile {
         !outside
     }
 
-    // The leaf columns under dotted paths (lists and maps are transparent), and which paths exist.
     pub fn mask<'a>(&self, paths: impl Iterator<Item = &'a str>) -> (ProjectionMask, Vec<bool>) {
         let fields = self.meta.schema().fields();
         let mut leaves = Vec::new();
@@ -194,7 +189,6 @@ impl OpenFile {
         (mask, found)
     }
 
-    // The byte ranges of row group `rg`'s masked column chunks.
     pub fn chunks(&self, rg: usize, mask: &ProjectionMask) -> Vec<Range<u64>> {
         self.row_groups()[rg]
             .columns()
@@ -208,7 +202,6 @@ impl OpenFile {
             .collect()
     }
 
-    // A remote file with nothing fetched fetches the row group here.
     pub fn read(
         &self,
         rg: usize,
@@ -302,15 +295,12 @@ fn mark(dt: &DataType, names: &[&str], first: usize, leaves: &mut Vec<usize>) ->
     }
 }
 
-// Row groups of remote files fetched ahead of their reader, in the order it is expected to read them.
 pub(crate) struct Prefetcher {
-    // (file, row group) to its fetch.
     index: HashMap<(usize, usize), usize>,
     pool: Prefetch,
 }
 
 impl Prefetcher {
-    // `file(f)` is file `f` and the mask its row groups are read with.
     pub fn new<'a>(
         order: impl IntoIterator<Item = (usize, usize)>,
         file: impl Fn(usize) -> (&'a OpenFile, &'a ProjectionMask),
@@ -332,7 +322,6 @@ impl Prefetcher {
         }
     }
 
-    // None for a row group of a local file.
     pub fn take(&self, f: usize, rg: usize) -> Result<Option<Fetched>> {
         self.index
             .get(&(f, rg))
@@ -341,7 +330,6 @@ impl Prefetcher {
     }
 }
 
-// Ranges of a remote file in memory: each one's start and bytes, by start.
 pub(crate) struct Fetched(Vec<(u64, Bytes)>);
 
 impl Fetched {

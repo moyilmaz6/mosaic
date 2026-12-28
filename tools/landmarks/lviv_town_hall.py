@@ -17,7 +17,6 @@ COURT_BOX = (-18.75, 14.75, 14.44, 18.66, -18.6)
 TOWER_BASE = [(-4.56, -23.88), (6.8, -23.9), (6.81, -10.24), (-4.5, -10.2)]
 INNER_BLOCK = (8.0, 14.6, -11.2, 9.25)
 
-# Fronts walked with the outside on the left: (from, to, bays, margin at start, margin at end, five-bay centre).
 FRONTS = [
     (OUTER[0], OUTER[1], 15, 2.05, 2.05, True),
     (OUTER[1], OUTER[2], 7, 2.0, 1.2, False),
@@ -80,7 +79,6 @@ def window(u, w, sill, head):
     return kit.opening(w, sill, head, head, u=u)
 
 
-# Inside: u along tower face k (k quarter turns clockwise from the +y face) from its centre, y out of it, z up.
 @contextmanager
 def tface(k, half):
     with kit.frame(TX, TY, turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):

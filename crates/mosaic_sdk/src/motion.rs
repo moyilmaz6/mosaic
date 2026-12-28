@@ -44,7 +44,6 @@ enum Path {
 }
 
 impl Fly {
-    // `duration` in seconds, at most the feel's longest move; `None` takes a time from the path's length; a spring takes its own.
     pub(crate) fn new(
         from: Camera,
         to: Camera,
@@ -101,7 +100,6 @@ impl Fly {
         }
     }
 
-    // A spring move keeps `velocity`, the camera's as `moved` measures it per second, along its own path; a Bezier move starts still.
     pub(crate) fn keeping(mut self, velocity: Option<[f64; 3]>) -> Fly {
         let (Some(v), mosaic::Curve::Spring { .. }) = (velocity, self.ease.curve()) else {
             return self;
@@ -154,7 +152,6 @@ impl Fly {
     }
 }
 
-// The change from `a` to `b`: points east and north at `a`'s zoom, and zoom levels counted as points.
 pub(crate) fn moved(a: Camera, b: Camera) -> [f64; 3] {
     let per_degree = TILE * a.zoom.exp2() / 360.0;
     let east = (b.lon - a.lon + 540.0).rem_euclid(360.0) - 180.0;
@@ -206,7 +203,6 @@ pub(crate) struct Zoom {
 }
 
 impl Zoom {
-    // `by` zoom levels about `at` over `time` seconds on `ease`.
     pub(crate) fn new(
         from: Camera,
         at: [f64; 2],

@@ -5,14 +5,13 @@ import kit
 
 WHITE, INSIDE, GLASS = "trencadis", "marble_shade", "glass"
 
-# The shells' plan (OpenStreetMap way 23433773, a pointed oval): half-width at y metres from the centre along the axis.
+# OpenStreetMap way 23433773.
 PLAN = [
     (0.0, 44.2), (10.0, 43.0), (20.0, 40.3), (30.0, 36.9), (40.0, 32.8), (50.0, 27.8), (60.0, 22.0),
     (65.0, 18.7), (70.0, 15.3), (75.0, 11.5), (80.0, 7.4), (84.0, 3.9), (86.0, 2.1), (88.3, 0.0),
 ]
 REACH = 88.3
 
-# The south-west shell along s = y / REACH: its beak at s = 1 (south-east), its eye toward s = -1; the other shell is it turned 180 degrees.
 CREST = [
     (-1.0, 26.0), (-0.95, 36.0), (-0.9, 42.0), (-0.84, 47.5), (-0.7, 55.0), (-0.55, 61.0), (-0.35, 63.5),
     (-0.21, 64.0), (0.0, 61.5), (0.18, 55.0), (0.4, 48.0), (0.62, 41.0), (0.85, 33.5), (1.0, 29.0),
@@ -21,7 +20,6 @@ FOOT = [
     (-1.0, 22.0), (-0.97, 21.0), (-0.9, 15.0), (-0.8, 9.0), (-0.7, 4.0), (-0.6, 0.0), (0.1, 0.0), (0.18, 5.5),
     (0.39, 13.0), (0.55, 19.5), (0.65, 23.0), (0.8, 25.5), (1.0, 26.5),
 ]
-# The eye: (s, middle, half height) of the opening between the shell's foot band and its rim.
 EYE = [
     (-1.0, 24.0, 0.0), (-0.97, 24.0, 0.0), (-0.9, 28.5, 7.5), (-0.8, 31.0, 13.0), (-0.65, 32.5, 18.5),
     (-0.5, 33.0, 22.0), (-0.4, 32.0, 21.0), (-0.3, 29.25, 16.75), (-0.22, 25.5, 10.5), (-0.15, 19.1, 0.0),
@@ -30,7 +28,6 @@ EYE_END = -0.15
 GAP, SKIN, BULGE, POINT = 2.5, 1.2, 2.5, 4.0
 COLUMNS, FOOT_ROWS, RIM_ROWS = 110, 6, 16
 
-# The body between the shells: (z0, z1, colour, set back from the shells, longest reach along y).
 LEVELS = [
     (0.0, 17.0, GLASS, 4.0, 64.0),
     (6.0, 7.2, WHITE, 1.5, 46.0),
@@ -46,15 +43,12 @@ LEVELS = [
 ]
 ROUND = (30.0, 3.0)
 FAN_FROM, FAN_TOP, FIN_PITCH, FIN_R = 40.0, 17.0, 3.0, 0.4
-# The row of round windows in the terrace wall inside each eye: the wall's level, height, radius, pitch and stretch along y.
 PORTHOLES = (5, 28.5, 0.9, 4.5, 22.0, 80.0)
 
-# The feather's top centreline (y, z), from its foot on the ground in the north-west to its tip over the south-east end.
 SPINE = [
     (-126.0, 0.0), (-110.0, 20.0), (-90.0, 37.0), (-65.0, 53.0), (-30.0, 67.0), (5.0, 75.0), (35.0, 73.5),
     (58.0, 67.0), (74.0, 58.0), (85.0, 48.0), (92.0, 40.0), (96.0, 33.0),
 ]
-# Along the feather by y: (y, half width, depth).
 BLADE = [(-126.0, 2.8, 1.4), (-90.0, 5.2, 2.4), (-40.0, 7.5, 3.6), (45.0, 7.5, 3.6), (80.0, 6.2, 2.8), (96.0, 4.8, 1.8)]
 POST = (59.0, 0.9, 3.0, 37.0)
 
@@ -150,7 +144,6 @@ def mid(points):
     return tuple(sum(c) / len(points) for c in zip(*points))
 
 
-# A thickened skin over a grid of outer points (columns along y, rows up the section): outer faces white, inner shaded, all four rims closed.
 def skin(outer, inner, normals, rims):
     cols, rows = len(outer), len(outer[0])
     for j in range(cols - 1):
@@ -205,7 +198,6 @@ def shell():
         strip(s_values, RIM_ROWS, lambda s: bands(s)[2], lambda s: bands(s)[3], (eye, always))
 
 
-# How far out from the axis the body may reach at (y, z) inside both shells, 0 where a shell's crest is too low.
 def room(y, z):
     out = math.inf
     for yy in (y, -y):
@@ -235,7 +227,6 @@ def body():
         kit.prism(points, z0, z1, colour, cap=GLASS if z1 == LEVELS[-1][1] else None)
 
 
-# White fins standing on the glazed fan at each end, under the deck.
 def fans():
     for sign in (1.0, -1.0):
         points = ring(FAN_TOP, LEVELS[0][3], LEVELS[0][4], step=0.5)
@@ -254,7 +245,6 @@ def fans():
             kit.bar((x + dx, y + dy, 0.5), (x + dx, y + dy, FAN_TOP), FIN_R, WHITE, sides=4)
 
 
-# Dark round windows along the terrace wall where the other shell's eye shows it, on the north-east side toward the south-east end.
 def portholes():
     level, z, r, pitch, y0, y1 = PORTHOLES
     _, z1, _, back, reach = LEVELS[level]

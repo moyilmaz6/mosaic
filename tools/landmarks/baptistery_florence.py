@@ -48,7 +48,6 @@ def bands(z0, z1, first, second):
     return [(z0 + (z1 - z0) * i / n, first if i % 2 == 0 else second) for i in range(n)]
 
 
-# A pier wrapping corner `corner` of a Loop, `width` along each face, from v0 to v1 out; stripes are (z, colour) up to z1.
 def pier(path, corner, width, v0, v1, stripes, z1, cap):
     u, n = path.bends[corner], path.length
     ring = [path.point((u + d) % n, v) for v, ds in ((v0, (-width, 0.0, width)), (v1, (width, 0.0, -width))) for d in ds]

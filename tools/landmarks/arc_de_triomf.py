@@ -45,7 +45,6 @@ def shafts():
     return [(sx * x, sy * CORE_Y) for x in SHAFT_X for sx in (1, -1) for sy in (1, -1)]
 
 
-# Elevation outline (across, z) extruded from y0 to y1 on both long faces (FACES) or both ends (ENDS).
 def mirrored(points, y0, y1, colour, turns=FACES, base=None):
     for t in turns:
         with kit.frame(turn=t):
@@ -75,7 +74,6 @@ def disc(u, z, r, sides=12):
     return [(u + r * math.cos(2 * math.pi * k / sides), z + r * math.sin(2 * math.pi * k / sides)) for k in range(sides)]
 
 
-# Stone roundels on the base band: one on every shaft flat that stands clear of the core, and along the faces between.
 def roundels():
     z = sum(BASE_BAND) / 2
     r = SHAFT + BANDS[0][1]
@@ -122,7 +120,6 @@ def crest():
     mirrored(shield, CORE_Y - 0.5, CORE_Y + 0.75, STONE)
 
 
-# Figures in relief along a frieze `half` wide from its recessed back, the middle one tallest.
 def reliefs(count, half, back, turns):
     step = 2 * (half - 0.8) / (count - 1)
     for t in turns:

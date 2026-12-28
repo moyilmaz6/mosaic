@@ -49,12 +49,10 @@ def circle(r, z, segments=24):
     return [(r * math.cos(2 * math.pi * i / segments), z + r * math.sin(2 * math.pi * i / segments)) for i in range(segments)]
 
 
-# In a frame whose wall face is y = 0 with the outside toward +y: an opening `depth` deep, its reveals `side`, its back `back`.
 def hole(points, depth, side=RECESS, back=GLASS, u=0.0):
     kit.hole([(p + u, q) for p, q in points], depth, side, back)
 
 
-# A band in the wall plane between two (u, z) polylines walked the same way, from y0 to y1; its rims smooth, its ends capped unless closed.
 def strip(inner, outer, y0, y1, colour, closed=False, rims=None):
     n = len(inner)
     with kit.welded():
@@ -76,13 +74,11 @@ def arc(u, z, r, a0, a1, segments):
     return [(u + r * math.cos(a0 + (a1 - a0) * i / segments), z + r * math.sin(a0 + (a1 - a0) * i / segments)) for i in range(segments + 1)]
 
 
-# A flat stone ring in the wall plane round (u, z), `proud` in front of it.
 def ring(u, z, r0, r1, proud, colour=STONE, segments=16):
     full = 2 * math.pi * (segments - 1) / segments
     strip(arc(u, z, r0, 0.0, full, segments - 1), arc(u, z, r1, 0.0, full, segments - 1), -0.05, proud, colour, closed=True)
 
 
-# A stone band round an opening (arched, or square-headed with arch=False): jambs, sill and head, `band` wide, `proud` in front of the wall.
 def surround(u, width, sill, head, band, proud, colour=STONE, segments=8, arch=True, back=-0.05):
     w = width / 2
     spring = head - w if arch else head

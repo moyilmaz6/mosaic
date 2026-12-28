@@ -12,7 +12,6 @@ use skrifa::{Font, ScalerFont, Tag};
 use super::FaceSpec;
 use super::sdf::PPEM;
 
-// Bytes the host keeps alive until dropped; the last font made from them drops them.
 pub struct FontData(Arc<dyn AsRef<[u8]> + Send + Sync>);
 
 impl FontData {
@@ -36,7 +35,6 @@ pub struct DeviceFont {
     pub axes: Vec<([u8; 4], f32)>,
 }
 
-// `id` is unique in the process; the answer names it, and one to an ask no longer open is dropped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceAsk {
     pub id: u64,
@@ -47,7 +45,6 @@ pub struct DeviceAsk {
     pub italic: bool,
 }
 
-// A look file by name; its answer names the same `generation`, and one for an older look is dropped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LookFile {
     pub name: String,
@@ -60,7 +57,6 @@ pub enum Ask {
     Font(LookFile),
     Icon(LookFile),
     DeviceFont(DeviceAsk),
-    // A model file by its name in the style, from the look's `models/`.
     Model(LookFile),
 }
 
@@ -72,7 +68,6 @@ pub struct FaceInfo {
     pub italic: bool,
 }
 
-// Every face in a font file, a collection's in order.
 pub fn faces(bytes: &[u8]) -> Vec<FaceInfo> {
     let Ok(file) = FileRef::new(bytes) else {
         return Vec::new();
@@ -98,7 +93,6 @@ pub fn faces(bytes: &[u8]) -> Vec<FaceInfo> {
         .collect()
 }
 
-// Whether the face maps every character of `text` that is not a space or a control.
 pub fn covers(bytes: &[u8], index: u32, text: &str) -> bool {
     let Ok(font) = FontRef::from_index(bytes, index) else {
         return false;
@@ -181,7 +175,6 @@ impl Fonts {
         self.faces.len()
     }
 
-    // A new look asks again for its files; slots are never reused, so old glyph images stay unread.
     pub fn set_faces(&mut self, faces: Vec<FaceSpec>, generation: u64) {
         self.generation = generation;
         self.files.clear();

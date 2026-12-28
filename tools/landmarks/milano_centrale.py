@@ -16,7 +16,6 @@ PORTALS = (-16.8, 0.0, 16.8)
 CRESTS = ((-23.4, -7.6), (-7.6, 7.6), (7.6, 23.4))
 
 
-# A wall face from a to b looking along `out`: u runs from a to b, v outward, z up.
 class Side:
     def __init__(self, a, b, out):
         self.a = Vector(a)
@@ -79,7 +78,6 @@ def centres(c0, c1, count):
     return [c0 + (k + 0.5) * (c1 - c0) / count for k in range(count)]
 
 
-# A closed block; each face ("s", "e", "n", "w") takes bands (z0, z1, hole(u), centres along x or y).
 def block(x0, x1, y0, y1, z0, z1, top=STONE, **faces):
     corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
     outs = {"s": (0, -1), "e": (1, 0), "n": (0, 1), "w": (-1, 0)}
@@ -97,7 +95,6 @@ def block(x0, x1, y0, y1, z0, z1, top=STONE, **faces):
         kit.face([(x, y, z0) for x, y in corners], (0, 0, -1), top)
 
 
-# A segmental barrel over x0..x1, y0..y1 from z, its axis along "x" or "y", rising `rise`; `end` colours its two end faces.
 def vault(x0, x1, y0, y1, z, rise, colour, along, end=STONE, steps=12):
     a0, a1, e0, e1 = (y0, y1, x0, x1) if along == "x" else (x0, x1, y0, y1)
     arc = kit.segmental(a0, a1, z, rise, steps)
@@ -203,7 +200,6 @@ def side_block():
     kit.box(92.5, 58.4, 16.2, 108.6, 59.6, 17.3, STONE)
 
 
-# A hipped roof cut flat `rise` above its eaves at z, its top drawn in by `inset` on every side.
 def tray(x0, x1, y0, y1, z, rise, inset, colour):
     lo = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
     hi = [(x0 + inset, y0 + inset, z + rise), (x1 - inset, y0 + inset, z + rise), (x1 - inset, y1 - inset, z + rise), (x0 + inset, y1 - inset, z + rise)]

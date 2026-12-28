@@ -110,7 +110,6 @@ view.look = look;
 view.tiles = tiles;
 show();
 
-// Spread over the window at the camera, closer together in the middle.
 const colours = ["#ff9e40", "#ff5973", "#66a6ff", "#ffd98c"];
 const { lon: middleLon, lat: middleLat, zoom: middleZoom } = view.camera;
 const point = 360 / (512 * 2 ** middleZoom);

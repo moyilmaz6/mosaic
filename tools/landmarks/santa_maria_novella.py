@@ -52,7 +52,6 @@ def arc(u, z, r, a0, a1, steps):
     return [(u + r * math.cos(a0 + (a1 - a0) * i / steps), z + r * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
 
 
-# In a side frame: the voussoirs over an opening (as kit.opening, round or pointed), `band` wide, standing from y0 to y1.
 def voussoirs(width, spring, crown, u, band, y0, y1, colour, steps=5):
     b, h = width / 2, crown - spring
     c = (b * b - h * h) / (2 * b)

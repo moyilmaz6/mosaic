@@ -9,18 +9,15 @@ BRICK, VOID = "brick_red", "void"
 SLAB = 0.2
 COLUMN_R = 0.5
 
-# The frame: +y along 104.3 degrees, the hall's axis (OpenStreetMap way 58942085); the east apse at +y, the baptistery at -x.
-# The ÖAI phase plan in its pixels (8.75 to the metre, north up, east right), placed by the baptistery (OSM's bump) and the site's paths.
+# OpenStreetMap way 58942085.
+# OpenStreetMap.
 PLAN_M, PLAN_X, PLAN_Y, AXIS = 8.75, 812.9, 411.0, -0.7
 
-# The outline: the hall from the west exedra to the east apse, the baptistery and its west annex on the north.
 FLOOR = [(7, 293), (145, 293), (145, 116), (379, 116), (379, 277), (1256, 277), (1256, 545), (7, 545)]
 
-# The domed church's four great piers (px0, px1) by bay and (py0, py1) by side, with their standing heights.
 PIER_BAYS = [(658, 691, 7.4), (799, 830, 9.0)]
 PIER_SIDES = [(322, 351, 291), (467, 497, 529)]
 
-# The pier church's piers along both rows.
 PIER_ROW = [(988, 1012), (1041, 1054), (1081, 1095), (1122, 1135), (1163, 1181)]
 
 
@@ -37,7 +34,6 @@ def noise(k):
     return math.sin(k * 12.9898 + 78.233) * 43758.5453 % 1.0
 
 
-# A wall broken along its length into stretches about 4 m long, their tops between low and high.
 def ragged(px0, py0, px1, py1, low, high, colour=RUBBLE, seed=0, gaps=()):
     along_x = px1 - px0 >= py1 - py0
     a0, a1 = (px0, px1) if along_x else (py0, py1)
@@ -62,7 +58,6 @@ def floor():
     kit.prism([plan(px, py) for px, py in FLOOR], 0.0, SLAB, RUBBLE, cap=RUBBLE_SHADE)
 
 
-# A half ring round (px, py) in plan pixels, open toward -y when `west`, else toward +y; its crown in `tops`, one per segment.
 def half_ring(px, py, r0, r1, tops, colour, west=False):
     count = len(tops)
     for k in range(count):
@@ -106,7 +101,6 @@ def narthex():
     ragged(536, 532, 594, 545, 1.5, 2.5, seed=10)
 
 
-# A great pier of the domed church and the arch over the aisle that ties it to the side wall at `wall`.
 def great_pier(px0, px1, height, p0, p1, wall):
     lo, hi = min(p0, wall), max(p1, wall)
     a0, a1 = (wall, p0) if wall < p0 else (p1, wall)
@@ -170,7 +164,6 @@ def east_apse():
     ragged(1181, 471, 1190, 532, 2.6, 3.6, seed=18, gaps=[(495, 512)])
 
 
-# The octagonal baptistery: the square shell, the marble-lined round room with four niches and four passages, the piscina.
 def baptistery():
     ragged(229, 116, 379, 126, 3.0, 4.4, seed=19)
     ragged(227, 126, 238, 293, 3.2, 4.6, seed=20)

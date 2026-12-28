@@ -5,7 +5,6 @@ use crate::feel::{Ease, Feel, at_zoom};
 use crate::globe::{MAX_LAT, world_x, world_y};
 use crate::gpu::{DrawCall, DrawUniform, Geometry, GlowRow, GlowRows, Gpu, Pipe};
 
-// A small point of light that faces the screen; where glows overlap they are stronger. It takes no room and no taps.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Glow {
     pub id: String,
@@ -19,7 +18,6 @@ pub struct Glow {
     pub brightness: f64,
 }
 
-// Times a glow's size at a camera zoom; between stops it runs straight, and past the ends it holds.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlowStop {
     pub zoom: f64,
@@ -47,7 +45,6 @@ pub(crate) struct Glows {
     fading: bool,
     start: Option<f64>,
     scale: Vec<GlowStop>,
-    // Each glow's row; one the app left out stays, fading to 0, until the set after its fade.
     ids: HashMap<String, usize>,
     rows: Vec<GlowRow>,
     held: Option<GlowRows>,
@@ -83,7 +80,6 @@ impl Glows {
         Ok(())
     }
 
-    // The whole set; a refused set keeps the one before. A glow that is not in a set counts as one of brightness 0.
     pub(crate) fn set_glows(&mut self, gpu: &Gpu, glows: Vec<Glow>) -> Result<(), GlowError> {
         let mut named = HashSet::with_capacity(glows.len());
         for g in &glows {

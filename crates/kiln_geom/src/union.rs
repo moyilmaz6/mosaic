@@ -20,7 +20,6 @@ const NONE: u32 = u32::MAX;
 const UNSET: i32 = i32::MIN;
 const OVER: i32 = 1 << 16;
 
-// One thread's buffers for `union` and `intersect`; nothing in them outlives a call but capacity.
 #[derive(Default)]
 pub struct UnionScratch(Work);
 
@@ -42,7 +41,6 @@ impl Status {
     }
 }
 
-// One output feature per group, empty unless `Done` or `Moved`; with `check`, one failing `feature_valid` is `Failed`.
 pub fn union(
     groups: &RingGroups,
     check: bool,
@@ -70,7 +68,6 @@ pub fn union(
     }
 }
 
-// The part of the one feature of `a` inside `b`; either may overlap itself, `b` may hold signed rings; snap rounding bends no edge onto `keep`'s border.
 pub fn intersect(
     a: &Rings,
     b: &Rings,

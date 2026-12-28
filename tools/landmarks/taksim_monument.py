@@ -40,7 +40,6 @@ def sector(r0, r1, centre, spread, steps=12):
     return outer + inner
 
 
-# The faces of the slab: (a, b) with the outside on the left, north, south, east, west.
 NORTH = ((-SLAB[0], SLAB[1]), (SLAB[0], SLAB[1]))
 SOUTH = ((SLAB[0], -SLAB[1]), (-SLAB[0], -SLAB[1]))
 EAST = ((SLAB[0], SLAB[1]), (SLAB[0], -SLAB[1]))
@@ -109,7 +108,6 @@ def slab():
             kit.prism(circle(mid, 9.58, 0.32), 0.0, 0.11, FIGURE, axis="y")
 
 
-# A figure `height` tall facing +y, standing at the origin: dress "coat", "suit" or "dress"; head "kalpak", "cap", "helmet", "scarf" or "bare"; arms "down", "folded" or "flag".
 def figure(height, dress, head, arms):
     s = height / 1.8
 
@@ -153,7 +151,6 @@ def figure(height, dress, head, arms):
                 kit.blob(s * 0.05, s * 0.06, FIGURE, *p(sx * 0.235, 0.07, 0.86), segments=8, steps=3)
 
 
-# A flag on its pole at (x, y) from z to top, leaning `lean` along x by the top, its cloth hanging furled down one side (+x, or -x when side < 0).
 def flag(x, y, z, top, side=1.0, drop=1.9, lean=0.0):
     kit.bar((x, y, z), (x + lean, y, top + 0.15), 0.055, FIGURE, sides=6)
 
@@ -163,7 +160,6 @@ def flag(x, y, z, top, side=1.0, drop=1.9, lean=0.0):
     kit.tube([at(top, 0.08), at(top - 0.35, 0.16), at(top - 0.9, 0.16), at(top - 1.5, 0.11), at(top - drop, 0.05)], [0.13, 0.19, 0.17, 0.12, 0.0], FIGURE, segments=8)
 
 
-# One face's group, facing +y: a front row on the drum, a row in the arch, a row raised behind on the plinth they share.
 def group(cast):
     for x, y, z, dress, head, arms in cast:
         with kit.frame(x, y, z):

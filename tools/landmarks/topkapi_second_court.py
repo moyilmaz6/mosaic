@@ -43,12 +43,10 @@ def finial(x, y, z, height):
     kit.lathe([(r * s, z + f * height) for r, f in profile], GILT, x, y, segments=10)
 
 
-# A porch of `count` round arches cut `depth` deep into a band on the line a..b (outside on the left), its back in shade.
 def porch(a, b, count, top, width, head, depth, colour=STONE):
     kit.openings(kit.Line(a, b), count, 0.0, top, width, 0.0, head, colour, SHADE, depth=depth, back=0.3, arch=True)
 
 
-# The same porch with pointed arches, `depth` deep, their springing at `spring`.
 def pointed(a, b, count, top, width, spring, crown, depth, colour=STONE):
     def band():
         kit.strip([a, b], -depth - 0.3, 0.0, 0.0, top, colour)
@@ -113,7 +111,6 @@ def ranges():
     porch((EAST_RANGE[0][0], -75.0), (COURT_FACE, -75.0), 9, RANGE_TOP, 3.0, 4.8, 3.0, BRICK)
 
 
-# A kitchen bay's hood: a lead octagonal pyramid on the roof and its tall plastered chimney with a dark mouth.
 def flue(x, y, z):
     with kit.frame(x, y, turn=22.5):
         kit.lathe([(HOOD_R, z), (HOOD_R - 0.3, z + 0.5), (1.1, HOOD_TOP), (0.0, HOOD_TOP)], LEAD, segments=8, smooth=False)

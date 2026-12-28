@@ -47,7 +47,6 @@ pub(crate) fn tile_point(z: u8, x: f64, y: f64) -> Vec3 {
     point(x / n * TAU - PI, (PI - y / n * TAU).sinh().atan())
 }
 
-// `N` rows of `N` points evenly over a tile, its corners among them.
 pub(crate) fn tile_grid<const N: usize>(t: TileKey) -> [[Vec3; N]; N] {
     let n = f64::from(1u32 << t.z);
     let step = |at: u32, i: usize| (f64::from(at) + i as f64 / (N - 1) as f64) / n * TAU;
@@ -105,7 +104,6 @@ impl TileKey {
     }
 }
 
-// A held tile and the part of it drawn: the quadrants of `square`, a key at or under `key`, bit i for `children()[i]`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Pick {
     pub key: TileKey,
@@ -122,7 +120,6 @@ impl Pick {
         }
     }
 
-    // The square on the tile's grid as x, y and side, then the quadrants; all zero for the whole tile.
     pub(crate) fn clip(self) -> [f32; 4] {
         if self == Pick::whole(self.key) {
             return [0.0; 4];

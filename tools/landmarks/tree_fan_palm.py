@@ -3,7 +3,6 @@ import math
 import kit
 
 HUB = (0.1, 0.05, 8.3)
-# Tiers of fans: count, turn, elevation, length, spread, droop; raised on top, the outer ones rising and curling down.
 TIERS = [(3, 20, 70, 3.8, 52, 20), (5, 36, 44, 3.4, 60, 50), (6, 0, 16, 3.3, 62, 80)]
 
 kit.tube([(0.0, 0.0, 0.0), (HUB[0], HUB[1], HUB[2] - 0.6)], [0.3, 0.25], "bark_palm", segments=6)

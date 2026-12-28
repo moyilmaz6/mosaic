@@ -53,7 +53,6 @@ def swallowtails(a, b, z, height, proud, width, pitch, notch=0.7, depth=0.6):
     kit.merlons(kit.Line((a, 0.0), (b, 0.0)), pitch, z, height, width, depth, STONE, offset=proud, notch=notch)
 
 
-# Inside a side frame: corbels carrying an arcade band `proud` off the face, then the gallery wall with its windows, then the battlements.
 def crown(length, proud, bay, pier, levels, windows, battlement, skip=()):
     corbel, arcade, arch_head, gallery, parapet = levels
     u0, u1 = -proud, length + proud
@@ -122,7 +121,6 @@ def tower():
                 kit.surround(dial, 0.35, 0.35, STONE_SHADE)
 
 
-# Inside a side frame between two column centres: the band over them with a round arch on its underside.
 def lintel(length):
     half = length / 2 - COL_R
     arc = kit.opening(2 * half, B_SPRING, B_SPRING, B_SPRING + half, u=length / 2)[2:]
@@ -154,13 +152,11 @@ def offsets(points, d):
     return [tuple(p) for p in kit.offset(points, d)]
 
 
-# One polygon through an outer ring (counter-clockwise) and a hole (clockwise), joined by a slit at their nearest corners.
 def keyhole(outer, hole):
     i, j = min(((i, j) for i in range(len(outer)) for j in range(len(hole))), key=lambda ij: math.dist(outer[ij[0]], hole[ij[1]]))
     return outer[i:] + outer[:i] + [outer[i]] + hole[j:] + hole[:j] + [hole[j]]
 
 
-# Quads between two rings, each facing along toward(midpoint).
 def band(lo, z0, hi, z1, colour, toward):
     n = len(lo)
     for j in range(n):

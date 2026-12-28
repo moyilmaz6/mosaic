@@ -1,6 +1,5 @@
 use kiln_core::{GRID_SHIFT, KeepZoom, Node, Pos};
 
-// `index` per vertex is its part-vertex index (unstored vertices dropped); a ring has no `along`.
 #[derive(Clone, Copy, Debug)]
 pub struct Part<'a> {
     pub xy: &'a [Pos],
@@ -10,11 +9,9 @@ pub struct Part<'a> {
     pub closed: bool,
 }
 
-// [left staircase][inside][right staircase], all in part direction; start..end indexes the cut's output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutPiece {
     pub cell: [u32; 2],
-    // Part-vertex index of the first inside vertex, or of the first right-staircase vertex when none.
     pub offset: u32,
     pub left: u16,
     pub right: u16,
@@ -32,7 +29,6 @@ pub struct CutScratch {
     walk: Vec<[u32; 2]>,
 }
 
-// Pieces per cell of level `grid` (<= 28); a crossed cell with no vertex gets staircases only.
 pub fn cut(
     part: Part<'_>,
     grid: u8,
@@ -195,14 +191,12 @@ fn nearest_smaller(
     }
 }
 
-// The cell of level z (<= 28) that holds p, as `Node::at` assigns points.
 #[inline]
 pub(crate) fn cell_of(z: u8, p: Pos) -> [u32; 2] {
     let c = Node::at(z, p.into());
     [c.x, c.y]
 }
 
-// Every cell of level z (<= 28) the closed segment a-b has a point in, in order from a's cell to b's.
 pub fn walk(a: Pos, b: Pos, z: u8, cells: &mut Vec<[u32; 2]>) {
     cells.clear();
     let shift = 32 - GRID_SHIFT - u32::from(z);

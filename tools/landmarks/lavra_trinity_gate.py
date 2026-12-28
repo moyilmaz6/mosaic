@@ -37,7 +37,6 @@ def on(a, b, x):
     return (x, a[1] + t * (b[1] - a[1]))
 
 
-# The two fronts over the gate as wall faces, the outside on the left of a to b.
 FRONTS = [(on(NW, SW, FRONT_S), on(NW, SW, FRONT_N)), (on(NE, SE, FRONT_N), on(NE, SE, FRONT_S))]
 NORTH = (NW, NE)
 SOUTH = (SE, SW)

@@ -30,7 +30,6 @@ pub(super) enum Role {
     Yields,
 }
 
-// Each stretch's own record; a yielding volume's are left to `raise`, which knows what its cut keeps.
 pub(super) fn border_records(layer: u16, borders: &[Border], on_edge: &mut Vec<OnEdge>) {
     on_edge.extend(
         borders
@@ -114,7 +113,6 @@ pub(super) fn volumes(
     raise(rule.layer, rule.check_union, rule.weld, s, counts).ok_or_else(|| at.union_failed())
 }
 
-// The volumes of `rows` in order, each that yields less the grounded volumes it meets; None when a union fails.
 pub(super) fn raise(
     layer: u16,
     check: bool,
@@ -240,7 +238,6 @@ pub(super) fn yields(cols: &Columns, f: u32, column: Option<usize>) -> bool {
     column.is_some_and(|c| cols.get(c, f) == Some(1))
 }
 
-// The rounded heights of a volume row: columns 1 and 2 hold its top and base in metres, null as 0.
 pub(super) fn heights(cols: &Columns, f: u32, class: usize, clamped: &mut u64) -> Heights {
     let per_m = f64::from((1.0 / tessera::HEIGHT_STEP_M).round());
     let mut step = |c: usize| {

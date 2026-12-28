@@ -48,7 +48,6 @@ def slab(rows, cap=STONE):
     kit.loft([(z, square(h)) for z, h in rows], STONE, cap=cap, smooth=False)
 
 
-# Inside: u along face k (k quarter turns clockwise from the +y face) from its centre, toward the viewer's left; y out of it, z up.
 @contextmanager
 def face(k, half=HALF):
     with kit.frame(turn=90.0 * k), kit.side((-half, half), (half, half)), kit.frame(x=half):

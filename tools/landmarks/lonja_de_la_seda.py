@@ -18,7 +18,6 @@ COURT_TOP = 7.0
 TURRET_TOP = 19.6
 
 
-# The sides of a box (x0, x1, y0, y1) walked clockwise from its +y face: +y, +x, -y, -x; each outside on the left.
 def sides(box):
     x0, x1, y0, y1 = box
     corners = [(x0, y1), (x1, y1), (x1, y0), (x0, y0)]
@@ -37,7 +36,6 @@ def roundel(u, z, r, depth):
     kit.hole(kit.trace(kit.Polygon(r, 10, x=u, y=z)), depth, SHADE, SHADE)
 
 
-# Inside a side frame: merlons from z on the face, one square in plan at the side's first corner, the rest evenly spaced.
 def battlement(z, height, pitch, width, depth, length, corner=True):
     n = max(1, round((length - width) / pitch))
     step = (length - width) / n

@@ -37,7 +37,6 @@ def rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-# The wall colour above height z: a cream plinth, then red and cream courses from it.
 def course(z):
     if z < PLINTH - 1e-6:
         return CREAM
@@ -101,7 +100,6 @@ def window(x, y, turn, width, sill, head, depth=0.8, proud=0.8):
         kit.hole(arched(width, sill, head), depth, SHADE, GLASS, proud=proud)
 
 
-# The middle (x, y) of each arm's end face and its outward bearing.
 def arm_ends():
     yield 0.0, EAST, 0.0
     yield 0.0, WEST, 180.0
@@ -148,7 +146,6 @@ def cornice(r, z, depth, colour=CREAM, x=C[0], y=C[1]):
     kit.lathe([(r - 0.3, z - depth), (r + 0.35, z - 0.15), (r + 0.35, z), (r - 0.3, z)], colour, x, y, segments=48)
 
 
-# An Orthodox cross h tall from z, its bars t thick, its arms across x.
 def cross(x, y, z, h, t):
     kit.box(x - t / 2, y - t / 2, z, x + t / 2, y + t / 2, z + h, GOLD)
     kit.box(x - 0.26 * h, y - t / 2, z + 0.66 * h - t / 2, x + 0.26 * h, y + t / 2, z + 0.66 * h + t / 2, GOLD)
@@ -156,7 +153,6 @@ def cross(x, y, z, h, t):
     kit.bar((x - 0.17 * h, y, z + 0.36 * h), (x + 0.17 * h, y, z + 0.26 * h), t / 2, GOLD)
 
 
-# A gilt neck and ball under a cross, standing on (x, y, z): the whole finial reaches top.
 def finial(x, y, z, top, r):
     neck = 0.22 * (top - z)
     kit.lathe([(r, z - 0.1), (0.75 * r, z + 0.4 * neck), (0.45 * r, z + neck), (0.0, z + neck)], GOLD, x, y, segments=12)
@@ -238,7 +234,6 @@ def tower_body():
     striped(octagon, TIERS[-1][1], BELFRY_TOP, cap=CREAM, base=RED)
 
 
-# The four faces of a tier: a frame on each face's middle, its outward axis +y.
 def faces(hx, hy):
     for k in range(4):
         with kit.frame(0.0, TOWER_Y, turn=90.0 * k):

@@ -46,7 +46,6 @@ FIGURE = [(0.34, 0.0), (0.38, 1.0), (0.36, 1.6), (0.46, 2.55), (0.2, 2.75), (0.2
 NORMALS = [Vector((0.0, 1.0)), Vector((1.0, 0.0)), Vector((0.0, -1.0)), Vector((-1.0, 0.0))]
 
 
-# Face k: u runs along the face (toward face k + 1's side), v outward from the facade line, z up.
 class Face:
     def __init__(self, k):
         self.k = k

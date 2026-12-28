@@ -2,14 +2,12 @@
 pub(crate) type Rect = [f64; 4];
 
 pub(crate) const NO_OWNER: u32 = u32::MAX;
-// Marks the owner of a name's box when the name sits off its point.
 pub(crate) const MOVED: u32 = 1 << 31;
 
 pub(crate) fn grow(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1] - by, r[2] + by, r[3] + by]
 }
 
-// `grow(r, by)` scaled by `k` about its centre; exactly `grow(r, by)` where `k` is 1.
 pub(crate) fn spread(r: Rect, by: f64, k: f64) -> Rect {
     let [left, top, right, bottom] = grow(r, by);
     let (dx, dy) = (
@@ -23,7 +21,6 @@ pub(crate) fn widen(r: Rect, by: f64) -> Rect {
     [r[0] - by, r[1], r[2] + by, r[3]]
 }
 
-// A box's shorter side.
 pub(crate) fn side(r: Rect) -> f64 {
     (r[2] - r[0]).min(r[3] - r[1])
 }
@@ -58,7 +55,6 @@ pub(crate) fn bounds(points: &[[f64; 2]]) -> Rect {
     b
 }
 
-// Whether `r` overlaps a convex polygon, wound as `vec::hull` gives it, whose bounding box is `bbox`.
 pub(crate) fn overlaps_convex(r: Rect, poly: &[[f64; 2]], bbox: Rect) -> bool {
     if !overlaps(r, bbox) {
         return false;
@@ -73,7 +69,6 @@ pub(crate) fn overlaps_convex(r: Rect, poly: &[[f64; 2]], bbox: Rect) -> bool {
     !apart
 }
 
-// The boxes placed so far, in square cells over an area of the screen; a box outside it lands in the edge cells.
 #[derive(Default)]
 pub(crate) struct Grid {
     origin: [f64; 2],
@@ -116,12 +111,10 @@ impl Grid {
         )
     }
 
-    // Whether `r` overlaps a placed box, leaving out those of `ignore`.
     pub(crate) fn hits(&self, r: Rect, ignore: u32) -> bool {
         self.hits_owned(r, |owner| ignore == NO_OWNER || owner != ignore)
     }
 
-    // Whether `r` overlaps a placed box whose owner `counts`.
     pub(crate) fn hits_owned(&self, r: Rect, counts: impl Fn(u32) -> bool) -> bool {
         let ([x0, x1], [y0, y1]) = self.span(r);
         (y0..=y1).any(|y| {
@@ -134,7 +127,6 @@ impl Grid {
         })
     }
 
-    // The least owner above `after` among the placed boxes `r` overlaps.
     pub(crate) fn first_after(&self, r: Rect, after: u32) -> Option<u32> {
         let ([x0, x1], [y0, y1]) = self.span(r);
         (y0..=y1)
@@ -147,7 +139,6 @@ impl Grid {
             .min()
     }
 
-    // The owners of the boxes in the cells `r` spans, some more than once.
     pub(crate) fn near(&self, r: Rect) -> impl Iterator<Item = u32> + '_ {
         let ([x0, x1], [y0, y1]) = self.span(r);
         (y0..=y1)

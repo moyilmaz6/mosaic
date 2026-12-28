@@ -1,5 +1,3 @@
-// Line records joined into strokes per z8 join cell, simplified, cut into z13 pieces, in Hilbert order.
-
 use std::ops::Range;
 
 use kiln_core::{Counter, Counts, DatasetId, Pos, thread_cpu_s};
@@ -29,17 +27,13 @@ pub(crate) use walk::{Walked, cut_ends, pair_group, straightness};
 use walk::{pair_ends, walk};
 
 pub(crate) const NONE: u32 = u32::MAX;
-// Fixed sizes, so the store does not depend on the thread count.
 const PREP: usize = 1024;
 const BATCH: usize = 1024;
 const SLICE: usize = 8192;
 
-// Peak bytes a line shard in flight holds per input vertex of its join cells.
 pub(crate) const BYTES_PER_VERTEX: u64 = 140;
-// Bytes an input vertex counts toward `shard_bytes` when line shards are cut.
 const LINE_SHARD_BYTES_PER_VERTEX: u64 = 16;
 
-// Whole join cells: their range, input vertices and the row groups (group numbering) with lines in them.
 pub(crate) struct LineShard {
     pub name: String,
     pub joins: Range<u32>,
@@ -47,7 +41,6 @@ pub(crate) struct LineShard {
     pub rgs: Vec<usize>,
 }
 
-// Cut once their input vertices reach `shard_bytes`.
 pub(crate) fn cut(hists: &[&[(u32, u64)]], shard_bytes: u64) -> Vec<LineShard> {
     let mut all: Vec<(u32, u64)> = hists.iter().flat_map(|h| h.iter().copied()).collect();
     all.sort_unstable_by_key(|c| c.0);
@@ -83,7 +76,6 @@ pub(crate) fn cut(hists: &[&[(u32, u64)]], shard_bytes: u64) -> Vec<LineShard> {
     shards
 }
 
-// A row group's (join cell, vertices) of its lines, sorted by join cell.
 pub(crate) fn histogram(lc: &LineChunk) -> Vec<(u32, u64)> {
     let mut h: Vec<(u32, u64)> = (0..lc.lines.len())
         .map(|i| (lc.lines[i].join, lc.xy(i).len() as u64))
@@ -114,7 +106,6 @@ pub(crate) struct Ctx<'a> {
     chunks: &'a [LineChunk],
     keys: &'a [LineKey],
     blocks: &'a [PrepBlock],
-    // The join cell level: ends on its cell borders are border ends.
     pub level: u8,
 }
 
@@ -125,7 +116,6 @@ impl Ctx<'_> {
         block.lines[j].class
     }
 
-    // Travel along the entry as matching sees it: 1 with it, -1 against, 0 either way or on a ramp.
     #[inline]
     pub(crate) fn way(&self, entry: u32) -> (Way, i8) {
         let k = &self.keys[(entry >> 1) as usize];
@@ -139,7 +129,6 @@ impl Ctx<'_> {
         (way, travel)
     }
 
-    // The route ref hashes of a chain entry's line, sorted.
     #[inline]
     pub(crate) fn refs(&self, entry: u32) -> &[u64] {
         let k = &self.keys[(entry >> 1) as usize];

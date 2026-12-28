@@ -27,7 +27,6 @@ def square(half, x=0.0, y=0.0):
     return [(x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)]
 
 
-# A sunken court drawn on the flat ground: its floor, the kerb wall on the fence line, stone posts and the iron railing between them.
 def enclosure(path, floor, posts):
     kit.prism(floor, 0.0, FLOOR, PIT)
     kit.wall(path, 0.0, KERB, 0.5, SHADE, offset=0.25)
@@ -50,7 +49,6 @@ def ring_fence(centre, r):
     enclosure(path, corners, corners[::2])
 
 
-# Thutmose III's obelisk on Theodosius' pedestal: the stepped base, the relief block, the four bronze cubes, the granite shaft.
 def theodosius():
     kit.prism(square(2.3), 0.0, 0.5, MARBLE)
     kit.prism(square(2.0), 0.5, 2.4, MARBLE)
@@ -71,7 +69,6 @@ def theodosius():
     kit.needle(0.0, 0.0, 23.6, 25.6, 0.875 * math.sqrt(2), GRANITE, sides=4)
 
 
-# Constantine's rough-stone obelisk on its marble base, one string course near the top, a stubby point.
 def walled():
     kit.prism(square(2.45), 0.0, 0.4, MARBLE)
     kit.prism(square(2.2), 0.4, 2.2, MARBLE)
@@ -86,7 +83,6 @@ def walled():
     kit.needle(0.0, 0.0, 30.8, 32.0, half(30.8) * math.sqrt(2), MASONRY, sides=4)
 
 
-# The three bronze serpents twisted round each other on a stone block, broken off below the heads.
 def serpent():
     base, top = 0.45, 5.45
     kit.box(-0.75, -0.75, 0.0, 0.75, 0.75, base, SHADE)
@@ -130,7 +126,6 @@ def canopy_cuts():
             kit.hole(kit.opening(width, CAPITAL - 0.2, CROWN - width / 2, CROWN, u=length / 2, steps=6), 1.2, MARBLE, MARBLE)
 
 
-# The Kaiser's fountain: the octagonal marble basin-house with seven basins and a bronze door, eight dark porphyry columns, stilted arches and the verdigris dome.
 def fountain():
     kit.prism(octagon(4.45), 0.0, 0.2, SHADE)
     kit.prism(octagon(4.0), 0.2, PODIUM - 0.3, MARBLE)

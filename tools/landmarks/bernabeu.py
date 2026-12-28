@@ -4,7 +4,7 @@ import kit
 
 SKIN, GAP, RIB, SEATS, STAND, WHITE, SCREEN = "steel", "anthracite", "lead", "seat_blue_deep", "concrete", "marble", "glass"
 
-# The skin's outline in the look's frame (OpenStreetMap way 1507411898), and the pitch's centre.
+# OpenStreetMap way 1507411898.
 OUTLINE = [
     (-119.6, 67.6), (-121.0, 35.2), (-119.4, -65.7), (-118.5, -77.0), (-115.8, -85.6), (-111.0, -92.8),
     (-109.0, -95.3), (-102.2, -100.6), (-97.9, -103.1), (-90.8, -105.8), (-71.2, -108.4), (3.8, -110.2),
@@ -28,7 +28,6 @@ SOFFIT = 47.0
 RIBS, RIB_R = 96, 0.45
 RUNWAY = (55.0, 59.8, 2.2, 1.0)
 
-# The stands from the top tier's back down to the pitch's edge: (fraction of the way from pitch edge to skin, z, colour).
 STANDS = [
     (0.80, 44.5, SEATS),
     (0.60, 31.0, STAND),
@@ -52,7 +51,6 @@ def directions():
     return [(math.sin(2 * math.pi * j / RAYS), math.cos(2 * math.pi * j / RAYS)) for j in range(RAYS)]
 
 
-# Distance from the centre to the outline along (dx, dy).
 def hit(dx, dy):
     best = math.inf
     for (ax, ay), (bx, by) in zip(OUTLINE, OUTLINE[1:] + OUTLINE[:1]):
@@ -94,7 +92,6 @@ def edge_v():
     return lean(SKIN_TOP) + ROLL[-1][0]
 
 
-# The skin's louvre bands: each a steel face, the ledge over it and the dark slot under the next band.
 def skin():
     out = [(1.0, -SET_BACK, 0.0, GAP), (1.0, -SET_BACK, BASE, GAP)]
     z = SKIN_LOW
@@ -132,14 +129,12 @@ def roof_point(j, t, lift):
     return (CX + dx * r, CY + dy * r, EDGE_Z + (OPEN_Z - EDGE_Z) * t + lift)
 
 
-# Radial ribs over the fixed roof ring, from its rolled edge to the opening.
 def ribs():
     step = RAYS // RIBS
     for j in range(0, RAYS, step):
         kit.bar(roof_point(j, 0.04, RIB_R * 0.6), roof_point(j, 0.985, RIB_R * 0.6), RIB_R, RIB)
 
 
-# The two runway trusses the retractable roof slides on, along the opening's long sides.
 def runways():
     z0, z1, width, chord = RUNWAY
     half_x, half_y = PITCH[0] + OPEN_D + width / 2, PITCH[1] + OPEN_D + 2.0

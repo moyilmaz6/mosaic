@@ -8,10 +8,6 @@ import kit
 STONE, SHADE, VOID = "marble", "marble_shade", "void"
 SLATE, GILT, BRONZE = "anthracite", "gilt", "anthracite"
 
-# The plan in the rotunda's frame (+y along the look's turn, 80, toward the junction with Gran Vía; x to its
-# right), metres from `at`: the left front (on the Caballero de Gracia side) from the party wall to the rotunda,
-# the chord behind the rotunda, the Alcalá front back to the party wall, then the party walls shared with the
-# ministry.
 PLAN = [
     (-10.67, -15.6), (-3.4, 13.69), (12.04, 13.78), (19.42, -17.45),
     (14.87, -18.44), (0.65, -21.53), (-0.7, -13.91), (-6.84, -14.95),
@@ -21,8 +17,6 @@ COURT = [
     (7.93, -3.38), (8.85, -7.24), (8.93, -8.87), (8.49, -10.46), (7.41, -11.84), (6.32, -12.74), (7.22, -16.31),
     (3.46, -17.23), (2.4, -12.63), (1.49, -12.28), (0.19, -11.09), (-0.5, -9.73), (-0.73, -8.06), (-0.32, -5.7),
 ]
-# Each front: its end at the rotunda, its end at the party wall, the party wall's next corner, and whether
-# the street lies to the right of rotunda-to-back.
 FRONTS = [
     (PLAN[1], PLAN[0], PLAN[7], True),
     (PLAN[2], PLAN[3], PLAN[4], False),
@@ -54,7 +48,6 @@ def inside(points):
     return 1.0 if area > 0 else -1.0
 
 
-# The polygon with edge i (point i to i + 1) moved inward by ds[i]; corners where the moved edges meet.
 def inset(points, ds):
     sign, n = inside(points), len(points)
     lines = []
@@ -75,7 +68,6 @@ def unit(a, b):
     return (Vector(b) - Vector(a)).normalized()
 
 
-# How far the party wall runs back toward the rotunda per metre inward, at the front's far end.
 def slant(rot, back, nxt, flip):
     t = unit(rot, back)
     outward = Vector((t.y, -t.x)) if flip else Vector((-t.y, t.x))
@@ -83,14 +75,12 @@ def slant(rot, back, nxt, flip):
     return max(0.0, -d.dot(t) / d.dot(-outward))
 
 
-# Inside, x runs along a street front from its rotunda end, y out into the street, z up; yields its length.
 @contextmanager
 def street(rot, back, flip):
     with kit.side(rot, back) as length, kit.frame(turn=180.0 if flip else 0.0, mirror=flip):
         yield length
 
 
-# Inside, the rotunda's wall at bearing `bearing` (clockwise from its axis): x along it, y out, z up.
 @contextmanager
 def round_at(bearing, r=0.0):
     with kit.frame(CX, CY, turn=bearing), kit.frame(0.0, r):

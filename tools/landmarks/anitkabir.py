@@ -64,7 +64,6 @@ def eaves(length, v0, v1, rise):
     kit.hip(0.0, length, v0 - 0.3, v1 + 0.3, CORNICE, rise, ROOF)
 
 
-# A portico range in its own frame: u along it from 0 to length, its colonnade front at v = 0, the plaza at v < 0.
 def portico(length, count):
     plaza_steps(length, DEPTH)
     piers(length, count, 0.0, 1.1)
@@ -159,7 +158,6 @@ def arc(cx, r, a0, a1, steps):
     return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * k / steps)), r * math.sin(math.radians(a0 + (a1 - a0) * k / steps))) for k in range(steps + 1)]
 
 
-# The Turkish flag to its legal proportions (hoist g), flying toward +x from (x0, y), its top edge at z.
 def flag(x0, y, z):
     g = 4.7
     zc = z - g / 2

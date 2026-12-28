@@ -61,7 +61,6 @@ impl Neg for Vec3 {
     }
 }
 
-// The convex hull, by monotone chain: no repeated or collinear points, fewer than 3 where there is no area.
 pub(crate) fn hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     points.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     points.dedup();

@@ -9,7 +9,6 @@ use crate::plan::MappedDataset;
 use crate::spill::{BUCKETS, Buckets, get_delta, get_var, put_delta, put_var};
 use crate::{Clock, Result, Stage};
 
-// One ring segment (a vertex to the next); u, w: `canon` of its ends in ring order.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct SegRec {
@@ -21,7 +20,6 @@ pub(crate) struct SegRec {
     pub _0: u32,
 }
 
-// A twin segment occurrence and its partner token; with PIN in `vertex`, a vertex every ring through it pins instead.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct Mark {
@@ -30,7 +28,6 @@ pub(crate) struct Mark {
     pub vertex: u32,
 }
 
-// Under verify: a marked segment's canonical end points (a <= b) and its end keep-zooms, a's first.
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
 pub(crate) struct VerRec {
@@ -40,7 +37,7 @@ pub(crate) struct VerRec {
     pub _0: u32,
 }
 
-// One occurrence in a run of equal keys, its end points canonical (a <= b); ring: rg << 32 | part.
+// ring: rg << 32 | part
 #[derive(Clone, Copy)]
 struct Occ {
     a: u64,
@@ -60,7 +57,6 @@ struct ShapeScratch {
     keep: Vec<KeepZoom>,
 }
 
-// Returns the points a ring passes more than once.
 pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<Vec<u64>> {
     let mut by = vec![Vec::new(); BUCKETS];
     let (mut seen, mut touches) = (Vec::new(), Vec::new());
@@ -96,7 +92,6 @@ pub(crate) fn spill_segments(raw: &Raw, rg: u32, segs: &Buckets) -> Result<Vec<u
     Ok(touches)
 }
 
-// Points some ring passes more than once, behind a bitmap of their hashes that rejects most lookups.
 pub(crate) struct Touches {
     bits: Vec<u64>,
     points: Vec<u64>,
@@ -128,7 +123,6 @@ fn touch_hash(p: u64) -> usize {
     (fold(p ^ K0, K1) >> (64 - TOUCH_BITS)) as usize
 }
 
-// Vertex and part as steps, u as a step from the u before, w as a step from u.
 fn put_segs(out: &mut Vec<u8>, rg: u32, recs: &[SegRec]) {
     put_var(out, u64::from(rg));
     put_var(out, recs.len() as u64);
@@ -147,7 +141,6 @@ fn put_segs(out: &mut Vec<u8>, rg: u32, recs: &[SegRec]) {
     }
 }
 
-// The segments of a bucket's concatenated frames.
 pub(crate) fn get_segs(mut bytes: &[u8]) -> Vec<SegRec> {
     let mut recs = Vec::new();
     while !bytes.is_empty() {
@@ -176,7 +169,6 @@ pub(crate) fn get_segs(mut bytes: &[u8]) -> Vec<SegRec> {
     recs
 }
 
-// Marks sorted by (rg, vertex): rg and vertex as steps, the token's high half as a step from rg.
 pub(crate) fn put_marks(out: &mut Vec<u8>, marks: &[Mark]) {
     put_var(out, marks.len() as u64);
     let (mut rg, mut vertex) = (0, 0);
@@ -222,7 +214,6 @@ fn get_pos(bytes: &mut &[u8], from: u64) -> u64 {
     u64::from(x) << 32 | u64::from(get_delta(bytes, from as u32))
 }
 
-// Pins where a ring passes a segment start twice, and at both ends of a twin a ring walks twice.
 pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     let mut keyed: Vec<(u64, u32)> = (0u32..)
         .zip(segs)
@@ -283,7 +274,6 @@ pub(crate) fn twins(segs: &[SegRec], touches: &Touches) -> (u64, Vec<Mark>) {
     (twins, marks)
 }
 
-// Row groups from `first`, marks sorted by (rg, vertex); marked keep-zooms go to `verify`.
 pub(crate) fn shape(
     limits: &Limits,
     ds: &MappedDataset,
@@ -358,7 +348,6 @@ pub(crate) fn shape(
     Ok(shaped.into_iter().map(|s| s.0).collect())
 }
 
-// Occurrences of a twin segment whose keep-zooms differ from the segment's first.
 pub(crate) fn mismatches(recs: &mut [VerRec]) -> u64 {
     recs.sort_unstable_by_key(|r| (r.a, r.b, r.keep));
     recs.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b))
@@ -368,7 +357,6 @@ pub(crate) fn mismatches(recs: &mut [VerRec]) -> u64 {
 
 const SINGLE_MAX: u64 = 1 << 63;
 
-// The other ring's ordinal + 1 for one partner; a hash of the sorted others, top bit set, for more.
 #[inline]
 fn token(own: u64, rings: &[u64]) -> u64 {
     if let &[x, y] = rings {
@@ -381,7 +369,6 @@ fn token(own: u64, rings: &[u64]) -> u64 {
         | SINGLE_MAX
 }
 
-// x wrapped so the east edge meets the west edge, then y.
 #[inline]
 fn canon(p: Pos) -> u64 {
     u64::from(p[0] % GRID_STEPS) << 32 | u64::from(p[1])
@@ -397,7 +384,6 @@ fn fold(x: u64, y: u64) -> u64 {
     m as u64 ^ (m >> 64) as u64
 }
 
-// The key of the segment between canonical end points `u` and `w`, either way round.
 #[inline]
 fn key(u: u64, w: u64) -> u64 {
     fold(fold(u.min(w) ^ K0, K1) ^ u.max(w), K2)

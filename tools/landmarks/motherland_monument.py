@@ -17,13 +17,11 @@ LEFT_STAIR, RIGHT_STAIR, STAIR_FOOT, STAIR_HEAD = (-22.4, -15.8), (14.7, 20.3), 
 BACK_STAIR = ((-20.9, -62.2), (-16.25, -43.95), 3.6)
 FRONT_STAIR = (-5.3, 4.4, 44.5, 33.0)
 
-# The outer grass slope's foot (the data's outline, south and east) from the right stair's foot round to the back stair's.
 SLOPE = [
     (20.3, 71.4), (36.0, 71.4), (37.0, 64.1), (37.8, 58.3), (40.7, 52.0), (43.5, 46.0), (49.0, 36.7), (52.7, 28.8),
     (55.6, 17.2), (56.2, 3.8), (55.9, -8.7), (51.4, -22.9), (45.5, -33.1), (36.9, -43.8), (26.5, -52.3), (13.3, -59.3),
     (-1.0, -63.2), (-10.7, -64.0), (-19.0, -62.5),
 ]
-# The flat terrace's outer wall (the back museum, west and north-west) from the back stair round to the left stair.
 WEST = [
     (-17.8, -43.6), (-22.3, -59.3), (-28.1, -56.9), (-34.5, -53.2), (-41.0, -48.4), (-47.7, -42.2), (-53.5, -34.8),
     (-59.3, -24.1), (-61.8, -15.6), (-63.4, -1.4), (-65.9, 2.9), (-64.1, 13.5), (-61.3, 24.2), (-53.9, 34.7),
@@ -71,7 +69,6 @@ def terrace():
             kit.face(quad, mid.normalized() + Vector((0.0, 0.0, 1.5)), LAWN, smooth=True)
 
 
-# A stair rising `rise` over `run` along +y from the frame's origin, `width` wide, its cheeks in granite.
 def stair(width, run, rise, steps):
     tread, riser = run / steps, rise / steps
     profile = [(0.0, 0.0)]
@@ -117,7 +114,6 @@ def ellipsoid(x, y, z, rx, ry, rz, colour, segments=24, steps=10):
     kit.lathe(profile, colour, x, y, segments=segments, squash=ry / rx)
 
 
-# The robe's sections (z, half-width, half-depth, forward shift, fold depth) from the hem to the neck; +y is her front.
 BODY = [
     (HEM, 4.6, 3.75, 0.0, 0.5),
     (40.0, 4.6, 3.75, 0.0, 0.5),
@@ -144,7 +140,6 @@ BELT = (64.65, 65.95)
 SIDES = 192
 
 
-# The radial offset of `count` folds at angle t (0 at her front, toward +x): rounded ridges, sharp valleys, uneven.
 def fold(t, depth, count):
     phase = t + 0.07 * math.sin(3 * t + 0.5) + 0.05 * math.sin(7 * t + 1.3)
     x = count * phase / 2
@@ -178,7 +173,6 @@ def ellipsoid(x, y, z, rx, ry, rz, colour, segments=24, steps=10):
     kit.lathe(profile, colour, x, y, segments=segments, squash=ry / rx)
 
 
-# The cloak's rings (z at the back, z at the front edges, half-width, back, front, edge angle): a sheet open in front.
 CAPE = [
     (52.5, 57.5, 6.6, -5.25, 3.0, 66.0),
     (56.0, 60.0, 6.7, -5.3, 3.0, 63.0),
@@ -278,13 +272,11 @@ def shield_axes():
     return u, v, n
 
 
-# A point (u, v) on the shield's face, w out along its normal; the face bows forward.
 def on_shield(u, v, w):
     U, V, N = shield_axes()
     return tuple(SHIELD_CENTRE + U * u + V * v + N * (w + SHIELD_BOW * (0.5 - (u / 4.0) ** 2)))
 
 
-# A prism of an outline (u, v) on the shield's face, from w0 to w1 along its normal.
 def plate(outline, w0, w1, colour):
     u, v, n = shield_axes()
     kit.face([on_shield(*p, w1) for p in outline], n, colour)
@@ -295,7 +287,6 @@ def plate(outline, w0, w1, colour):
         kit.face([on_shield(*a, w0), on_shield(*b, w0), on_shield(*b, w1), on_shield(*a, w1)], u * out[0] + v * out[1], colour)
 
 
-# A raised stroke from a to b on the face, cut in pieces so it follows the bow.
 def stroke(a, b, width, w0, w1, colour):
     a, b = Vector(a), Vector(b)
     pieces = max(1, math.ceil((b - a).length / 0.7))

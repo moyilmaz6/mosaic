@@ -4,7 +4,7 @@ import kit
 
 WALL, SHADE, VOID, LEAD, BRICK = "travertine", "travertine_shade", "void", "granite", "brick_red"
 
-# Plan pieces from OpenStreetMap (the Harem, relation 4743322; the Halberdiers' dormitory, way 32396154) in the frame of at 28.98299, 41.01276, turn 32, as (outline, eave).
+# OpenStreetMap relation 4743322, way 32396154.
 PIECES = {
     "west": ([(-48.1, -27.1), (-36.5, -27.3), (-34.33, 26.85), (-43.6, 27.4)], 12.5),
     "south_of_court": ([(-36.5, -27.3), (-28.69, -27.4), (-28.0, -10.2), (-35.8, -9.8)], 9.0),
@@ -29,7 +29,6 @@ PIECES = {
     "stables": ([(-13.3, -43.7), (-0.1, -43.3), (-3.4, -132.7), (-16.8, -132.2), (-14.5, -77.9)], 7.0),
 }
 
-# Fronts: (piece, a, b, style); a..b lies on the piece's outline, the openings face away from the piece: rows of windows, sparse ones in the high blank walls, porticoes, the garden arcade, the stables' slits.
 FRONTS = [
     ("west", (-48.1, -27.1), (-43.6, 27.4), "sparse"),
     ("west", (-43.6, 27.4), (-34.33, 26.85), "sparse"),
@@ -72,7 +71,6 @@ FRONTS = [
     ("halberdiers", (-0.1, -43.3), (7.5, -43.0), "rows"),
 ]
 
-# Hipped lead roofs over (x0, x1, y0, y1, rise), standing on their piece's eaves.
 HIPS = {
     "west": [(-45.6, -35.9, -26.6, -1.0, 2.6), (-43.4, -35.1, 1.0, 26.4, 2.2)],
     "between_courts": [(-27.2, -18.0, -24.0, -2.0, 2.2), (-26.0, -15.2, 18.0, 25.6, 1.6)],
@@ -88,10 +86,8 @@ HIPS = {
     "halberdiers_gate": [(16.8, 38.6, -25.8, -18.9, 1.6)],
 }
 
-# Tent roofs of the Twin Kiosk and pavilions: square pyramids (x, y, half, rise).
 TENTS = [(25.0, 89.0, 5.6, 3.4), (34.2, 95.0, 5.0, 3.0), (23.0, 97.9, 3.3, 2.2)]
 
-# Lead domes (x, y, r, rise, drum).
 DOMES = [
     (41.5, -4.6, 3.3, 3.0, 0.8),
     (41.0, 1.4, 2.6, 2.4, 0.6),
@@ -126,7 +122,6 @@ DOMES = [
 IMPERIAL_HALL = (11.25, 72.0, 7.4, 6.6, 1.6)
 MURAD = (10.25, 89.5, 6.4, 5.8, 1.4)
 
-# Chimneys (x, y, wide): slender brick shafts with stone needles, or wide ones under small lead domes.
 CHIMNEYS = [
     (-44.5, -20.0, False), (-44.0, -6.0, False), (-43.0, 8.0, True), (-41.0, 20.0, False),
     (-39.0, -22.0, False), (-38.5, 12.0, False),
@@ -164,7 +159,6 @@ def eave_at(x, y):
     raise ValueError(f"({x}, {y}) is on no piece")
 
 
-# The face a..b of poly with its outside on the left, as kit.side wants it.
 def outward(a, b, poly):
     dx, dy = b[0] - a[0], b[1] - a[1]
     n = math.hypot(dx, dy)
@@ -212,7 +206,6 @@ def cuts_for(name, poly, eave):
     return cuts
 
 
-# The eaves' cornice along the outline's runs that face the open air or a lower neighbour.
 def cornice(name):
     poly, eave = PIECES[name]
     if area(poly) > 0:
@@ -261,7 +254,6 @@ def piece(name):
         kit.hip(x0, x1, y0, y1, eave, rise, LEAD)
 
 
-# The stable range's roof, along its own slightly skewed axis.
 def stables_roof():
     (ax, ay), (bx, by) = (-6.7, -43.5), (-10.1, -132.45)
     _, eave = PIECES["stables"]

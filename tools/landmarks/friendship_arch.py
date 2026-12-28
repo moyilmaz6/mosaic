@@ -44,7 +44,6 @@ def at(x, r, phi):
     return (x, r * math.sin(phi), CENTRE + r * math.cos(phi))
 
 
-# The arch: the closed section (x, r) swept round the circle about (0, 0, CENTRE) in the y-z plane, each point's ends on the ground.
 def rainbow():
     pts = section()
     colours = [INNER] + [STEEL] * (len(pts) - 1)
@@ -63,7 +62,6 @@ def rainbow():
                 kit.face(quad, (nx, nr * math.sin(mid), nr * math.cos(mid)), colours[i], smooth=True)
 
 
-# The painted crack on the park face, across the five rings a little south-east of the crown.
 def crack():
     radii = [OUTER - RING * (RINGS - k) for k in range(RINGS + 1)]
     depths = [DEPTH - STEP * (RINGS - 1 - k) for k in range(RINGS)]

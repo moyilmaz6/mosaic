@@ -53,23 +53,18 @@ use crate::window::Interiors;
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakeOptions {
     pub out: PathBuf,
-    // Baked one after another into the one archive; their tiles never overlap.
     pub parts: Vec<BakePart>,
     pub resources: Resources,
     pub check_union: bool,
     pub check_seams: bool,
-    // The folder of elevation files, `<kiln home>/elevation`; the bake reads them and never fetches.
     pub elevation: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakePart {
     pub store: PathBuf,
-    // None = 0..profile max_zoom.
     pub zooms: Option<ZoomRange>,
-    // None = the store's extent.
     pub bbox: Option<Bbox>,
-    // Listed in the manifest's detail: `bbox` lies on the tile edges of its first zoom.
     pub detail: bool,
 }
 
@@ -164,7 +159,6 @@ fn address(t: &Node) -> String {
 
 pub type Result<T, E = BakeError> = std::result::Result<T, E>;
 
-// Bind and plan every part, then each part's tasks in parallel under the memory budget; every bake is full.
 pub fn bake(
     opts: &BakeOptions,
     profile: &Profile,
@@ -409,7 +403,6 @@ pub fn bake(
     Ok(())
 }
 
-// The part's box as the tiles of its first zoom it covers.
 fn detail(zooms: &ZoomRange, bound: Option<WorldRect>) -> Detail {
     let z = zooms.min;
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
@@ -428,7 +421,6 @@ fn detail(zooms: &ZoomRange, bound: Option<WorldRect>) -> Detail {
     }
 }
 
-// `rules` is any part's: every part has the same layers.
 fn manifest(
     stores: &[Store],
     opts: &BakeOptions,
@@ -503,7 +495,6 @@ fn manifest(
     manifest
 }
 
-// The elevation files the relief tiles of every part's box and zooms and the altitude_m lookups read, sorted by z, x, y.
 pub fn elevation_tiles(opts: &BakeOptions, profile: &Profile) -> Result<Vec<Node>> {
     let mut out: Vec<Node> = Vec::new();
     for part in &opts.parts {
@@ -549,7 +540,6 @@ struct Totals {
     drops: Vec<Drops>,
     labels: BTreeMap<(u16, u8), LabelStats>,
     raised: BTreeMap<(u16, u8), RaisedStats>,
-    // (layer, zoom, candidate id, tile Hilbert index).
     sightings: Vec<(u16, u8, u64, u64)>,
     relief: BTreeMap<u8, ReliefStats>,
 }
@@ -668,7 +658,6 @@ fn relief_notes(manifest: &Manifest, relief: &BTreeMap<u8, ReliefStats>) -> Vec<
         .collect()
 }
 
-// The manifest as the archive's metadata, only after the manifest's own checks.
 fn tileset_meta(
     manifest: &Manifest,
 ) -> Result<serde_json::Map<String, serde_json::Value>, tessera::Error> {
@@ -729,7 +718,6 @@ fn archive_meta(
     }
 }
 
-// Saturates: a point box gives 255, a box wider than the world 0.
 fn center_zoom(b: &Bbox) -> u8 {
     const WORLD: f64 = 4_294_967_296.0;
     let (top_left, bottom_right) = (project(b.min_lon, b.max_lat), project(b.max_lon, b.min_lat));
@@ -738,7 +726,6 @@ fn center_zoom(b: &Bbox) -> u8 {
     (-kiln_math::log2(w.max(h))).floor() as u8
 }
 
-// The counters of each zoom's tasks; every one listed, zeros too, so reports compare by key.
 const ZOOM_COUNTERS: [Counter; 43] = [
     Counter::Tasks,
     Counter::TilesOut,
@@ -855,7 +842,7 @@ mod tests {
 
     #[test]
     fn climate_credit_is_required_used_and_carried_into_the_manifest() {
-        // The Köppen–Geiger grid is CC BY 4.0: whatever reads climate credits it, in the profile and in the baked manifest.
+        // The Köppen–Geiger grid is CC BY 4.0 and must be credited.
         let koppen = Credit {
             text: "Köppen–Geiger: Beck et al. (2023), CC BY 4.0".to_owned(),
             link: "https://doi.org/10.1038/s41597-023-02549-6".to_owned(),

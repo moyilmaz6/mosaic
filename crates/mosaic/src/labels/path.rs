@@ -50,7 +50,6 @@ impl Polyline {
     }
 }
 
-// Centred at `anchor`, left to right; strict: None if text runs off or neighbours turn by over 30°.
 pub(crate) fn lay(
     points: &[[f64; 2]],
     anchor: usize,

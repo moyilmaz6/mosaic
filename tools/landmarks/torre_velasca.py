@@ -37,7 +37,6 @@ GAP, MARGIN, WINDOW_DEPTH, SHOPFRONT_DEPTH = 0.35, 0.3, 0.5, 1.2
 NORMALS = [Vector((0.0, 1.0)), Vector((1.0, 0.0)), Vector((0.0, -1.0)), Vector((-1.0, 0.0))]
 
 
-# One block's outer walls: (half x, half y) of the faces the ribs stand on, ribs `proud` in front, bays per side.
 class Block:
     def __init__(self, hx, hy, proud, corner, bays, widths, window, loggia):
         self.hx, self.hy, self.proud, self.corner = hx, hy, proud, corner
@@ -47,7 +46,6 @@ class Block:
         return Side(k, self)
 
 
-# Side k of a block: u runs along it (toward side k + 1), v out from its wall line, z up.
 class Side:
     def __init__(self, k, block):
         self.block = block
@@ -88,7 +86,6 @@ def pocket(side, ua, ub, za, zb, depth, back):
     side.rect(ua, ub, za, zb, back, v=-depth)
 
 
-# One storey of a side: the wall line from z0 to z1 with its holes (ua, ub, za, zb, depth, back), ribs left out.
 def storey(side, z0, z1, holes):
     edge = side.half - side.block.corner
     levels = sorted({z0, z1, *(h[2] for h in holes), *(h[3] for h in holes)})
@@ -100,7 +97,6 @@ def storey(side, z0, z1, holes):
         pocket(side, *hole)
 
 
-# Windows on a bay's slots for the floor at z, a few at random; sometimes a loggia over two slots.
 def fill(rng, a, b, z, block, chance, occupancy):
     w, sill, head = block.window
     l_sill, l_depth = block.loggia
@@ -127,7 +123,6 @@ def upright(points, z0, z1, toward, colour):
     kit.face([(ax, ay, z0), (bx, by, z0), (bx, by, z1), (ax, ay, z1)], (*toward, 0.0), colour)
 
 
-# The part of a corner pier outside the wall lines (L in plan) from z0 to z1; with top, its top too.
 def corner_pier(block, sx, sy, z0, z1, colour, top=False):
     hx, hy, r, c = block.hx, block.hy, block.proud, block.corner
     plan = [(hx, hy - c), (hx + r, hy - c), (hx + r, hy + r), (hx - c, hy + r), (hx - c, hy)]
@@ -138,7 +133,6 @@ def corner_pier(block, sx, sy, z0, z1, colour, top=False):
             kit.face([(sx * x0, sy * y0, z1), (sx * x1, sy * y0, z1), (sx * x1, sy * y1, z1), (sx * x0, sy * y1, z1)], (0, 0, 1), colour)
 
 
-# A square column over (x0, y0)..(x1, y1), its four sides from z0 to z1.
 def column(x0, y0, x1, y1, z0, z1, colour):
     corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
     centre = ((x0 + x1) / 2, (y0 + y1) / 2)
@@ -147,7 +141,6 @@ def column(x0, y0, x1, y1, z0, z1, colour):
         upright([p, q], z0, z1, mid, colour)
 
 
-# A raking beam between two horizontal quads (corners in the same order), its sides only: both ends are buried.
 def beam(low, z0, high, z1, colour):
     lo = [(x, y, z0) for x, y in low]
     hi = [(x, y, z1) for x, y in high]
@@ -159,7 +152,6 @@ def beam(low, z0, high, z1, colour):
         kit.face(quad, tuple(mid - axis), colour)
 
 
-# Faces between the rectangle (±ax, ±ay) at z0 and (±bx, ±by) at z1.
 def frustum(ax, ay, z0, bx, by, z1, colour):
     for n in NORMALS:
         t = Vector((n.y, -n.x))
@@ -173,7 +165,6 @@ def frustum(ax, ay, z0, bx, by, z1, colour):
         kit.face([at(a, -b, z0), at(a, b, z0), at(c, d, z1), at(c, -d, z1)], (n.x, n.y, 0.0 if z0 == z1 else 1.0), colour)
 
 
-# A flat ring between the rectangles (±ox, ±oy) and (±ix, ±iy) at z, facing up or down.
 def ring(ox, oy, ix, iy, z, up, colour):
     for n in NORMALS:
         t = Vector((n.y, -n.x))

@@ -1,5 +1,3 @@
-# One city: `kiln run examples/jobs/paris.toml`.
-
 [ingest]
 bbox = "2.22,48.80,2.48,48.91"
 

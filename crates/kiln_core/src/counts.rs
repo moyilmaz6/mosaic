@@ -159,7 +159,6 @@ counters! {
     NsSeams => "bake.ns.seams",
 }
 
-// One u64 per `Counter`, added per block; `Run::add_counts` reports them by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Counts(pub [u64; Counter::ALL.len()]);
 

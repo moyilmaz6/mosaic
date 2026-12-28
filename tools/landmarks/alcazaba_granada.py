@@ -88,7 +88,6 @@ def outer_wall():
         battlement(a, b, OUTER_WALK + 0.5, WALL)
 
 
-# A crenellated tower to `top`: its windows (z, count) on every face and a gate (face, u).
 def tower(plan, top, colour=TOWER, windows=(), gate=None, merlons=True):
     plan = outward(plan)
     faces = edges(plan)
@@ -196,7 +195,6 @@ def path_y(x):
     return ya + (x - xa) / (xb - xa) * (yb - ya)
 
 
-# Knee-high house foundations on a grid over the plaza, a seeded share of cell sides left out.
 def houses():
     kit.prism(PLAZA, 0.0, FLOOR, SHADE)
     zone = kit.offset(HOUSES, -3.0)

@@ -40,7 +40,6 @@ def both(build):
             build()
 
 
-# The south half's wall faces (a, b) walked with the outside on the left, and their openings (u, kind).
 def faces():
     yield (NAVE, EAST), (SIDE, EAST), [(4.7, "window")]
     yield (SIDE, EAST), (SIDE, T1), [(3.6, "window"), (9.1, "window")]
@@ -59,7 +58,6 @@ def outline(kind, u):
     return kit.opening(*(WINDOW if kind == "window" else DOOR), u=u)
 
 
-# The outline a surround `band` wide is drawn round, its sill lifted so the band stays above the ground.
 def framed(kind, u, band):
     width, sill, spring, crown = WINDOW if kind == "window" else DOOR
     return kit.opening(width, max(sill, band), spring, crown, u=u)
@@ -94,7 +92,6 @@ def cuts():
                 kit.hole(kit.opening(*arch, u=half, steps=6), 1.4, SHADE, GLASS)
 
 
-# Pilasters at both ends of a face and between its openings.
 def pilasters(length, bays):
     us = [u for u, _ in bays]
     mids = [(p + q) / 2 for p, q in zip(us, us[1:])]
@@ -136,7 +133,6 @@ def column(x, y, z0, z1, r):
     kit.column(x, y, z0, z1 - z0, r, TRIM, segments=12)
 
 
-# A portico at the front y1 of the strip |x| < half from y0: the platform, four columns, the entablature.
 def portico(half, y0, y1):
     kit.box(-half, y0 - 0.2, 0.0, half, y1 + 0.3, PLINTH, SHADE)
     for x in COLUMNS:
@@ -208,7 +204,6 @@ def tower():
     finial(0.0, TY, 70.8, 1.3, 0.6, 3.8, 0.55)
 
 
-# A gilt bell of radius r, a ball, and an Orthodox cross `height` tall standing on (x, y, z).
 def finial(x, y, z, r, ball, height, t):
     kit.lathe([(r, z - 0.1), (0.96 * r, z + 0.35 * r), (0.7 * r, z + 0.7 * r), (0.3 * r, z + 0.95 * r), (0.2 * r, z + 1.1 * r), (0.0, z + 1.15 * r)], GOLD, x, y, segments=16)
     centre = z + 1.1 * r + ball * 0.9
@@ -223,7 +218,6 @@ def cross(x, y, z, h, t):
     kit.bar((x - 0.17 * h, y, z + 0.36 * h), (x + 0.17 * h, y, z + 0.26 * h), t / 2, GOLD)
 
 
-# A tall dome: a lip at z, then a half ellipse of radius r rising `rise`; returns the ellipse's points.
 def dome(x, y, z, r, rise, ribs, steps=16):
     shell = [(r * math.cos(math.pi / 2 * i / steps), z + 0.35 + rise * math.sin(math.pi / 2 * i / steps)) for i in range(steps + 1)]
     kit.lathe([(r + 0.3, z), (r + 0.3, z + 0.3)] + shell, DOME, x, y, segments=48)
@@ -231,7 +225,6 @@ def dome(x, y, z, r, rise, ribs, steps=16):
     return shell[-1][1]
 
 
-# A round drum at (x, y) from z0 to z1: `count` arched windows between as many columns, its entablature and cornice.
 def drum(x, y, z0, z1, r, count, window, col_r):
     width, sill, head = window
     kit.openings(kit.Arc(r, x=x, y=y), count, z0, z1, width, sill, head, WALL, GLASS, depth=0.5, back=0.8, arch=True)

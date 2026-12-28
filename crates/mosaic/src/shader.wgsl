@@ -144,7 +144,7 @@ const HAZE_FULL: f32 = 2.5;
 const FLOOD_SIDE: f32 = 0.675;
 const FLOOD_UP: f32 = 0.225;
 const FLOOD_TOP: f32 = 0.5;
-// The narrowest a glow is drawn, in device pixels; a smaller one dims instead.
+// In device pixels.
 const GLOW_LEAST: f32 = 4.0;
 const GLOW_HALO: f32 = 0.3;
 const CLOUD_FREQ: f32 = 3.5;
@@ -162,7 +162,6 @@ const CLOUD_SHADOW: f32 = 0.35;
 const CLOUD_RELIEF: f32 = 1.5;
 const CLOUD_LOW: f32 = -0.13;
 const CLOUD_HIGH: f32 = 0.36;
-// A cube face's major axis and the axes its texels' s and t run along, as cube sampling reads them.
 const CUBE_FACES = array<mat3x3<f32>, 6>(
     mat3x3<f32>(1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -1.0, 0.0),
     mat3x3<f32>(-1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0),
@@ -249,7 +248,7 @@ fn clip(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(x * s.z, up * s.w, t.z, depth);
 }
 
-// True only in the pipelines for parents kept to some quadrants: a shader that may discard loses hidden-surface removal.
+// Only for parents kept to some quadrants: a shader that may discard loses hidden-surface removal.
 override CLIPPED: bool = false;
 
 fn kept(at: vec2<f32>, pixel: vec2<f32>) -> bool {
@@ -318,7 +317,6 @@ fn bend(sb: vec2<f32>, dir: vec2<f32>, valid: bool, c_at: vec2<u32>, px: vec2<f3
     return vec2<f32>(atan2(abs(side), dot(dir, e)), side);
 }
 
-// The instance from one line's last point to the next line's first draws no segment, but the next line's start.
 fn starts(v: Segment) -> bool {
     return ((v.a_bits >> 8u) & END_LAST) != 0u;
 }
@@ -487,7 +485,6 @@ fn sprite(q: Quad) -> Picture {
     return out;
 }
 
-// A picture's colour between its texels, never past its rect; straight alpha, so each texel weighs by its own.
 fn blended(sheet: texture_2d<f32>, texel: vec2<f32>, rect: vec4<u32>) -> vec4<f32> {
     let low = vec2<i32>(rect.xy);
     let high = low + vec2<i32>(rect.zw) - 1;
@@ -556,7 +553,6 @@ struct Raised {
     @location(4) at: vec2<f32>,
 }
 
-// Raised, with a floodlit model's own colour facing the floodlights and the share of its height.
 struct Floodlit {
     @builtin(position) position: vec4<f32>,
     @location(0) colour: vec4<f32>,
@@ -685,7 +681,6 @@ fn cover_at(p: vec3<f32>) -> vec2<f32> {
     );
 }
 
-// The height standing `d` metres from `start`, turned to the side the surface faces.
 fn covered(start: vec2<f32>, d: vec2<f32>, ahead: vec2<f32>, per_m: vec2<f32>) -> f32 {
     let toward = d - 2.0 * min(dot(d, ahead), 0.0) * ahead;
     return textureSampleLevel(cover_map, cover_linear, start + toward * per_m, 0.0).r * COVER_TOP_M;
@@ -946,7 +941,6 @@ struct GlowOut {
     @location(1) @interpolate(flat) light: vec4<f32>,
 }
 
-// Whether a place on the ground faces the eye, not hidden behind the globe's edge.
 fn in_sight(p: vec3<f32>) -> bool {
     let ahead = p.x * globals.screen.y + p.y * globals.screen.x;
     return globals.frame.w * (globals.tilt.x * (1.0 + p.z) - globals.tilt.y * ahead) + p.z > 0.0;
@@ -971,7 +965,6 @@ fn glow_point(g: GlowPoint) -> GlowOut {
     return out;
 }
 
-// A small bright middle in a wide soft halo, 1 at the centre and 0 at the edge. Many together come near their own colour, never white.
 @fragment
 fn glow_light(in: GlowOut) -> @location(0) vec4<f32> {
     let f = max(1.0 - dot(in.at, in.at), 0.0);
@@ -1095,7 +1088,6 @@ fn glow(in: SkyOut) -> @location(0) vec4<f32> {
     return vec4<f32>(space.glow.rgb, select(0.0, space.fade.x * band * band * edge, t >= 0.0));
 }
 
-// The ground's view depth over the eye distance, from the ray's sphere test solved about the view's centre for precision.
 @fragment
 fn haze(in: SkyOut) -> @location(0) vec4<f32> {
     let d = view_ray(in.ndc);
@@ -1137,7 +1129,6 @@ fn noise(p: vec3<f32>) -> f32 {
     return mix(mix(x0, x1, u.y), mix(x2, x3, u.y), u.z);
 }
 
-// The broad octaves' sum and the whole sum; octaves finer than four pixels fade out and are skipped.
 fn cloud_fbm(p0: vec3<f32>, octaves: u32, pixel: f32) -> vec2<f32> {
     var p = p0;
     var a = 0.5;
@@ -1178,7 +1169,6 @@ struct Cloud {
     shift: f32,
 }
 
-// Where a point on the unit sphere reads the cloud noise, and how much its latitude, storms and fronts add.
 fn cloud_at(g: vec3<f32>) -> Cloud {
     let lat0 = degrees(asin(clamp(g.z, -1.0, 1.0)));
     var lat = lat0;
@@ -1221,7 +1211,6 @@ fn cloud_at(g: vec3<f32>) -> Cloud {
     return Cloud(p, (cover - CLOUD_CLEAR) * 0.9 + front);
 }
 
-// Density from 0 to 1 for noise values from the broad octaves and from all of them.
 fn cloud_shape(v: vec2<f32>) -> vec2<f32> {
     let body = smoothstep(vec2<f32>(0.0), vec2<f32>(CLOUD_EDGE), v) * mix(vec2<f32>(0.45), vec2<f32>(1.0), smoothstep(vec2<f32>(0.0), vec2<f32>(CLOUD_THICK), v));
     return 0.15 * smoothstep(vec2<f32>(-0.12), vec2<f32>(0.0), v) + 0.85 * body;
@@ -1231,7 +1220,6 @@ fn cloud_shape(v: vec2<f32>) -> vec2<f32> {
 @group(2) @binding(7) var cloud_map: texture_cube<f32>;
 @group(2) @binding(8) var cloud_linear: sampler;
 
-// One face of one level of the cloud map: the face's index and its texels per side in `cube_face`.
 @fragment
 fn cloud_bake(in: SkyOut) -> @location(0) vec4<f32> {
     var faces = CUBE_FACES;
@@ -1247,7 +1235,6 @@ fn cloud_field(g: vec3<f32>) -> vec2<f32> {
     return CLOUD_LOW + (CLOUD_HIGH - CLOUD_LOW) * textureSample(cloud_map, cloud_linear, g).xy;
 }
 
-// Clouds over the globe's ground, lit from the sun's side, with their shadow beneath, premultiplied.
 @fragment
 fn clouds(in: SkyOut) -> @location(0) vec4<f32> {
     let d = view_ray(in.ndc);

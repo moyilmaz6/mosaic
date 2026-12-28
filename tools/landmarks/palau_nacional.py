@@ -29,12 +29,10 @@ def rect(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
 
 
-# A plan symmetric about x = 0 from its right half, which runs from a point on the axis to another.
 def mirrored(half):
     return half + [(-x, y) for x, y in reversed(half[1:-1])]
 
 
-# The lunette on each face of the great dome's base: a half circle on a flat sill.
 def lunette(u):
     points = kit.opening(11.0, 23.6, 23.6, 29.1, u=u)
     return [p for i, p in enumerate(points) if math.dist(p, points[i - 1]) > 1e-6]
@@ -107,7 +105,6 @@ def temple_front(length):
     return doors + upper + [arched(m, 6.0, 7.4, 14.4, 1.0)]
 
 
-# Each wall face of the right half: (a, b, openings along a to b, pilasters), the outside on the left of a to b.
 FACES = [
     ((21.6, 65.0), (64.5, 65.0), lambda n: wing_bays(n, 7), (7, True)),
     ((78.2, 31.8), (78.2, 11.1), lambda n: wing_bays(n, 3), (3, True)),
@@ -299,7 +296,6 @@ def great_dome():
     kit.needle(0.0, y, top + 6.6, top + 8.6, 0.3, TRIM)
 
 
-# A small dome on a drum of `windows` arched openings from z: drum radius r, `drum` tall, the shell `rise` high.
 def cupola(x, y, z, r, drum, rise, windows, columns=True):
     kit.openings(kit.Arc(r, x=x, y=y), windows, z, z + drum, 1.3, z + 0.6, z + drum - 0.6, STONE, GLASS, depth=0.5, back=0.6, arch=True)
     if columns:

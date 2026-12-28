@@ -23,21 +23,15 @@ const TRACKS: [&str; 10] = [
 
 const CLASSES_SHOWN: usize = 16;
 
-// What a layer's bind decided, kept for `explain`.
 pub(crate) struct LayerNote {
     pub kind: GeomKind,
     pub raised: Option<Raised>,
-    // A volume layer's `yields` expression.
     pub yields: Option<String>,
-    // For a label layer, where its candidates stand.
     pub labels: Option<String>,
-    // The layer's datasets, and whether the store holds each.
     pub datasets: Vec<(DatasetId, bool)>,
     pub min_zoom: u8,
-    // One per zoom from `min_zoom`; empty when the store holds none of the datasets.
     pub zooms: Vec<ZoomNote>,
     pub columns: Vec<ColumnNote>,
-    // The shared lets the layer reads, in profile order.
     pub shared: Vec<String>,
 }
 
@@ -48,7 +42,6 @@ pub(crate) struct ColumnNote {
     pub rank: bool,
 }
 
-// Per track, its text at one zoom; None where the layer has no such setting.
 pub(crate) struct ZoomNote([Option<String>; TRACKS.len()]);
 
 pub(crate) struct ZoomParts<'a> {
@@ -56,13 +49,10 @@ pub(crate) struct ZoomParts<'a> {
     pub min_size: String,
     pub grid: Option<(f64, f64)>,
     pub merge: Option<String>,
-    // The corner radius and the tolerance its curves keep, in px.
     pub smooth: Option<(f64, f64)>,
-    // The class keys of the store the layer reads, and their program: NONE when no row of it passes.
     pub classes: &'a BTreeMap<[Option<&'a [u8]>; 2], u32>,
     pub at_zoom: &'a Program,
     pub outputs: &'a Outputs,
-    // The `where` conjuncts that need more than the class.
     pub residual: &'a [Expr],
 }
 
@@ -127,7 +117,6 @@ fn classes_text(classes: &BTreeMap<[Option<&[u8]>; 2], u32>) -> String {
 }
 
 impl<'s> BoundProfile<'s> {
-    // Per layer: datasets, zooms, the settings and class set at each zoom, and the output columns.
     pub(crate) fn explain<'a>(&'a self) -> impl Display + 'a {
         Explain(self)
     }

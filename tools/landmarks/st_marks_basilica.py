@@ -65,7 +65,6 @@ def end_bay(u):
     return Bay(u, 9.0, BASE + 1.0, 15.5, 23.6, "marble_shade", 0.8, 2.2, 6.0)
 
 
-# A wall face (a, b) carrying a screen of ogee-crowned bays, tabernacles (u, width) and a crest at `valley`.
 class Front:
     def __init__(self, a, b, valley, bays, tabernacles):
         self.a, self.b, self.valley, self.bays, self.tabernacles = a, b, valley, bays, tabernacles
@@ -105,7 +104,6 @@ def bezier(p0, p1, p2, p3, s):
     return tuple(t**3 * a + 3 * t * t * s * b + 3 * t * s * s * c + s**3 * d for a, b, c, d in zip(p0, p1, p2, p3))
 
 
-# The ogee over a bay in (u, z): the arch's extrados to 45 degrees, then a reversed curve to the apex.
 def ogee(bay):
     a, uc = bay.reach, bay.u
     left = [(uc - a * math.cos(math.radians(t)), bay.spring + a * math.sin(math.radians(t))) for t in (0, 15, 30, 45)]
