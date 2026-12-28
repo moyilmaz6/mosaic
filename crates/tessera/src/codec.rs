@@ -822,7 +822,7 @@ mod tests {
 
     #[test]
     fn checker_refuses_model_rows_outside_the_format() {
-        // Pins the shared checker, run by both encode and decode, to the model rows of plans/tessera.md.
+        // Pins the shared checker, run by both encode and decode, to the format's model rows.
         let m = manifest();
         let fault = |edit: fn(&mut Vec<ModelRow>)| {
             let mut l = models();

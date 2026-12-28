@@ -2,12 +2,11 @@
 
 ## Mosaic
 
-Mosaic is our renderer; Kiln is the baker. Before any Mosaic work, read `plans/mosaic.md`: it is the north star and
-names the other plan files. Nothing outside those files and this one is a decision.
+Mosaic is our renderer; Kiln is the baker. Nothing outside this file is a decision.
 
 ## Commits
 
-Commits follow Conventional Commits; the release version follows from them (`plans/release.md`).
+Commits follow Conventional Commits; the release version follows from them (`tools/release.py`).
 
 ## Principles
 
@@ -46,3 +45,11 @@ once Kiln and Mosaic work end to end, and A/B tested against the working Mercato
 Only the owner shelves ideas. Agents never add to this section, never propose work as "later",
 and never leave "future" or "TODO" notes. What is needed now is built now; anything else goes to
 the owner as a question.
+
+## Writing in public
+
+- Don't open, edit or comment on issues, PRs, releases or discussions unless the owner asks in that chat.
+- No numbers, benchmarks, comparisons or guarantees in commits, PRs, issues, README or docs unless the owner gave the number.
+- Commit as the owner. No AI footers, trailers or co-authors. Subjects under 72 characters.
+- Don't leave notes for the owner or other agents in the repo (plans, handoffs, questions). Ask in chat.
+- Never name the owner's other projects, customers, or where this code is used.
