@@ -1,5 +1,4 @@
 /target/
-.claude/
 /tools/viewer/tiles/
 /sdk/swift/MosaicCore.xcframework/
 /sdk/kotlin/build/
