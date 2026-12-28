@@ -29,3 +29,8 @@ map.look = URL(string: "https://your-host/look/style.toml")
 
 Kotlin and TypeScript are the same. Start the look from [`examples/look`](examples/look). The tiles' host must
 serve range requests with a strong `ETag`.
+
+## License
+
+[MIT](LICENSE). The climate grid in `crates/kiln_bake/data/climate.png` comes from the Köppen-Geiger maps by
+[Beck et al. (2023)](https://doi.org/10.1038/s41597-023-02549-6), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
