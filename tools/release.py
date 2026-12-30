@@ -99,6 +99,8 @@ def write_version(version):
 
     sub_once("sdk/kotlin/gradle.properties", r"^version=.*$", f"version={version}")
     sub_once("sdk/typescript/package.json", r'^(\s*)"version": "[^"]+"', rf'\1"version": "{version}"')
+    sub_once("README.md", r"/v[\d.]+/mosaic-[\d.]+\.tgz", f"/v{version}/mosaic-{version}.tgz")
+    sub_once("README.md", r"mosaic-[\d.]+\.aar", f"mosaic-{version}.aar")
 
 
 def next_version(current, bump):
@@ -129,6 +131,10 @@ def classify(version):
     return bump, subjects
 
 
+def notes(subjects):
+    return "\n".join(f"- {subject}" for subject in subjects)
+
+
 def plan():
     version = read_version()
     if gh("GET", f"/repos/{repo()}/releases/tags/v{version}", missing_ok=True) is None:
@@ -151,7 +157,7 @@ def plan():
     git_commit(title)
     git("push", "--force", "origin", f"HEAD:refs/heads/{BRANCH}")
 
-    body = "\n".join(f"- {subject}" for subject in subjects)
+    body = notes(subjects)
     if open_prs:
         gh("PATCH", f"/repos/{repo()}/pulls/{open_prs[0]['number']}", body={"title": title, "body": body})
     else:
@@ -224,13 +230,16 @@ def publish():
     if git("ls-remote", "--tags", "origin", f"refs/tags/{tag}"):
         git("push", "origin", f":refs/tags/{tag}")
 
+    previous = gh("GET", f"/repos/{repo()}/releases/latest")["tag_name"].removeprefix("v")
+    body = notes(classify(previous)[1])
+
     git("checkout", "--detach")
     rewrite_package_swift(version, url, checksum)
     git_commit(f"chore: release {tag}")
     git("tag", "-f", tag)
     git("push", "origin", f"refs/tags/{tag}")
 
-    release = gh("POST", f"/repos/{repo()}/releases", body={"tag_name": tag, "name": tag, "body": "", "draft": True})
+    release = gh("POST", f"/repos/{repo()}/releases", body={"tag_name": tag, "name": tag, "body": body, "draft": True})
     upload = release["upload_url"].split("{")[0]
     for name in names:
         request(
