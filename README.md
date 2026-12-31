@@ -8,8 +8,8 @@ A world map from Overture data. Kiln bakes it into a `.pmtiles` file; Mosaic dra
 | --- | --- |
 | Kiln | `brew install moyilmaz6/tap/kiln` |
 | iOS | Xcode package `https://github.com/moyilmaz6/mosaic` |
-| Web | `pnpm add https://github.com/moyilmaz6/mosaic/releases/download/v0.12.4/mosaic-0.12.4.tgz` |
-| Android | `mosaic-0.12.4.aar` from the [release](https://github.com/moyilmaz6/mosaic/releases) |
+| Web | `pnpm add https://github.com/moyilmaz6/mosaic/releases/download/v0.12.5/mosaic-0.12.5.tgz` |
+| Android | `mosaic-0.12.5.aar` from the [release](https://github.com/moyilmaz6/mosaic/releases) |
 
 ## Bake
 
