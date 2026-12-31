@@ -633,7 +633,10 @@ impl Gpu {
                     cull_mode: (!stroke).then_some(wgpu::Face::Back),
                     ..Default::default()
                 },
-                depth_stencil: depth(Depth::Ground),
+                depth_stencil: depth(match translucent {
+                    true => Depth::Over,
+                    false => Depth::Ground,
+                }),
                 multisample: wgpu::MultisampleState {
                     count: SAMPLES,
                     alpha_to_coverage_enabled: stroke,
