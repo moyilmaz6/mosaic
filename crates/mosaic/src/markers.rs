@@ -59,7 +59,7 @@ impl Marker {
 pub enum MarkerShape {
     Image(String),
     Model(String),
-    // A circle on the ground: radius in metres, outline width in points.
+    // A circle on the ground, drawn over the buildings: radius in metres, outline width in points.
     Circle {
         radius: f64,
         fill: [u8; 4],
